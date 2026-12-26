@@ -7,10 +7,12 @@ import {
   EmptyState, ErrorState, Icon, PageHead, SkeletonRows, StatusPill, errText, useToast,
 } from '../ui';
 import type { CheckpointVersion, Template, TemplateVersion } from '../types';
+import { checkpointSaveErrors, isPlaceholderLabel } from '../validation';
 
 const RESULT_TYPES = ['PASS_FAIL', 'NUMERIC', 'SELECT', 'TEXT'];
-const isPlaceholder = (c: CheckpointVersion) =>
-  !c.is_enabled || /QE TO CONFIGURE|PLACEHOLDER|CP-\d+/i.test(c.label ?? '');
+// Placeholder is a property of the label only: a configured checkpoint that
+// Quality deliberately disabled is not "[QE TO CONFIGURE]".
+const isPlaceholder = (c: CheckpointVersion) => isPlaceholderLabel(c.label);
 
 export default function Templates() {
   const { user } = useAuth();
@@ -51,6 +53,7 @@ export default function Templates() {
   }, [version?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const editable = manage && version?.status === 'DRAFT';
+  const rulesDirty = !!version && ruleSetText !== JSON.stringify(version.rule_set ?? {}, null, 2);
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['templates'] });
     qc.invalidateQueries({ queryKey: ['template-versions', template?.id] });
@@ -62,7 +65,10 @@ export default function Templates() {
     onError: (e) => toast('error', errText(e)),
   });
   const saveCheckpoints = useMutation({
-    mutationFn: () => api(`/template-versions/${version!.id}/checkpoints`, {
+    mutationFn: () => {
+      const errors = checkpointSaveErrors(draftCps);
+      if (errors.length > 0) throw new Error(errors[0]);
+      return api(`/template-versions/${version!.id}/checkpoints`, {
       method: 'PUT',
       body: {
         checkpoints: draftCps.map((c, i) => ({
@@ -74,7 +80,8 @@ export default function Templates() {
           photo_required: c.photo_required, config: c.config ?? {},
         })),
       },
-    }),
+      });
+    },
     onSuccess: () => { toast('success', 'Checkpoints saved to draft'); setDirty(false); invalidate(); },
     onError: (e) => toast('error', errText(e)),
   });
@@ -117,7 +124,7 @@ export default function Templates() {
       <PageHead title="Templates & Checkpoints"
         sub="Configure the 20 FPA checkpoints and decision rules. QE drafts, QM/Admin publishes."
         actions={manage ? (
-          <button className="btn btn-primary" disabled={createDraft.isPending} onClick={() => createDraft.mutate()}>
+          <button type="button" className="btn btn-primary" disabled={createDraft.isPending} onClick={() => createDraft.mutate()}>
             <Icon name="plus" size={15} /> {createDraft.isPending ? 'Creating…' : 'New Draft Version'}
           </button>) : undefined} />
 
@@ -128,7 +135,7 @@ export default function Templates() {
         </select>
         <div className="chip-row">
           {(versions.data ?? []).map((v) => (
-            <button key={v.id} className={`chip ${version?.id === v.id ? 'active' : ''}`} onClick={() => setVersionId(v.id)}>
+            <button type="button" key={v.id} aria-pressed={version?.id === v.id} className={`chip ${version?.id === v.id ? 'active' : ''}`} onClick={() => setVersionId(v.id)}>
               v{v.version_number} · {v.status}
             </button>
           ))}
@@ -137,6 +144,7 @@ export default function Templates() {
         {version && <span style={{ marginLeft: 'auto' }}><StatusPill status={version.status} /></span>}
       </div>
 
+      {versions.isError && <ErrorState error={versions.error} onRetry={() => versions.refetch()} />}
       {placeholders > 0 && (
         <div className="banner banner-warn"><Icon name="alert" size={18} />
           <div><b>{placeholders} checkpoint(s) marked [QE TO CONFIGURE]</b>
@@ -155,7 +163,7 @@ export default function Templates() {
           <div className="card-head">
             <div><h2>Checkpoints</h2><div className="sub">{enabled} enabled of {draftCps.length} · order = inspection sequence</div></div>
             {editable && (
-              <button className="btn btn-primary right" disabled={!dirty || saveCheckpoints.isPending} onClick={() => saveCheckpoints.mutate()}>
+              <button type="button" className="btn btn-primary right" disabled={!dirty || saveCheckpoints.isPending} onClick={() => saveCheckpoints.mutate()}>
                 {saveCheckpoints.isPending ? 'Saving…' : dirty ? 'Save Checkpoints' : 'Saved'}
               </button>
             )}
@@ -165,7 +173,7 @@ export default function Templates() {
             : draftCps.map((c, i) => (
               <div key={c.checkpoint_id} style={{
                 border: '1px solid var(--border)', borderRadius: 15, padding: 15, marginBottom: 11,
-                background: c.is_enabled ? '#fff' : 'var(--surface2)', opacity: c.is_enabled ? 1 : 0.78,
+                background: c.is_enabled ? 'var(--surface)' : 'var(--surface2)', opacity: c.is_enabled ? 1 : 0.78,
               }}>
                 <div style={{ display: 'flex', gap: 11, alignItems: 'center', flexWrap: 'wrap' }}>
                   <span className="feed-dot muted" style={{ width: 34, height: 34, fontWeight: 800, fontSize: 12.5 }}>{i + 1}</span>
@@ -173,7 +181,10 @@ export default function Templates() {
                   {isPlaceholder(c) && <span className="pill pill-warn">[QE TO CONFIGURE]</span>}
                   <span style={{ marginLeft: 'auto', display: 'flex', gap: 14, alignItems: 'center' }}>
                     <label className="small" style={{ display: 'flex', gap: 7, alignItems: 'center', fontWeight: 650 }}>Enabled
-                      <span className="switch"><input type="checkbox" disabled={!editable} checked={c.is_enabled}
+                      <span className="switch"><input type="checkbox"
+                        disabled={!editable || (isPlaceholder(c) && !c.is_enabled)}
+                        title={isPlaceholder(c) ? 'Configure a real label before enabling this checkpoint' : undefined}
+                        checked={c.is_enabled}
                         onChange={(e) => patchCp(i, { is_enabled: e.target.checked })} aria-label={`Enable ${c.code}`} /><i /></span></label>
                     <label className="small" style={{ display: 'flex', gap: 7, alignItems: 'center', fontWeight: 650 }}>Required
                       <span className="switch"><input type="checkbox" disabled={!editable} checked={c.is_required}
@@ -184,28 +195,28 @@ export default function Templates() {
                   </span>
                 </div>
                 <div className="form-grid" style={{ marginTop: 12 }}>
-                  <div className="field"><label>Label</label>
-                    <input className="input" disabled={!editable} value={c.label} onChange={(e) => patchCp(i, { label: e.target.value })} /></div>
-                  <div className="field"><label>Result type</label>
-                    <select className="input" disabled={!editable} value={c.result_type} onChange={(e) => patchCp(i, { result_type: e.target.value })}>
+                  <div className="field"><label htmlFor={`cp-label-${i}`}>Label</label>
+                    <input id={`cp-label-${i}`} className="input" disabled={!editable} value={c.label} onChange={(e) => patchCp(i, { label: e.target.value })} /></div>
+                  <div className="field"><label htmlFor={`cp-type-${i}`}>Result type</label>
+                    <select id={`cp-type-${i}`} className="input" disabled={!editable} value={c.result_type} onChange={(e) => patchCp(i, { result_type: e.target.value })}>
                       {RESULT_TYPES.map((t) => <option key={t} value={t}>{t.replace('_', ' / ')}</option>)}
                     </select></div>
-                  <div className="field"><label>Instruction</label>
-                    <input className="input" disabled={!editable} value={c.instruction ?? ''} placeholder="What the inspector checks"
+                  <div className="field"><label htmlFor={`cp-instruction-${i}`}>Instruction</label>
+                    <input id={`cp-instruction-${i}`} className="input" disabled={!editable} value={c.instruction ?? ''} placeholder="What the inspector checks"
                       onChange={(e) => patchCp(i, { instruction: e.target.value || null })} /></div>
-                  <div className="field"><label>Acceptance criteria</label>
-                    <input className="input" disabled={!editable} value={c.acceptance_criteria ?? ''} placeholder="OK vs NG boundary"
+                  <div className="field"><label htmlFor={`cp-criteria-${i}`}>Acceptance criteria</label>
+                    <input id={`cp-criteria-${i}`} className="input" disabled={!editable} value={c.acceptance_criteria ?? ''} placeholder="OK vs NG boundary"
                       onChange={(e) => patchCp(i, { acceptance_criteria: e.target.value || null })} /></div>
                   {c.result_type === 'NUMERIC' && (
                     <>
-                      <div className="field"><label>Min</label>
-                        <input className="input num" type="number" disabled={!editable} value={c.numeric_min ?? ''}
+                      <div className="field"><label htmlFor={`cp-min-${i}`}>Min</label>
+                        <input id={`cp-min-${i}`} className="input num" type="number" disabled={!editable} value={c.numeric_min ?? ''}
                           onChange={(e) => patchCp(i, { numeric_min: e.target.value === '' ? null : Number(e.target.value) })} /></div>
                       <div className="field"><label>Max / Unit</label>
                         <span style={{ display: 'flex', gap: 8 }}>
-                          <input className="input num" type="number" disabled={!editable} value={c.numeric_max ?? ''}
+                          <input id={`cp-max-${i}`} aria-label={`${c.code} maximum`} className="input num" type="number" disabled={!editable} value={c.numeric_max ?? ''}
                             onChange={(e) => patchCp(i, { numeric_max: e.target.value === '' ? null : Number(e.target.value) })} />
-                          <input className="input" style={{ maxWidth: 90 }} disabled={!editable} value={c.unit ?? ''} placeholder="mm"
+                          <input aria-label={`${c.code} unit`} className="input" style={{ maxWidth: 90 }} disabled={!editable} value={c.unit ?? ''} placeholder="mm"
                             onChange={(e) => patchCp(i, { unit: e.target.value || null })} />
                         </span></div>
                     </>
@@ -225,12 +236,18 @@ export default function Templates() {
                 <div className="mini-row"><span>Rule set version</span><b className="num" style={{ marginLeft: 'auto' }}>{version.rule_set_version}</b></div>
                 <div className="review-actions" style={{ marginTop: 16 }}>
                   {publish && version.status === 'DRAFT' && (
-                    <button className="btn btn-ok" disabled={publishVersion.isPending} onClick={() => publishVersion.mutate()}>
+                    <button type="button" className="btn btn-ok" disabled={publishVersion.isPending || dirty || rulesDirty}
+                      title={dirty || rulesDirty ? 'Save checkpoints and rule set before publishing' : undefined}
+                      onClick={() => { if (window.confirm(`Publish version ${version.version_number}? Inspectors will use it immediately.`)) publishVersion.mutate(); }}>
                       <Icon name="check" size={15} /> {publishVersion.isPending ? 'Publishing…' : 'Publish Version'}
                     </button>
                   )}
+                  {publish && version.status === 'DRAFT' && (dirty || rulesDirty) && (
+                    <p className="muted small" style={{ margin: 0 }}>Unsaved changes — save checkpoints / rule set before publishing, otherwise the old saved draft would go live.</p>
+                  )}
                   {publish && version.status === 'PUBLISHED' && (
-                    <button className="btn btn-ng" disabled={retireVersion.isPending} onClick={() => retireVersion.mutate()}>
+                    <button type="button" className="btn btn-ng" disabled={retireVersion.isPending}
+                      onClick={() => { if (window.confirm('Retire this published version?')) retireVersion.mutate(); }}>
                       <Icon name="x" size={15} /> Retire Version
                     </button>
                   )}
@@ -244,7 +261,7 @@ export default function Templates() {
             <textarea className="input mono" style={{ minHeight: 230, fontSize: 12.5 }} disabled={!editable}
               value={ruleSetText} onChange={(e) => setRuleSetText(e.target.value)} aria-label="Rule set JSON" spellCheck={false} />
             {editable && (
-              <button className="btn btn-primary" style={{ marginTop: 13 }} disabled={saveRules.isPending} onClick={saveRuleSet}>
+              <button type="button" className="btn btn-primary" style={{ marginTop: 13 }} disabled={saveRules.isPending} onClick={saveRuleSet}>
                 {saveRules.isPending ? 'Saving…' : 'Save Rule Set'}
               </button>
             )}

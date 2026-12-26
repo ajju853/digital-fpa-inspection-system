@@ -6,14 +6,15 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { api, isNetworkError } from '../../src/lib/api';
 import { useApp } from '../../src/lib/store';
 import { Area, Inspection } from '../../src/lib/types';
-import { Card, EmptyState, ErrorBox, OfflineBanner, PrimaryButton, ProgressRing, Screen, Skeleton, StatusPill } from '../../src/components/ui';
-import { C, GRAD, S } from '../../src/theme';
+import { Card, EmptyState, ErrorBox, GhostButton, IconTile, OfflineBanner, PrimaryButton, ProgressRing, Screen, SectionTitle, Skeleton, StatusPill } from '../../src/components/ui';
+import { Icon } from '../../src/components/icons';
+import { C, GRAD, GRAD_HERO, S } from '../../src/theme';
 import { pendingCount } from '../../src/lib/outbox';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { KEYS, getJSON, setJSON } from '../../src/lib/storage';
 
 export default function Home() {
-  const { user, outbox, drafts, isReviewer } = useApp(); const router = useRouter();
+  const { user, outbox, drafts, isReviewer, canInspect } = useApp(); const router = useRouter();
   const [items, setItems] = useState<Inspection[]>([]); const [areas, setAreas] = useState<Area[]>([]);
   const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [offline, setOffline] = useState(false);
   const load = useCallback(async () => {
@@ -35,53 +36,69 @@ export default function Home() {
       <OfflineBanner queued={queued} />
       <FlatList
         data={items.slice(0, 10)} keyExtractor={(i) => i.id}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.cyan} />}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
         contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}
         ListHeaderComponent={<>
-          <Text style={{ color: C.muted, fontSize: 14 }}>Hello,</Text>
-          <Text style={{ color: C.text, fontSize: 26, fontWeight: '900' }}>{user?.full_name || user?.username} 👋</Text>
-          <Text style={{ color: C.cyan, fontWeight: '700', marginTop: 2 }}>{(user?.roles ?? []).join(' · ') || 'Inspector'}</Text>
-          {offline ? <Card style={{ marginTop: S.md, borderColor: C.amber + '66' }}><Text style={{ color: C.amber, fontWeight: '700' }}>📴 Offline — showing cached areas. Drafts save locally and sync later.</Text></Card> : null}
-          {error ? <View style={{ marginTop: S.md }}><ErrorBox message={error} onRetry={load} /></View> : null}
-          <Card style={{ marginTop: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-            <ProgressRing done={doneToday} total={Math.max(today.length, doneToday)} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: C.text, fontSize: 17, fontWeight: '800' }}>Today's inspections</Text>
-              <Text style={{ color: C.muted, marginTop: 4, lineHeight: 20 }}>{today.length} started · {doneToday} submitted{'\n'}{drafts.length} local draft(s) · {queued} pending sync</Text>
-              <Pressable onPress={() => router.push('/offline-drafts')}><Text style={{ color: C.cyan, fontWeight: '800', marginTop: 8 }}>View drafts & sync →</Text></Pressable>
+          <LinearGradient colors={[...GRAD_HERO]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+            style={{ borderRadius: 24, padding: S.lg, shadowColor: '#07182E', shadowOpacity: 0.3, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: 6 }}>
+            <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13, fontWeight: '600' }}>Hello,</Text>
+            <Text style={{ color: '#fff', fontSize: 26, fontWeight: '900', letterSpacing: -0.5, marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail">{user?.full_name || user?.username || '—'}</Text>
+            <View style={{ flexDirection: 'row', marginTop: 8 }}>
+              <View style={{ backgroundColor: 'rgba(45,212,191,0.16)', borderWidth: 1, borderColor: 'rgba(45,212,191,0.45)', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
+                <Text style={{ color: '#5EEAD4', fontWeight: '800', fontSize: 11, letterSpacing: 0.6 }}>{((user?.roles ?? []).join(' · ') || 'Role not assigned — contact Admin').toUpperCase()}</Text>
+              </View>
             </View>
-          </Card>
-          <Pressable onPress={() => router.push('/scan-qr')} accessibilityRole="button" accessibilityLabel="Scan machine QR" style={({ pressed }) => ({ marginTop: S.md, opacity: pressed ? 0.9 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
-            <LinearGradient colors={[...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 22, padding: S.lg, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-              <Text style={{ fontSize: 38 }}>▦</Text>
-              <View style={{ flex: 1 }}><Text style={{ color: '#fff', fontSize: 20, fontWeight: '900' }}>Scan Machine QR</Text><Text style={{ color: 'rgba(255,255,255,0.85)' }}>Start a new FPA inspection in seconds</Text></View>
-              <Text style={{ color: '#fff', fontSize: 24, fontWeight: '900' }}>›</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md, marginTop: S.md, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.14)', paddingTop: S.md }}>
+              <ProgressRing dark done={doneToday} total={Math.max(today.length, doneToday)} size={104} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: '#fff', fontSize: 16, fontWeight: '800' }}>Today's inspections</Text>
+                <Text style={{ color: 'rgba(255,255,255,0.75)', marginTop: 4, lineHeight: 20, fontVariant: ['tabular-nums'] }}>{today.length} started · {doneToday} submitted{'\n'}{drafts.length} local draft(s) · {queued} pending sync</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="View drafts and sync" onPress={() => router.push('/offline-drafts')} style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 48 }}>
+                  <Text style={{ color: '#5EEAD4', fontWeight: '800' }}>View drafts & sync</Text>
+                  <Icon name="arrowRight" size={16} color="#5EEAD4" strokeWidth={2.2} />
+                </Pressable>
+              </View>
+            </View>
+          </LinearGradient>
+          {offline ? <Card style={{ marginTop: S.md, borderColor: '#FEDF89', backgroundColor: C.amberBg, flexDirection: 'row', gap: S.sm, alignItems: 'flex-start' }}><Icon name="wifiOff" size={20} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '700', flex: 1, lineHeight: 20 }}>Offline — showing cached areas. Drafts save locally and sync later.</Text></Card> : null}
+          {error ? <View style={{ marginTop: S.md }}><ErrorBox message={error} onRetry={load} /></View> : null}
+          {canInspect ? <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={() => router.push('/scan-qr')} style={({ pressed }) => ({ marginTop: S.md, opacity: pressed ? 0.9 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+            <LinearGradient colors={[...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 22, padding: S.lg, flexDirection: 'row', alignItems: 'center', gap: S.md, shadowColor: C.primary, shadowOpacity: 0.32, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 6 }}>
+              <View style={{ width: 56, height: 56, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.18)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)', alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="qr" size={30} color="#fff" strokeWidth={1.9} />
+              </View>
+              <View style={{ flex: 1 }}><Text style={{ color: '#fff', fontSize: 20, fontWeight: '900', letterSpacing: -0.3 }}>Scan Machine QR</Text><Text style={{ color: 'rgba(255,255,255,0.88)', marginTop: 2 }}>Start a new FPA inspection in seconds</Text></View>
+              <Icon name="chevronRight" size={24} color="#fff" strokeWidth={2.2} />
             </LinearGradient>
-          </Pressable>
-          <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.sm }}>
-            <View style={{ flex: 1 }}><PrimaryButton title="Browse areas" onPress={() => router.push('/areas')} /></View>
-            {isReviewer ? <View style={{ flex: 1 }}><PrimaryButton title="Review queue" onPress={() => router.push('/(tabs)/pending')} /></View> : null}
-          </View>
-          <Text style={{ color: C.text, fontSize: 18, fontWeight: '800', marginTop: S.lg, marginBottom: S.sm }}>Production areas</Text>
+          </Pressable> : <Card style={{ marginTop: S.md }}><Text style={{ color: C.muted, lineHeight: 20 }}>Administrator account: user & system management is on the web portal. Inspection creation is for Inspector / QE / QM, and review is QE / QM only.</Text></Card>}
+          {(canInspect || isReviewer) ? <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.sm }}>
+            {canInspect ? <View style={{ flex: 1 }}><GhostButton title="Browse areas" icon="factory" onPress={() => router.push('/areas')} /></View> : null}
+            {isReviewer ? <View style={{ flex: 1 }}><PrimaryButton title="Review queue" icon="shieldCheck" onPress={() => router.push('/(tabs)/pending')} /></View> : null}
+          </View> : null}
+          <SectionTitle style={{ marginTop: S.lg, marginBottom: S.sm }}>Production areas</SectionTitle>
           {loading && !areas.length ? <><Skeleton height={72} /><Skeleton height={72} /></> :
             areas.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm }}>
               {areas.map((a) => (
-                <Pressable key={a.id} onPress={() => router.push({ pathname: '/machines', params: { areaId: a.id, areaName: a.name } })} style={{ width: '48%' }}>
-                  <Card><Text style={{ fontSize: 24 }}>🏭</Text><Text style={{ color: C.text, fontWeight: '800', fontSize: 16, marginTop: 6 }}>{a.name}</Text>
-                  <Text style={{ color: C.muted }}>{a.machine_count != null ? `${a.machine_count} machines` : a.code || ''}</Text></Card>
+                <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={canInspect ? `Browse machines in ${a.name}` : a.name} accessibilityState={{ disabled: !canInspect }} disabled={!canInspect} onPress={() => router.push({ pathname: '/machines', params: { areaId: a.id, areaName: a.name } })} style={{ width: '48%' }}>
+                  <Card><IconTile name="factory" size={44} iconSize={22} /><Text style={{ color: C.text, fontWeight: '800', fontSize: 16, letterSpacing: -0.2, marginTop: 10 }} numberOfLines={2} ellipsizeMode="tail">{a.name}</Text>
+                  <Text style={{ color: C.muted, marginTop: 2 }} numberOfLines={1}>{a.machine_count != null ? `${a.machine_count} machines` : a.code || ''}</Text></Card>
                 </Pressable>))}
-            </View> : <EmptyState glyph="🏭" title="No areas loaded" hint="Connect to the server or check server URL in Settings." actionTitle="Retry" onAction={load} />}
-          <Text style={{ color: C.text, fontSize: 18, fontWeight: '800', marginTop: S.lg, marginBottom: S.sm }}>Recent inspections</Text>
+            </View> : <EmptyState icon="factory" title="No areas loaded" hint="Connect to the server or check server URL in Settings." actionTitle="Retry" onAction={load} />}
+          <SectionTitle style={{ marginTop: S.lg, marginBottom: S.sm }}>Recent inspections</SectionTitle>
           {loading && !items.length ? <><Skeleton /><Skeleton /></> : null}
         </>}
-        ListEmptyComponent={!loading ? <EmptyState glyph="📋" title="No inspections yet" hint="Scan a machine QR to start your first FPA." actionTitle="Scan Machine QR" onAction={() => router.push('/scan-qr')} /> : null}
+        ListEmptyComponent={!loading ? <EmptyState icon="clipboard" title="No inspections yet" hint={canInspect ? 'Scan a machine QR to start your first FPA.' : 'Inspections created by Inspector / QE / QM will appear here.'} actionTitle={canInspect ? 'Scan Machine QR' : undefined} onAction={canInspect ? () => router.push('/scan-qr') : undefined} /> : null}
         renderItem={({ item }) => (
-          <Card onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })} style={{ marginBottom: S.sm }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={{ color: C.text, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{item.inspection_number || item.id.slice(0, 8)}</Text>
-              <StatusPill status={item.status} />
+          <Card accessibilityLabel={`Open inspection ${item.inspection_number || item.id.slice(0, 8)}, status ${item.status}`} onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })} style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+            <IconTile name="clipboard" size={44} iconSize={22} />
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
+                <Text style={{ color: C.text, fontWeight: '800', fontVariant: ['tabular-nums'], flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{item.inspection_number || item.id.slice(0, 8)}</Text>
+                <StatusPill status={item.status} />
+              </View>
+              <Text style={{ color: C.muted, marginTop: 3 }} numberOfLines={1} ellipsizeMode="tail">{item.machine?.name || item.machine_name || ''} {item.batch_lot ? `· Lot ${item.batch_lot}` : ''}</Text>
             </View>
-            <Text style={{ color: C.muted, marginTop: 4 }}>{item.machine_name || ''} {item.batch_lot ? `· Lot ${item.batch_lot}` : ''}</Text>
+            <Icon name="chevronRight" size={20} color={C.faint} />
           </Card>
         )}
       />

@@ -29,6 +29,7 @@ export const tokens = {
 export const KEYS = {
   serverUrl: 'fpa_server_url', lang: 'fpa_lang', drafts: 'fpa_drafts_v1',
   outbox: 'fpa_outbox_v1', refCache: 'fpa_refcache_v1', userCache: 'fpa_user_v1',
+  deviceId: 'fpa_device_id',
 };
 export async function getJSON<T>(key: string, fallback: T): Promise<T> {
   try { const raw = await AsyncStorage.getItem(key); return raw ? (JSON.parse(raw) as T) : fallback; }

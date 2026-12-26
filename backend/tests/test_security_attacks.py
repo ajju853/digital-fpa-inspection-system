@@ -52,15 +52,20 @@ def test_privilege_escalation_blocked(client, tokens):
 
 def test_mass_assignment_ignored(client, tokens):
     insp = _create_draft(client, tokens, "MLD-06")
-    # Client tries to set status/inspector directly — must be ignored
+    # Client tries to set status/inspector directly. Since GAP-C3
+    # (extra="forbid" on request models) this is rejected outright
+    # with 422 instead of silently ignored — and nothing is applied.
     r = client.patch(f"/api/v1/inspections/{insp['id']}",
                      headers=auth(tokens, "inspector01"),
                      json={"batch_lot": "L2", "status": "APPROVED",
                            "inspector_id": str(uuid.uuid4()),
                            "inspection_number": "FPA-FAKE"})
-    assert r.status_code == 200
-    assert r.json()["status"] == "DRAFT"
-    assert r.json()["inspection_number"] is None
+    assert r.status_code == 422, r.text
+    after = client.get(f"/api/v1/inspections/{insp['id']}",
+                       headers=auth(tokens, "inspector01")).json()
+    assert after["status"] == "DRAFT"
+    assert after["inspection_number"] is None
+    assert after["batch_lot"] != "L2"
 
 
 def test_idor_photo_report_notification(client, tokens):

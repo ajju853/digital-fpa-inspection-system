@@ -3,14 +3,17 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query, Response
-from sqlalchemy import func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 
 from . import models, reports, schemas
 from .config import get_settings
 from .database import get_db
-from .deps import ApiError, get_current_user, require_permission, user_permissions
+from .deps import (ApiError, created_id_cursor, cursor_page,
+                   decode_created_id_cursor, get_current_user,
+                   require_permission, user_permissions)
 from .routers_master import storage_path
+from .schemas import utc_iso
 from .serializers import (area_out, get_setting, grade_out, machine_out,
                           part_out, template_version_out)
 from .services import audit, normalize_barcode, notify, utcnow
@@ -22,16 +25,28 @@ settings = get_settings()
 # ---------------- Notifications ----------------
 @router.get("/notifications", response_model=schemas.CursorPageOut)
 def list_notifications(limit: int = Query(25, ge=1, le=100), unread_only: bool = False,
+                       cursor: str | None = None,
                        user: models.User = Depends(get_current_user),
                        db: Session = Depends(get_db)):
+    # Real keyset cursor (GAP-C6), newest first, id breaks ties.
     query = db.query(models.Notification).filter_by(user_id=user.id)
     if unread_only:
         query = query.filter(models.Notification.is_read.is_(False))
-    rows = query.order_by(models.Notification.created_at.desc()).limit(limit).all()
-    return {"data": [{"id": n.id, "type": n.type, "title": n.title, "body": n.body,
-                      "entity_type": n.entity_type, "entity_id": n.entity_id,
-                      "is_read": n.is_read, "created_at": n.created_at} for n in rows],
-            "next_cursor": None, "has_more": False}
+    if cursor:
+        cursor_created, cursor_id = decode_created_id_cursor(cursor)
+        query = query.filter(or_(models.Notification.created_at < cursor_created,
+                                 (models.Notification.created_at == cursor_created) &
+                                 (models.Notification.id < cursor_id)))
+    rows = (query.order_by(models.Notification.created_at.desc(),
+                           models.Notification.id.desc())
+            .limit(limit + 1).all())
+    page = cursor_page(rows, limit,
+                       lambda n: created_id_cursor(n.created_at, n.id))
+    page["data"] = [{"id": n.id, "type": n.type, "title": n.title, "body": n.body,
+                     "entity_type": n.entity_type, "entity_id": n.entity_id,
+                     "is_read": n.is_read, "created_at": utc_iso(n.created_at)}
+                    for n in page["data"]]
+    return page
 
 
 @router.get("/notifications/unread-count", response_model=schemas.UnreadCountOut)
@@ -81,62 +96,94 @@ def register_push_token(body: schemas.PushTokenRequest,
 def dashboard_summary(date_from: datetime | None = None, date_to: datetime | None = None,
                       user: models.User = Depends(require_permission("dashboard:read")),
                       db: Session = Depends(get_db)):
-    query = db.query(models.Inspection)
-    if date_from:
-        query = query.filter(models.Inspection.created_at >= date_from)
-    if date_to:
-        query = query.filter(models.Inspection.created_at <= date_to)
-    total = query.count()
+    # QA-03: the date range applies to EVERY figure below, not just
+    # total/by_status, so filtered numbers reconcile with each other.
+    def in_range(q):
+        if date_from:
+            q = q.filter(models.Inspection.created_at >= date_from)
+        if date_to:
+            q = q.filter(models.Inspection.created_at <= date_to)
+        return q
+
+    # Perf (docs/PERFORMANCE.md Finding 4): one grouped scan over
+    # inspections rolled up in Python replaces the separate total /
+    # by_status / by_area (1+N) / by_machine / by_inspector queries.
+    # Figures are identical: by_machine still keyed by machine code,
+    # by_inspector by full_name (same-name users merge, as the old
+    # GROUP BY full_name did), zero-count areas/statuses preserved.
+    grouped = (in_range(db.query(models.Inspection.area_id,
+                                 models.Inspection.machine_id,
+                                 models.Inspection.inspector_id,
+                                 models.Inspection.status,
+                                 func.count()))
+               .group_by(models.Inspection.area_id,
+                         models.Inspection.machine_id,
+                         models.Inspection.inspector_id,
+                         models.Inspection.status).all())
+    machine_codes = dict(db.query(models.Machine.id, models.Machine.code).all())
+    inspector_names = dict(db.query(models.User.id, models.User.full_name).all())
+    areas = (db.query(models.ProductionArea)
+             .order_by(models.ProductionArea.sort_order).all())
+
     by_status = {s: 0 for s in models.INSPECTION_STATUSES}
-    for status, count in (query.with_entities(models.Inspection.status,
-                                              func.count(models.Inspection.id))
-                          .group_by(models.Inspection.status).all()):
-        by_status[status] = count
+    area_rows: dict = {a.id: {} for a in areas}
+    machine_map: dict[str, dict] = {}
+    insp_map: dict[str, dict] = {}
+    for area_id, machine_id, inspector_id, status, count in grouped:
+        by_status[status] = by_status.get(status, 0) + count
+        rows = area_rows.setdefault(area_id, {})
+        rows[status] = rows.get(status, 0) + count
+        code = machine_codes.get(machine_id)
+        if code is not None:  # old inner JOIN dropped orphan FKs (none via FK)
+            entry = machine_map.setdefault(
+                code, {"machine_code": code, "total": 0, "by_status": {}})
+            entry["total"] += count
+            entry["by_status"][status] = entry["by_status"].get(status, 0) + count
+        name = inspector_names.get(inspector_id)
+        if name is not None:
+            entry = insp_map.setdefault(
+                name, {"inspector": name, "total": 0, "by_status": {}})
+            entry["total"] += count
+            entry["by_status"][status] = entry["by_status"].get(status, 0) + count
+    total = sum(by_status.values())
     decided = by_status["APPROVED"] + by_status["REJECTED"]
     approval_rate = round(by_status["APPROVED"] / decided, 4) if decided else None
 
-    ok = (db.query(func.count(models.InspectionCheckpoint.id))
-          .filter(models.InspectionCheckpoint.verdict == "PASS").scalar() or 0)
-    ng = (db.query(func.count(models.InspectionCheckpoint.id))
-          .filter(models.InspectionCheckpoint.verdict == "NG").scalar() or 0)
+    # OK/NG in one indexed pass (ix_insp_cp_verdict_cp); the inspections
+    # join is only needed to apply an explicit date range.
+    verdict_query = (db.query(models.InspectionCheckpoint.verdict, func.count())
+                     .filter(models.InspectionCheckpoint.verdict.in_(("PASS", "NG"))))
+    if date_from or date_to:
+        verdict_query = in_range(verdict_query.join(
+            models.Inspection,
+            models.Inspection.id == models.InspectionCheckpoint.inspection_id))
+    verdict_counts = dict(verdict_query
+                          .group_by(models.InspectionCheckpoint.verdict).all())
+    ok = verdict_counts.get("PASS", 0)
+    ng = verdict_counts.get("NG", 0)
 
-    by_area = []
-    for area in db.query(models.ProductionArea).order_by(models.ProductionArea.sort_order).all():
-        rows = dict(db.query(models.Inspection.status, func.count(models.Inspection.id))
-                    .filter(models.Inspection.area_id == area.id)
-                    .group_by(models.Inspection.status).all())
-        by_area.append({"area_id": str(area.id), "code": area.code, "name": area.name,
-                        "total": sum(rows.values()), "by_status": rows})
-
-    by_machine = []
-    machine_rows = (db.query(models.Machine.code, models.Inspection.status,
-                             func.count(models.Inspection.id))
-                    .join(models.Inspection, models.Inspection.machine_id == models.Machine.id)
-                    .group_by(models.Machine.code, models.Inspection.status).all())
-    machine_map: dict[str, dict] = {}
-    for code, status, count in machine_rows:
-        entry = machine_map.setdefault(code, {"machine_code": code, "total": 0, "by_status": {}})
-        entry["total"] += count
-        entry["by_status"][status] = count
-    by_machine = sorted(machine_map.values(), key=lambda x: -x["total"])[:41]
-
-    by_inspector = []
-    insp_rows = (db.query(models.User.full_name, models.Inspection.status,
-                          func.count(models.Inspection.id))
-                 .join(models.Inspection, models.Inspection.inspector_id == models.User.id)
-                 .group_by(models.User.full_name, models.Inspection.status).all())
-    insp_map: dict[str, dict] = {}
-    for name, status, count in insp_rows:
-        entry = insp_map.setdefault(name, {"inspector": name, "total": 0, "by_status": {}})
-        entry["total"] += count
-        entry["by_status"][status] = count
-    by_inspector = sorted(insp_map.values(), key=lambda x: -x["total"])
+    by_area = [{"area_id": str(area.id), "code": area.code, "name": area.name,
+                "total": sum(area_rows.get(area.id, {}).values()),
+                "by_status": area_rows.get(area.id, {})} for area in areas]
+    # Tie-breaks added for determinism; totals/figures unchanged (tie
+    # order was previously unspecified).
+    by_machine = sorted(machine_map.values(),
+                        key=lambda x: (-x["total"], x["machine_code"]))[:41]
+    by_inspector = sorted(insp_map.values(),
+                          key=lambda x: (-x["total"], x["inspector"]))
 
     trend = []
-    since = utcnow() - timedelta(days=30)
-    day_rows = (db.query(func.date(models.Inspection.created_at), models.Inspection.status,
-                         func.count(models.Inspection.id))
-                .filter(models.Inspection.created_at >= since)
+    # Default window is the last 30 days; an explicit date range replaces
+    # it (QA-03) so trend reconciles with the other filtered figures.
+    trend_query = db.query(func.date(models.Inspection.created_at),
+                           models.Inspection.status,
+                           func.count())
+    if date_from or date_to:
+        trend_query = in_range(trend_query)
+    else:
+        trend_query = trend_query.filter(
+            models.Inspection.created_at >= utcnow() - timedelta(days=30))
+    day_rows = (trend_query
                 .group_by(func.date(models.Inspection.created_at), models.Inspection.status)
                 .all())
     trend_map: dict[str, dict] = {}
@@ -146,15 +193,22 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
         entry["by_status"][status] = count
     trend = [trend_map[k] for k in sorted(trend_map)]
 
-    recent_rows = (db.query(models.Inspection)
-                   .options(joinedload(models.Inspection.machine),
-                            joinedload(models.Inspection.inspector))
-                   .order_by(models.Inspection.created_at.desc()).limit(10).all())
+    recent_rows = (in_range(db.query(models.Inspection))
+                   .options(load_only(models.Inspection.id,
+                                      models.Inspection.inspection_number,
+                                      models.Inspection.status,
+                                      models.Inspection.created_at),
+                            joinedload(models.Inspection.machine)
+                            .load_only(models.Machine.code),
+                            joinedload(models.Inspection.inspector)
+                            .load_only(models.User.full_name))
+                   .order_by(models.Inspection.created_at.desc(),
+                             models.Inspection.id.desc()).limit(10).all())
     recent = [{"id": str(r.id), "inspection_number": r.inspection_number,
                "status": r.status,
                "machine_code": r.machine.code if r.machine else None,
                "inspector": r.inspector.full_name if r.inspector else None,
-               "created_at": r.created_at.isoformat()} for r in recent_rows]
+               "created_at": utc_iso(r.created_at)} for r in recent_rows]
 
     return {"total": total, "by_status": by_status, "approval_rate": approval_rate,
             "ok_vs_ng": {"OK": ok, "NG": ng}, "by_area": by_area,
@@ -163,14 +217,28 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
 
 
 @router.get("/dashboard/ng-pareto", response_model=list[dict])
-def ng_pareto(user: models.User = Depends(require_permission("dashboard:read")),
+def ng_pareto(date_from: datetime | None = None, date_to: datetime | None = None,
+              user: models.User = Depends(require_permission("dashboard:read")),
               db: Session = Depends(get_db)):
-    rows = (db.query(models.Checkpoint.code, func.count(models.InspectionCheckpoint.id))
-            .join(models.InspectionCheckpoint,
-                  models.InspectionCheckpoint.checkpoint_id == models.Checkpoint.id)
-            .filter(models.InspectionCheckpoint.verdict == "NG")
-            .group_by(models.Checkpoint.code)
-            .order_by(func.count(models.InspectionCheckpoint.id).desc()).all())
+    # Group by checkpoint_id so (verdict, checkpoint_id) index covers the
+    # count; codes mapped afterwards (20 checkpoints). The inspections
+    # join is only needed for an explicit date range. Figures identical;
+    # count ties now break by checkpoint_code (was unspecified).
+    query = (db.query(models.InspectionCheckpoint.checkpoint_id, func.count())
+             .filter(models.InspectionCheckpoint.verdict == "NG"))
+    if date_from or date_to:
+        query = query.join(
+            models.Inspection,
+            models.Inspection.id == models.InspectionCheckpoint.inspection_id)
+        if date_from:
+            query = query.filter(models.Inspection.created_at >= date_from)
+        if date_to:
+            query = query.filter(models.Inspection.created_at <= date_to)
+    grouped = query.group_by(models.InspectionCheckpoint.checkpoint_id).all()
+    codes = dict(db.query(models.Checkpoint.id, models.Checkpoint.code).all())
+    rows = sorted(((codes[cp_id], count) for cp_id, count in grouped
+                   if cp_id in codes),
+                  key=lambda r: (-r[1], r[0]))
     total_ng = sum(c for _, c in rows) or 1
     cumulative = 0
     out = []
@@ -187,8 +255,13 @@ def aging(user: models.User = Depends(require_permission("dashboard:read")),
           db: Session = Depends(get_db)):
     now = utcnow()
     rows = (db.query(models.Inspection)
-            .options(joinedload(models.Inspection.machine))
-            .filter(models.Inspection.status.in_(("REJECTED", "UNDER_REVIEW", "PENDING")))
+            .options(load_only(models.Inspection.id,
+                               models.Inspection.inspection_number,
+                               models.Inspection.status,
+                               models.Inspection.submitted_at),
+                     joinedload(models.Inspection.machine)
+                     .load_only(models.Machine.code))
+            .filter(models.Inspection.status.in_(("REJECTED", "UNDER_REVIEW", "PENDING", "SUBMITTED")))
             .order_by(models.Inspection.submitted_at.asc()).limit(100).all())
     out = []
     for r in rows:
@@ -199,7 +272,7 @@ def aging(user: models.User = Depends(require_permission("dashboard:read")),
         out.append({"id": str(r.id), "inspection_number": r.inspection_number,
                     "status": r.status,
                     "machine_code": r.machine.code if r.machine else None,
-                    "submitted_at": r.submitted_at.isoformat() if r.submitted_at else None,
+                    "submitted_at": utc_iso(r.submitted_at),
                     "age_hours": age_hours})
     return out
 
@@ -211,17 +284,57 @@ def report_catalog(user: models.User = Depends(require_permission("reports:read"
 
 
 def _report_inspections(db: Session, code: str, params: dict, user: models.User):
-    query = (db.query(models.Inspection)
-             .options(joinedload(models.Inspection.machine),
-                      joinedload(models.Inspection.area),
-                      joinedload(models.Inspection.part_revision)
-                      .joinedload(models.PartRevision.part),
-                      joinedload(models.Inspection.inspector),
-                      joinedload(models.Inspection.surface_grade),
-                      joinedload(models.Inspection.barcodes),
-                      joinedload(models.Inspection.checkpoint_results)
-                      .joinedload(models.InspectionCheckpoint.checkpoint),
-                      joinedload(models.Inspection.photos)))
+    # Perf (docs/PERFORMANCE.md Finding 1): selectinload collections
+    # (no joined-row multiplication: 3 collections joinedloaded turned
+    # 1,000 inspections into ~59k rows) + load_only the columns the
+    # report builders actually read. Only R1 (single inspection, PDF
+    # detail page) needs checkpoint snapshot/result/remark and
+    # batch_lot/status_reasons; multi-row reports read NG codes only.
+    cp_columns = [models.InspectionCheckpoint.verdict]
+    insp_columns = [models.Inspection.id,
+                    models.Inspection.inspection_number,
+                    models.Inspection.status,
+                    models.Inspection.submitted_at,
+                    models.Inspection.revision_number]
+    if code == "R1":
+        cp_columns += [models.InspectionCheckpoint.snapshot,
+                       models.InspectionCheckpoint.result_value,
+                       models.InspectionCheckpoint.remark]
+        insp_columns += [models.Inspection.batch_lot,
+                         models.Inspection.status_reasons]
+    options = [load_only(*insp_columns),
+               joinedload(models.Inspection.machine)
+               .load_only(models.Machine.code, models.Machine.name),
+               joinedload(models.Inspection.area)
+               .load_only(models.ProductionArea.name),
+               joinedload(models.Inspection.part_revision).options(
+                   load_only(models.PartRevision.revision_code),
+                   joinedload(models.PartRevision.part).load_only(
+                       models.Part.part_number, models.Part.name)),
+               joinedload(models.Inspection.inspector)
+               .load_only(models.User.full_name),
+               joinedload(models.Inspection.surface_grade)
+               .load_only(models.SurfaceGrade.code)]
+    if code == "R1":
+        options += [
+            selectinload(models.Inspection.barcodes).load_only(
+                models.InspectionBarcode.barcode_type,
+                models.InspectionBarcode.value),
+            selectinload(models.Inspection.checkpoint_results).options(
+                load_only(*cp_columns),
+                joinedload(models.InspectionCheckpoint.checkpoint)
+                .load_only(models.Checkpoint.code)),
+            selectinload(models.Inspection.photos).load_only(
+                models.InspectionPhoto.id)]
+    query = db.query(models.Inspection).options(*options)
+    try:
+        return _report_query(db, code, params, user, query)
+    except ValueError:
+        raise ApiError(422, "VALIDATION_ERROR", "Invalid report parameter",
+                       {"fields": {"parameters": ["invalid value"]}})
+
+
+def _report_query(db, code, params, user, query):
     if code == "R1":
         insp_id = params.get("inspection_id")
         if not insp_id:
@@ -240,9 +353,11 @@ def _report_inspections(db: Session, code: str, params: dict, user: models.User)
         if not params.get("barcode"):
             raise ApiError(422, "VALIDATION_ERROR", "R5 requires barcode",
                            {"fields": {"barcode": ["required"]}})
+        # JOIN + DISTINCT (see barcode-lookup): barcode index drives,
+        # DISTINCT collapses same-value-two-types duplicates.
         query = (query.join(models.InspectionBarcode)
                  .filter(models.InspectionBarcode.normalized_value ==
-                         normalize_barcode(str(params["barcode"]))))
+                         normalize_barcode(str(params["barcode"]))).distinct())
     elif code == "R6":
         inspector_id = params.get("inspector_id") or str(user.id)
         if "reports:generate" not in user_permissions(user) and str(inspector_id) != str(user.id):
@@ -262,11 +377,61 @@ def _report_inspections(db: Session, code: str, params: dict, user: models.User)
             dt = datetime.fromisoformat(str(params[key]).replace("Z", "+00:00"))
             query = query.filter(models.Inspection.created_at >= dt if op == ">="
                                  else models.Inspection.created_at <= dt)
-    return query.order_by(models.Inspection.created_at.desc()).limit(5000).all()
+    rows = query.order_by(models.Inspection.created_at.desc()).limit(5000).all()
+    if code != "R1" and len(rows) == 1:
+        # build_pdf renders a detail page for a single inspection even
+        # for multi-row report codes: load the full collections (one
+        # inspection, so this is trivial) to keep content identical.
+        (db.query(models.Inspection)
+         .options(selectinload(models.Inspection.barcodes).load_only(
+                      models.InspectionBarcode.barcode_type,
+                      models.InspectionBarcode.value),
+                  selectinload(models.Inspection.checkpoint_results).options(
+                      load_only(models.InspectionCheckpoint.verdict,
+                                models.InspectionCheckpoint.snapshot,
+                                models.InspectionCheckpoint.result_value,
+                                models.InspectionCheckpoint.remark),
+                      joinedload(models.InspectionCheckpoint.checkpoint)
+                      .load_only(models.Checkpoint.code)),
+                  selectinload(models.Inspection.photos).load_only(
+                      models.InspectionPhoto.id))
+         .filter(models.Inspection.id == rows[0].id)
+         .populate_existing().all())
+    elif code != "R1" and len(rows) > 1:
+        # Column-only NG codes + barcodes. Loading all checkpoint rows
+        # via selectinload cost ~5s at 5,000 inspections (100k ORM
+        # objects, 1.1k of them NG); the verdict index serves the NG
+        # query in ~60ms at 50k inspections. NG codes sorted for
+        # determinism (collection order was unspecified before).
+        # IN-list is bounded by the 5,000-row report cap.
+        ids = [r.id for r in rows]
+        ng_map: dict = {i: [] for i in ids}
+        for insp_id, cp_code in (
+                db.query(models.InspectionCheckpoint.inspection_id,
+                         models.Checkpoint.code)
+                .join(models.Checkpoint,
+                      models.Checkpoint.id ==
+                      models.InspectionCheckpoint.checkpoint_id)
+                .filter(models.InspectionCheckpoint.verdict == "NG",
+                        models.InspectionCheckpoint.inspection_id.in_(ids))
+                .all()):
+            ng_map[insp_id].append(cp_code)
+        barcode_map: dict = {i: {} for i in ids}
+        for insp_id, barcode_type, value in (
+                db.query(models.InspectionBarcode.inspection_id,
+                         models.InspectionBarcode.barcode_type,
+                         models.InspectionBarcode.value)
+                .filter(models.InspectionBarcode.inspection_id.in_(ids))
+                .all()):
+            barcode_map[insp_id][barcode_type] = value
+        for r in rows:
+            r._report_ng_codes = sorted(ng_map[r.id])
+            r._report_barcodes = barcode_map[r.id]
+    return rows
 
 
 @router.post("/reports/exports", response_model=schemas.ReportExportOut, status_code=201)
-def create_export(body: schemas.ReportExportRequest,
+def create_export(body: schemas.ReportExportRequest, response: Response,
                   user: models.User = Depends(get_current_user),
                   db: Session = Depends(get_db)):
     perms = user_permissions(user)
@@ -288,11 +453,26 @@ def create_export(body: schemas.ReportExportRequest,
         inspections = _report_inspections(db, body.report_code, body.parameters, user)
         extra = None
         if body.report_code == "R9":
-            rows = (db.query(models.Checkpoint.code, func.count(models.InspectionCheckpoint.id))
-                    .join(models.InspectionCheckpoint,
-                          models.InspectionCheckpoint.checkpoint_id == models.Checkpoint.id)
-                    .filter(models.InspectionCheckpoint.verdict == "NG")
-                    .group_by(models.Checkpoint.code).all())
+            ng_query = (db.query(models.InspectionCheckpoint.checkpoint_id,
+                                 func.count())
+                        .filter(models.InspectionCheckpoint.verdict == "NG"))
+            if body.parameters.get("date_from") or body.parameters.get("date_to"):
+                ng_query = ng_query.join(
+                    models.Inspection,
+                    models.Inspection.id == models.InspectionCheckpoint.inspection_id)
+                for _k, _op in (("date_from", ">="), ("date_to", "<=")):
+                    if body.parameters.get(_k):
+                        _dt = datetime.fromisoformat(
+                            str(body.parameters[_k]).replace("Z", "+00:00"))
+                        ng_query = ng_query.filter(
+                            models.Inspection.created_at >= _dt if _op == ">="
+                            else models.Inspection.created_at <= _dt)
+            grouped = ng_query.group_by(
+                models.InspectionCheckpoint.checkpoint_id).all()
+            codes = dict(db.query(models.Checkpoint.id,
+                                  models.Checkpoint.code).all())
+            rows = sorted((codes[cp_id], count) for cp_id, count in grouped
+                          if cp_id in codes)
             extra = {"NG by checkpoint": (["Checkpoint", "NG count"], [list(r) for r in rows])}
         if body.format == "EXCEL":
             content = reports.build_excel(title, inspections, extra_sheets=extra)
@@ -324,10 +504,18 @@ def create_export(body: schemas.ReportExportRequest,
                  "status": export.status})
     db.commit()
     db.refresh(export)
+    response.headers["Location"] = f"/api/v1/reports/exports/{export.id}"
     return {"id": export.id, "report_code": export.report_code, "format": export.format,
             "parameters": export.parameters, "status": export.status,
             "size_bytes": export.size_bytes, "row_count": export.row_count,
             "error_message": export.error_message, "created_at": export.created_at}
+
+
+def _export_expired(e) -> bool:
+    if not e.expires_at:
+        return False
+    exp = e.expires_at.replace(tzinfo=timezone.utc) if e.expires_at.tzinfo is None else e.expires_at
+    return exp < utcnow()
 
 
 @router.get("/reports/exports", response_model=list[schemas.ReportExportOut])
@@ -359,7 +547,7 @@ def export_download_url(export_id: uuid.UUID,
                         user: models.User = Depends(require_permission("reports:read")),
                         db: Session = Depends(get_db)):
     e = db.query(models.ReportExport).filter_by(id=export_id, requested_by=user.id).first()
-    if not e or e.status != "COMPLETED":
+    if not e or e.status != "COMPLETED" or _export_expired(e):
         raise ApiError(404, "NOT_FOUND", "Report export not available")
     return {"url": f"/api/v1/reports/exports/{e.id}/download", "expires_in_seconds": 900}
 
@@ -369,7 +557,7 @@ def export_download(export_id: uuid.UUID,
                     user: models.User = Depends(require_permission("reports:read")),
                     db: Session = Depends(get_db)):
     e = db.query(models.ReportExport).filter_by(id=export_id, requested_by=user.id).first()
-    if not e or e.status != "COMPLETED" or not e.object_key:
+    if not e or e.status != "COMPLETED" or not e.object_key or _export_expired(e):
         raise ApiError(404, "NOT_FOUND", "Report export not available")
     path = os.path.join(settings.storage_dir, e.object_key)
     if not os.path.exists(path):
@@ -390,7 +578,8 @@ def export_download(export_id: uuid.UUID,
 
 # ---------------- Audit / settings / sync / health ----------------
 @router.get("/audit-logs", response_model=schemas.CursorPageOut)
-def list_audit(limit: int = Query(50, ge=1, le=200), action: str | None = None,
+def list_audit(limit: int = Query(50, ge=1, le=200), cursor: str | None = None,
+               action: str | None = None,
                entity_type: str | None = None, entity_id: uuid.UUID | None = None,
                user: models.User = Depends(require_permission("audit:read")),
                db: Session = Depends(get_db)):
@@ -401,12 +590,23 @@ def list_audit(limit: int = Query(50, ge=1, le=200), action: str | None = None,
         query = query.filter(models.AuditLog.entity_type == entity_type)
     if entity_id:
         query = query.filter(models.AuditLog.entity_id == entity_id)
-    rows = query.order_by(models.AuditLog.created_at.desc()).limit(limit).all()
-    return {"data": [{"id": r.id, "actor_id": r.actor_id, "actor_role": r.actor_role,
-                      "action": r.action, "entity_type": r.entity_type,
-                      "entity_id": r.entity_id, "before": r.before, "after": r.after,
-                      "created_at": r.created_at} for r in rows],
-            "next_cursor": None, "has_more": False}
+    # Cursor pagination (QA-08), same scheme as GET /inspections:
+    # base64("<created_at iso>|<id>"), newest first, id breaks ties.
+    if cursor:
+        cursor_created, cursor_id = decode_created_id_cursor(cursor)
+        query = query.filter(or_(models.AuditLog.created_at < cursor_created,
+                                 (models.AuditLog.created_at == cursor_created) &
+                                 (models.AuditLog.id < cursor_id)))
+    rows = (query.order_by(models.AuditLog.created_at.desc(),
+                           models.AuditLog.id.desc())
+            .limit(limit + 1).all())
+    page = cursor_page(rows, limit,
+                       lambda r: created_id_cursor(r.created_at, r.id))
+    page["data"] = [{"id": r.id, "actor_id": r.actor_id, "actor_role": r.actor_role,
+                     "action": r.action, "entity_type": r.entity_type,
+                     "entity_id": r.entity_id, "before": r.before, "after": r.after,
+                     "created_at": utc_iso(r.created_at)} for r in page["data"]]
+    return page
 
 
 @router.get("/settings", response_model=list[schemas.SettingOut])
@@ -425,6 +625,27 @@ def patch_setting(key: str, body: schemas.SettingPatch,
     row = db.query(models.ApplicationSetting).filter_by(key=key).first()
     if not row:
         raise ApiError(404, "NOT_FOUND", "Setting not found")
+    v = body.value
+    type_ok = {"INT": isinstance(v, int) and not isinstance(v, bool),
+               "BOOL": isinstance(v, bool),
+               "STRING": isinstance(v, str),
+               "JSON": isinstance(v, (dict, list))}.get(row.value_type, True)
+    if not type_ok:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"Setting {key} expects {row.value_type}",
+                       {"fields": {"value": [f"must be {row.value_type}"]}})
+    if row.value_type == "INT" and v < 0:
+        raise ApiError(422, "VALIDATION_ERROR", "Setting value cannot be negative",
+                       {"fields": {"value": ["must be >= 0"]}})
+    if key == "barcode.patterns" and isinstance(v, dict):
+        import re as _re
+        for pat in v.values():
+            if pat is not None:
+                try:
+                    _re.compile(pat)
+                except Exception:
+                    raise ApiError(422, "VALIDATION_ERROR", "Invalid barcode regex",
+                                   {"fields": {"value": ["invalid regex"]}})
     before = row.value
     row.value = body.value
     row.updated_by = user.id
@@ -441,6 +662,8 @@ def reference_data(user: models.User = Depends(get_current_user),
                    db: Session = Depends(get_db)):
     areas = db.query(models.ProductionArea).order_by(models.ProductionArea.sort_order).all()
     counts = dict(db.query(models.Machine.area_id, func.count(models.Machine.id))
+                  .filter(models.Machine.deleted_at.is_(None),
+                          models.Machine.is_active.is_(True))
                   .group_by(models.Machine.area_id).all())
     machines = (db.query(models.Machine).options(joinedload(models.Machine.area))
                 .filter(models.Machine.deleted_at.is_(None),
@@ -458,7 +681,7 @@ def reference_data(user: models.User = Depends(get_current_user),
                               "area_id": str(t.area_id) if t.area_id else None,
                               "part_id": str(t.part_id) if t.part_id else None,
                               "published_version": template_version_out(tv)})
-    return {"synced_at": utcnow().isoformat(),
+    return {"synced_at": utc_iso(utcnow()),
             "areas": [area_out(a, counts.get(a.id, 0)) for a in areas],
             "machines": [machine_out(db, m, include_qr=True) for m in machines],
             "parts": [part_out(p) for p in parts],

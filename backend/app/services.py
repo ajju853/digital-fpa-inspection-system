@@ -1,6 +1,7 @@
 """Business logic: status engine (pure, LLD §7.3), barcode validation (§8),
 audit + notification helpers. No route handlers here."""
 import hashlib
+import math
 import json
 import re
 import uuid
@@ -29,6 +30,8 @@ def evaluate_checkpoint(snapshot: dict, result_value, numeric_value) -> str:
     if result_type == "NUMERIC":
         if numeric_value is None:
             return "UNSET"
+        if not math.isfinite(float(numeric_value)):
+            return "NG"  # BH-12: NaN/Inf must never PASS numeric limits
         lo, hi = snapshot.get("numeric_min"), snapshot.get("numeric_max")
         if lo is not None and float(numeric_value) < float(lo):
             return "NG"
@@ -43,7 +46,13 @@ def evaluate_checkpoint(snapshot: dict, result_value, numeric_value) -> str:
         if value in ("NG", "FAIL"):
             return "NG"
         return "UNSET"
-    # TEXT / SELECT / GRADE: NG only if configured in ng_values (checked above)
+    # SELECT: value must be a configured option (garbage != PASS)
+    options = snapshot.get("select_options") or []
+    if result_type == "SELECT" and options:
+        allowed = [str(o).strip().upper() for o in options]
+        if value not in allowed:
+            return "UNSET"
+    # TEXT / GRADE: NG only if configured in ng_values (checked above)
     return "PASS"
 
 
@@ -96,13 +105,18 @@ def calculate_status(checkpoints: list[dict], barcodes: list[dict],
         return {"status": None, "reasons": reasons, "verdicts": verdicts, "missing": missing}
 
     decision = "APPROVE"
+    # BH-11: sanitize policies — a bogus/APPROVE policy must never
+    # approve an NG/grade/duplicate trigger; fall back to REVIEW.
+    def _policy(value, allowed=("REVIEW", "REJECT")):
+        return value if value in allowed else "REVIEW"
     ng_codes = [code for code, v in verdicts.items() if v == "NG"]
     if ng_codes:
-        decision = _max_severity(decision, rule_set.get("ng_policy", "REVIEW"))
+        decision = _max_severity(decision, _policy(rule_set.get("ng_policy", "REVIEW")))
         reasons += [{"code": "NG_CHECKPOINT", "checkpoint": c,
                      "message": f"Checkpoint {c} result is NG"} for c in ng_codes]
 
-    grade_outcome = (rule_set.get("grade_policy") or {}).get(grade_code, "REVIEW")
+    grade_outcome = _policy((rule_set.get("grade_policy") or {}).get(grade_code, "REVIEW"),
+                            ("PASS", "REVIEW", "REJECT"))
     if grade_outcome != "PASS":
         decision = _max_severity(decision, grade_outcome)
         reasons.append({"code": "GRADE_OUTCOME", "grade": grade_code,
@@ -110,6 +124,8 @@ def calculate_status(checkpoints: list[dict], barcodes: list[dict],
 
     if duplicates:
         dup_policy = barcode_policy.get("duplicate", "WARN")
+        if dup_policy not in ("WARN", "REVIEW", "REJECT"):
+            dup_policy = "REVIEW"
         if dup_policy != "WARN":
             decision = _max_severity(decision, dup_policy)
         reasons.append({"code": "BARCODE_DUPLICATE_WARNING",

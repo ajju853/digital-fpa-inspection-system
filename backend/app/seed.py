@@ -54,7 +54,8 @@ def seed(db: Session, demo_users: bool | None = None) -> dict:
             r = models.Role(code=code, name=name, is_system=True)
             db.add(r)
             db.flush()
-        r.permissions = [perms[c] for c in perm_codes]
+        if not r.permissions:
+            r.permissions = [perms[c] for c in perm_codes]
         roles[code] = r
 
     areas = {}
@@ -132,8 +133,8 @@ def seed(db: Session, demo_users: bool | None = None) -> dict:
                 db.add(u)
                 db.flush()
                 created["users"] += 1
-            if roles[role_code] not in u.roles:
                 u.roles.append(roles[role_code])
+            # Existing user: never silently re-grant a seeded role.
 
     db.commit()
     return created

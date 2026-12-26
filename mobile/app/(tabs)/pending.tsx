@@ -10,48 +10,54 @@ import { C, S } from '../../src/theme';
 import { safeErrorMessage } from '../../src/lib/validate';
 
 export default function Pending() {
-  const { isReviewer, drafts } = useApp(); const router = useRouter();
+  const { isReviewer, canInspect, drafts, user } = useApp(); const router = useRouter();
   const [items, setItems] = useState<Inspection[]>([]); const [loading, setLoading] = useState(true);
   const [error, setError] = useState(''); const [comment, setComment] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
   const load = useCallback(async () => {
+    if (!isReviewer && !canInspect) { setItems([]); setLoading(false); return; }
     setLoading(true); setError('');
     try {
       const d = isReviewer ? await api<any>('/reviews/queue') : await api<any>('/inspections?status=DRAFT&limit=50');
       setItems(d.data ?? d ?? []);
     } catch (e: any) { setError(safeErrorMessage(e)); } finally { setLoading(false); }
-  }, [isReviewer]);
+  }, [isReviewer, canInspect]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const review = async (id: string, action: string) => {
     const c = (comment[id] || '').trim();
     if (!c) return Alert.alert('Comment required', 'Review actions need a comment (audit trail).');
+    if (busyId) return; setBusyId(id);
     try { await api(`/inspections/${id}/reviews`, { method: 'POST', body: { action, comment: c } }); Alert.alert('Done', `Review recorded: ${action}`); load(); }
     catch (e: any) { Alert.alert('Review failed', safeErrorMessage(e)); }
+    finally { setBusyId(null); }
   };
   return (
     <Screen>
       <FlatList data={items} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: S.md }}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.cyan} />}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
         ListHeaderComponent={<>
-          <Text style={{ color: C.text, fontSize: 20, fontWeight: '900', marginBottom: 4 }}>{isReviewer ? 'Review queue' : 'Pending drafts'}</Text>
-          <Text style={{ color: C.muted, marginBottom: S.md }}>{isReviewer ? 'REJECTED + UNDER REVIEW awaiting your decision. You cannot review your own inspection.' : `${drafts.length} local draft(s) on this device.`}</Text>
+          <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4, marginBottom: 4 }}>{isReviewer ? 'Review queue' : 'Pending drafts'}</Text>
+          <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>{isReviewer ? 'REJECTED + UNDER REVIEW awaiting your decision. You cannot review your own inspection.' : canInspect ? `${drafts.length} local draft(s) on this device.` : 'Administrator accounts do not create or review inspections. User & system management is on the web portal.'}</Text>
           {error ? <ErrorBox message={error} onRetry={load} /> : null}
-          {!isReviewer ? <View style={{ marginBottom: S.md }}><GhostButton title="Offline drafts & sync queue" onPress={() => router.push('/offline-drafts')} /></View> : null}
+          {!isReviewer ? <View style={{ marginBottom: S.md }}><GhostButton title="Offline drafts & sync queue" icon="wifiOff" onPress={() => router.push('/offline-drafts')} /></View> : null}
         </>}
-        ListEmptyComponent={loading ? <><Skeleton /><Skeleton /></> : <EmptyState glyph="✅" title={isReviewer ? 'Queue clear' : 'No pending drafts'} hint={isReviewer ? 'Nothing waiting for review.' : 'Start a new inspection from Home.'} />}
+        ListEmptyComponent={loading ? <><Skeleton /><Skeleton /></> : <EmptyState icon="checkCircle" title={isReviewer ? 'Queue clear' : 'No pending drafts'} hint={isReviewer ? 'Nothing waiting for review.' : 'Start a new inspection from Home.'} />}
         renderItem={({ item }) => (
           <Card style={{ marginBottom: S.sm }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-              <Text style={{ color: C.text, fontWeight: '800' }}>{item.inspection_number || item.id.slice(0, 8)}</Text><StatusPill status={item.status} />
+              <Text style={{ color: C.text, fontWeight: '800', fontVariant: ['tabular-nums'], flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{item.inspection_number || item.id.slice(0, 8)}</Text><StatusPill status={item.status} />
             </View>
-            <Text style={{ color: C.muted, marginTop: 4 }}>{item.machine_name || ''}{item.inspector_name ? ` · by ${item.inspector_name}` : ''}{item.created_at ? ` · ${new Date(item.created_at).toLocaleString()}` : ''}</Text>
-            <View style={{ marginTop: S.sm }}><GhostButton title="Open detail" onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })} /></View>
-            {isReviewer ? <>
+            <Text style={{ color: C.muted, marginTop: 4 }} numberOfLines={2} ellipsizeMode="tail">{item.machine?.name || item.machine_name || ''}{(item.inspector?.full_name || item.inspector_name) ? ` · by ${item.inspector?.full_name || item.inspector_name}` : ''}{item.created_at ? ` · ${new Date(item.created_at).toLocaleString()}` : ''}</Text>
+            <View style={{ marginTop: S.sm }}><GhostButton title="Open detail" icon="file" onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })} /></View>
+            {isReviewer && item.inspector?.id && user?.id && item.inspector.id === user.id ?
+              <Text style={{ color: C.amberDark, fontWeight: '700', marginTop: S.sm }}>Your own inspection — another QE/QM must review it (four-eyes).</Text> : null}
+            {isReviewer && !(item.inspector?.id && user?.id && item.inspector.id === user.id) ? <>
               <View style={{ marginTop: S.sm }}><Field label="Review comment (required)" value={comment[item.id] || ''} onChangeText={(t: string) => setComment({ ...comment, [item.id]: t })} placeholder="Reason for decision…" /></View>
               <View style={{ flexDirection: 'row', gap: S.sm }}>
-                <View style={{ flex: 1 }}><PrimaryButton title="Approve" onPress={() => review(item.id, 'APPROVE')} /></View>
-                <View style={{ flex: 1 }}><PrimaryButton title="Request revision" danger onPress={() => review(item.id, 'REQUEST_REVISION')} /></View>
+                <View style={{ flex: 1 }}><PrimaryButton title="Approve" icon="check" loading={busyId === item.id} disabled={!!busyId} onPress={() => review(item.id, 'APPROVE')} /></View>
+                <View style={{ flex: 1 }}><PrimaryButton title="Request revision" icon="sync" danger disabled={!!busyId} onPress={() => review(item.id, 'REQUEST_REVISION')} /></View>
               </View>
-              <View style={{ marginTop: S.sm }}><GhostButton title="Confirm rejection" onPress={() => review(item.id, 'REJECT_CONFIRM')} /></View>
+              <View style={{ marginTop: S.sm }}><GhostButton title="Confirm rejection" icon="x" danger onPress={() => review(item.id, 'REJECT_CONFIRM')} /></View>
             </> : null}
           </Card>)} />
     </Screen>

@@ -4,6 +4,9 @@ import { useAuth } from '../auth';
 import { homePath } from '../permissions';
 import { Icon, Logo, errText } from '../ui';
 
+// Demo quick-fill exists only in dev builds: production bundles must not ship
+// demo usernames/passwords (release gate: demo credentials removed/rotated).
+const SHOW_DEMO = import.meta.env.DEV;
 const DEMO = [
   { username: 'admin', label: 'Administrator' },
   { username: 'qm01', label: 'Quality Manager' },
@@ -58,18 +61,19 @@ export default function Login() {
             {error && <div className="login-error" role="alert"><Icon name="alert" size={16} />{error}</div>}
             <div className="field">
               <label htmlFor="username">Username</label>
-              <input id="username" className="input" autoComplete="username" placeholder="e.g. qe01"
+              <input id="username" className="input" autoComplete="username" required aria-required="true" placeholder="e.g. qe01"
                 value={username} onChange={(e) => setUsername(e.target.value)} />
             </div>
             <div className="field">
               <label htmlFor="password">Password</label>
-              <input id="password" className="input" type="password" autoComplete="current-password" placeholder="••••••••••"
+              <input id="password" className="input" type="password" autoComplete="current-password" required aria-required="true" placeholder="••••••••••"
                 value={password} onChange={(e) => setPassword(e.target.value)} />
             </div>
             <button className="btn btn-primary login-btn" type="submit" disabled={busy}>
               {busy ? <span className="spinner" /> : <>Sign in <Icon name="chevR" size={16} /></>}
             </button>
           </form>
+          {SHOW_DEMO && (
           <div className="demo-box">
             <b>Demo accounts · tap to fill</b>
             <div className="demo-users">
@@ -80,8 +84,9 @@ export default function Login() {
                 </button>
               ))}
             </div>
-            <p className="small muted" style={{ margin: '10px 0 0' }}>Demo password is pre-filled on tap. Change it after first sign-in in production.</p>
+            <p className="small muted" style={{ margin: '10px 0 0' }}>Dev build only — demo password is pre-filled on tap.</p>
           </div>
+          )}
         </div>
       </section>
     </div>

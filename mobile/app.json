@@ -2,7 +2,7 @@
   "expo": {
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0B1220"
+        "backgroundColor": "#07182E"
       },
       "package": "com.fpa.inspection"
     },
@@ -35,9 +35,9 @@
     "scheme": "fpa-inspection",
     "slug": "digital-fpa-inspection",
     "splash": {
-      "backgroundColor": "#0B1220"
+      "backgroundColor": "#07182E"
     },
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "light",
     "version": "1.0.0",
     "web": {
       "bundler": "metro",

@@ -8,9 +8,11 @@ import type { CursorPage, Inspection } from '../types';
 export default function ReviewQueue() {
   const navigate = useNavigate();
   const [filter, setFilter] = useState<'ALL' | 'REJECTED' | 'UNDER_REVIEW'>('ALL');
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const cursor = cursors[cursors.length - 1];
   const q = useQuery({
-    queryKey: ['review-queue'],
-    queryFn: () => api<CursorPage<Inspection>>('/reviews/queue?limit=100'),
+    queryKey: ['review-queue', cursor],
+    queryFn: () => api<CursorPage<Inspection>>(`/reviews/queue?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
     refetchInterval: 60_000,
   });
   const rows = useMemo(() => (q.data?.data ?? []).filter((r) => filter === 'ALL' || r.status === filter), [q.data, filter]);
@@ -24,11 +26,11 @@ export default function ReviewQueue() {
       <PageHead title="Quality Review Queue" sub="Rejected and under-review FPAs awaiting a quality decision — oldest first. Four-eyes rule applies: you cannot approve your own inspection." />
       <div className="toolbar">
         <div className="chip-row">
-          <button className={`chip ${filter === 'ALL' ? 'active' : ''}`} onClick={() => setFilter('ALL')}>All open · {counts.all}</button>
-          <button className={`chip ${filter === 'REJECTED' ? 'active' : ''}`} onClick={() => setFilter('REJECTED')}>Rejected · {counts.rejected}</button>
-          <button className={`chip ${filter === 'UNDER_REVIEW' ? 'active' : ''}`} onClick={() => setFilter('UNDER_REVIEW')}>Under Review · {counts.review}</button>
+          <button type="button" aria-pressed={filter === 'ALL'} className={`chip ${filter === 'ALL' ? 'active' : ''}`} onClick={() => setFilter('ALL')}>All open · {counts.all}{q.data?.has_more ? '+' : ''}</button>
+          <button type="button" aria-pressed={filter === 'REJECTED'} className={`chip ${filter === 'REJECTED' ? 'active' : ''}`} onClick={() => setFilter('REJECTED')}>Rejected · {counts.rejected}</button>
+          <button type="button" aria-pressed={filter === 'UNDER_REVIEW'} className={`chip ${filter === 'UNDER_REVIEW' ? 'active' : ''}`} onClick={() => setFilter('UNDER_REVIEW')}>Under Review · {counts.review}</button>
         </div>
-        <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => q.refetch()}><Icon name="refresh" size={15} /> Refresh</button>
+        <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => q.refetch()}><Icon name="refresh" size={15} /> Refresh</button>
       </div>
 
       {q.isLoading ? <SkeletonRows rows={6} />
@@ -51,13 +53,27 @@ export default function ReviewQueue() {
                       <td><span className={`pill ${ageH !== null && ageH > 24 ? 'pill-ng' : ageH !== null && ageH > 8 ? 'pill-warn' : 'pill-muted'}`}>
                         <Icon name="clock" size={12} />{ageLabel(ageH)}</span></td>
                       <td className="muted">{fmtDate(r.submitted_at ?? r.created_at)}</td>
-                      <td><span className="btn btn-sm btn-primary">Review</span></td>
+                      <td><button type="button" className="btn btn-sm btn-primary"
+                        aria-label={`Review inspection ${r.inspection_number ?? r.id.slice(0, 8)}`}
+                        onClick={(e) => { e.stopPropagation(); navigate(`/inspections/${r.id}`); }}>Review</button></td>
                     </tr>
                   );
                 })}
               </tbody>
             </table></div>
           )}
+      <div className="pager">
+        <span>Page {cursors.length}{q.data?.has_more ? ' · more waiting beyond this page' : ''}</span>
+        <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
+            <Icon name="chevL" size={14} /> Previous
+          </button>
+          <button type="button" className="btn btn-sm" disabled={!q.data?.has_more}
+            onClick={() => q.data?.next_cursor && setCursors((c) => [...c, q.data!.next_cursor])}>
+            Next <Icon name="chevR" size={14} />
+          </button>
+        </span>
+      </div>
     </>
   );
 }

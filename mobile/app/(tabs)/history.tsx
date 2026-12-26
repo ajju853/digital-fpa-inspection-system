@@ -3,14 +3,16 @@ import React, { useCallback, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
+import { useApp } from '../../src/lib/store';
 import { Inspection } from '../../src/lib/types';
-import { Card, EmptyState, ErrorBox, Screen, Skeleton, StatusPill } from '../../src/components/ui';
+import { Card, EmptyState, ErrorBox, IconTile, Screen, Skeleton, StatusPill } from '../../src/components/ui';
+import { Icon } from '../../src/components/icons';
 import { C, S } from '../../src/theme';
 import { safeErrorMessage } from '../../src/lib/validate';
 
 const FILTERS = ['ALL', 'DRAFT', 'APPROVED', 'REJECTED', 'UNDER_REVIEW'];
 export default function History() {
-  const router = useRouter();
+  const router = useRouter(); const { canInspect } = useApp();
   const [items, setItems] = useState<Inspection[]>([]); const [filter, setFilter] = useState('ALL');
   const [cursor, setCursor] = useState<string | null>(null); const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true); const [error, setError] = useState('');
@@ -30,21 +32,26 @@ export default function History() {
     <Screen>
       <View style={{ flexDirection: 'row', gap: 8, padding: S.md, flexWrap: 'wrap' }}>
         {FILTERS.map((f) => (
-          <Pressable key={f} onPress={() => setFilter(f)} style={{ paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, backgroundColor: filter === f ? C.indigo : C.card, borderWidth: 1, borderColor: C.border }}>
-            <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }}>{f.replace('_', ' ')}</Text>
+          <Pressable key={f} accessibilityRole="button" accessibilityLabel={`Filter ${f.replace('_', ' ')}`} accessibilityState={{ selected: filter === f }} onPress={() => setFilter(f)}
+            style={{ paddingHorizontal: 16, minHeight: 48, justifyContent: 'center', borderRadius: 999, backgroundColor: filter === f ? C.primary : C.card, borderWidth: 1, borderColor: filter === f ? C.primary : C.border }}>
+            <Text style={{ color: filter === f ? '#fff' : C.muted, fontWeight: '800', fontSize: 13 }}>{f.replace('_', ' ')}</Text>
           </Pressable>))}
       </View>
       {error ? <View style={{ paddingHorizontal: S.md }}><ErrorBox message={error} onRetry={() => load(filter)} /></View> : null}
       <FlatList data={items} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: S.md, paddingTop: 0 }}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(filter)} tintColor={C.cyan} />}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(filter)} tintColor={C.primary} />}
         onEndReached={() => { if (hasMore && cursor && !loading) load(filter, cursor); }} onEndReachedThreshold={0.4}
-        ListEmptyComponent={loading ? <><Skeleton /><Skeleton /><Skeleton /></> : <EmptyState glyph="🗂️" title="Nothing here" hint="Inspections you create will appear here." actionTitle="Start inspection" onAction={() => router.push('/scan-qr')} />}
+        ListEmptyComponent={loading ? <><Skeleton /><Skeleton /><Skeleton /></> : <EmptyState icon="history" title="Nothing here" hint={canInspect ? 'Inspections you create will appear here.' : 'No inspections match this filter.'} actionTitle={canInspect ? 'Start inspection' : undefined} onAction={canInspect ? () => router.push('/scan-qr') : undefined} />}
         renderItem={({ item }) => (
-          <Card onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })} style={{ marginBottom: S.sm }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-              <Text style={{ color: C.text, fontWeight: '800' }}>{item.inspection_number || item.id.slice(0, 8)}</Text><StatusPill status={item.status} />
+          <Card accessibilityLabel={`Open inspection ${item.inspection_number || item.id.slice(0, 8)}, status ${item.status}`} onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })} style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+            <IconTile name="history" size={44} iconSize={22} />
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
+                <Text style={{ color: C.text, fontWeight: '800', fontVariant: ['tabular-nums'], flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{item.inspection_number || item.id.slice(0, 8)}</Text><StatusPill status={item.status} />
+              </View>
+              <Text style={{ color: C.muted, marginTop: 3 }} numberOfLines={1} ellipsizeMode="tail">{item.machine?.name || item.machine_name || ''}{item.batch_lot ? ` · Lot ${item.batch_lot}` : ''}{item.created_at ? ` · ${new Date(item.created_at).toLocaleDateString()}` : ''}</Text>
             </View>
-            <Text style={{ color: C.muted, marginTop: 4 }}>{item.machine_name || ''}{item.batch_lot ? ` · Lot ${item.batch_lot}` : ''}{item.created_at ? ` · ${new Date(item.created_at).toLocaleDateString()}` : ''}</Text>
+            <Icon name="chevronRight" size={20} color={C.faint} />
           </Card>)} />
     </Screen>
   );

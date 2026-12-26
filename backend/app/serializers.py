@@ -2,6 +2,7 @@ from sqlalchemy.orm import Session
 
 from . import models
 from .deps import user_permissions
+from .schemas import utc_iso
 from .security import qr_payload
 
 
@@ -21,12 +22,17 @@ def area_out(a: models.ProductionArea, machine_count: int = 0) -> dict:
 def machine_out(db: Session, m: models.Machine, include_qr: bool = False) -> dict:
     out = {"id": m.id, "code": m.code, "name": m.name, "description": m.description,
            "is_active": m.is_active, "version": m.version,
-           "area": area_out(m.area) if m.area else None, "qr_payload": None}
+           "area": area_out(m.area) if m.area else None,
+           "area_name": m.area.name if m.area else None, "qr_payload": None,
+           "qr_id": None}
     if include_qr:
         qr = (db.query(models.MachineQrCode)
               .filter_by(machine_id=m.id, status="ACTIVE").first())
         if qr:
             out["qr_payload"] = qr_payload(qr.payload_token)
+            # GAP-C2: expose the QR row id so admins can actually call
+            # POST /machines/{id}/qr-codes/{qr_id}/revoke.
+            out["qr_id"] = qr.id
     return out
 
 
@@ -80,11 +86,15 @@ def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) ->
            "inspector_id": insp.inspector_id, "surface_grade_id": insp.surface_grade_id,
            "grade_note": insp.grade_note, "batch_lot": insp.batch_lot,
            "status_reasons": insp.status_reasons or [],
-           "submitted_at": insp.submitted_at, "created_at": insp.created_at,
-           "updated_at": insp.updated_at,
+           "submitted_at": utc_iso(insp.submitted_at),
+           "created_at": utc_iso(insp.created_at),
+           "updated_at": utc_iso(insp.updated_at),
            "machine": {"id": str(insp.machine.id), "code": insp.machine.code,
                        "name": insp.machine.name} if insp.machine else None,
            "part": None, "inspector": None,
+           "machine_name": insp.machine.name if insp.machine else None,
+           "inspector_name": insp.inspector.full_name if insp.inspector else None,
+           "area_name": insp.area.name if insp.area else None,
            "checkpoints": [], "barcodes": [], "photos": [], "reviews": []}
     if insp.part_revision and insp.part_revision.part:
         out["part"] = {"id": str(insp.part_revision.part.id),
@@ -117,7 +127,7 @@ def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) ->
             "normalized_value": b.normalized_value, "scan_source": b.scan_source,
             "manual_reason": b.manual_reason,
             "validation_status": b.validation_status,
-            "scanned_at": b.scanned_at.isoformat() if b.scanned_at else None,
+            "scanned_at": utc_iso(b.scanned_at),
         } for b in insp.barcodes]
         out["photos"] = [{
             "id": str(p.id), "checkpoint_id": str(p.checkpoint_id) if p.checkpoint_id else None,
@@ -132,7 +142,7 @@ def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) ->
             "id": str(r.id), "reviewer_id": str(r.reviewer_id), "action": r.action,
             "from_status": r.from_status, "to_status": r.to_status,
             "reason_code": r.reason_code, "comment": r.comment,
-            "created_at": r.created_at.isoformat(),
+            "created_at": utc_iso(r.created_at),
         } for r in reviews]
     return out
 

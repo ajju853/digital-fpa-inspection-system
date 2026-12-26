@@ -1322,3 +1322,12 @@ so dialect-specific behaviour (partial indexes, JSONB, MVs) is genuinely tested.
    data (template version), never code constants.
 6. Never log tokens/passwords/photo bytes; never return client-supplied status;
    never hardcode machine/checkpoint/grade lists in clients.
+
+---
+
+## Addendum (2026-12-26): Advanced Quality Intelligence
+
+New backend package `backend/app/intelligence/`, 11 tables (Alembic
+`85e88a1a1c71`), 28 routes under `/api/v1/intelligence`, mobile + web
+screens. Design, data model, RBAC, and test evidence:
+`docs/QUALITY-INTELLIGENCE.md`.

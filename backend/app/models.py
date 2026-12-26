@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (JSON, BigInteger, Boolean, CheckConstraint, Date,
                         DateTime, Enum, Float, ForeignKey, Index, Integer,
-                        Numeric, String, Text, UniqueConstraint)
+                        Numeric, String, Text, UniqueConstraint, desc)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import Uuid
 
@@ -296,6 +296,11 @@ class Inspection(Base, TimestampMixin):
         Index("ix_insp_inspector_created", "inspector_id", "created_at"),
         Index("ix_insp_area_status", "area_id", "status", "submitted_at"),
         Index("ix_insp_partrev_submitted", "part_revision_id", "submitted_at"),
+        # Perf (docs/PERFORMANCE.md Finding 3): list/report/dashboard-recent
+        # order + keyset cursor; filtered list ordering without a sort.
+        Index("ix_insp_created_id", desc("created_at"), desc("id")),
+        Index("ix_insp_machine_created", "machine_id", desc("created_at")),
+        Index("ix_insp_status_created", "status", desc("created_at")),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
     inspection_number: Mapped[str | None] = mapped_column(String(32), unique=True, index=True, nullable=True)
@@ -333,7 +338,10 @@ class Inspection(Base, TimestampMixin):
 class InspectionCheckpoint(Base, TimestampMixin):
     __tablename__ = "inspection_checkpoints"
     __table_args__ = (UniqueConstraint("inspection_id", "checkpoint_id", name="uq_insp_cp"),
-                      Index("ix_insp_cp_verdict", "checkpoint_id", "verdict"))
+                      Index("ix_insp_cp_verdict", "checkpoint_id", "verdict"),
+                      # Perf: dashboard OK/NG counts + NG pareto filter on
+                      # verdict first (docs/PERFORMANCE.md Finding 3).
+                      Index("ix_insp_cp_verdict_cp", "verdict", "checkpoint_id"))
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
     inspection_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("inspections.id"), nullable=False, index=True)
     checkpoint_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("checkpoints.id"), nullable=False)

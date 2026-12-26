@@ -5,13 +5,13 @@ import { useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
 import { BARCODE_STEPS } from '../src/lib/barcodes';
-import { Card, EmptyState, GhostButton, PrimaryButton, Screen, StatusPill } from '../src/components/ui';
+import { Card, EmptyState, GhostButton, IconTile, PrimaryButton, Screen, StatusPill } from '../src/components/ui';
 import { C, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 
 export default function BarcodeVerify() {
   const { draft, setDraft } = useApp(); const router = useRouter(); const [busy, setBusy] = useState(false);
-  if (!draft) return <Screen><EmptyState glyph="📋" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!draft) return <Screen><EmptyState icon="clipboard" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
   const allDone = BARCODE_STEPS.every((s) => draft.barcodes.some((b) => b.barcode_type === s.type));
   const proceed = async () => {
     if (!draft.serverId) { Alert.alert('Not created on server', 'Go back to Part information while online to create the inspection first.'); return; }
@@ -21,28 +21,35 @@ export default function BarcodeVerify() {
       const merged = draft.barcodes.map((b) => ({ ...b, validation_status: (d.barcodes ?? []).find((x: any) => x.barcode_type === b.barcode_type)?.validation_status }));
       setDraft({ ...draft, barcodes: merged, version: d.version ?? draft.version, updatedAt: Date.now() });
       const bad = merged.filter((b) => b.validation_status && /INVALID|MISMATCH|DUPLICATE/i.test(b.validation_status));
-      if (bad.length) Alert.alert('Barcode validation', `${bad.map((b) => `${b.barcode_type}: ${b.validation_status}`).join('\n')}\nYou can re-scan or continue — server decides final status.`);
-      router.push('/checklist');
+      if (bad.length) Alert.alert('Barcode validation', `${bad.map((b) => `${b.barcode_type}: ${b.validation_status}`).join('\n')}\nYou can re-scan or continue — server decides final status.`,
+        [{ text: 'Re-scan', style: 'cancel' }, { text: 'Continue anyway', onPress: () => router.push('/checklist') }]);
+      else router.push('/checklist');
     } catch (e: any) {
-      if (isNetworkError(e)) { Alert.alert('Offline — saved locally', 'Barcodes saved in draft. They will be sent when you sync; inspection is not approved offline.'); router.push('/checklist'); }
+      if (isNetworkError(e)) Alert.alert('Offline — saved locally', 'Barcodes saved in draft. They will be sent when you sync; inspection is not approved offline.',
+        [{ text: 'Continue', onPress: () => router.push('/checklist') }]);
       else Alert.alert('Barcode save failed', safeErrorMessage(e));
     } finally { setBusy(false); }
   };
   return (
     <Screen><View style={{ padding: S.md }}>
-      <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Verify barcodes</Text>
+      <Text style={{ color: C.text, fontSize: 23, fontWeight: '900', letterSpacing: -0.4 }}>Verify barcodes</Text>
       <Text style={{ color: C.muted, marginVertical: 6 }}>All 3 labels must be captured before the checklist.</Text>
       {BARCODE_STEPS.map((s, i) => {
         const b = draft.barcodes.find((x) => x.barcode_type === s.type);
         return (
-          <Card key={s.type} style={{ marginBottom: S.sm, borderColor: b ? C.ok + '55' : C.ng + '55' }}>
-            <Text style={{ color: C.text, fontWeight: '800' }}>{b ? '✓' : '○'} {s.title}</Text>
-            <Text style={{ color: C.muted, marginTop: 3, fontVariant: ['tabular-nums'] }}>{b ? `${b.value} · ${b.scan_source}${b.manual_reason ? ` · ${b.manual_reason}` : ''}` : 'Not scanned yet'}</Text>
+          <Card key={s.type} style={{ marginBottom: S.sm, borderColor: b ? '#A6F4C5' : '#FECDCA' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+              <IconTile name={b ? 'checkCircle' : 'barcode'} size={46} iconSize={23} bg={b ? C.okBg : C.ngBg} color={b ? C.ok : C.ng} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: C.text, fontWeight: '800', fontSize: 15 }}>{s.title}</Text>
+                <Text style={{ color: C.muted, marginTop: 2, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{b ? `${b.value} · ${b.scan_source}${b.manual_reason ? ` · ${b.manual_reason}` : ''}` : 'Not scanned yet'}</Text>
+              </View>
+            </View>
             {b?.validation_status ? <View style={{ marginTop: 6 }}><StatusPill status={b.validation_status} /></View> : null}
-            <View style={{ marginTop: S.sm }}><GhostButton title={b ? 'Re-scan' : 'Scan now'} onPress={() => router.push({ pathname: '/barcode/[step]', params: { step: String(i + 1) } })} /></View>
+            <View style={{ marginTop: S.sm }}><GhostButton title={b ? 'Re-scan' : 'Scan now'} icon="barcode" onPress={() => router.push({ pathname: '/barcode/[step]', params: { step: String(i + 1) } })} /></View>
           </Card>);
       })}
-      <PrimaryButton title="Continue to checklist" onPress={proceed} loading={busy} disabled={!allDone} />
+      <PrimaryButton title="Continue to checklist" icon="arrowRight" onPress={proceed} loading={busy} disabled={!allDone} />
     </View></Screen>
   );
 }

@@ -5,11 +5,12 @@ import { useAuth } from '../auth';
 import { can } from '../permissions';
 import { EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, useToast } from '../ui';
 import type { Grade } from '../types';
+import { referencePhotoError } from '../validation';
 
 const GRADE_STYLE: Record<string, { grad: string; bg: string; color: string }> = {
-  A: { grad: 'linear-gradient(135deg,#059669,#10B981)', bg: 'var(--ok-bg)', color: 'var(--ok)' },
-  B: { grad: 'linear-gradient(135deg,#D97706,#F59E0B)', bg: 'var(--warn-bg)', color: 'var(--warn)' },
-  C: { grad: 'linear-gradient(135deg,#EA580C,#F97316)', bg: '#FFF7ED', color: '#EA580C' },
+  A: { grad: 'linear-gradient(135deg,#079455,#00A88F)', bg: 'var(--ok-bg)', color: 'var(--ok)' },
+  B: { grad: 'linear-gradient(135deg,#DC8A03,#E8A317)', bg: 'var(--warn-bg)', color: 'var(--warn)' },
+  C: { grad: 'linear-gradient(135deg,#D95D26,#E5484D)', bg: '#FDF0E7', color: '#C24E1E' },
 };
 
 export default function Grades() {
@@ -49,10 +50,14 @@ export default function Grades() {
   return (
     <>
       <PageHead title="Surface Grades" sub="Grade A / B / C reference standards inspectors compare against — reference only, never an auto-decision" />
-      <input ref={fileRef} type="file" accept="image/*" hidden aria-label="Reference photo file"
+      <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" hidden aria-label="Reference photo file"
         onChange={(e) => {
           const file = e.target.files?.[0];
-          if (file && uploadFor) upload.mutate({ grade: uploadFor, file });
+          if (file && uploadFor) {
+            const err = referencePhotoError(file);
+            if (err) toast('error', err);
+            else upload.mutate({ grade: uploadFor, file });
+          }
           e.target.value = '';
         }} />
 
@@ -83,21 +88,21 @@ export default function Grades() {
                         : g.reference_photos.map((p) => (
                           <div className="mini-row" key={p.id}>
                             <span className="feed-dot info" style={{ width: 32, height: 32 }}><Icon name="camera" size={15} /></span>
-                            <span className="small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.caption ?? p.object_key}</span>
+                            <span className="small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.caption ?? `Grade ${g.code} reference photo`}</span>
                             {manage && (
-                              <button className="btn btn-sm btn-ghost" style={{ marginLeft: 'auto' }} aria-label="Remove reference photo"
+                              <button type="button" className="btn btn-sm btn-ghost" style={{ marginLeft: 'auto' }} aria-label={`Remove Grade ${g.code} reference photo`}
                                 disabled={removePhoto.isPending}
-                                onClick={() => removePhoto.mutate({ gradeId: g.id, photoId: p.id })}><Icon name="x" size={14} /></button>
+                                onClick={() => { if (window.confirm(`Remove this Grade ${g.code} reference photo?`)) removePhoto.mutate({ gradeId: g.id, photoId: p.id }); }}><Icon name="x" size={14} /></button>
                             )}
                           </div>
                         ))}
                       {manage && (
                         <div style={{ display: 'flex', gap: 9, marginTop: 16 }}>
-                          <button className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }} disabled={upload.isPending}
+                          <button type="button" className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }} disabled={upload.isPending}
                             onClick={() => { setUploadFor(g); fileRef.current?.click(); }}>
                             <Icon name="camera" size={15} /> {upload.isPending && uploadFor?.id === g.id ? 'Uploading…' : 'Add Photo'}
                           </button>
-                          <button className="btn" onClick={() => { setEditing(g); setForm({ label: g.label, description: g.description ?? '' }); }}>Edit</button>
+                          <button type="button" className="btn" onClick={() => { setEditing(g); setForm({ label: g.label, description: g.description ?? '' }); }}>Edit</button>
                         </div>
                       )}
                     </div>
@@ -111,10 +116,10 @@ export default function Grades() {
         <Modal title={`Edit Grade ${editing.code}`} onClose={() => setEditing(null)}>
           <form onSubmit={(e) => { e.preventDefault(); if (!form.label.trim()) { toast('error', 'Label is required.'); return; } save.mutate(); }}>
             <div className="form-grid">
-              <div className="field full"><label>Label</label>
-                <input className="input" value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} /></div>
-              <div className="field full"><label>Criteria description</label>
-                <textarea className="input" value={form.description} placeholder="What surface condition qualifies for this grade?"
+              <div className="field full"><label htmlFor="grade-label">Label</label>
+                <input id="grade-label" className="input" value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} /></div>
+              <div className="field full"><label htmlFor="grade-desc">Criteria description</label>
+                <textarea id="grade-desc" className="input" value={form.description} placeholder="What surface condition qualifies for this grade?"
                   onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
             </div>
             <div className="modal-foot">

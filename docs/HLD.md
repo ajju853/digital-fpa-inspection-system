@@ -1213,3 +1213,14 @@ rehearsal), offline architecture (§6), auditability (hash chain), RBAC
 followed: HLD → LLD+ERD → migrations → FastAPI → mobile/web → barcode/QR/
 camera → offline sync → review/reports → security/QA (42 tests) →
 production readiness (Docker/CI; launch gated on Ajju approval).
+
+---
+
+## Addendum (2026-12-26): Advanced Quality Intelligence
+
+Repeat-defect detection & alerts, machine health score, and automated
+shift handover were integrated into the existing platform (not a separate
+app). Full HLD/LLD for these modules: `docs/QUALITY-INTELLIGENCE.md`.
+All thresholds/weights/bands/shift timings are versioned configuration
+with clearly-marked DEMO/proposed defaults — not official factory limits
+or certified predictive maintenance.

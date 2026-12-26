@@ -6,6 +6,7 @@ import { useRouter } from 'expo-router';
 import { useApp } from '../src/lib/store';
 import { Card, ErrorBox, Field, PrimaryButton, ShieldLogo } from '../src/components/ui';
 import { C, GRAD_HERO, S } from '../src/theme';
+import { Icon } from '../src/components/icons';
 import { safeErrorMessage } from '../src/lib/validate';
 
 export default function Login() {
@@ -21,26 +22,27 @@ export default function Login() {
     finally { setBusy(false); }
   };
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: C.ink }}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: C.bg }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
-        <LinearGradient colors={[...GRAD_HERO]} style={{ paddingTop: 72, paddingBottom: 44, paddingHorizontal: S.lg, borderBottomLeftRadius: 32, borderBottomRightRadius: 32 }}>
+        <LinearGradient colors={[...GRAD_HERO]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ paddingTop: 76, paddingBottom: 52, paddingHorizontal: S.lg, borderBottomLeftRadius: 36, borderBottomRightRadius: 36 }}>
           <ShieldLogo size={68} />
-          <Text style={{ color: '#fff', fontSize: 32, fontWeight: '900', marginTop: 18 }}>Welcome back</Text>
-          <Text style={{ color: 'rgba(255,255,255,0.8)', fontSize: 15, marginTop: 6 }}>Sign in — your role (Inspector / QE / QM) loads automatically from the server.</Text>
+          <Text style={{ color: '#fff', fontSize: 32, fontWeight: '900', letterSpacing: -0.6, marginTop: 20 }}>Welcome back</Text>
+          <Text style={{ color: '#2DD4BF', fontSize: 12, fontWeight: '800', letterSpacing: 1.6, marginTop: 6 }}>DIGITAL FPA INSPECTION</Text>
+          <Text style={{ color: 'rgba(255,255,255,0.8)', fontSize: 15, marginTop: 8, lineHeight: 21 }}>Sign in — your role (Inspector / QE / QM) loads automatically from the server.</Text>
         </LinearGradient>
-        <View style={{ padding: S.lg, marginTop: -22 }}>
+        <View style={{ padding: S.lg, marginTop: -28 }}>
           <Card>
             {error ? <ErrorBox message={error} /> : null}
-            <Field label="Username" value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} placeholder="e.g. inspector01" returnKeyType="next" />
-            <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry={!show} placeholder="••••••••" returnKeyType="go" onSubmitEditing={submit} />
-            <Pressable onPress={() => setShow(!show)} accessibilityRole="button"><Text style={{ color: C.cyan, fontWeight: '700', marginBottom: S.md }}>{show ? 'Hide password' : 'Show password'}</Text></Pressable>
-            <PrimaryButton title="Sign in" onPress={submit} loading={busy} />
-            <Pressable onPress={() => router.push('/forgot-password')} style={{ alignItems: 'center', marginTop: S.md }}>
+            <Field label="Username" value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} autoComplete="username" textContentType="username" placeholder="e.g. inspector01" returnKeyType="next" />
+            <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry={!show} autoComplete="password" textContentType="password" placeholder="••••••••" returnKeyType="go" onSubmitEditing={submit} />
+            <Pressable accessibilityRole="button" accessibilityLabel={show ? 'Hide password' : 'Show password'} onPress={() => setShow(!show)} style={{ flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 48, marginBottom: S.sm }}><Icon name={show ? 'eyeOff' : 'eye'} size={19} color={C.primary} /><Text style={{ color: C.primary, fontWeight: '700' }}>{show ? 'Hide password' : 'Show password'}</Text></Pressable>
+            <PrimaryButton title="Sign in" icon="arrowRight" onPress={submit} loading={busy} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Forgot password" onPress={() => router.push('/forgot-password')} style={{ alignItems: 'center', justifyContent: 'center', minHeight: 48, marginTop: S.sm }}>
               <Text style={{ color: C.muted, fontWeight: '600' }}>Forgot password?</Text>
             </Pressable>
           </Card>
-          <Pressable onPress={() => router.push('/settings')} style={{ alignItems: 'center', marginTop: S.lg }}>
-            <Text style={{ color: C.faint }}>⚙ Server settings</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Server settings" onPress={() => router.push('/settings')} style={{ alignItems: 'center', justifyContent: 'center', minHeight: 52, marginTop: S.md, flexDirection: 'row', gap: 8 }}>
+            <Icon name="gear" size={18} color={C.muted} /><Text style={{ color: C.muted, fontWeight: '600' }}>Server settings</Text>
           </Pressable>
         </View>
       </ScrollView>

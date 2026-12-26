@@ -5,7 +5,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY alembic ./alembic
 COPY alembic.ini .
-ENV STORAGE_DIR=/data/storage
+ENV STORAGE_DIR=/data/storage PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# Run as non-root; storage volume must be writable by this user.
+RUN useradd --create-home --uid 10001 appuser \
+    && mkdir -p /data/storage \
+    && chown -R appuser:appuser /app /data/storage
+USER appuser
 VOLUME ["/data/storage"]
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"

@@ -1,0 +1,490 @@
+{
+  "environment": {
+    "timestamp_utc": "2026-12-26T15:57:23.058919+00:00",
+    "platform": "Linux-7.0.0-58-generic-x86_64-with-glibc2.39",
+    "cpu_count": 4,
+    "ram_total_mb": 7998,
+    "python": "3.12.3",
+    "fastapi": "0.168.5",
+    "sqlalchemy": "2.1.10",
+    "sqlite": "3.45.1",
+    "database": "SQLite file (isolated, default journal mode, no ANALYZE)",
+    "transport": "FastAPI TestClient in-process ASGI (no network, no uvicorn)",
+    "git": {
+      "commit": "4a54aa4b0bb59230baf9b80ea75a2448ad3ef2e1",
+      "branch": "feat/complete-system"
+    }
+  },
+  "config": {
+    "scales": [
+      5000,
+      50000
+    ],
+    "iterations": 20,
+    "warmup": 3,
+    "report_iterations": 2,
+    "report_warmup": 0,
+    "concurrency_workers": 0,
+    "seed": "backend/seed/demo.py generate(), fixed RNG seed 20261226, cumulative top-up through scales",
+    "auth_user": "demo.qm01 (QUALITY_MANAGER, synthetic demo user)"
+  },
+  "scales": [
+    {
+      "target_inspections": 5000,
+      "loadavg_1_5_15_after_endpoints": [
+        1.28,
+        1.45,
+        2.37
+      ],
+      "seed_topup_created": 5000,
+      "seed_topup_seconds": 50.84,
+      "counts": {
+        "inspections": 5000,
+        "inspection_checkpoints": 100000,
+        "inspection_barcodes": 14814,
+        "inspection_photos": 1545,
+        "machines": 41,
+        "parts": 100,
+        "users": 31
+      },
+      "inspections_by_status": {
+        "APPROVED": 3522,
+        "DRAFT": 250,
+        "PENDING": 374,
+        "REJECTED": 663,
+        "UNDER_REVIEW": 191
+      },
+      "db_size_mb": 89.58,
+      "fixtures": {
+        "busiest_machine_code": "MLD-01",
+        "busiest_machine_inspections": 197,
+        "barcode_value_sample": "DEMO-EXT-004041"
+      },
+      "endpoints": {
+        "dashboard_summary": {
+          "n": 20,
+          "min_ms": 52.84,
+          "p50_ms": 53.81,
+          "p95_ms": 123.37,
+          "max_ms": 124.35,
+          "mean_ms": 61.52,
+          "response_bytes": 13082,
+          "sanity": {
+            "total": 5000
+          }
+        },
+        "dashboard_ng_pareto": {
+          "n": 20,
+          "min_ms": 6.01,
+          "p50_ms": 6.36,
+          "p95_ms": 7.16,
+          "max_ms": 7.36,
+          "mean_ms": 6.46,
+          "response_bytes": 1479,
+          "sanity": {
+            "checkpoints": 18
+          }
+        },
+        "dashboard_aging": {
+          "n": 20,
+          "min_ms": 11.12,
+          "p50_ms": 11.99,
+          "p95_ms": 12.54,
+          "max_ms": 12.64,
+          "mean_ms": 11.9,
+          "response_bytes": 15101,
+          "sanity": {
+            "rows": 100
+          }
+        },
+        "inspections_list_limit25": {
+          "n": 20,
+          "min_ms": 9.8,
+          "p50_ms": 10.34,
+          "p95_ms": 11.06,
+          "max_ms": 11.17,
+          "mean_ms": 10.37,
+          "response_bytes": 33726,
+          "sanity": {
+            "rows": 25,
+            "has_more": true
+          }
+        },
+        "inspections_machine_filter": {
+          "n": 20,
+          "min_ms": 10.36,
+          "p50_ms": 11.19,
+          "p95_ms": 16.5,
+          "max_ms": 86.38,
+          "mean_ms": 15.1,
+          "response_bytes": 33597,
+          "sanity": {
+            "rows": 25
+          }
+        },
+        "inspections_status_filter": {
+          "n": 20,
+          "min_ms": 10.31,
+          "p50_ms": 11.35,
+          "p95_ms": 12.23,
+          "max_ms": 12.92,
+          "mean_ms": 11.27,
+          "response_bytes": 35465,
+          "sanity": {
+            "rows": 25
+          }
+        },
+        "part_search": {
+          "n": 20,
+          "min_ms": 8.71,
+          "p50_ms": 9.07,
+          "p95_ms": 11.39,
+          "max_ms": 11.66,
+          "mean_ms": 9.68,
+          "response_bytes": 15135,
+          "sanity": {
+            "total": 99,
+            "rows": 50
+          }
+        },
+        "barcode_lookup": {
+          "n": 20,
+          "min_ms": 6.65,
+          "p50_ms": 7.53,
+          "p95_ms": 9.3,
+          "max_ms": 9.97,
+          "mean_ms": 7.81,
+          "response_bytes": 1376,
+          "sanity": {
+            "rows": 1
+          }
+        },
+        "report_r7_excel": {
+          "n": 2,
+          "min_ms": 7413.84,
+          "p50_ms": 7841.7,
+          "p95_ms": 8226.78,
+          "max_ms": 8269.56,
+          "mean_ms": 7841.7,
+          "response_bytes": 219,
+          "sanity": {
+            "status": "COMPLETED",
+            "row_count": 5000,
+            "size_bytes": 447432
+          }
+        },
+        "report_r7_pdf": {
+          "n": 2,
+          "min_ms": 6440.64,
+          "p50_ms": 6530.48,
+          "p95_ms": 6611.33,
+          "max_ms": 6620.31,
+          "mean_ms": 6530.48,
+          "response_bytes": 217,
+          "sanity": {
+            "status": "COMPLETED",
+            "row_count": 5000,
+            "size_bytes": 260492
+          }
+        }
+      }
+    },
+    {
+      "target_inspections": 50000,
+      "loadavg_1_5_15_after_endpoints": [
+        1.36,
+        1.6,
+        1.84
+      ],
+      "seed_topup_created": 45000,
+      "seed_topup_seconds": 927.77,
+      "counts": {
+        "inspections": 50000,
+        "inspection_checkpoints": 1000000,
+        "inspection_barcodes": 147986,
+        "inspection_photos": 15310,
+        "machines": 41,
+        "parts": 100,
+        "users": 31
+      },
+      "inspections_by_status": {
+        "APPROVED": 34835,
+        "DRAFT": 2481,
+        "PENDING": 3964,
+        "REJECTED": 6571,
+        "UNDER_REVIEW": 2149
+      },
+      "db_size_mb": 891.11,
+      "fixtures": {
+        "busiest_machine_code": "ASM-01",
+        "busiest_machine_inspections": 1868,
+        "barcode_value_sample": "DEMO-EXT-016915"
+      },
+      "endpoints": {
+        "dashboard_summary": {
+          "n": 20,
+          "min_ms": 380.7,
+          "p50_ms": 395.09,
+          "p95_ms": 495.2,
+          "max_ms": 504.68,
+          "mean_ms": 412.78,
+          "response_bytes": 14387,
+          "sanity": {
+            "total": 50000
+          }
+        },
+        "dashboard_ng_pareto": {
+          "n": 20,
+          "min_ms": 7.65,
+          "p50_ms": 8.48,
+          "p95_ms": 16.73,
+          "max_ms": 116.41,
+          "mean_ms": 14.01,
+          "response_bytes": 1508,
+          "sanity": {
+            "checkpoints": 18
+          }
+        },
+        "dashboard_aging": {
+          "n": 20,
+          "min_ms": 50.71,
+          "p50_ms": 52.69,
+          "p95_ms": 81.25,
+          "max_ms": 84.36,
+          "mean_ms": 55.38,
+          "response_bytes": 15101,
+          "sanity": {
+            "rows": 100
+          }
+        },
+        "inspections_list_limit25": {
+          "n": 20,
+          "min_ms": 9.79,
+          "p50_ms": 10.56,
+          "p95_ms": 11.89,
+          "max_ms": 12.37,
+          "mean_ms": 10.73,
+          "response_bytes": 33197,
+          "sanity": {
+            "rows": 25,
+            "has_more": true
+          }
+        },
+        "inspections_machine_filter": {
+          "n": 20,
+          "min_ms": 9.93,
+          "p50_ms": 10.54,
+          "p95_ms": 12.28,
+          "max_ms": 14.7,
+          "mean_ms": 10.95,
+          "response_bytes": 35079,
+          "sanity": {
+            "rows": 25
+          }
+        },
+        "inspections_status_filter": {
+          "n": 20,
+          "min_ms": 10.42,
+          "p50_ms": 10.9,
+          "p95_ms": 14.78,
+          "max_ms": 16.06,
+          "mean_ms": 11.93,
+          "response_bytes": 35957,
+          "sanity": {
+            "rows": 25
+          }
+        },
+        "part_search": {
+          "n": 20,
+          "min_ms": 8.77,
+          "p50_ms": 9.44,
+          "p95_ms": 10.35,
+          "max_ms": 10.99,
+          "mean_ms": 9.53,
+          "response_bytes": 15135,
+          "sanity": {
+            "total": 99,
+            "rows": 50
+          }
+        },
+        "barcode_lookup": {
+          "n": 20,
+          "min_ms": 6.73,
+          "p50_ms": 7.58,
+          "p95_ms": 8.45,
+          "max_ms": 8.57,
+          "mean_ms": 7.51,
+          "response_bytes": 1694,
+          "sanity": {
+            "rows": 1
+          }
+        },
+        "report_r7_excel": {
+          "n": 2,
+          "min_ms": 7588.58,
+          "p50_ms": 12509.54,
+          "p95_ms": 16938.41,
+          "max_ms": 17430.5,
+          "mean_ms": 12509.54,
+          "response_bytes": 219,
+          "sanity": {
+            "status": "COMPLETED",
+            "row_count": 5000,
+            "size_bytes": 445714
+          }
+        },
+        "report_r7_pdf": {
+          "n": 2,
+          "min_ms": 6785.24,
+          "p50_ms": 6853.74,
+          "p95_ms": 6915.39,
+          "max_ms": 6922.24,
+          "mean_ms": 6853.74,
+          "response_bytes": 217,
+          "sanity": {
+            "status": "COMPLETED",
+            "row_count": 5000,
+            "size_bytes": 254249
+          }
+        }
+      }
+    }
+  ],
+  "explain_query_plan_final_scale": {
+    "queries": {
+      "inspections_list_order_by_created": {
+        "sql": "SELECT id, status, created_at FROM inspections ORDER BY created_at DESC, id DESC LIMIT 26",
+        "plan": [
+          "SCAN inspections USING INDEX ix_insp_created_id"
+        ]
+      },
+      "inspections_machine_filter": {
+        "sql": "SELECT id, status, created_at FROM inspections WHERE machine_id = ? ORDER BY created_at DESC, id DESC LIMIT 26",
+        "plan": [
+          "SEARCH inspections USING INDEX ix_insp_machine_created (machine_id=?)",
+          "USE TEMP B-TREE FOR RIGHT PART OF ORDER BY"
+        ]
+      },
+      "inspections_status_filter": {
+        "sql": "SELECT id, status, created_at FROM inspections WHERE status = 'REJECTED' ORDER BY created_at DESC, id DESC LIMIT 26",
+        "plan": [
+          "SEARCH inspections USING INDEX ix_insp_status_created (status=?)",
+          "USE TEMP B-TREE FOR RIGHT PART OF ORDER BY"
+        ]
+      },
+      "dashboard_by_status": {
+        "sql": "SELECT status, count(id) FROM inspections GROUP BY status",
+        "plan": [
+          "SCAN inspections USING INDEX ix_insp_status_submitted"
+        ]
+      },
+      "dashboard_by_machine": {
+        "sql": "SELECT machines.code, inspections.status, count(inspections.id) FROM machines JOIN inspections ON inspections.machine_id = machines.id GROUP BY machines.code, inspections.status",
+        "plan": [
+          "SCAN inspections",
+          "SEARCH machines USING INDEX sqlite_autoindex_machines_1 (id=?)",
+          "USE TEMP B-TREE FOR GROUP BY"
+        ]
+      },
+      "dashboard_by_inspector": {
+        "sql": "SELECT users.full_name, inspections.status, count(inspections.id) FROM users JOIN inspections ON inspections.inspector_id = users.id GROUP BY users.full_name, inspections.status",
+        "plan": [
+          "SCAN inspections",
+          "SEARCH users USING INDEX sqlite_autoindex_users_1 (id=?)",
+          "USE TEMP B-TREE FOR GROUP BY"
+        ]
+      },
+      "dashboard_by_area_one_area": {
+        "sql": "SELECT status, count(id) FROM inspections WHERE area_id = ? GROUP BY status",
+        "plan": [
+          "SEARCH inspections USING INDEX ix_insp_area_status (area_id=?)"
+        ]
+      },
+      "dashboard_trend_30d": {
+        "sql": "SELECT date(created_at), status, count(id) FROM inspections WHERE created_at >= date('now', '-30 days') GROUP BY date(created_at), status",
+        "plan": [
+          "SEARCH inspections USING INDEX ix_insp_created_id (created_at>?)",
+          "USE TEMP B-TREE FOR GROUP BY"
+        ]
+      },
+      "dashboard_verdict_count": {
+        "sql": "SELECT count(id) FROM inspection_checkpoints WHERE verdict = 'NG'",
+        "plan": [
+          "SEARCH inspection_checkpoints USING INDEX ix_insp_cp_verdict_cp (verdict=?)"
+        ]
+      },
+      "dashboard_recent_10": {
+        "sql": "SELECT id, status, created_at FROM inspections ORDER BY created_at DESC LIMIT 10",
+        "plan": [
+          "SCAN inspections USING INDEX ix_insp_created_id"
+        ]
+      },
+      "ng_pareto": {
+        "sql": "SELECT checkpoints.code, count(inspection_checkpoints.id) FROM checkpoints JOIN inspection_checkpoints ON inspection_checkpoints.checkpoint_id = checkpoints.id WHERE inspection_checkpoints.verdict = 'NG' GROUP BY checkpoints.code ORDER BY count(inspection_checkpoints.id) DESC",
+        "plan": [
+          "SEARCH inspection_checkpoints USING INDEX ix_insp_cp_verdict_cp (verdict=?)",
+          "SEARCH checkpoints USING INDEX sqlite_autoindex_checkpoints_1 (id=?)",
+          "USE TEMP B-TREE FOR GROUP BY",
+          "USE TEMP B-TREE FOR ORDER BY"
+        ]
+      },
+      "aging": {
+        "sql": "SELECT id, status, submitted_at FROM inspections WHERE status IN ('REJECTED', 'UNDER_REVIEW', 'PENDING') ORDER BY submitted_at ASC LIMIT 100",
+        "plan": [
+          "SEARCH inspections USING INDEX ix_insp_status_created (status=?)",
+          "USE TEMP B-TREE FOR ORDER BY"
+        ]
+      },
+      "barcode_lookup": {
+        "sql": "SELECT inspections.id FROM inspections JOIN inspection_barcodes ON inspection_barcodes.inspection_id = inspections.id WHERE inspection_barcodes.normalized_value = ? ORDER BY inspections.created_at DESC LIMIT 50",
+        "plan": [
+          "SEARCH inspection_barcodes USING INDEX ix_barcode_normalized (normalized_value=?)",
+          "SEARCH inspections USING INDEX sqlite_autoindex_inspections_1 (id=?)",
+          "USE TEMP B-TREE FOR ORDER BY"
+        ]
+      },
+      "part_search_ilike": {
+        "sql": "SELECT id, part_number, name FROM parts WHERE deleted_at IS NULL AND (part_number LIKE '%DEMO-PN-00%' OR name LIKE '%DEMO-PN-00%') ORDER BY part_number LIMIT 50",
+        "plan": [
+          "SCAN parts USING INDEX ix_parts_part_number"
+        ]
+      },
+      "report_r7_all_capped_5000": {
+        "sql": "SELECT id, status, created_at FROM inspections ORDER BY created_at DESC LIMIT 5000",
+        "plan": [
+          "SCAN inspections USING INDEX ix_insp_created_id"
+        ]
+      },
+      "report_r8_rejected_capped_5000": {
+        "sql": "SELECT id, status, created_at FROM inspections WHERE status = 'REJECTED' ORDER BY created_at DESC LIMIT 5000",
+        "plan": [
+          "SEARCH inspections USING INDEX ix_insp_status_created (status=?)"
+        ]
+      }
+    },
+    "indexes_on_hot_tables": [
+      "ix_barcode_normalized",
+      "ix_barcode_type_normalized",
+      "ix_inspection_barcodes_inspection_id",
+      "sqlite_autoindex_inspection_barcodes_1",
+      "sqlite_autoindex_inspection_barcodes_2",
+      "ix_insp_cp_verdict",
+      "ix_insp_cp_verdict_cp",
+      "ix_inspection_checkpoints_inspection_id",
+      "sqlite_autoindex_inspection_checkpoints_1",
+      "sqlite_autoindex_inspection_checkpoints_2",
+      "ix_insp_area_status",
+      "ix_insp_created_id",
+      "ix_insp_inspector_created",
+      "ix_insp_machine_created",
+      "ix_insp_machine_submitted",
+      "ix_insp_partrev_submitted",
+      "ix_insp_status_created",
+      "ix_insp_status_submitted",
+      "ix_inspections_inspection_number",
+      "sqlite_autoindex_inspections_1",
+      "ix_parts_part_number",
+      "sqlite_autoindex_parts_1"
+    ]
+  }
+}

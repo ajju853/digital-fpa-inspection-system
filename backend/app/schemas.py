@@ -1,10 +1,48 @@
 """Pydantic request/response schemas — every route declares response_model
 (contract tests enforce this, docs/API-CONTRACT-AND-PERFORMANCE.md)."""
 import uuid
-from datetime import datetime
-from typing import Any
+from datetime import datetime, timezone
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import (BaseModel, ConfigDict, Field, PlainSerializer,
+                      WithJsonSchema, field_validator, model_validator)
+
+
+def utc_iso(value: datetime | None) -> str | None:
+    """ISO-8601 UTC with ``Z`` suffix (design §1.4, GAP-C5).
+
+    DB timestamps are stored as UTC; SQLite returns them naive, so a
+    naive value is interpreted as UTC (never local time). Aware values
+    are converted to UTC.
+    """
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+# Response timestamp type: serializes to "...Z" in JSON mode while the
+# Python value stays a datetime. Request models keep plain ``datetime``
+# so clients may send Z, an explicit offset, or naive (assumed UTC).
+UtcDateTime = Annotated[
+    datetime,
+    PlainSerializer(utc_iso, return_type=str, when_used="json"),
+    WithJsonSchema({"type": "string", "format": "date-time"}),
+]
+
+
+class RequestModel(BaseModel):
+    """Base for every request body model (design §1.1, GAP-C3).
+
+    Unknown fields are rejected with 422 instead of silently ignored,
+    so client typos fail loudly. Free-form payloads stay free-form
+    *inside* their declared dict fields (rule_set, config, parameters,
+    setting value). Fields a current client legitimately round-trips
+    are declared explicitly on the model (see BarcodeItem).
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class ErrorBody(BaseModel):
@@ -19,7 +57,7 @@ class ErrorResponse(BaseModel):
 
 
 # ---- Auth / users ----
-class LoginRequest(BaseModel):
+class LoginRequest(RequestModel):
     username: str
     password: str
     device_id: str | None = None
@@ -45,16 +83,16 @@ class TokenResponse(BaseModel):
     user: UserOut
 
 
-class RefreshRequest(BaseModel):
+class RefreshRequest(RequestModel):
     refresh_token: str
 
 
-class ChangePasswordRequest(BaseModel):
+class ChangePasswordRequest(RequestModel):
     current_password: str
-    new_password: str = Field(min_length=8)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
-class UserCreate(BaseModel):
+class UserCreate(RequestModel):
     username: str = Field(min_length=3, max_length=64)
     full_name: str
     password: str = Field(min_length=8)
@@ -63,14 +101,14 @@ class UserCreate(BaseModel):
     roles: list[str] = ["INSPECTOR"]
 
 
-class UserPatch(BaseModel):
+class UserPatch(RequestModel):
     full_name: str | None = None
     email: str | None = None
     employee_id: str | None = None
     is_active: bool | None = None
 
 
-class RolesAssign(BaseModel):
+class RolesAssign(RequestModel):
     roles: list[str]
 
 
@@ -118,24 +156,30 @@ class MachineOut(BaseModel):
     is_active: bool
     version: int
     area: AreaOut | None = None
+    area_name: str | None = None
     qr_payload: str | None = None
+    # Id of the ACTIVE MachineQrCode row (GAP-C2): the identifier
+    # POST /machines/{id}/qr-codes/{qr_id}/revoke expects. Present
+    # exactly when qr_payload is present; null when no QR is active
+    # (or the serializer did not load QR state, e.g. QR-validate).
+    qr_id: uuid.UUID | None = None
 
 
-class MachineCreate(BaseModel):
+class MachineCreate(RequestModel):
     area_id: uuid.UUID
     code: str = Field(max_length=32)
     name: str
     description: str | None = None
 
 
-class MachinePatch(BaseModel):
+class MachinePatch(RequestModel):
     name: str | None = None
     description: str | None = None
     is_active: bool | None = None
     area_id: uuid.UUID | None = None
 
 
-class QrValidateRequest(BaseModel):
+class QrValidateRequest(RequestModel):
     qr_payload: str
 
 
@@ -155,20 +199,20 @@ class PartOut(BaseModel):
     revisions: list[dict[str, Any]] = []
 
 
-class PartCreate(BaseModel):
+class PartCreate(RequestModel):
     part_number: str
     name: str
     description: str | None = None
     revision_code: str = "A"
 
 
-class PartPatch(BaseModel):
+class PartPatch(RequestModel):
     name: str | None = None
     description: str | None = None
     is_active: bool | None = None
 
 
-class RevisionCreate(BaseModel):
+class RevisionCreate(RequestModel):
     revision_code: str
     make_current: bool = True
     notes: str | None = None
@@ -217,7 +261,7 @@ class TemplateOut(BaseModel):
     published_version: TemplateVersionOut | None = None
 
 
-class TemplateCreate(BaseModel):
+class TemplateCreate(RequestModel):
     code: str
     name: str
     description: str | None = None
@@ -225,12 +269,12 @@ class TemplateCreate(BaseModel):
     part_id: uuid.UUID | None = None
 
 
-class TemplateVersionPatch(BaseModel):
+class TemplateVersionPatch(RequestModel):
     rule_set: dict | None = None
     change_note: str | None = None
 
 
-class CheckpointBulkItem(BaseModel):
+class CheckpointBulkItem(RequestModel):
     checkpoint_id: uuid.UUID
     label: str
     instruction: str | None = None
@@ -248,7 +292,7 @@ class CheckpointBulkItem(BaseModel):
     config: dict = {}
 
 
-class CheckpointBulkRequest(BaseModel):
+class CheckpointBulkRequest(RequestModel):
     checkpoints: list[CheckpointBulkItem]
 
 
@@ -262,14 +306,14 @@ class GradeOut(BaseModel):
     reference_photos: list[dict[str, Any]] = []
 
 
-class GradePatch(BaseModel):
+class GradePatch(RequestModel):
     label: str | None = None
     description: str | None = None
     is_active: bool | None = None
 
 
 # ---- Inspections ----
-class InspectionCreate(BaseModel):
+class InspectionCreate(RequestModel):
     id: uuid.UUID | None = None
     machine_id: uuid.UUID
     part_revision_id: uuid.UUID
@@ -278,39 +322,58 @@ class InspectionCreate(BaseModel):
     device_id: str | None = None
 
 
-class InspectionPatch(BaseModel):
+class InspectionPatch(RequestModel):
     batch_lot: str | None = None
     surface_grade_id: uuid.UUID | None = None
     grade_note: str | None = None
     expected_version: int | None = None
 
 
-class CheckpointResultItem(BaseModel):
+class CheckpointResultItem(RequestModel):
     checkpoint_id: uuid.UUID
     result_value: str | None = None
-    numeric_value: float | None = None
+    numeric_value: float | None = Field(default=None, allow_inf_nan=False)
     remark: str | None = None
 
 
-class CheckpointResultsRequest(BaseModel):
+class CheckpointResultsRequest(RequestModel):
     results: list[CheckpointResultItem]
     expected_version: int | None = None
 
 
-class BarcodeItem(BaseModel):
+class BarcodeItem(RequestModel):
     barcode_type: str
     value: str
     scan_source: str = "SCAN"
     manual_reason: str | None = None
     scanned_at: datetime | None = None
+    # Accepted for client round-trip compatibility only; ignored —
+    # validation_status is always recomputed server-side.
+    validation_status: str | None = None
+
+    @field_validator("scan_source", mode="before")
+    @classmethod
+    def _normalize_scan_source(cls, value):
+        # DB enum is SCAN/MANUAL. Older mobile builds send "CAMERA" for a
+        # camera scan — normalize it instead of 500ing (QA-11). Anything
+        # else is rejected here (422) so an invalid enum can never be
+        # committed and poison later loads of the inspection.
+        if value is None:
+            return "SCAN"
+        normalized = str(value).strip().upper()
+        if normalized == "CAMERA":
+            return "SCAN"
+        if normalized not in ("SCAN", "MANUAL"):
+            raise ValueError("scan_source must be SCAN or MANUAL")
+        return normalized
 
 
-class BarcodesRequest(BaseModel):
+class BarcodesRequest(RequestModel):
     barcodes: list[BarcodeItem]
     expected_version: int | None = None
 
 
-class SubmitRequest(BaseModel):
+class SubmitRequest(RequestModel):
     expected_version: int | None = None
 
 
@@ -329,12 +392,17 @@ class InspectionOut(BaseModel):
     grade_note: str | None = None
     batch_lot: str | None = None
     status_reasons: list = []
-    submitted_at: datetime | None = None
-    created_at: datetime
-    updated_at: datetime
+    submitted_at: UtcDateTime | None = None
+    created_at: UtcDateTime
+    updated_at: UtcDateTime
     machine: dict[str, Any] | None = None
     part: dict[str, Any] | None = None
     inspector: dict[str, Any] | None = None
+    # Flat convenience labels (QA-06): mobile list/detail screens read
+    # these directly; nested objects above remain the canonical shape.
+    machine_name: str | None = None
+    inspector_name: str | None = None
+    area_name: str | None = None
     checkpoints: list[dict[str, Any]] = []
     barcodes: list[dict[str, Any]] = []
     photos: list[dict[str, Any]] = []
@@ -346,11 +414,11 @@ class SubmitResponse(BaseModel):
     inspection_number: str | None
     status: str
     status_reasons: list
-    submitted_at: datetime | None
+    submitted_at: UtcDateTime | None
     version: int
 
 
-class ReviewRequest(BaseModel):
+class ReviewRequest(RequestModel):
     action: str
     reason_code: str | None = None
     comment: str | None = None
@@ -364,7 +432,7 @@ class ReviewResponse(BaseModel):
     revision_inspection_id: uuid.UUID | None = None
 
 
-class PhotoCreateRequest(BaseModel):
+class PhotoCreateRequest(RequestModel):
     id: uuid.UUID | None = None
     checkpoint_id: uuid.UUID | None = None
     photo_type: str = "CHECKPOINT"
@@ -384,7 +452,7 @@ class PhotoOut(BaseModel):
     upload_status: str
     caption: str | None = None
     upload_url: str | None = None
-    created_at: datetime
+    created_at: UtcDateTime
 
 
 class DownloadUrlOut(BaseModel):
@@ -401,20 +469,20 @@ class NotificationOut(BaseModel):
     entity_type: str | None = None
     entity_id: uuid.UUID | None = None
     is_read: bool
-    created_at: datetime
+    created_at: UtcDateTime
 
 
 class UnreadCountOut(BaseModel):
     unread_count: int
 
 
-class PushTokenRequest(BaseModel):
-    device_id: str
-    push_token: str
-    platform: str | None = None
+class PushTokenRequest(RequestModel):
+    device_id: str = Field(max_length=128)
+    push_token: str = Field(max_length=512)
+    platform: str | None = Field(default=None, max_length=16)
 
 
-class ReportExportRequest(BaseModel):
+class ReportExportRequest(RequestModel):
     report_code: str
     format: str = "EXCEL"
     parameters: dict[str, Any] = {}
@@ -429,7 +497,7 @@ class ReportExportOut(BaseModel):
     size_bytes: int | None = None
     row_count: int | None = None
     error_message: str | None = None
-    created_at: datetime
+    created_at: UtcDateTime
 
 
 class DashboardSummaryOut(BaseModel):
@@ -453,7 +521,7 @@ class AuditLogOut(BaseModel):
     entity_id: uuid.UUID | None = None
     before: dict | None = None
     after: dict | None = None
-    created_at: datetime
+    created_at: UtcDateTime
 
 
 class SettingOut(BaseModel):
@@ -463,17 +531,31 @@ class SettingOut(BaseModel):
     description: str | None = None
 
 
-class SettingPatch(BaseModel):
+class SettingPatch(RequestModel):
     value: Any
 
 
-class SyncSessionRequest(BaseModel):
-    device_id: str
+class SyncSessionRequest(RequestModel):
+    device_id: str | None = None
+    # Legacy mobile builds sent {device, pending} (QA-04); accept the alias
+    # so sync sessions from old builds are still recorded. `pending` is a
+    # queue depth, not applied operations, so it is accepted but not
+    # misrecorded as operations_applied.
+    device: str | None = None
+    pending: int | None = None
     app_version: str | None = None
     platform: str | None = None
-    operations_applied: int = 0
-    operations_failed: int = 0
-    conflicts: int = 0
+    operations_applied: int = Field(default=0, ge=0)
+    operations_failed: int = Field(default=0, ge=0)
+    conflicts: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def _require_device_id(self):
+        if not self.device_id:
+            self.device_id = self.device
+        if not self.device_id:
+            raise ValueError("device_id is required")
+        return self
 
 
 class HealthOut(BaseModel):

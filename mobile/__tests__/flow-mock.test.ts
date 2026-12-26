@@ -30,7 +30,7 @@ describe('inspection flow (mock API)', () => {
     await api.call(`/inspections/${insp.id}/barcodes`);
     await api.call(`/inspections/${insp.id}/checkpoints`);
     const draft: any = { machine: qr.machine, part: { id: 'p' }, revision: { id: 'r' }, batchLot: 'L1', serverId: insp.id, gradeId: 'g',
-      barcodes: [{ barcode_type: 'INTERNAL' }, { barcode_type: 'EXTERNAL' }, { barcode_type: 'BIN_CARD' }],
+      barcodes: [{ barcode_type: 'INTERNAL', value: 'INT-1', scan_source: 'SCAN' }, { barcode_type: 'EXTERNAL', value: 'EXT-1', scan_source: 'SCAN' }, { barcode_type: 'BIN_CARD', value: 'BIN-1', scan_source: 'SCAN' }],
       checkpoints: insp.checkpoints, results: { c1: { result_value: 'OK' } }, photoUris: [{ uri: 'x' }] };
     expect(missingItems(draft)).toEqual([]);
     const res: any = await api.call(`/inspections/${insp.id}/submit`, idem);

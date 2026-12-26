@@ -1,0 +1,764 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+} from 'recharts';
+import { useAuth } from '../auth';
+import { can } from '../permissions';
+import {
+  EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonCards, SkeletonRows,
+  errText, fmtDate, fmtDay, timeAgo, useToast,
+} from '../ui';
+import {
+  ALERT_STATUSES, HEALTH_DISCLAIMER, SEVERITIES, alertActions, alertStatusPill,
+  formatScore, handoverStatusPill, healthCategoryLabel, healthCategoryPill,
+  intelligenceApi, isInsufficient, remarksRequired, scoreBarWidth, scoreColor,
+  severityPill, summaryNumber, trendPoints,
+  type AlertAction, type Handover, type HealthPeriod, type MachineHealth, type QualityAlert,
+} from '../intelligence';
+
+const tooltipStyle = { borderRadius: 12, border: '1px solid #D9E2EE', boxShadow: '0 14px 30px -14px rgba(10,27,51,.22)', fontSize: 13, color: '#0A1B33' };
+type Tab = 'alerts' | 'health' | 'handover';
+
+function Kpi({ icon, label, value, sub, tint, color, delay }: {
+  icon: string; label: string; value: string; sub: React.ReactNode; tint: string; color: string; delay: number;
+}) {
+  return (
+    <div className="kpi" style={{ ['--kpi-tint' as string]: tint, ['--kpi-color' as string]: color, animationDelay: `${delay}ms` }}>
+      <div className="kpi-icon"><Icon name={icon} size={21} /></div>
+      <div className="kpi-label">{label}</div>
+      <div className="kpi-value">{value}</div>
+      <div className="kpi-sub">{sub}</div>
+    </div>
+  );
+}
+
+function Pill({ cls, children }: { cls: string; children: React.ReactNode }) {
+  return <span className={`pill ${cls}`}><i className="pill-dot" />{children}</span>;
+}
+
+export default function QualityIntelligence() {
+  const { user } = useAuth();
+  const [tab, setTab] = useState<Tab>('alerts');
+  const canManageAlerts = can(user, 'quality_alerts:manage');
+  const canManageHandover = can(user, 'shift_handover:manage');
+
+  return (
+    <>
+      <PageHead
+        title="Quality Intelligence"
+        sub="Repeat-defect monitoring, machine quality-health ranking and shift handover — calculated by the backend from inspection records."
+      />
+      <div className="banner banner-warn" role="note">
+        <Icon name="alert" size={18} />
+        <div>
+          <b>Proposed configuration — not official standards</b>
+          Alert thresholds, health bands/weights and shift timings are DEMO/proposed values for Quality to
+          configure. {HEALTH_DISCLAIMER}
+        </div>
+      </div>
+      <div className="tabs" role="tablist" aria-label="Quality intelligence sections" style={{ marginBottom: 20 }}>
+        {([['alerts', 'Repeat-Defect Monitoring', 'alert'],
+           ['health', 'Machine Health Ranking', 'factory'],
+           ['handover', 'Shift Handover', 'clock']] as const).map(([v, label, icon]) => (
+          <button type="button" key={v} role="tab" aria-selected={tab === v}
+            className={`tab ${tab === v ? 'active' : ''}`} onClick={() => setTab(v)}>
+            <Icon name={icon} size={15} />{label}
+          </button>
+        ))}
+      </div>
+      {tab === 'alerts' && <AlertsTab canManage={canManageAlerts} />}
+      {tab === 'health' && <HealthTab />}
+      {tab === 'handover' && <HandoverTab canManage={canManageHandover} />}
+    </>
+  );
+}
+
+/* ================= Repeat-defect monitoring + open alerts ================= */
+
+const ACTION_LABEL: Record<AlertAction, string> = {
+  acknowledge: 'Acknowledge', escalate: 'Escalate', resolve: 'Resolve', close: 'Close',
+};
+
+function AlertsTab({ canManage }: { canManage: boolean }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [days, setDays] = useState(7);
+  const [status, setStatus] = useState('');
+  const [severity, setSeverity] = useState('');
+  const [acting, setActing] = useState<{ alert: QualityAlert; action: AlertAction } | null>(null);
+  const [remarks, setRemarks] = useState('');
+
+  const dash = useQuery({ queryKey: ['qi-dashboard', days], queryFn: () => intelligenceApi.dashboard(days) });
+  const alerts = useQuery({
+    queryKey: ['qi-alerts', status, severity],
+    queryFn: () => intelligenceApi.alerts(status || undefined, severity || undefined),
+  });
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['qi-dashboard'] });
+    qc.invalidateQueries({ queryKey: ['qi-alerts'] });
+  };
+  const runDetection = useMutation({
+    mutationFn: intelligenceApi.runDetection,
+    onSuccess: (r) => {
+      toast('success', `Detection run: ${r.alerts_created.length} new, ${r.alerts_updated.length} updated, ${r.auto_escalated} auto-escalated`);
+      invalidate();
+    },
+    onError: (e) => toast('error', errText(e)),
+  });
+  const act = useMutation({
+    mutationFn: () => intelligenceApi.alertAction(acting!.alert.id, acting!.action, remarks),
+    onSuccess: () => {
+      const done = { acknowledge: 'acknowledged', escalate: 'escalated', resolve: 'resolved', close: 'closed' }[acting!.action];
+      toast('success', `Alert ${done}`);
+      setActing(null); setRemarks(''); invalidate();
+    },
+    onError: (e) => toast('error', errText(e)),
+  });
+
+  if (dash.isLoading) return <><SkeletonCards /><div className="card"><SkeletonRows rows={5} /></div></>;
+  if (dash.isError) return <ErrorState error={dash.error} onRetry={() => dash.refetch()} />;
+  const d = dash.data!;
+  const sev = d.alerts_by_severity;
+  const trend = d.historical_trends.map((t) => ({
+    date: fmtDay(t.date), 'Inspections with NG': t.inspections_with_ng, 'Alerts raised': t.alerts_raised,
+  }));
+  const maxNg = Math.max(1, ...d.most_frequent_ng_checkpoints.map((c) => c.ng_count));
+
+  return (
+    <div className="stack">
+      <div className="toolbar" style={{ marginBottom: 0 }}>
+        <div className="chip-row" role="group" aria-label="Window">
+          {[7, 14, 30].map((v) => (
+            <button type="button" key={v} aria-pressed={days === v}
+              className={`chip ${days === v ? 'active' : ''}`} onClick={() => setDays(v)}>Last {v} days</button>
+          ))}
+        </div>
+        <span className="grow" />
+        {canManage && (
+          <button type="button" className="btn btn-primary" disabled={runDetection.isPending}
+            onClick={() => runDetection.mutate()}>
+            {runDetection.isPending ? <span className="spinner" /> : <Icon name="refresh" size={15} />}
+            Run detection now
+          </button>
+        )}
+      </div>
+
+      <div className="kpi-grid" style={{ marginBottom: 0 }}>
+        <Kpi icon="alert" label="Active Alerts" value={String(d.active_alerts)} delay={0}
+          tint="#FBF0DA" color="#DC8A03"
+          sub={<>{sev.CRITICAL ?? 0} critical · {sev.HIGH ?? 0} high · {sev.MEDIUM ?? 0} medium · {sev.LOW ?? 0} low</>} />
+        <Kpi icon="zap" label="Escalated" value={String(d.escalated_alerts)} delay={70}
+          tint="#FCEBEC" color="#E5484D" sub={<>Past escalation deadline or manually escalated</>} />
+        <Kpi icon="factory" label="Machines with Repeats" value={String(d.machine_wise_repeated_defects.length)} delay={140}
+          tint="#E4EEFD" color="#0B5CE6"
+          sub={<>{d.machine_wise_repeated_defects.reduce((a, m) => a + m.repeat_ng_count, 0)} repeat NGs in open alerts</>} />
+        <Kpi icon="list" label="Unresolved Patterns" value={String(d.unresolved_patterns.length)} delay={210}
+          tint="#E4F4EC" color="#079455" sub={<>Active defect patterns being tracked</>} />
+      </div>
+
+      <div className="grid-main">
+        <div className="stack">
+          <div className="card">
+            <div className="card-head">
+              <div><h2>Open Alerts &amp; Escalations</h2>
+                <div className="sub">Repeat NG patterns from the backend detector — acknowledge, escalate, resolve or close with remarks</div></div>
+            </div>
+            <div className="toolbar">
+              <select className="input" style={{ width: 180 }} aria-label="Filter by status"
+                value={status} onChange={(e) => setStatus(e.target.value)}>
+                <option value="">All statuses</option>
+                {ALERT_STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
+              </select>
+              <select className="input" style={{ width: 170 }} aria-label="Filter by severity"
+                value={severity} onChange={(e) => setSeverity(e.target.value)}>
+                <option value="">All severities</option>
+                {SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </div>
+            {alerts.isLoading ? <SkeletonRows rows={4} />
+              : alerts.isError ? <ErrorState error={alerts.error} onRetry={() => alerts.refetch()} />
+              : (alerts.data ?? []).length === 0
+                ? <EmptyState icon="check" title="No alerts match"
+                    hint="No repeat-defect alerts for this filter. Detection also runs automatically on inspection submission." />
+                : (
+                  <div className="table-wrap" style={{ boxShadow: 'none' }}>
+                    <table>
+                      <thead><tr>
+                        <th>Severity</th><th>Machine / Area</th><th>Checkpoint</th><th>Repeats</th>
+                        <th>Status</th><th>Raised</th>{canManage && <th aria-label="Actions" />}
+                      </tr></thead>
+                      <tbody>
+                        {(alerts.data ?? []).map((a) => (
+                          <tr key={a.id}>
+                            <td><Pill cls={severityPill(a.severity)}>{a.severity}</Pill></td>
+                            <td>
+                              <div className="td-main mono">{a.machine_code ?? 'Area-wide'}</div>
+                              <div className="td-sub">{a.area_name ?? a.area_code ?? '—'} · {a.scope}</div>
+                            </td>
+                            <td><span className="tag mono">{a.checkpoint_code ?? '—'}</span>
+                              <div className="td-sub">{a.trigger.replace(/_/g, ' ').toLowerCase()}</div></td>
+                            <td className="num"><b>{a.repeat_count}</b> NG / {a.window_hours}h
+                              <div className="td-sub">threshold {a.threshold_count}</div></td>
+                            <td><Pill cls={alertStatusPill(a.status)}>{a.status.replace(/_/g, ' ')}</Pill>
+                              {a.escalation_deadline && a.status !== 'RESOLVED' && a.status !== 'CLOSED' && (
+                                <div className="td-sub">escalates {fmtDate(a.escalation_deadline)}</div>)}
+                              {a.resolution_remarks && <div className="td-sub">“{a.resolution_remarks}”</div>}</td>
+                            <td>{timeAgo(a.created_at)}<div className="td-sub">{fmtDate(a.created_at)}</div></td>
+                            {canManage && (
+                              <td><div className="row-actions">
+                                {alertActions(a.status).map((action) => (
+                                  <button type="button" key={action}
+                                    className={`btn btn-sm ${action === 'resolve' ? 'btn-ok' : action === 'escalate' ? 'btn-ng' : ''}`}
+                                    onClick={() => { setActing({ alert: a, action }); setRemarks(''); }}>
+                                    {ACTION_LABEL[action]}
+                                  </button>
+                                ))}
+                              </div></td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+          </div>
+
+          <div className="card">
+            <div className="card-head">
+              <div><h2>Historical Trend</h2><div className="sub">Inspections with NG vs alerts raised, last {days} days</div></div>
+            </div>
+            {trend.every((t) => t['Inspections with NG'] === 0 && t['Alerts raised'] === 0)
+              ? <EmptyState icon="chart" title="No NG activity in this window" hint="Trend bars appear as inspections with NG verdicts are submitted." />
+              : (
+                <ResponsiveContainer width="100%" height={230}>
+                  <BarChart data={trend} margin={{ top: 8, right: 12, left: -14, bottom: 0 }} barCategoryGap="30%">
+                    <CartesianGrid strokeDasharray="3 6" stroke="#E1EAF4" vertical={false} />
+                    <XAxis dataKey="date" tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
+                    <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(11,92,230,.055)' }} />
+                    <Bar dataKey="Inspections with NG" fill="#E5484D" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="Alerts raised" fill="#0B5CE6" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+          </div>
+        </div>
+
+        <div className="stack">
+          <div className="card">
+            <div className="card-head">
+              <div><h2>Most Frequent NG Checkpoints</h2><div className="sub">Checkpoint codes as configured — last {days} days</div></div>
+            </div>
+            {d.most_frequent_ng_checkpoints.length === 0
+              ? <EmptyState icon="award" title="Zero NG verdicts" hint="No checkpoint failed in this window." />
+              : d.most_frequent_ng_checkpoints.map((c) => (
+                <div key={c.checkpoint_code} className="mini-row">
+                  <span className="tag mono">{c.checkpoint_code}</span>
+                  <div className="bar-track" style={{ flex: 1 }} role="img" aria-label={`${c.ng_count} NG inspections`}>
+                    <div className="bar-fill" style={{ width: `${(c.ng_count / maxNg) * 100}%`, background: '#E5484D' }} />
+                  </div>
+                  <b className="num">{c.ng_count}</b>
+                </div>
+              ))}
+          </div>
+          <div className="card">
+            <div className="card-head">
+              <div><h2>Machine-wise Repeated Defects</h2><div className="sub">Open alerts per machine</div></div>
+            </div>
+            {d.machine_wise_repeated_defects.length === 0
+              ? <EmptyState icon="factory" title="No machine repeats" hint="No machine currently has an open repeat-defect alert." />
+              : d.machine_wise_repeated_defects.map((m) => (
+                <div key={m.machine_code} className="mini-row">
+                  <span className="td-main mono">{m.machine_code}</span>
+                  <span style={{ flex: 1 }} />
+                  <Pill cls="pill-warn">{m.open_alerts} open</Pill>
+                  <b className="num">{m.repeat_ng_count} NG</b>
+                </div>
+              ))}
+          </div>
+          <div className="card">
+            <div className="card-head">
+              <div><h2>Unresolved Patterns</h2><div className="sub">Active patterns, most recent first</div></div>
+            </div>
+            {d.unresolved_patterns.length === 0
+              ? <EmptyState icon="check" title="No active patterns" hint="Patterns appear when the same checkpoint repeats NG on a machine or area." />
+              : d.unresolved_patterns.slice(0, 10).map((p) => (
+                <div key={p.id} className="mini-row">
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="td-main mono">{p.machine_code ?? p.area_code ?? '—'} · {p.checkpoint_code ?? '—'}</div>
+                    <div className="td-sub">{p.scope} · last seen {p.last_seen_at ? timeAgo(p.last_seen_at) : '—'}</div>
+                  </div>
+                  <b className="num">{p.total_ng_count} NG</b>
+                </div>
+              ))}
+          </div>
+        </div>
+      </div>
+
+      {acting && (
+        <Modal title={`${ACTION_LABEL[acting.action]} alert — ${acting.alert.machine_code ?? acting.alert.area_name ?? ''} · ${acting.alert.checkpoint_code ?? ''}`}
+          onClose={() => setActing(null)}>
+          <p className="muted" style={{ marginTop: 0 }}>
+            {acting.alert.severity} severity · {acting.alert.repeat_count} repeat NG in {acting.alert.window_hours}h ·
+            currently {acting.alert.status.replace(/_/g, ' ')}.
+            {remarksRequired(acting.action) ? ' Remarks are required.' : ' Remarks are optional.'}
+          </p>
+          <div className="field">
+            <label htmlFor="alert-remarks">Remarks{remarksRequired(acting.action) ? ' *' : ''}</label>
+            <textarea id="alert-remarks" className="input" value={remarks} autoFocus
+              onChange={(e) => setRemarks(e.target.value)} maxLength={2000}
+              placeholder={acting.action === 'resolve' ? 'What was done to fix the repeat defect?' : 'Add a note for the audit trail'} />
+          </div>
+          <div className="modal-foot">
+            <button type="button" className="btn" onClick={() => setActing(null)}>Cancel</button>
+            <button type="button" className="btn btn-primary"
+              disabled={act.isPending || (remarksRequired(acting.action) && !remarks.trim())}
+              onClick={() => act.mutate()}>
+              {act.isPending ? <span className="spinner" /> : <Icon name="check" size={15} />}
+              {ACTION_LABEL[acting.action]}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+/* ================= Machine health ranking + trend ================= */
+
+function HealthTab() {
+  const [period, setPeriod] = useState<HealthPeriod>('WEEKLY');
+  const [selected, setSelected] = useState<MachineHealth | null>(null);
+  const health = useQuery({
+    queryKey: ['qi-health', period], queryFn: () => intelligenceApi.machineHealth(period),
+  });
+  const areas = useQuery({
+    queryKey: ['qi-health-areas', period], queryFn: () => intelligenceApi.areaComparison(period),
+  });
+  const history = useQuery({
+    queryKey: ['qi-health-history', selected?.machine_id],
+    queryFn: () => intelligenceApi.machineHealthHistory(selected!.machine_id),
+    enabled: !!selected,
+  });
+
+  if (health.isLoading) return <><SkeletonCards cards={3} /><div className="card"><SkeletonRows rows={6} /></div></>;
+  if (health.isError) return <ErrorState error={health.error} onRetry={() => health.refetch()} />;
+  const ranking = health.data!.ranking;
+  const scored = ranking.filter((r) => !isInsufficient(r));
+  const points = trendPoints(history.data ?? []);
+
+  return (
+    <div className="stack">
+      <div className="toolbar" style={{ marginBottom: 0 }}>
+        <div className="chip-row" role="group" aria-label="Health period">
+          {(['DAILY', 'WEEKLY', 'MONTHLY'] as HealthPeriod[]).map((p) => (
+            <button type="button" key={p} aria-pressed={period === p}
+              className={`chip ${period === p ? 'active' : ''}`} onClick={() => setPeriod(p)}>
+              {p.charAt(0) + p.slice(1).toLowerCase()}
+            </button>
+          ))}
+        </div>
+        <span className="grow" />
+        <span className="muted" style={{ fontSize: 13 }}>
+          {scored.length} scored · {ranking.length - scored.length} insufficient data
+        </span>
+      </div>
+
+      <div className="card">
+        <div className="card-head">
+          <div><h2>Machine Health Ranking — {period.toLowerCase()}</h2>
+            <div className="sub">{health.data!.disclaimer}</div></div>
+        </div>
+        {ranking.length === 0
+          ? <EmptyState icon="factory" title="No machines to rank" hint="Machines appear here once master data exists." />
+          : (
+            <div className="table-wrap" style={{ boxShadow: 'none' }}>
+              <table>
+                <thead><tr>
+                  <th>#</th><th>Machine</th><th>Area</th><th style={{ minWidth: 190 }}>Score</th>
+                  <th>Category</th><th>Inspections</th><th aria-label="Trend" />
+                </tr></thead>
+                <tbody>
+                  {ranking.map((r, i) => (
+                    <tr key={r.machine_id} className={selected?.machine_id === r.machine_id ? 'clickable notif-unread' : 'clickable'}
+                      onClick={() => setSelected(r)}>
+                      <td className="num muted">{i + 1}</td>
+                      <td><div className="td-main mono">{r.machine_code ?? '—'}</div>
+                        <div className="td-sub">{r.machine_name ?? ''}</div></td>
+                      <td>{r.area_code ?? '—'}</td>
+                      <td>
+                        {isInsufficient(r)
+                          ? <span className="muted">Not scored — needs more inspections</span>
+                          : (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                              <div className="bar-track" style={{ flex: 1 }} role="img"
+                                aria-label={`Health score ${formatScore(r.score)} of 100`}>
+                                <div className="bar-fill"
+                                  style={{ width: `${scoreBarWidth(r.score)}%`, background: scoreColor(r.score) }} />
+                              </div>
+                              <b className="num">{formatScore(r.score)}</b>
+                            </div>
+                          )}
+                      </td>
+                      <td><Pill cls={healthCategoryPill(r.category)}>{healthCategoryLabel(r.category)}</Pill></td>
+                      <td className="num">{r.inspection_count}</td>
+                      <td><button type="button" className="btn btn-sm" onClick={(e) => { e.stopPropagation(); setSelected(r); }}>
+                        <Icon name="chart" size={14} /> Trend</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        <p className="muted" style={{ fontSize: 12.5, marginBottom: 0 }}>
+          INSUFFICIENT_DATA machines are never shown as healthy — the backend withholds the score until the
+          configured minimum inspection count is met. Bands/weights are proposed configuration, not official standards.
+        </p>
+      </div>
+
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-head">
+            <div><h2>{selected ? `Score Trend — ${selected.machine_code ?? ''}` : 'Score Trend'}</h2>
+              <div className="sub">{selected ? 'Recorded health scores over time (append-only history)' : 'Select a machine above to see its trend'}</div></div>
+          </div>
+          {!selected
+            ? <EmptyState icon="chart" title="No machine selected" hint="Click any ranking row to load its recorded score history." />
+            : history.isLoading ? <SkeletonRows rows={3} />
+            : history.isError ? <ErrorState error={history.error} onRetry={() => history.refetch()} />
+            : points.length === 0
+              ? <EmptyState icon="chart" title="No scored history yet"
+                  hint="History points are recorded when scores are computed; insufficient-data periods have no score to plot." />
+              : (
+                <>
+                  <ResponsiveContainer width="100%" height={220}>
+                    <LineChart data={points} margin={{ top: 8, right: 12, left: -14, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 6" stroke="#E1EAF4" vertical={false} />
+                      <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
+                      <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
+                      <Tooltip contentStyle={tooltipStyle} />
+                      <Line type="monotone" dataKey="score" name="Health score" stroke="#0B5CE6"
+                        strokeWidth={2.6} dot={{ r: 3.5 }} />
+                    </LineChart>
+                  </ResponsiveContainer>
+                  {selected.explanation.length > 0 && (
+                    <ul className="muted" style={{ fontSize: 13, margin: '10px 0 0', paddingLeft: 18 }}>
+                      {selected.explanation.map((x) => <li key={x}>{x}</li>)}
+                    </ul>
+                  )}
+                </>
+              )}
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <div><h2>Area Comparison</h2><div className="sub">Average score of scored machines per area — {period.toLowerCase()}</div></div>
+          </div>
+          {areas.isLoading ? <SkeletonRows rows={3} />
+            : areas.isError ? <ErrorState error={areas.error} onRetry={() => areas.refetch()} />
+            : (areas.data?.areas ?? []).length === 0
+              ? <EmptyState icon="factory" title="No area data" hint="Area comparison appears once machines are scored." />
+              : (areas.data!.areas).map((a) => (
+                <div key={a.area_code} className="mini-row">
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="td-main">{a.area_name ?? a.area_code}</div>
+                    <div className="td-sub">{a.machines} machines · {a.insufficient_data} insufficient data ·{' '}
+                      {Object.entries(a.categories).map(([c, n]) => `${healthCategoryLabel(c)} ${n}`).join(' · ')}</div>
+                  </div>
+                  {a.average_score === null
+                    ? <Pill cls="pill-muted">Insufficient data</Pill>
+                    : <b className="num" style={{ color: scoreColor(a.average_score), fontSize: 17 }}>
+                        {formatScore(a.average_score)}</b>}
+                </div>
+              ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ================= Shift handover management ================= */
+
+function HandoverTab({ canManage }: { canManage: boolean }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [shiftId, setShiftId] = useState('');
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [ack, setAck] = useState<{ handover: Handover; role: 'OUTGOING' | 'INCOMING' } | null>(null);
+  const [remarks, setRemarks] = useState('');
+  const [pdfBusy, setPdfBusy] = useState<string | null>(null);
+
+  const shifts = useQuery({ queryKey: ['qi-shifts'], queryFn: intelligenceApi.shifts });
+  const handovers = useQuery({ queryKey: ['qi-handovers'], queryFn: intelligenceApi.handovers });
+  const detail = useQuery({
+    queryKey: ['qi-handover', detailId],
+    queryFn: () => intelligenceApi.handover(detailId!),
+    enabled: !!detailId,
+  });
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['qi-handovers'] });
+    qc.invalidateQueries({ queryKey: ['qi-handover'] });
+  };
+  const generate = useMutation({
+    mutationFn: () => intelligenceApi.generateHandover(shiftId),
+    onSuccess: (h) => {
+      toast('success', h.created ? 'Handover generated for the last completed shift' : 'Handover already exists for that shift — opened it');
+      setDetailId(h.id); invalidate();
+    },
+    onError: (e) => toast('error', errText(e)),
+  });
+  const generateDue = useMutation({
+    mutationFn: intelligenceApi.generateDueHandovers,
+    onSuccess: (r) => {
+      const created = r.generated.filter((g) => g.created).length;
+      toast('success', `Due handovers checked: ${created} generated, ${r.generated.length - created} already present`);
+      invalidate();
+    },
+    onError: (e) => toast('error', errText(e)),
+  });
+  const acknowledge = useMutation({
+    mutationFn: () => intelligenceApi.acknowledgeHandover(ack!.handover.id, ack!.role, remarks),
+    onSuccess: () => {
+      toast('success', `${ack!.role === 'OUTGOING' ? 'Outgoing' : 'Incoming'} acknowledgement recorded`);
+      setAck(null); setRemarks(''); invalidate();
+    },
+    onError: (e) => toast('error', errText(e)),
+  });
+  const downloadPdf = async (id: string) => {
+    setPdfBusy(id);
+    try { await intelligenceApi.downloadHandoverPdf(id); }
+    catch (e) { toast('error', errText(e)); }
+    finally { setPdfBusy(null); }
+  };
+
+  const ackRoles = (h: Handover) => new Set(h.acknowledgements.map((a) => a.ack_role));
+
+  return (
+    <div className="stack">
+      <div className="card">
+        <div className="card-head">
+          <div><h2>Generate Handover</h2>
+            <div className="sub">Backend-calculated summary for the most recently completed shift instance. Duplicate-proof — regenerating opens the existing record.</div></div>
+        </div>
+        {shifts.isLoading ? <SkeletonRows rows={2} />
+          : shifts.isError ? <ErrorState error={shifts.error} onRetry={() => shifts.refetch()} />
+          : (shifts.data ?? []).length === 0
+            ? <EmptyState icon="clock" title="No shifts configured" hint="Shift timings must be configured by Quality before handovers can be generated." />
+            : (
+              <>
+                <div className="toolbar" style={{ marginBottom: 0 }}>
+                  <select className="input grow" aria-label="Select shift" value={shiftId}
+                    onChange={(e) => setShiftId(e.target.value)}>
+                    <option value="">Select a shift…</option>
+                    {(shifts.data ?? []).map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.area_name ?? s.area_code ?? 'Area'} — {s.name} ({s.start_time}–{s.end_time} {s.timezone})
+                        {s.is_demo ? ' · DEMO timing' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  {canManage && (
+                    <>
+                      <button type="button" className="btn btn-primary"
+                        disabled={!shiftId || generate.isPending} onClick={() => generate.mutate()}>
+                        {generate.isPending ? <span className="spinner" /> : <Icon name="plus" size={15} />}
+                        Generate handover
+                      </button>
+                      <button type="button" className="btn" disabled={generateDue.isPending}
+                        onClick={() => generateDue.mutate()}>
+                        {generateDue.isPending ? <span className="spinner" /> : <Icon name="refresh" size={15} />}
+                        Generate all due
+                      </button>
+                    </>
+                  )}
+                </div>
+                {(shifts.data ?? []).some((s) => s.is_demo) && (
+                  <p className="muted" style={{ fontSize: 12.5, marginBottom: 0 }}>
+                    Shifts marked <b>DEMO timing</b> use proposed demo timings — the plant must confirm real
+                    shift timings per area before relying on these handovers.
+                  </p>
+                )}
+              </>
+            )}
+      </div>
+
+      <div className="card">
+        <div className="card-head">
+          <div><h2>Shift Handovers</h2><div className="sub">Outgoing review, then incoming acknowledgement — both sides recorded with remarks</div></div>
+        </div>
+        {handovers.isLoading ? <SkeletonRows rows={4} />
+          : handovers.isError ? <ErrorState error={handovers.error} onRetry={() => handovers.refetch()} />
+          : (handovers.data ?? []).length === 0
+            ? <EmptyState icon="clock" title="No handovers yet" hint="Generate one for a completed shift above, or use “Generate all due”." />
+            : (
+              <div className="table-wrap" style={{ boxShadow: 'none' }}>
+                <table>
+                  <thead><tr>
+                    <th>Shift</th><th>Period</th><th>Summary</th><th>Status</th><th>Acknowledged</th>
+                    <th aria-label="Actions" />
+                  </tr></thead>
+                  <tbody>
+                    {(handovers.data ?? []).map((h) => {
+                      const roles = ackRoles(h);
+                      return (
+                        <tr key={h.id} className="clickable" onClick={() => setDetailId(h.id)}>
+                          <td><div className="td-main">{h.shift_name ?? '—'}
+                              {h.shift_is_demo && <> <Pill cls="pill-warn">DEMO</Pill></>}</div>
+                            <div className="td-sub">{h.area_name ?? h.area_code ?? '—'} · {h.generation.toLowerCase()}</div></td>
+                          <td>{fmtDate(h.period_start)}<div className="td-sub">to {fmtDate(h.period_end)}</div></td>
+                          <td className="num">{summaryNumber(h.summary, 'total_inspections')} inspections ·{' '}
+                            {summaryNumber(h.summary, 'rejected')} rejected
+                            <div className="td-sub">{summaryNumber(h.summary, 'open_escalations')} open escalations ·{' '}
+                              {summaryNumber(h.summary, 'pending_quality_reviews')} pending reviews</div></td>
+                          <td><Pill cls={handoverStatusPill(h.status)}>{h.status.replace(/_/g, ' ')}</Pill></td>
+                          <td>
+                            <Pill cls={roles.has('OUTGOING') ? 'pill-ok' : 'pill-muted'}>Outgoing</Pill>{' '}
+                            <Pill cls={roles.has('INCOMING') ? 'pill-ok' : 'pill-muted'}>Incoming</Pill>
+                          </td>
+                          <td><div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                            {!roles.has('OUTGOING') && (
+                              <button type="button" className="btn btn-sm"
+                                onClick={() => { setAck({ handover: h, role: 'OUTGOING' }); setRemarks(''); }}>
+                                Outgoing ack</button>)}
+                            {roles.has('OUTGOING') && !roles.has('INCOMING') && (
+                              <button type="button" className="btn btn-sm btn-ok"
+                                onClick={() => { setAck({ handover: h, role: 'INCOMING' }); setRemarks(''); }}>
+                                Incoming ack</button>)}
+                            <button type="button" className="btn btn-sm" disabled={pdfBusy === h.id}
+                              onClick={() => downloadPdf(h.id)}>
+                              {pdfBusy === h.id ? <span className="spinner" /> : <Icon name="download" size={14} />} PDF
+                            </button>
+                          </div></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+      </div>
+
+      {detailId && (
+        <Modal wide title="Shift Handover Detail" onClose={() => setDetailId(null)}>
+          {detail.isLoading ? <SkeletonRows rows={5} />
+            : detail.isError ? <ErrorState error={detail.error} onRetry={() => detail.refetch()} />
+            : detail.data && <HandoverDetail h={detail.data} onPdf={() => downloadPdf(detail.data!.id)} pdfBusy={pdfBusy === detail.data.id} />}
+        </Modal>
+      )}
+
+      {ack && (
+        <Modal title={`${ack.role === 'OUTGOING' ? 'Outgoing' : 'Incoming'} acknowledgement`}
+          onClose={() => setAck(null)}>
+          <p className="muted" style={{ marginTop: 0 }}>
+            {ack.handover.shift_name ?? 'Shift'} · {ack.handover.area_name ?? ''} ·{' '}
+            {fmtDate(ack.handover.period_start)} to {fmtDate(ack.handover.period_end)}.
+            {ack.role === 'INCOMING' && ' The incoming acknowledgement must come from a different user than the outgoing one.'}
+          </p>
+          <div className="field">
+            <label htmlFor="ack-remarks">Remarks (optional)</label>
+            <textarea id="ack-remarks" className="input" value={remarks} autoFocus maxLength={2000}
+              onChange={(e) => setRemarks(e.target.value)}
+              placeholder="Anything the next shift must watch" />
+          </div>
+          <div className="modal-foot">
+            <button type="button" className="btn" onClick={() => setAck(null)}>Cancel</button>
+            <button type="button" className="btn btn-primary" disabled={acknowledge.isPending}
+              onClick={() => acknowledge.mutate()}>
+              {acknowledge.isPending ? <span className="spinner" /> : <Icon name="check" size={15} />}
+              Acknowledge as {ack.role.toLowerCase()}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function HandoverDetail({ h, onPdf, pdfBusy }: { h: Handover; onPdf: () => void; pdfBusy: boolean }) {
+  const s = h.summary;
+  const ngSummary = Array.isArray(s.ng_checkpoint_summary)
+    ? (s.ng_checkpoint_summary as { checkpoint_code: string; ng_count: number }[]) : [];
+  const attention = Array.isArray(s.machines_requiring_attention)
+    ? (s.machines_requiring_attention as { machine_code: string | null; score: number | null; category: string }[]) : [];
+  return (
+    <div className="stack" style={{ gap: 16 }}>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <b>{h.shift_name ?? 'Shift'}</b>
+        {h.shift_is_demo && <Pill cls="pill-warn">DEMO timing</Pill>}
+        <Pill cls={handoverStatusPill(h.status)}>{h.status.replace(/_/g, ' ')}</Pill>
+        <span className="muted">{h.area_name ?? h.area_code ?? ''} · {fmtDate(h.period_start)} → {fmtDate(h.period_end)}</span>
+        <span style={{ flex: 1 }} />
+        <button type="button" className="btn btn-sm" disabled={pdfBusy} onClick={onPdf}>
+          {pdfBusy ? <span className="spinner" /> : <Icon name="download" size={14} />} Download PDF
+        </button>
+      </div>
+      <div className="meta-grid">
+        {([['Total inspections', 'total_inspections'], ['Approved', 'approved'], ['Rejected', 'rejected'],
+           ['Pending', 'pending'], ['Under review', 'under_review'],
+           ['Repeat-defect alerts open', 'repeat_defect_alerts_open'],
+           ['Open escalations', 'open_escalations'], ['Pending quality reviews', 'pending_quality_reviews'],
+          ] as const).map(([label, key]) => (
+          <div key={key}><div className="k">{label}</div><div className="v num">{summaryNumber(s, key)}</div></div>
+        ))}
+      </div>
+      {ngSummary.length > 0 && (
+        <div>
+          <div className="k muted" style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase' }}>
+            NG checkpoints this shift</div>
+          <div style={{ marginTop: 6 }}>
+            {ngSummary.map((r) => (
+              <span key={r.checkpoint_code} className="tag mono">{r.checkpoint_code} × {r.ng_count}</span>
+            ))}
+          </div>
+        </div>
+      )}
+      {attention.length > 0 && (
+        <div>
+          <div className="k muted" style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase' }}>
+            Machines requiring attention</div>
+          {attention.map((m, i) => (
+            <div key={`${m.machine_code}-${i}`} className="mini-row">
+              <span className="td-main mono">{m.machine_code ?? '—'}</span>
+              <span style={{ flex: 1 }} />
+              <Pill cls={healthCategoryPill(m.category)}>{healthCategoryLabel(m.category)}</Pill>
+              <b className="num">{formatScore(m.score)}</b>
+            </div>
+          ))}
+          <p className="muted" style={{ fontSize: 12.5 }}>{HEALTH_DISCLAIMER}</p>
+        </div>
+      )}
+      <div>
+        <div className="k muted" style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase' }}>
+          Open items ({(h.items ?? []).length})</div>
+        {(h.items ?? []).length === 0
+          ? <p className="muted" style={{ fontSize: 13.5 }}>No open items carried into this handover.</p>
+          : (h.items ?? []).map((item) => (
+            <div key={item.id} className="mini-row">
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="td-main">{item.title}</div>
+                <div className="td-sub">{item.item_type.replace(/_/g, ' ').toLowerCase()}</div>
+              </div>
+              <Pill cls={item.status === 'OPEN' ? 'pill-warn' : 'pill-ok'}>{item.status}</Pill>
+            </div>
+          ))}
+      </div>
+      <div>
+        <div className="k muted" style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase' }}>
+          Acknowledgements</div>
+        {h.acknowledgements.length === 0
+          ? <p className="muted" style={{ fontSize: 13.5 }}>Not acknowledged yet — outgoing review first, then incoming.</p>
+          : h.acknowledgements.map((a) => (
+            <div key={a.id} className="mini-row">
+              <Pill cls="pill-info">{a.ack_role}</Pill>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="td-main">{a.user_name ?? '—'}</div>
+                {a.remarks && <div className="td-sub">“{a.remarks}”</div>}
+              </div>
+              <span className="muted" style={{ fontSize: 12.5 }}>{fmtDate(a.acknowledged_at)}</span>
+            </div>
+          ))}
+      </div>
+    </div>
+  );
+}

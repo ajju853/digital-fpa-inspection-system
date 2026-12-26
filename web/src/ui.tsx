@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from './api';
 
 /* ---------- icons (inline SVG, stroke style) ---------- */
@@ -42,7 +42,7 @@ export function Icon({ name, size = 18, className }: { name: string; size?: numb
 export function Logo({ size = 38 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#6366F1" /><stop offset=".55" stopColor="#7C3AED" /><stop offset="1" stopColor="#06B6D4" /></linearGradient></defs>
+      <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#0B5CE6" /><stop offset=".6" stopColor="#0096C7" /><stop offset="1" stopColor="#00A88F" /></linearGradient></defs>
       <path fill="url(#lg)" d="M16 1.5l11.5 4.2V15c0 7.8-5 13.2-11.5 15.5C9.5 28.2 4.5 22.8 4.5 15V5.7z" />
       <path fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" d="M10.5 16.2l4 4 7-8.4" />
     </svg>
@@ -65,7 +65,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={`toast toast-${t.kind}`}>
+          <div key={t.id} className={`toast toast-${t.kind}`} role={t.kind === 'error' ? 'alert' : undefined}>
             <Icon name={t.kind === 'success' ? 'check' : t.kind === 'error' ? 'alert' : 'bell'} size={16} />
             <span>{t.text}</span>
           </div>
@@ -97,21 +97,21 @@ const STATUS_META: Record<string, { label: string; cls: string; icon: string }> 
 };
 export function StatusPill({ status }: { status: string }) {
   const m = STATUS_META[status] ?? { label: status.replace(/_/g, ' '), cls: 'muted', icon: 'clock' };
-  return <span className={`pill pill-${m.cls}`}><Icon name={m.icon} size={12} />{m.label}</span>;
+  return <span className={`pill pill-${m.cls}`}><i className="pill-dot" />{m.label}</span>;
 }
 export function VerdictPill({ verdict }: { verdict: string | null }) {
-  if (!verdict) return <span className="pill pill-muted">— Not recorded</span>;
-  if (verdict === 'PASS' || verdict === 'OK') return <span className="pill pill-ok"><Icon name="check" size={12} />OK</span>;
-  if (verdict === 'NG' || verdict === 'FAIL') return <span className="pill pill-ng"><Icon name="x" size={12} />NG</span>;
-  return <span className="pill pill-info">{verdict}</span>;
+  if (!verdict) return <span className="pill pill-muted"><i className="pill-dot" />Not recorded</span>;
+  if (verdict === 'PASS' || verdict === 'OK') return <span className="pill pill-ok"><i className="pill-dot" />OK</span>;
+  if (verdict === 'NG' || verdict === 'FAIL') return <span className="pill pill-ng"><i className="pill-dot" />NG</span>;
+  return <span className="pill pill-info"><i className="pill-dot" />{verdict}</span>;
 }
 
 /* ---------- states ---------- */
 export function SkeletonRows({ rows = 6 }: { rows?: number }) {
-  return <div className="skeleton-wrap" aria-busy="true">{Array.from({ length: rows }).map((_, i) => <div key={i} className="skeleton-row" style={{ animationDelay: `${i * 70}ms` }} />)}</div>;
+  return <div className="skeleton-wrap" role="status" aria-busy="true" aria-label="Loading">{Array.from({ length: rows }).map((_, i) => <div key={i} className="skeleton-row" style={{ animationDelay: `${i * 70}ms` }} />)}</div>;
 }
 export function SkeletonCards({ cards = 4 }: { cards?: number }) {
-  return <div className="kpi-grid" aria-busy="true">{Array.from({ length: cards }).map((_, i) => <div key={i} className="skeleton-card" style={{ animationDelay: `${i * 70}ms` }} />)}</div>;
+  return <div className="kpi-grid" role="status" aria-busy="true" aria-label="Loading">{Array.from({ length: cards }).map((_, i) => <div key={i} className="skeleton-card" style={{ animationDelay: `${i * 70}ms` }} />)}</div>;
 }
 export function EmptyState({ icon = 'clipboard', title, hint, action }: { icon?: string; title: string; hint?: string; action?: ReactNode }) {
   return (
@@ -126,7 +126,7 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry: () => 
     <div className="empty empty-error" role="alert">
       <div className="empty-icon"><Icon name="alert" size={30} /></div>
       <h3>Couldn’t load this</h3><p>{errText(error)}</p>
-      <button className="btn btn-primary" onClick={onRetry}><Icon name="refresh" size={15} /> Retry</button>
+      <button type="button" className="btn btn-primary" onClick={onRetry}><Icon name="refresh" size={15} /> Retry</button>
     </div>
   );
 }
@@ -141,10 +141,30 @@ export function PageHead({ title, sub, actions }: { title: string; sub?: string;
 
 /* ---------- modal ---------- */
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose); closeRef.current = onClose;
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const node = ref.current;
+    const focusables = () => Array.from(node?.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])') ?? []);
+    (focusables()[0] ?? node)?.focus();
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') { e.preventDefault(); closeRef.current(); return; }
+      if (e.key !== 'Tab') return;
+      const items = focusables();
+      if (items.length === 0) return;
+      const first = items[0]; const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('keydown', onKey); previouslyFocused?.focus?.(); };
+  }, []);
   return (
     <div className="modal-backdrop" onClick={onClose} role="presentation">
-      <div className={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head"><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" size={18} /></button></div>
+      <div ref={ref} tabIndex={-1} className={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head"><h2>{title}</h2><button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" size={18} /></button></div>
         {children}
       </div>
     </div>

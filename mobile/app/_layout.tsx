@@ -1,19 +1,38 @@
 import React from 'react';
-import { Stack } from 'expo-router';
+import { Stack, useRouter, useSegments } from 'expo-router';
+import { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { AppProvider } from '../src/lib/store';
+import { AppProvider, useApp } from '../src/lib/store';
 import { C } from '../src/theme';
+import { passwordChangeRedirect } from '../src/lib/session';
 
+const PUBLIC_SEGMENTS = ['', 'index', 'login', 'forgot-password', 'settings'];
+/** Deep-link guard: every non-public stack screen requires a session.
+ * Settings stays public so the server URL can be fixed before login. */
+function AuthGuard() {
+  const { ready, user } = useApp(); const router = useRouter(); const segments = useSegments();
+  useEffect(() => {
+    if (!ready) return;
+    const seg = segments[0] ?? '';
+    const pwRedirect = passwordChangeRedirect(user, seg);
+    if (!user && !PUBLIC_SEGMENTS.includes(seg)) router.replace('/login');
+    else if (pwRedirect) router.replace(pwRedirect as any);
+    else if (user && seg === 'login') router.replace('/(tabs)');
+  }, [ready, user, segments, router]);
+  return null;
+}
 export default function RootLayout() {
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: C.ink }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: C.bg }}>
       <AppProvider>
-        <StatusBar style="light" />
-        <Stack screenOptions={{ headerStyle: { backgroundColor: C.ink }, headerTintColor: C.text, headerTitleStyle: { fontWeight: '800' }, contentStyle: { backgroundColor: C.ink }, animation: 'slide_from_right' }}>
+        <StatusBar style="dark" />
+        <AuthGuard />
+        <Stack screenOptions={{ headerStyle: { backgroundColor: C.card }, headerTintColor: C.text, headerTitleStyle: { fontWeight: '800', color: C.text, letterSpacing: -0.2 }, headerShadowVisible: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="login" options={{ headerShown: false }} />
           <Stack.Screen name="forgot-password" options={{ title: 'Forgot password' }} />
+          <Stack.Screen name="change-password" options={{ title: 'Change password', headerBackVisible: false, gestureEnabled: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="areas" options={{ title: 'Production areas' }} />
           <Stack.Screen name="machines" options={{ title: 'Machines' }} />

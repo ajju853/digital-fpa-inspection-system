@@ -82,13 +82,19 @@ export default function Machines() {
   return (
     <>
       <PageHead title="Machines" sub={`${machines.data?.total ?? '—'} stations · ${active} active · QR identity for scan-to-inspect`}
-        actions={manage ? <button className="btn btn-primary" onClick={() => openForm('new')}><Icon name="plus" size={15} /> Add Machine</button> : undefined} />
+        actions={manage ? <button type="button" className="btn btn-primary" onClick={() => openForm('new')}><Icon name="plus" size={15} /> Add Machine</button> : undefined} />
 
+      {areas.isError && <ErrorState error={areas.error} onRetry={() => areas.refetch()} />}
+      {(machines.data?.total ?? 0) > (machines.data?.data.length ?? 0) && (
+        <div className="banner banner-warn"><Icon name="alert" size={18} />
+          <div><b>Showing first {machines.data?.data.length} of {machines.data?.total} machines</b>Search and area filters apply to this loaded set only.</div>
+        </div>
+      )}
       <div className="toolbar">
         <div className="chip-row">
-          <button className={`chip ${areaId === 'ALL' ? 'active' : ''}`} onClick={() => setAreaId('ALL')}>All areas · {machines.data?.total ?? 0}</button>
+          <button type="button" aria-pressed={areaId === 'ALL'} className={`chip ${areaId === 'ALL' ? 'active' : ''}`} onClick={() => setAreaId('ALL')}>All areas · {machines.data?.total ?? 0}</button>
           {(areas.data ?? []).map((a) => (
-            <button key={a.id} className={`chip ${areaId === a.id ? 'active' : ''}`} onClick={() => setAreaId(a.id)}>
+            <button type="button" key={a.id} aria-pressed={areaId === a.id} className={`chip ${areaId === a.id ? 'active' : ''}`} onClick={() => setAreaId(a.id)}>
               {a.name} · {a.machine_count}
             </button>
           ))}
@@ -111,17 +117,17 @@ export default function Machines() {
                   <td className="td-main mono">{m.code}</td>
                   <td><div style={{ fontWeight: 600 }}>{m.name}</div>{m.description && <div className="td-sub">{m.description}</div>}</td>
                   <td>{m.area?.name ?? '—'}</td>
-                  <td><span className={`pill ${m.is_active ? 'pill-ok' : 'pill-muted'}`}>{m.is_active ? '● Active' : '○ Inactive'}</span></td>
-                  <td className="mono small" style={{ maxWidth: 210, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.qr_payload ?? '—'}</td>
+                  <td><span className={`pill ${m.is_active ? 'pill-ok' : 'pill-muted'}`}><><i className="pill-dot" />{m.is_active ? 'Active' : 'Inactive'}</></span></td>
+                  <td className="mono small" title={m.qr_payload ?? undefined} style={{ maxWidth: 210, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.qr_payload ?? '—'}</td>
                   <td>
                     <div className="row-actions">
-                      <button className="btn btn-sm" onClick={() => setQrFor(m)} title="View QR"><Icon name="qr" size={14} /> QR</button>
-                      <button className="btn btn-sm" onClick={() => copyPayload(m)} title="Copy QR payload"><Icon name="copy" size={14} /></button>
-                      <button className="btn btn-sm" onClick={() => labelPdf(m)} title="Download QR label PDF"><Icon name="download" size={14} /> Label</button>
-                      {manage && <button className="btn btn-sm" onClick={() => openForm(m)}>Edit</button>}
+                      <button type="button" className="btn btn-sm" onClick={() => setQrFor(m)} title="View QR"><Icon name="qr" size={14} /> QR</button>
+                      <button type="button" className="btn btn-sm" onClick={() => copyPayload(m)} title="Copy QR payload" aria-label={`Copy QR payload for ${m.code}`}><Icon name="copy" size={14} /></button>
+                      <button type="button" className="btn btn-sm" onClick={() => labelPdf(m)} title="Download QR label PDF"><Icon name="download" size={14} /> Label</button>
+                      {manage && <button type="button" className="btn btn-sm" onClick={() => openForm(m)}>Edit</button>}
                       {manage && (
-                        <button className={`btn btn-sm ${m.is_active ? '' : 'btn-ok'}`} disabled={toggleActive.isPending}
-                          onClick={() => toggleActive.mutate(m)}>{m.is_active ? 'Deactivate' : 'Activate'}</button>
+                        <button type="button" className={`btn btn-sm ${m.is_active ? '' : 'btn-ok'}`} disabled={toggleActive.isPending}
+                          onClick={() => { if (!m.is_active || window.confirm(`Deactivate ${m.code}? Inspectors will no longer be able to start FPAs on it.`)) toggleActive.mutate(m); }}>{m.is_active ? 'Deactivate' : 'Activate'}</button>
                       )}
                     </div>
                   </td>
@@ -135,17 +141,17 @@ export default function Machines() {
         <Modal title={editing === 'new' ? 'Add Machine' : `Edit ${editing.code}`} onClose={() => setEditing(null)}>
           <form onSubmit={submit}>
             <div className="form-grid">
-              <div className="field"><label>Machine code</label>
-                <input className="input mono" value={form.code} disabled={editing !== 'new'} placeholder="e.g. MLD-30"
+              <div className="field"><label htmlFor="machine-code">Machine code</label>
+                <input id="machine-code" className="input mono" value={form.code} disabled={editing !== 'new'} placeholder="e.g. MLD-30"
                   onChange={(e) => setForm({ ...form, code: e.target.value })} /></div>
-              <div className="field"><label>Production area</label>
-                <select className="input" value={form.area_id} onChange={(e) => setForm({ ...form, area_id: e.target.value })}>
+              <div className="field"><label htmlFor="machine-area">Production area</label>
+                <select id="machine-area" className="input" value={form.area_id} onChange={(e) => setForm({ ...form, area_id: e.target.value })}>
                   {(areas.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                 </select></div>
-              <div className="field full"><label>Machine name</label>
-                <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
-              <div className="field full"><label>Description (optional)</label>
-                <input className="input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
+              <div className="field full"><label htmlFor="machine-name">Machine name</label>
+                <input id="machine-name" className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+              <div className="field full"><label htmlFor="machine-desc">Description (optional)</label>
+                <input id="machine-desc" className="input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
             </div>
             <div className="modal-foot">
               <button type="button" className="btn" onClick={() => setEditing(null)}>Cancel</button>
@@ -160,14 +166,15 @@ export default function Machines() {
           <p className="muted small" style={{ marginTop: 0 }}>{qrFor.name} · {qrFor.area?.name}. Inspectors scan this label to start an FPA. Replacing the QR invalidates every previously printed label.</p>
           <div className="qr-payload">{qrFor.qr_payload ?? 'No active QR — issue one below.'}</div>
           <div className="modal-foot" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
-            <button className="btn" onClick={() => copyPayload(qrFor)}><Icon name="copy" size={15} /> Copy payload</button>
-            <button className="btn" onClick={() => labelPdf(qrFor)}><Icon name="download" size={15} /> Label PDF</button>
+            <button type="button" className="btn" onClick={() => copyPayload(qrFor)}><Icon name="copy" size={15} /> Copy payload</button>
+            <button type="button" className="btn" onClick={() => labelPdf(qrFor)}><Icon name="download" size={15} /> Label PDF</button>
             {manage && (
-              <button className="btn btn-ng" disabled={replaceQr.isPending} onClick={() => replaceQr.mutate(qrFor)}>
+              <button type="button" className="btn btn-ng" disabled={replaceQr.isPending}
+                onClick={() => { if (window.confirm(`Replace QR for ${qrFor.code}? Every previously printed label becomes invalid.`)) replaceQr.mutate(qrFor); }}>
                 <Icon name="refresh" size={15} /> {replaceQr.isPending ? 'Issuing…' : 'Replace QR'}
               </button>
             )}
-            <button className="btn btn-ghost" style={{ marginLeft: 'auto' }} onClick={() => setQrFor(null)}>Close</button>
+            <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto' }} onClick={() => setQrFor(null)}>Close</button>
           </div>
         </Modal>
       )}

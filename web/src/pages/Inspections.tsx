@@ -25,7 +25,10 @@ export function InspectionTable({ rows }: { rows: Inspection[] }) {
               <td>{r.inspector?.full_name ?? '—'}</td>
               <td><StatusPill status={r.status} /></td>
               <td className="muted">{fmtDate(r.submitted_at ?? r.created_at)}</td>
-              <td><Icon name="chevR" size={16} className="muted" /></td>
+              <td><button type="button" className="btn btn-sm"
+                aria-label={`View inspection ${r.inspection_number ?? r.id.slice(0, 8)}`}
+                onClick={(e) => { e.stopPropagation(); navigate(`/inspections/${r.id}`); }}>
+                View <Icon name="chevR" size={14} /></button></td>
             </tr>
           ))}
         </tbody>
@@ -62,13 +65,13 @@ export default function Inspections() {
       <div className="toolbar">
         <div className="chip-row">
           {STATUSES.map((s) => (
-            <button key={s} className={`chip ${status === s ? 'active' : ''}`}
+            <button type="button" key={s} aria-pressed={status === s} className={`chip ${status === s ? 'active' : ''}`}
               onClick={() => { setStatus(s); setCursors([null]); }}>{s.replace('_', ' ')}</button>
           ))}
         </div>
         <div className="search-box grow" style={{ maxWidth: 340, marginLeft: 'auto' }}>
           <Icon name="search" size={16} />
-          <input className="input" placeholder="Search ref, machine, part, inspector…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search inspections" />
+          <input className="input" placeholder="Search this page: ref, machine, part, inspector…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search inspections" />
         </div>
       </div>
 
@@ -82,10 +85,10 @@ export default function Inspections() {
       <div className="pager">
         <span>Page {cursors.length}{q.data ? ` · ${rows.length} shown` : ''}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <button className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
+          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
             <Icon name="chevL" size={14} /> Previous
           </button>
-          <button className="btn btn-sm" disabled={!q.data?.has_more}
+          <button type="button" className="btn btn-sm" disabled={!q.data?.has_more}
             onClick={() => q.data?.next_cursor && setCursors((c) => [...c, q.data!.next_cursor])}>
             Next <Icon name="chevR" size={14} />
           </button>

@@ -1,7 +1,7 @@
 import uuid
 from datetime import timedelta, timezone
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session, joinedload
 
 from . import models, schemas
@@ -134,7 +134,7 @@ def change_password(body: schemas.ChangePasswordRequest,
 
 # ---------------- Users / roles ----------------
 @router.get("/users", response_model=schemas.PageOut)
-def list_users(page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
+def list_users(page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=200),
                q: str | None = None,
                user: models.User = Depends(require_permission("users:read")),
                db: Session = Depends(get_db)):
@@ -151,9 +151,16 @@ def list_users(page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=1
 
 
 @router.post("/users", response_model=schemas.UserOut, status_code=201)
-def create_user(body: schemas.UserCreate,
+def create_user(body: schemas.UserCreate, response: Response,
                 user: models.User = Depends(require_permission("users:manage")),
                 db: Session = Depends(get_db)):
+    if body.email and db.query(models.User).filter_by(email=body.email).first():
+        raise ApiError(422, "VALIDATION_ERROR", "Email already exists",
+                       {"fields": {"email": ["already exists"]}})
+    if body.employee_id and db.query(models.User).filter_by(
+            employee_id=body.employee_id).first():
+        raise ApiError(422, "VALIDATION_ERROR", "Employee ID already exists",
+                       {"fields": {"employee_id": ["already exists"]}})
     if db.query(models.User).filter_by(username=body.username).first():
         raise ApiError(422, "VALIDATION_ERROR", "Username already exists",
                        {"fields": {"username": ["already exists"]}})
@@ -172,6 +179,7 @@ def create_user(body: schemas.UserCreate,
           after={"username": new_user.username, "roles": body.roles})
     db.commit()
     db.refresh(new_user)
+    response.headers["Location"] = f"/api/v1/users/{new_user.id}"
     return user_out(new_user)
 
 
@@ -194,8 +202,25 @@ def patch_user(user_id: uuid.UUID, body: schemas.UserPatch,
     target = db.query(models.User).filter(models.User.id == user_id).first()
     if not target:
         raise ApiError(404, "NOT_FOUND", "User not found")
+    updates = body.model_dump(exclude_unset=True)
+    for field in ("full_name", "is_active"):
+        if field in updates and updates[field] is None:
+            raise ApiError(422, "VALIDATION_ERROR", f"{field} cannot be null",
+                           {"fields": {field: ["cannot be null"]}})
+    if updates.get("email") and db.query(models.User).filter(
+            models.User.email == updates["email"],
+            models.User.id != target.id).first():
+        raise ApiError(422, "VALIDATION_ERROR", "Email already exists",
+                       {"fields": {"email": ["already exists"]}})
+    if updates.get("employee_id") and db.query(models.User).filter(
+            models.User.employee_id == updates["employee_id"],
+            models.User.id != target.id).first():
+        raise ApiError(422, "VALIDATION_ERROR", "Employee ID already exists",
+                       {"fields": {"employee_id": ["already exists"]}})
+    if target.id == user.id and updates.get("is_active") is False:
+        raise ApiError(409, "CONFLICT", "You cannot deactivate your own account")
     before = {"full_name": target.full_name, "is_active": target.is_active}
-    for field, value in body.model_dump(exclude_unset=True).items():
+    for field, value in updates.items():
         setattr(target, field, value)
     target.version += 1
     audit(db, user, "USER_UPDATED", "user", target.id, before=before,
@@ -212,6 +237,12 @@ def assign_roles(user_id: uuid.UUID, body: schemas.RolesAssign,
     target = db.query(models.User).filter(models.User.id == user_id).first()
     if not target:
         raise ApiError(404, "NOT_FOUND", "User not found")
+    if target.id == user.id:
+        raise ApiError(409, "CONFLICT",
+                       "You cannot change your own roles (separation of duties)")
+    if not body.roles:
+        raise ApiError(422, "VALIDATION_ERROR", "At least one role is required",
+                       {"fields": {"roles": ["empty"]}})
     roles = db.query(models.Role).filter(models.Role.code.in_(body.roles)).all()
     if len(roles) != len(set(body.roles)):
         raise ApiError(422, "VALIDATION_ERROR", "Unknown role",
@@ -232,6 +263,8 @@ def deactivate_user(user_id: uuid.UUID,
     target = db.query(models.User).filter(models.User.id == user_id).first()
     if not target:
         raise ApiError(404, "NOT_FOUND", "User not found")
+    if target.id == user.id:
+        raise ApiError(409, "CONFLICT", "You cannot deactivate your own account")
     target.is_active = False
     db.query(models.RefreshToken).filter_by(user_id=target.id).update({"revoked_at": utcnow()})
     audit(db, user, "USER_DEACTIVATED", "user", target.id)

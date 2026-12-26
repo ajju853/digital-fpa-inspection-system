@@ -39,8 +39,9 @@ export const NAV: NavItem[] = [
   { to: '/machines', label: 'Machines', icon: 'factory', visible: (u) => can(u, 'machines:read') && !isInspectorOnly(u) },
   { to: '/parts', label: 'Parts', icon: 'box', visible: (u) => can(u, 'parts:read') && !isInspectorOnly(u) },
   { to: '/templates', label: 'Templates & Checkpoints', icon: 'list', visible: (u) => can(u, 'templates:read') },
-  { to: '/grades', label: 'Surface Grades', icon: 'layers', visible: (u) => can(u, 'grades:manage') || hasRole(u, 'QUALITY_ENGINEER', 'QUALITY_MANAGER', 'ADMINISTRATOR') },
+  { to: '/grades', label: 'Surface Grades', icon: 'layers', visible: (u) => canViewGrades(u) },
   { to: '/reports', label: 'Reports', icon: 'chart', visible: (u) => can(u, 'reports:generate') },
+  { to: '/intelligence', label: 'Quality Intelligence', icon: 'zap', visible: (u) => canViewIntelligence(u) },
   { to: '/users', label: 'Users', icon: 'users', visible: (u) => can(u, 'users:read') },
   { to: '/audit', label: 'Audit Logs', icon: 'scroll', visible: (u) => can(u, 'audit:read') },
   { to: '/settings', label: 'Settings', icon: 'gear', visible: (u) => canAny(u, ['settings:read', 'settings:manage']) },
@@ -49,5 +50,19 @@ export const NAV: NavItem[] = [
 
 export function homePath(user: User | null): string {
   if (can(user, 'dashboard:read')) return '/dashboard';
-  return '/inspections';
+  if (can(user, 'inspections:read')) return '/inspections';
+  return '/notifications';
+}
+
+/** Grades page visibility — same rule for nav and route guard. */
+export function canViewGrades(user: User | null): boolean {
+  return can(user, 'grades:manage')
+    || hasRole(user, 'QUALITY_ENGINEER', 'QUALITY_MANAGER', 'ADMINISTRATOR');
+}
+
+/** Quality Intelligence visibility — same rule for nav and route guard.
+ * Backend requires quality_alerts:read (all roles have it); dashboard:read
+ * is accepted too so QE/QM/Admin nav never disappears if permissions lag. */
+export function canViewIntelligence(user: User | null): boolean {
+  return canAny(user, ['quality_alerts:read', 'machine_health:read', 'shift_handover:read', 'dashboard:read']);
 }

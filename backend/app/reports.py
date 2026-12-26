@@ -28,14 +28,25 @@ HEADERS = ["Inspection No", "Status", "Submitted", "Area", "Machine", "Part Numb
 
 
 def _safe(value):
-    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
-        return "'" + value
+    if isinstance(value, str):
+        value = "".join(ch for ch in value
+                        if ch in "\t\n\r" or ord(ch) >= 0x20)
+        if value.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@", "|", "%"):
+            return "'" + value
     return value
 
 
 def inspection_row(insp) -> list:
-    barcodes = {b.barcode_type: b.value for b in insp.barcodes}
-    ng = [r.checkpoint.code for r in insp.checkpoint_results if r.verdict == "NG"]
+    # Multi-row reports attach column-only _report_barcodes /
+    # _report_ng_codes (see _report_inspections); single-inspection
+    # reports use the ORM collections. Same values either way.
+    barcodes = getattr(insp, "_report_barcodes", None)
+    if barcodes is None:
+        barcodes = {b.barcode_type: b.value for b in insp.barcodes}
+    ng = getattr(insp, "_report_ng_codes", None)
+    if ng is None:
+        ng = [r.checkpoint.code for r in insp.checkpoint_results
+              if r.verdict == "NG"]
     return [
         insp.inspection_number or str(insp.id), insp.status,
         insp.submitted_at.isoformat() if insp.submitted_at else "",
@@ -70,7 +81,7 @@ def build_excel(title: str, inspections: list, extra_sheets: dict | None = None)
     ws.auto_filter.ref = f"A4:N{4 + len(inspections)}"
     for sheet_name, (headers, rows) in (extra_sheets or {}).items():
         s = wb.create_sheet(sheet_name[:31])
-        s.append(headers)
+        s.append([_safe(h) for h in headers])
         for row in rows:
             s.append([_safe(v) for v in row])
     buf = io.BytesIO()

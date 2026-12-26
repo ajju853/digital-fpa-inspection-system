@@ -5,6 +5,7 @@ import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, StatusPill, errText, fmtDate, useToast,
 } from '../ui';
 import type { ReportCatalogItem, ReportExport } from '../types';
+import { cleanReportParams } from '../validation';
 
 const PARAM_LABELS: Record<string, string> = {
   inspection_id: 'Inspection ID', machine_id: 'Machine ID', area_id: 'Area ID',
@@ -23,12 +24,20 @@ export default function Reports() {
   const exportsQ = useQuery({ queryKey: ['report-exports'], queryFn: () => api<ReportExport[]>('/reports/exports'), refetchInterval: 30_000 });
 
   const generate = useMutation({
-    mutationFn: () => api<ReportExport>('/reports/exports', {
-      method: 'POST',
-      body: { report_code: selected!.code, format, parameters: Object.fromEntries(Object.entries(params).filter(([, v]) => v.trim())) },
-    }),
+    mutationFn: () => {
+      const { values, error } = cleanReportParams(params);
+      if (error) throw new Error(error);
+      return api<ReportExport>('/reports/exports', {
+        method: 'POST',
+        body: { report_code: selected!.code, format, parameters: values },
+      });
+    },
     onSuccess: (exp) => {
-      toast('success', `${exp.report_code} ${exp.format} generated${exp.row_count !== null ? ` · ${exp.row_count} rows` : ''}`);
+      if (exp.status === 'FAILED') {
+        toast('error', `${exp.report_code} generation failed${exp.error_message ? `: ${exp.error_message}` : ''}`);
+      } else {
+        toast('success', `${exp.report_code} ${exp.format} generated${exp.row_count !== null ? ` · ${exp.row_count} rows` : ''}`);
+      }
       setSelected(null); setParams({});
       qc.invalidateQueries({ queryKey: ['report-exports'] });
     },
@@ -49,6 +58,8 @@ export default function Reports() {
 
       {catalog.isLoading ? <SkeletonRows rows={4} />
         : catalog.isError ? <ErrorState error={catalog.error} onRetry={() => catalog.refetch()} />
+        : (catalog.data ?? []).length === 0
+          ? <EmptyState icon="chart" title="No reports in catalog" hint="The report catalog is served by the backend; nothing is available to generate yet." />
         : (
           <div className="grid-3" style={{ marginBottom: 22 }}>
             {(catalog.data ?? []).map((r, i) => (
@@ -61,7 +72,7 @@ export default function Reports() {
                 <p className="small muted" style={{ margin: '4px 0 14px' }}>
                   {r.params.length ? `Filters: ${r.params.map((p) => PARAM_LABELS[p] ?? p).join(', ')}` : 'No filters — full report'}
                 </p>
-                <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }}
+                <button type="button" className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }}
                   onClick={() => { setSelected(r); setParams({}); setFormat('EXCEL'); }}>
                   <Icon name="download" size={15} /> Generate
                 </button>
@@ -73,7 +84,7 @@ export default function Reports() {
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         <div className="card-head" style={{ padding: '20px 22px 0' }}>
           <div><h2>Export History</h2><div className="sub">Your generated reports, ready to re-download</div></div>
-          <button className="btn btn-sm right" onClick={() => exportsQ.refetch()}><Icon name="refresh" size={14} /> Refresh</button>
+          <button type="button" className="btn btn-sm right" onClick={() => exportsQ.refetch()}><Icon name="refresh" size={14} /> Refresh</button>
         </div>
         <div style={{ padding: '0 22px 20px' }}>
           {exportsQ.isLoading ? <SkeletonRows rows={3} />
@@ -93,7 +104,7 @@ export default function Reports() {
                         <td className="num muted">{e.size_bytes ? `${Math.max(1, Math.round(e.size_bytes / 1024))} KB` : '—'}</td>
                         <td className="muted">{fmtDate(e.created_at)}</td>
                         <td style={{ textAlign: 'right' }}>
-                          <button className="btn btn-sm" disabled={e.status !== 'COMPLETED'} onClick={() => download(e)}>
+                          <button type="button" className="btn btn-sm" disabled={e.status !== 'COMPLETED'} onClick={() => download(e)}>
                             <Icon name="download" size={14} /> Download
                           </button>
                         </td>
@@ -111,23 +122,23 @@ export default function Reports() {
             <div className="field full"><label>Format</label>
               <div className="chip-row">
                 {(['EXCEL', 'PDF'] as const).map((f) => (
-                  <button key={f} type="button" className={`chip ${format === f ? 'active' : ''}`} onClick={() => setFormat(f)}>
+                  <button key={f} type="button" aria-pressed={format === f} className={`chip ${format === f ? 'active' : ''}`} onClick={() => setFormat(f)}>
                     {f === 'EXCEL' ? 'Excel (.xlsx)' : 'PDF'}
                   </button>
                 ))}
               </div></div>
             {selected.params.map((p) => (
               <div className="field" key={p}>
-                <label>{PARAM_LABELS[p] ?? p} <span className="muted">(optional)</span></label>
-                <input className="input" type={p.startsWith('date') ? 'date' : 'text'} value={params[p] ?? ''}
+                <label htmlFor={`report-param-${p}`}>{PARAM_LABELS[p] ?? p} <span className="muted">(optional)</span></label>
+                <input id={`report-param-${p}`} className="input" type={p.startsWith('date') ? 'date' : 'text'} value={params[p] ?? ''}
                   onChange={(e) => setParams({ ...params, [p]: e.target.value })} />
               </div>
             ))}
             {selected.params.length === 0 && <p className="muted small full" style={{ margin: 0 }}>This report takes no filters.</p>}
           </div>
           <div className="modal-foot">
-            <button className="btn" onClick={() => setSelected(null)}>Cancel</button>
-            <button className="btn btn-primary" disabled={generate.isPending} onClick={() => generate.mutate()}>
+            <button type="button" className="btn" onClick={() => setSelected(null)}>Cancel</button>
+            <button type="button" className="btn btn-primary" disabled={generate.isPending} onClick={() => generate.mutate()}>
               {generate.isPending ? <span className="spinner" /> : <Icon name="zap" size={15} />}
               {generate.isPending ? 'Generating…' : `Generate ${format}`}
             </button>

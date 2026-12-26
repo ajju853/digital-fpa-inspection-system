@@ -1,7 +1,15 @@
 """API contract meta-tests (docs/API-CONTRACT-AND-PERFORMANCE.md):
 every /api/v1 route must declare a response schema (or be a documented
 binary download), auth must be required except public routes, error envelope
-shape is stable, and permission registry matches seeded DB."""
+shape is stable, and permission registry matches seeded DB.
+
+Route enumeration goes through the OpenAPI document (QA-10): on this
+FastAPI version ``app.routes`` uses lazy router inclusion and exposes
+zero /api/v1 routes, which made the previous version of these tests pass
+vacuously. The count assertion below keeps that from regressing silently.
+"""
+import re
+
 from app.main import app
 from app.permissions import PERMISSIONS
 from tests.conftest import auth
@@ -11,54 +19,59 @@ PUBLIC_PATHS = {"/api/v1/health", "/api/v1/ready", "/api/v1/auth/login",
 BINARY_PATHS = {"/api/v1/machines/{machine_id}/qr-label.pdf",
                 "/api/v1/photos/{photo_id}/content",
                 "/api/v1/reports/exports/{export_id}/download"}
+HTTP_METHODS = ("get", "post", "put", "patch", "delete")
 
 
-def _api_routes():
-    return [r for r in app.routes if getattr(r, "path", "").startswith("/api/v1")]
+def _api_operations():
+    """[(method, path, operation)] for every /api/v1 operation in OpenAPI."""
+    paths = app.openapi()["paths"]
+    operations = [(method.upper(), path, op)
+                  for path, item in paths.items() if path.startswith("/api/v1")
+                  for method, op in item.items() if method in HTTP_METHODS]
+    assert len(operations) >= 60, (
+        f"Only {len(operations)} /api/v1 operations enumerated — route "
+        "enumeration is broken and these contract tests would be vacuous")
+    return operations
 
 
 def test_every_route_declares_response_schema():
     missing = []
-    for route in _api_routes():
-        if route.path in BINARY_PATHS:
+    for method, path, op in _api_operations():
+        if path in BINARY_PATHS:
             continue
-        if getattr(route, "response_model", None) is None:
-            missing.append(f"{sorted(route.methods)} {route.path}")
-    assert missing == [], f"Routes without response_model: {missing}"
+        responses = op.get("responses", {})
+        ok = [r for code, r in responses.items() if code.startswith("2")]
+        has_schema = any(
+            content.get("schema")
+            for r in ok for content in (r.get("content") or {}).values())
+        if not has_schema:
+            missing.append(f"{method} {path}")
+    assert missing == [], f"Routes without response schema: {missing}"
 
 
 def test_openapi_covers_all_routes_with_schemas():
-    schema = app.openapi()
-    for route in _api_routes():
-        if route.path in BINARY_PATHS:
+    for method, path, op in _api_operations():
+        if path in BINARY_PATHS:
             continue
-        assert route.path in schema["paths"], f"{route.path} missing from OpenAPI"
-        for method in route.methods:
-            if method in ("HEAD", "OPTIONS"):
-                continue
-            op = schema["paths"][route.path][method.lower()]
-            responses = op.get("responses", {})
-            assert any(code.startswith("2") for code in responses), \
-                f"{method} {route.path} has no 2xx response in OpenAPI"
+        responses = op.get("responses", {})
+        assert any(code.startswith("2") for code in responses), \
+            f"{method} {path} has no 2xx response in OpenAPI"
 
 
 def test_protected_routes_require_auth(client):
     failures = []
-    for route in _api_routes():
-        if route.path in PUBLIC_PATHS:
+    for method, path, _op in _api_operations():
+        if path in PUBLIC_PATHS:
             continue
-        for method in route.methods:
-            if method in ("HEAD", "OPTIONS"):
-                continue
-            path = route.path
-            for param in ("{machine_id}", "{qr_id}", "{part_id}", "{template_id}",
-                          "{version_id}", "{grade_id}", "{photo_id}", "{inspection_id}",
-                          "{user_id}", "{notification_id}", "{export_id}", "{key}"):
-                path = path.replace(param, "00000000-0000-0000-0000-000000000001"
-                                    if param != "{key}" else "retention.years")
-            response = client.request(method, path)
-            if response.status_code != 401:
-                failures.append(f"{method} {route.path} -> {response.status_code}")
+        # Any {param} gets a UUID-shaped value, except the settings key.
+        concrete = re.sub(
+            r"\{[^}]+\}",
+            lambda m: ("retention.years" if m.group(0) == "{key}"
+                       else "00000000-0000-0000-0000-000000000001"),
+            path)
+        response = client.request(method, concrete)
+        if response.status_code != 401:
+            failures.append(f"{method} {path} -> {response.status_code}")
     assert failures == [], f"Routes reachable without auth: {failures}"
 
 
@@ -79,6 +92,9 @@ def test_permission_registry_matches_seed(client, tokens):
     roles = client.get("/api/v1/roles", headers=auth(tokens, "admin")).json()
     assert sorted(r["code"] for r in roles) == [
         "ADMINISTRATOR", "INSPECTOR", "QUALITY_ENGINEER", "QUALITY_MANAGER"]
+    # Separation of duties (QA-01): Administrator must not hold review.
+    admin_role = next(r for r in roles if r["code"] == "ADMINISTRATOR")
+    assert "inspections:review" not in admin_role["permissions"]
 
 
 def test_security_headers(client):

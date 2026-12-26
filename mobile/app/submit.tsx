@@ -4,16 +4,22 @@ import { Alert, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
-import { Card, EmptyState, GhostButton, PrimaryButton, Screen } from '../src/components/ui';
+import { Card, EmptyState, GhostButton, IconTile, PrimaryButton, Screen } from '../src/components/ui';
+import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 import { missingItems } from '../src/lib/completeness';
 import { safeErrorMessage } from '../src/lib/validate';
 
 export default function Submit() {
   const { draft, setDraft, queueSubmit } = useApp(); const router = useRouter(); const [busy, setBusy] = useState(false);
-  if (!draft) return <Screen><EmptyState glyph="📋" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!draft) return <Screen><EmptyState icon="clipboard" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
   const missing = missingItems(draft).filter((m) => !m.includes('Not created on server'));
   const ng = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'NG');
+  const confirmSubmit = () => {
+    if (missing.length) Alert.alert('Still missing', `${missing.join('\n')}\n\nServer will reject an incomplete submit (422). Submit anyway?`,
+      [{ text: 'Go back & complete', style: 'cancel' }, { text: 'Submit anyway', onPress: doSubmit }]);
+    else doSubmit();
+  };
   const doSubmit = async () => {
     if (!draft.serverId) return Alert.alert('Offline draft', 'This inspection is not on the server yet. Connect and complete Part information first — offline drafts are never shown as approved.');
     setBusy(true);
@@ -26,7 +32,7 @@ export default function Submit() {
       if (draft.gradeId) { const d = await api<any>(`/inspections/${draft.serverId}`, { method: 'PATCH', body: { surface_grade_id: draft.gradeId, expected_version: version } }); version = d.version ?? version; }
       const res = await api<any>(`/inspections/${draft.serverId}/submit`, { method: 'POST', idempotencyKey: draft.idempotencyKey, body: { expected_version: version } });
       setDraft({ ...draft, version: res.version ?? version, queuedSubmit: false });
-      const params = { number: res.inspection_number || '', status: res.status || '', reasons: (res.status_reasons ?? []).join('\n') };
+      const params = { number: res.inspection_number || '', status: res.status || '', reasons: (res.status_reasons ?? []).map((r: any) => (typeof r === 'string' ? r : r.message || r.code || '')).join('\n') };
       if ((res.status || '').toUpperCase() === 'REJECTED') router.replace({ pathname: '/rejection', params });
       else router.replace({ pathname: '/success', params });
     } catch (e: any) {
@@ -42,20 +48,23 @@ export default function Submit() {
   };
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.md }}>
-      <Text style={{ fontSize: 44 }}>🚀</Text>
-      <Text style={{ color: C.text, fontSize: 24, fontWeight: '900', marginTop: 6 }}>Submit inspection?</Text>
+      <IconTile name="send" size={68} iconSize={32} radius={22} />
+      <Text style={{ color: C.text, fontSize: 26, fontWeight: '900', letterSpacing: -0.5, marginTop: S.md }}>Submit inspection?</Text>
       <Text style={{ color: C.muted, marginTop: 6, lineHeight: 21 }}>Server decides APPROVED / REJECTED / UNDER REVIEW. After submit, results are locked for audit.</Text>
       <Card style={{ marginTop: S.md }}>
-        <Text style={{ color: C.text, fontWeight: '800' }}>{draft.machine?.name} · {draft.part?.part_number} · Lot {draft.batchLot}</Text>
-        <Text style={{ color: ng.length ? C.ng : C.ok, fontWeight: '800', marginTop: 6 }}>{ng.length ? `✕ ${ng.length} NG checkpoint(s) — likely rejection / review` : '✓ All checkpoints OK'}</Text>
+        <Text style={{ color: C.text, fontWeight: '800' }} numberOfLines={2} ellipsizeMode="tail">{draft.machine?.name} · {draft.part?.part_number} · Lot {draft.batchLot}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 8 }}>
+          <Icon name={ng.length ? 'xCircle' : 'checkCircle'} size={18} color={ng.length ? C.ngDark : C.okDark} />
+          <Text style={{ color: ng.length ? C.ngDark : C.okDark, fontWeight: '800', flex: 1 }}>{ng.length ? `${ng.length} NG checkpoint(s) — likely rejection / review` : 'All checkpoints OK'}</Text>
+        </View>
       </Card>
-      {missing.length ? <Card style={{ marginTop: S.md, borderColor: C.amber + '66' }}>
-        <Text style={{ color: C.amber, fontWeight: '900' }}>⚠ Still missing</Text>
-        {missing.map((m) => <Text key={m} style={{ color: C.muted, marginTop: 4 }}>• {m}</Text>)}
+      {missing.length ? <Card style={{ marginTop: S.md, borderColor: '#FEDF89', backgroundColor: C.amberBg }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alert" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '900' }}>Still missing</Text></View>
+        {missing.map((m) => <Text key={m} style={{ color: C.muted, marginTop: 6, lineHeight: 19 }}>• {m}</Text>)}
       </Card> : null}
       <View style={{ gap: S.sm, marginTop: S.lg }}>
-        <PrimaryButton title="Submit now" onPress={doSubmit} loading={busy} />
-        <GhostButton title="Back to summary" onPress={() => router.back()} />
+        <PrimaryButton title="Submit now" icon="send" onPress={confirmSubmit} loading={busy} />
+        <GhostButton title="Back to summary" icon="arrowLeft" onPress={() => router.back()} />
       </View>
     </ScrollView></Screen>
   );

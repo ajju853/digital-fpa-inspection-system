@@ -8,16 +8,16 @@ import { C, S } from '../src/theme';
 export default function ImagePreview() {
   const { uri, title } = useLocalSearchParams<{ uri?: string; title?: string }>();
   const router = useRouter(); const [zoomed, setZoomed] = useState(false);
-  if (!uri) return <Screen><EmptyState glyph="🖼️" title="No image" actionTitle="Go back" onAction={() => router.back()} /></Screen>;
+  if (!uri) return <Screen><EmptyState icon="image" title="No image" actionTitle="Go back" onAction={() => router.back()} /></Screen>;
   return (
     <Screen>
-      <Text style={{ color: C.text, fontWeight: '800', padding: S.md }}>{title || 'Photo'} · tap image to {zoomed ? 'fit' : 'zoom'}</Text>
+      <Text style={{ color: C.text, fontWeight: '800', padding: S.md }} numberOfLines={1} ellipsizeMode="tail">{title || 'Photo'} · tap image to {zoomed ? 'fit' : 'zoom'}</Text>
       <ScrollView maximumZoomScale={4} minimumZoomScale={1} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
-        <Pressable onPress={() => setZoomed(!zoomed)}>
-          <Image source={{ uri }} resizeMode={zoomed ? 'cover' : 'contain'} style={{ width: '100%', height: zoomed ? 720 : 480, backgroundColor: '#000' }} />
+        <Pressable accessibilityRole="button" accessibilityLabel={zoomed ? 'Fit image to screen' : 'Zoom image'} accessibilityState={{ selected: zoomed }} onPress={() => setZoomed(!zoomed)}>
+          <Image source={{ uri }} resizeMode={zoomed ? 'cover' : 'contain'} style={{ width: '100%', height: zoomed ? 720 : 480, backgroundColor: '#07182E' }} />
         </Pressable>
       </ScrollView>
-      <View style={{ padding: S.md }}><GhostButton title="← Back" onPress={() => router.back()} /></View>
+      <View style={{ padding: S.md }}><GhostButton title="Back" icon="arrowLeft" onPress={() => router.back()} /></View>
     </Screen>
   );
 }

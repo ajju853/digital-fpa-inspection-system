@@ -1,0 +1,110 @@
+"""Request schemas for Quality Intelligence (extra=forbid like the rest
+of the API). Responses are plain dicts built by common serializers."""
+import uuid
+from datetime import date
+
+from pydantic import Field, field_validator
+
+from ..schemas import RequestModel
+
+
+class AlertActionRequest(RequestModel):
+    remarks: str | None = Field(default=None, max_length=2000)
+    responsible_user_id: uuid.UUID | None = None
+
+
+class AlertConfigUpdate(RequestModel):
+    min_repeat_count: int = Field(ge=2, le=100)
+    window_hours: int = Field(ge=1, le=720)
+    severity_thresholds: dict[str, int]
+    escalation_hours: int = Field(ge=1, le=720)
+    surge_multiplier: float = Field(ge=1.0, le=20.0)
+    surge_min_count: int = Field(ge=2, le=100)
+    area_detection_enabled: bool = True
+    responsible_role: str = Field(default="QUALITY_ENGINEER", max_length=32)
+    note: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("severity_thresholds")
+    @classmethod
+    def _check_thresholds(cls, v):
+        allowed = {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
+        if not v or not set(v).issubset(allowed):
+            raise ValueError("severity_thresholds keys must be LOW/MEDIUM/HIGH/CRITICAL")
+        if any(int(x) < 1 for x in v.values()):
+            raise ValueError("severity thresholds must be >= 1")
+        return {k: int(x) for k, x in v.items()}
+
+    @field_validator("responsible_role")
+    @classmethod
+    def _check_role(cls, v):
+        if v not in ("INSPECTOR", "QUALITY_ENGINEER", "QUALITY_MANAGER", "ADMINISTRATOR"):
+            raise ValueError("unknown role")
+        return v
+
+
+class HealthConfigUpdate(RequestModel):
+    weights: dict[str, float]
+    bands: list[dict]
+    min_inspections: int = Field(ge=1, le=1000)
+    note: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("weights")
+    @classmethod
+    def _check_weights(cls, v):
+        required = {"rejection_rate", "repeat_defect_frequency",
+                    "ng_checkpoint_severity", "unresolved_alerts"}
+        if set(v) != required:
+            raise ValueError(f"weights must contain exactly {sorted(required)}")
+        if any(x < 0 or x > 1 for x in v.values()) or abs(sum(v.values()) - 1.0) > 0.001:
+            raise ValueError("weights must be 0..1 and sum to 1.0")
+        return v
+
+    @field_validator("bands")
+    @classmethod
+    def _check_bands(cls, v):
+        if not v:
+            raise ValueError("bands required")
+        for band in v:
+            if not {"min", "max", "category"}.issubset(band):
+                raise ValueError("each band needs min, max, category")
+            if not (0 <= float(band["min"]) <= float(band["max"]) <= 100):
+                raise ValueError("band range must be within 0..100")
+        return v
+
+
+class ShiftCreate(RequestModel):
+    area_id: uuid.UUID
+    name: str = Field(min_length=1, max_length=64)
+    start_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    timezone: str = Field(default="Asia/Kolkata", max_length=64)
+
+    @field_validator("timezone")
+    @classmethod
+    def _check_tz(cls, v):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try:
+            ZoneInfo(v)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("unknown timezone")
+        return v
+
+
+class ShiftPatch(RequestModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    start_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    timezone: str | None = Field(default=None, max_length=64)
+    is_active: bool | None = None
+
+
+class HandoverGenerateRequest(RequestModel):
+    shift_id: uuid.UUID
+    # Local date (shift timezone) the shift instance starts on; defaults to
+    # the most recently completed instance.
+    shift_date: date | None = None
+
+
+class HandoverAckRequest(RequestModel):
+    ack_role: str = Field(pattern=r"^(OUTGOING|INCOMING)$")
+    remarks: str | None = Field(default=None, max_length=2000)

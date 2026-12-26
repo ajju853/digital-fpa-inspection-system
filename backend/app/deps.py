@@ -1,8 +1,11 @@
 """Auth dependencies, permission enforcement, standard error envelope."""
+import base64
 import uuid
+from datetime import datetime
 
 import jwt as pyjwt
 from fastapi import Depends, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session, joinedload
@@ -25,8 +28,12 @@ class ApiError(Exception):
 def error_response(request: Request, status_code: int, code: str, message: str,
                    details: dict | None = None) -> JSONResponse:
     request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+    # jsonable_encoder: error details may carry UUID/datetime (e.g. the
+    # current-state snapshot on a 409 CONFLICT, QA-09) — stringify them
+    # instead of crashing the error handler into a 500.
     return JSONResponse(status_code=status_code, content={
-        "error": {"code": code, "message": message, "details": details or {},
+        "error": {"code": code, "message": message,
+                  "details": jsonable_encoder(details or {}),
                   "request_id": request_id}})
 
 
@@ -64,3 +71,48 @@ def require_permission(permission: str):
             raise ApiError(403, "FORBIDDEN", f"Missing permission: {permission}")
         return user
     return _check
+
+
+# ---- Cursor pagination helpers (GAP-C6) ----
+# One opaque cursor scheme for every cursor list (inspections,
+# audit-logs, notifications, review queue, barcode-lookup):
+# base64url("<sort-key iso>|...|<id>"), keyset-filtered so pages are
+# stable under concurrent inserts. Clients must treat it as opaque.
+def encode_cursor(*parts: str) -> str:
+    return base64.urlsafe_b64encode("|".join(parts).encode()).decode()
+
+
+def decode_cursor(cursor: str) -> list[str]:
+    try:
+        return base64.urlsafe_b64decode(cursor.encode()).decode().split("|")
+    except Exception:
+        raise ApiError(422, "VALIDATION_ERROR", "Invalid cursor",
+                       {"fields": {"cursor": ["invalid"]}})
+
+
+def decode_created_id_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
+    """Decode the common newest-first cursor: (created_at, id)."""
+    parts = decode_cursor(cursor)
+    try:
+        created_raw, id_raw = parts[-2], parts[-1]
+        return datetime.fromisoformat(created_raw), uuid.UUID(id_raw)
+    except Exception:
+        raise ApiError(422, "VALIDATION_ERROR", "Invalid cursor",
+                       {"fields": {"cursor": ["invalid"]}})
+
+
+def created_id_cursor(created_at: datetime, row_id: uuid.UUID) -> str:
+    return encode_cursor(created_at.isoformat(), str(row_id))
+
+
+def cursor_page(rows: list, limit: int, cursor_of) -> dict:
+    """Build a truthful {data, next_cursor, has_more} envelope.
+
+    ``rows`` must be fetched with ``limit + 1``; the extra row proves
+    has_more without a COUNT query.
+    """
+    has_more = len(rows) > limit
+    page = rows[:limit]
+    return {"data": page,
+            "next_cursor": cursor_of(page[-1]) if has_more and page else None,
+            "has_more": has_more}

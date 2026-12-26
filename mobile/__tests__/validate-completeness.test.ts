@@ -31,7 +31,7 @@ describe('input validation (security)', () => {
 describe('completeness (submit gate)', () => {
   const full: any = {
     machine: { id: 'm1' }, part: { id: 'p1' }, revision: { id: 'r1' }, batchLot: 'L1', serverId: 's1', gradeId: 'g1',
-    barcodes: [{ barcode_type: 'INTERNAL' }, { barcode_type: 'EXTERNAL' }, { barcode_type: 'BIN_CARD' }],
+    barcodes: [{ barcode_type: 'INTERNAL', value: 'INT-1', scan_source: 'SCAN' }, { barcode_type: 'EXTERNAL', value: 'EXT-1', scan_source: 'SCAN' }, { barcode_type: 'BIN_CARD', value: 'BIN-1', scan_source: 'SCAN' }],
     checkpoints: [{ checkpoint_id: 'c1', is_required: true }, { checkpoint_id: 'c2', is_required: true }],
     results: { c1: { result_value: 'OK' }, c2: { result_value: 'NG', remark: 'scratch' } },
     photoUris: [{ uri: 'file://x.jpg' }],

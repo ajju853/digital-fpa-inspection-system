@@ -1,0 +1,313 @@
+# Digital FPA — API Contract Report
+
+> **Date:** 2026-12-26 · **Branch:** `feat/complete-system`
+> **Test file:** `backend/tests/test_api_contract_full.py` (new; no existing file changed)
+> **Contract sources:** `docs/API-CONTRACT-AND-PERFORMANCE.md`, `docs/LLD.md` §5,
+> `backend/app/schemas.py`, `backend/app/serializers.py`, OpenAPI document
+> **Command:** `cd backend && .venv/bin/python -m pytest tests/test_api_contract_full.py -q`
+> **Result:** **222 passed, 6 xfailed (strict), 0 failed** in ~13s.
+> Also verified alongside existing suites:
+> `pytest tests/test_api.py tests/test_contract.py tests/test_api_contract_full.py -q`
+> → **241 passed, 6 xfailed**.
+> **Update 2026-12-26:** all 6 gaps fixed, xfail markers removed —
+> 228 passed in this file, 312 passed full backend suite. See §7 Resolution.
+
+## 1. Route coverage
+
+Route inventory is enumerated from the **OpenAPI document**
+(`app.openapi()["paths"]`), never `app.routes` (QA-10: lazy router
+inclusion makes `app.routes` enumeration vacuous on this FastAPI
+version). A count assertion (≥60 operations) guards against the
+enumeration silently breaking again.
+
+| Metric | Count |
+|---|---|
+| `/api/v1` operations in OpenAPI (method + path) | **81** |
+| Operations with a registered success-shape contract case | **81 (100%)** |
+| Public routes (no auth) | 4 — `GET /health`, `GET /ready`, `POST /auth/login`, `POST /auth/refresh` |
+| Protected routes swept for no-auth → 401 envelope | 77 |
+| Wrong-role → 403 envelope cases | 41 |
+| Invalid-payload → 422 envelope cases | 38 |
+| Unknown-id → 404 envelope cases | 38 |
+| Known contract breaks encoded `xfail(strict=True)` | 6 (GAP-C1…C6, §5) |
+
+**Route-coverage meta-test** (`test_route_coverage_meta_every_openapi_route_has_contract_case`):
+every success-shape test registers its route(s) via
+`@contract_case(method, path)`. The meta-test fails if any OpenAPI
+operation lacks a registered case **or** a registered case names a
+route that no longer exists. Adding a route without a contract case
+turns CI red by construction.
+
+Routes with no 403 case are either auth-only (any authenticated role:
+`/auth/me`, notifications, push-token, sync, production-areas,
+surface-grades list, report-export creation with its internal
+permission check) or every demo role holds the permission
+(`machines:read`, `parts:read`, `inspections:create/read/update/
+submit/delete`, `photos:upload`, `reports:read`). Administrator
+separation-of-duties is covered explicitly: admin → 403 on
+`POST /inspections/{id}/reviews` and `/close`.
+
+## 2. What each contract case verifies
+
+- **Status code** exactly (200 vs 201 distinguished; binary downloads
+  check content-type + magic bytes: PDF `%PDF`, XLSX zip `PK`,
+  photo PNG round-trip byte-identical).
+- **Exact top-level field set** (no missing, no extra keys) for every
+  response model, including nested objects (machine.area,
+  inspection.machine/part/inspector, checkpoint/barcode/photo/review
+  rows, dashboard by_area/by_machine/by_inspector/trend/recent rows).
+- **Strict types:** ids are UUID strings; counts/versions/pages are
+  JSON ints (bool rejected); measurements (`numeric_value`, pareto
+  shares, `age_hours`, `approval_rate`) are JSON numbers, never
+  strings; booleans are bool; timestamps are ISO-8601 parseable;
+  nullable fields are present-and-`null`, never absent.
+- **Enum closure:** inspection status ∈ {DRAFT, PENDING, SUBMITTED,
+  APPROVED, REJECTED, UNDER_REVIEW, CLOSED}; verdict ∈ {PASS, NG, NA,
+  UNSET}; barcode type/scan-source/validation status; photo upload
+  status; review action; template-version status; report
+  format/status; setting value_type (with wire type matching the
+  declared type); roles; checkpoint result_type.
+- **Pagination envelopes (actual wire shapes):** offset pages are
+  `{data, total, page, page_size}`; cursor pages are
+  `{data, next_cursor, has_more}`. Note: the design doc's example
+  used `items` — the wire shape is `data`; tests pin the wire shape
+  clients actually depend on. Audit-log cursor is verified to
+  actually advance to a disjoint second page.
+- **Critical flows deep-checked:** login/refresh rotation + reuse
+  detection + logout revocation + change-password; QR validate
+  (machine + applicable_template + last_inspection shapes, malformed
+  → 422, unknown → 404/422); inspection create (20 checkpoints) →
+  checkpoint results → grade patch → 3 barcodes → submit
+  (`SubmitResponse` incl. `FPA-` number, backend-calculated status,
+  non-empty `status_reasons[{code,message}]`, immutability 409 after
+  submit); barcode-lookup; review queue → REQUEST_REVISION →
+  revisions list → APPROVE → CLOSE; photo create/upload/finalize/
+  download-url/content/delete; dashboard summary reconciliation
+  (`total == sum(by_status)`, all 7 status keys), NG pareto, aging;
+  reports catalog R1–R10, EXCEL+PDF export lifecycle and download
+  content-types, inspector R7→403 / R6 allowed; notifications
+  generated by a real review, mark-read/read-all/unread-count;
+  audit, settings, sync reference-data (41+ machines with QR
+  payloads, grades A/B/C, published template with 20 checkpoints)
+  and sync sessions.
+- No checkpoint names or acceptance limits were invented: template
+  bulk-checkpoint case copies the seeded placeholder definition;
+  demo credentials are the existing seed users
+  (`admin/inspector01/qe01/qm01`, `ChangeMe@123` from conftest).
+  All entities created by the tests use unique codes and the
+  publish/retire case uses a part-scoped template so it can never
+  hijack global template resolution for other suites.
+
+## 3. Error-format compliance
+
+Every error asserted anywhere in the file goes through one helper
+requiring: exact status, `application/json`, `X-Request-Id` header,
+body exactly `{error: {code, message, details, request_id}}`,
+`code` in SCREAMING_SNAKE, non-empty message, `details` an object.
+422 `VALIDATION_ERROR` additionally requires
+`details.fields: {field: [messages]}` — verified across the 38-case
+invalid-payload sweep (missing fields, wrong types, bad UUIDs in
+body and path, invalid enum, out-of-range pagination
+`page=0`/`page_size=10000`/`limit=0` → 422 not clamped, unknown
+status filter, bad cursor, bad date, unknown report code/format).
+401 code is `UNAUTHENTICATED` (refresh reuse:
+`TOKEN_REUSE_DETECTED`), 403 `FORBIDDEN`, 404 `NOT_FOUND`,
+state conflicts 409 `INVALID_STATE_TRANSITION` — all envelope-shaped.
+**No error path returned a bare FastAPI `detail` body or a 500.**
+
+## 4. Per-module results
+
+| Module | Routes | Result |
+|---|---|---|
+| Health/ready | 2 | ✅ shape exact |
+| Auth (login/refresh/logout/me/change-password) | 5 | ✅ rotation, reuse, revocation verified |
+| Users/roles/permissions | 8 | ✅ CRUD + role assign + deactivate; admin lacks review |
+| Areas/machines/QR | 9 | ✅ CRUD, QR replace, label PDF; ⚠️ revoke unreachable (GAP-C2) |
+| Parts/revisions | 4 | ✅ current-revision invariant |
+| Templates/versions/checkpoints | 10 | ✅ draft→publish→retire, published immutable 409 |
+| Surface grades/reference photos | 4 | ✅ A/B/C, upload+delete |
+| Inspections/barcodes/submit | 9 | ✅ status engine fields, immutability |
+| Reviews/queue/close/revisions | 4 | ✅ revision preserves original |
+| Photos | 6 | ✅ lifecycle + byte-identical content |
+| Notifications/push-token | 5 | ✅; ⚠️ cursor has_more hard-coded (GAP-C6) |
+| Dashboard | 3 | ✅ reconciliation + pareto/aging shapes |
+| Reports | 6 | ✅ EXCEL/PDF content-types, R6/R7 permission split |
+| Audit/settings/sync | 5 | ✅ cursor advances; setting wire types match declared |
+
+## 5. Gaps found (evidence; each is an `xfail(strict=True)` test)
+
+Backend code was **not** changed (parallel QA/UI workstreams own it).
+If a gap is fixed, its strict xfail XPASSes and forces test + this
+report to be updated — no fake passes.
+
+- **GAP-C1 — OpenAPI error responses undocumented.**
+  Operations document only `200/201` (plus `422` on some); `401/403/
+  404/409` are absent, contrary to
+  `docs/API-CONTRACT-AND-PERFORMANCE.md` §2.1(4) (meta-test requires
+  documented error responses). Clients generating types from OpenAPI
+  get no error contract. Evidence:
+  `test_openapi_documents_error_responses_per_route` (xfail).
+- **GAP-C2 — QR revoke success path unreachable via public API.**
+  `POST /machines/{machine_id}/qr-codes/{qr_id}/revoke` needs the
+  `MachineQrCode` row id, but no response exposes it — `MachineOut`
+  carries only `qr_payload` (`FPA1:<payload_token_uuid>:<checksum>`,
+  a different UUID). Revoking with the only public identifier
+  returns `404 NOT_FOUND` (verified). Fix direction: expose `qr_id`
+  in `MachineOut` or accept the payload token. Evidence:
+  `test_qr_revoke_success_via_public_api` (xfail). Its 401/403/404
+  envelope cases pass.
+- **GAP-C3 — Unknown request fields silently ignored.**
+  Request models don't set `extra="forbid"` (design §1.1); e.g.
+  `POST /auth/login` with `bogus_extra_field` returns 200. Typos in
+  client payloads fail silently instead of 422. Evidence:
+  `test_unknown_request_fields_rejected` (xfail).
+- **GAP-C4 — No `Location` header on 201.** Design §1.3 requires
+  `201 + Location`; e.g. `POST /parts` returns 201 with no
+  `Location`. Evidence: `test_created_responses_carry_location_header`
+  (xfail).
+- **GAP-C5 — Timestamps are naive, no UTC `Z`/offset.** Design §1.4
+  requires ISO-8601 UTC (`...Z`); actual `created_at` is e.g.
+  `2026-12-26T15:17:36.083766` (no offset), so clients cannot tell
+  the timezone from the wire. Evidence:
+  `test_timestamps_are_utc_z_suffixed` (xfail). All timestamps are
+  at least ISO-parseable (asserted in the passing cases).
+- **GAP-C6 — Cursor `has_more` hard-coded false on 3 list routes.**
+  `GET /notifications`, `GET /reviews/queue` and
+  `POST /inspections/barcode-lookup` always return
+  `next_cursor: null, has_more: false` even when more rows exist
+  beyond `limit`, so clients cannot page past the first page
+  (inspections list and audit-logs implement real cursors).
+  Evidence: `test_cursor_pages_report_has_more_truthfully` (xfail).
+
+Minor observations (not xfails, behaviour pinned as-is):
+pagination overflow (`page_size=10000`) is 422 rather than clamped;
+list-view inspections carry empty `checkpoints/barcodes/photos/
+reviews` arrays (keys present, detail only on GET-by-id);
+`PhotoOut.upload_url` is set only on create, `null` afterwards;
+offset envelope key is `data`, not the design example's `items`.
+
+## 6. Route table (81/81 covered)
+
+| Method | Path | Contract case |
+|---|---|---|
+| GET | `/api/v1/audit-logs` | `test_audit_logs_shape` |
+| POST | `/api/v1/auth/change-password` | `test_change_password_shape` |
+| POST | `/api/v1/auth/login` | `test_login_and_me_shape` |
+| POST | `/api/v1/auth/logout` | `test_refresh_and_logout_shape` |
+| GET | `/api/v1/auth/me` | `test_login_and_me_shape` |
+| POST | `/api/v1/auth/refresh` | `test_refresh_and_logout_shape` |
+| GET | `/api/v1/checkpoints` | `test_templates_checkpoints_shape` |
+| GET | `/api/v1/dashboard/aging` | `test_dashboard_shape` |
+| GET | `/api/v1/dashboard/ng-pareto` | `test_dashboard_shape` |
+| GET | `/api/v1/dashboard/summary` | `test_dashboard_shape` |
+| POST | `/api/v1/devices/push-token` | `test_notifications_and_push_token_shape` |
+| GET | `/api/v1/health` | `test_health_and_ready_shape` |
+| GET | `/api/v1/inspection-templates` | `test_templates_checkpoints_shape` |
+| POST | `/api/v1/inspection-templates` | `test_templates_checkpoints_shape` |
+| GET | `/api/v1/inspection-templates/{template_id}/versions` | `test_templates_checkpoints_shape` |
+| POST | `/api/v1/inspection-templates/{template_id}/versions` | `test_templates_checkpoints_shape` |
+| GET | `/api/v1/inspections` | `test_inspection_lifecycle_shape` |
+| POST | `/api/v1/inspections` | `test_inspection_lifecycle_shape` |
+| POST | `/api/v1/inspections/barcode-lookup` | `test_inspection_lifecycle_shape` |
+| DELETE | `/api/v1/inspections/{inspection_id}` | `test_delete_draft_inspection_shape` |
+| GET | `/api/v1/inspections/{inspection_id}` | `test_inspection_lifecycle_shape` |
+| PATCH | `/api/v1/inspections/{inspection_id}` | `test_inspection_lifecycle_shape` |
+| PUT | `/api/v1/inspections/{inspection_id}/barcodes` | `test_inspection_lifecycle_shape` |
+| PUT | `/api/v1/inspections/{inspection_id}/checkpoints` | `test_inspection_lifecycle_shape` |
+| POST | `/api/v1/inspections/{inspection_id}/close` | `test_review_queue_review_close_revisions_shape` |
+| POST | `/api/v1/inspections/{inspection_id}/photos` | `test_photo_lifecycle_shape` |
+| POST | `/api/v1/inspections/{inspection_id}/reviews` | `test_review_queue_review_close_revisions_shape` |
+| GET | `/api/v1/inspections/{inspection_id}/revisions` | `test_review_queue_review_close_revisions_shape` |
+| POST | `/api/v1/inspections/{inspection_id}/submit` | `test_inspection_lifecycle_shape` |
+| GET | `/api/v1/machines` | `test_machines_crud_and_qr_label_shape` |
+| POST | `/api/v1/machines` | `test_machines_crud_and_qr_label_shape` |
+| POST | `/api/v1/machines/qr/validate` | `test_qr_validate_shape` |
+| DELETE | `/api/v1/machines/{machine_id}` | `test_machines_crud_and_qr_label_shape` |
+| GET | `/api/v1/machines/{machine_id}` | `test_machines_crud_and_qr_label_shape` |
+| PATCH | `/api/v1/machines/{machine_id}` | `test_machines_crud_and_qr_label_shape` |
+| POST | `/api/v1/machines/{machine_id}/qr-codes` | `test_machines_crud_and_qr_label_shape` |
+| POST | `/api/v1/machines/{machine_id}/qr-codes/{qr_id}/revoke` | `test_qr_revoke_success_via_public_api` |
+| GET | `/api/v1/machines/{machine_id}/qr-label.pdf` | `test_machines_crud_and_qr_label_shape` |
+| GET | `/api/v1/notifications` | `test_notifications_and_push_token_shape` |
+| POST | `/api/v1/notifications/read-all` | `test_notifications_and_push_token_shape` |
+| GET | `/api/v1/notifications/unread-count` | `test_notifications_and_push_token_shape` |
+| POST | `/api/v1/notifications/{notification_id}/read` | `test_notifications_and_push_token_shape` |
+| GET | `/api/v1/parts` | `test_parts_crud_shape` |
+| POST | `/api/v1/parts` | `test_parts_crud_shape` |
+| PATCH | `/api/v1/parts/{part_id}` | `test_parts_crud_shape` |
+| POST | `/api/v1/parts/{part_id}/revisions` | `test_parts_crud_shape` |
+| GET | `/api/v1/permissions` | `test_roles_and_permissions_shape` |
+| DELETE | `/api/v1/photos/{photo_id}` | `test_photo_lifecycle_shape` |
+| GET | `/api/v1/photos/{photo_id}/content` | `test_photo_lifecycle_shape` |
+| GET | `/api/v1/photos/{photo_id}/download-url` | `test_photo_lifecycle_shape` |
+| POST | `/api/v1/photos/{photo_id}/finalize` | `test_photo_lifecycle_shape` |
+| POST | `/api/v1/photos/{photo_id}/upload` | `test_photo_lifecycle_shape` |
+| GET | `/api/v1/production-areas` | `test_production_areas_shape` |
+| GET | `/api/v1/ready` | `test_health_and_ready_shape` |
+| GET | `/api/v1/reports/catalog` | `test_reports_shape_and_content_types` |
+| GET | `/api/v1/reports/exports` | `test_reports_shape_and_content_types` |
+| POST | `/api/v1/reports/exports` | `test_reports_shape_and_content_types` |
+| GET | `/api/v1/reports/exports/{export_id}` | `test_reports_shape_and_content_types` |
+| GET | `/api/v1/reports/exports/{export_id}/download` | `test_reports_shape_and_content_types` |
+| GET | `/api/v1/reports/exports/{export_id}/download-url` | `test_reports_shape_and_content_types` |
+| GET | `/api/v1/reviews/queue` | `test_review_queue_review_close_revisions_shape` |
+| GET | `/api/v1/roles` | `test_roles_and_permissions_shape` |
+| GET | `/api/v1/settings` | `test_settings_shape` |
+| PATCH | `/api/v1/settings/{key}` | `test_settings_shape` |
+| GET | `/api/v1/surface-grades` | `test_surface_grades_shape` |
+| PATCH | `/api/v1/surface-grades/{grade_id}` | `test_surface_grades_shape` |
+| POST | `/api/v1/surface-grades/{grade_id}/reference-photos` | `test_surface_grades_shape` |
+| DELETE | `/api/v1/surface-grades/{grade_id}/reference-photos/{photo_id}` | `test_surface_grades_shape` |
+| GET | `/api/v1/sync/reference-data` | `test_sync_shape` |
+| POST | `/api/v1/sync/sessions` | `test_sync_shape` |
+| GET | `/api/v1/template-versions/{version_id}` | `test_templates_checkpoints_shape` |
+| PATCH | `/api/v1/template-versions/{version_id}` | `test_templates_checkpoints_shape` |
+| PUT | `/api/v1/template-versions/{version_id}/checkpoints` | `test_templates_checkpoints_shape` |
+| POST | `/api/v1/template-versions/{version_id}/publish` | `test_templates_checkpoints_shape` |
+| POST | `/api/v1/template-versions/{version_id}/retire` | `test_templates_checkpoints_shape` |
+| GET | `/api/v1/users` | `test_users_crud_shape` |
+| POST | `/api/v1/users` | `test_users_crud_shape` |
+| GET | `/api/v1/users/{user_id}` | `test_users_crud_shape` |
+| PATCH | `/api/v1/users/{user_id}` | `test_users_crud_shape` |
+| POST | `/api/v1/users/{user_id}/deactivate` | `test_users_crud_shape` |
+| POST | `/api/v1/users/{user_id}/roles` | `test_users_crud_shape` |
+
+## 7. Resolution (2026-12-26, same branch)
+
+All six gaps fixed; every `xfail(strict=True)` marker removed and the
+gap tests strengthened to pin the fixed behaviour. No mobile/web files
+changed. Evidence (exact commands, this checkout):
+
+- `cd backend && .venv/bin/python -m pytest tests/test_api_contract_full.py -q`
+  → **228 passed, 0 xfailed** (was 222 passed, 6 xfailed).
+- `cd backend && .venv/bin/python -m pytest tests/ -q`
+  → **312 passed, 0 failed** (includes the frontend contract-alignment
+  suite `test_qa_contract_alignment.py`).
+
+| Gap | Fix | Where |
+|---|---|---|
+| C1 OpenAPI errors undocumented | `custom_openapi()` documents per-operation errors with the `ErrorResponse` envelope schema: protected 401+403, login/refresh 401, path-param 404, mutating 422, protected mutating 409, `/ready` 503. FastAPI's auto 422 (`HTTPValidationError`, which never matched the wire envelope) is replaced with `ErrorResponse`. 201 responses document the `Location` header. | `backend/app/main.py` |
+| C2 QR revoke unreachable | `MachineOut.qr_id` exposes the ACTIVE `MachineQrCode` row id (present exactly when `qr_payload` is). Revoke additionally accepts the payload token, so a printed label's UUID also works. Test revokes both ways, asserts `qr_payload`/`qr_id` become null and the revoked label fails validation (404). | `schemas.py`, `serializers.py`, `routers_master.py` |
+| C3 Unknown fields ignored | `RequestModel` base with `extra="forbid"` for **all 30 request models** (incl. nested bulk/result/barcode items). Frontend payloads were audited first (mobile + web call sites): the one legitimate round-trip field, barcode `validation_status` (merged into the mobile draft by barcode-verify and re-sent at submit), is now a declared, ignored field — the server always recomputes it. Free-form dicts (`rule_set`, `config`, report `parameters`, setting `value`) stay free-form inside. Mass-assignment is now rejected 422 (security test aligned). | `schemas.py`, `tests/test_security_attacks.py` |
+| C4 No `Location` on 201 | All ten 201 handlers set `Location` to the created resource's canonical URI (users, machines, parts, part revisions, templates, template versions, reference photos, inspections incl. idempotency-replay and client-UUID-retry paths, photos, report exports). | `routers_auth.py`, `routers_master.py`, `routers_inspections.py`, `routers_platform.py` |
+| C5 Naive timestamps | `UtcDateTime` response type + `utc_iso()` helper: every API timestamp serializes ISO-8601 UTC `...Z` (naive DB values are UTC; aware values converted). Covers schema fields and dict-nested rows (cursor-page data, barcodes, reviews, dashboard recent/aging, revisions, notifications, audit, sync `synced_at`, QR-validate `last_inspection`). Inspection-create idempotency store now saves the exact serialized wire body, so replays are byte-identical. Clients already parse with `new Date(...)`, so `Z` is a correctness fix (naive was read as local time). | `schemas.py`, `serializers.py`, all routers |
+| C6 Cursor `has_more` hard-coded | Real keyset cursors on `GET /notifications` (newest first), `GET /reviews/queue` (FIFO `(submitted_at, created_at, id)`, NULL `submitted_at` handled) and `POST /inspections/barcode-lookup` (new `limit`/`cursor` params, default limit 50 as before). Shared helpers in `deps.py` (`encode_cursor`/`decode_created_id_cursor`/`cursor_page`); inspections list and audit-logs refactored onto the same scheme (wire format unchanged). Invalid cursor → 422 envelope on all three. Test proves `has_more` + disjoint page 2 for each, self-sufficiently (creates its own notifications/barcodes). | `deps.py`, `routers_inspections.py`, `routers_platform.py` |
+
+Notes / honest limits:
+
+- C1 is implemented as a documented OpenAPI post-processor rather than
+  81 per-route `responses=` declarations, so the rules (public vs
+  protected, path params, mutating) stay consistent by construction;
+  the meta-test verifies every operation against those rules,
+  including the `ErrorResponse` `$ref` and 201 `Location` doc.
+- C3/C5 were the risky ones; both landed fully (not Partial) because
+  the frontend audit found exactly one round-trip field (handled
+  above) and all client date parsing is `new Date(...)`-based. Older
+  mobile builds sending legacy aliases (`device`/`pending`,
+  `scan_source: "CAMERA"`) are unaffected — those are declared fields /
+  normalizers, and the alignment suite stays green.
+- `Location` URIs for parts/templates/photos/revisions/reference-photos
+  identify the created resource canonically even where no GET-by-id
+  route exists yet; adding those GET routes is out of scope here.
+- No checkpoint names/limits or Grade B/C rules were invented or
+  changed. Nothing committed or pushed.

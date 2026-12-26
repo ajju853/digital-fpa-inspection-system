@@ -25,16 +25,16 @@ export default function Audit() {
       <div className="toolbar">
         <div className="search-box grow" style={{ maxWidth: 360 }}>
           <Icon name="search" size={16} />
-          <input className="input" placeholder="Filter action, entity, role…" value={search}
+          <input className="input" placeholder="Filter this page: action, entity, role…" value={search}
             onChange={(e) => setSearch(e.target.value)} aria-label="Filter audit logs" />
         </div>
-        <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => q.refetch()}><Icon name="refresh" size={15} /> Refresh</button>
+        <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => q.refetch()}><Icon name="refresh" size={15} /> Refresh</button>
       </div>
 
       {q.isLoading ? <SkeletonRows rows={8} />
         : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
         : rows.length === 0
-          ? <EmptyState icon="scroll" title="No audit entries" hint="Logins, reviews, configuration changes and exports are recorded here automatically." />
+          ? <EmptyState icon="scroll" title={search ? 'No matches on this page' : 'No audit entries'} hint="Logins, reviews, configuration changes and exports are recorded here automatically." />
           : (
             <div className="table-wrap"><table>
               <thead><tr><th>When</th><th>Action</th><th>Entity</th><th>Actor Role</th><th>Entity ID</th></tr></thead>
@@ -55,9 +55,9 @@ export default function Audit() {
       <div className="pager">
         <span>Page {cursors.length}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <button className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
+          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
             <Icon name="chevL" size={14} /> Previous</button>
-          <button className="btn btn-sm" disabled={!q.data?.has_more}
+          <button type="button" className="btn btn-sm" disabled={!q.data?.has_more}
             onClick={() => q.data?.next_cursor && setCursors((c) => [...c, q.data!.next_cursor])}>
             Next <Icon name="chevR" size={14} /></button>
         </span>

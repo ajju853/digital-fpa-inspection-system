@@ -1,9 +1,8 @@
-import base64
 import hashlib
 import json
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Header, Query, Request, Response, UploadFile
 from sqlalchemy import func, or_
@@ -12,11 +11,15 @@ from sqlalchemy.orm import Session, joinedload
 from . import models, schemas
 from .config import get_settings
 from .database import get_db
-from .deps import ApiError, get_current_user, require_permission, user_permissions
+from .deps import (ApiError, created_id_cursor, cursor_page, decode_cursor,
+                   decode_created_id_cursor, encode_cursor, get_current_user,
+                   require_permission, user_permissions)
 from .routers_master import storage_path
+from .schemas import utc_iso
 from .serializers import (get_setting, inspection_out, resolve_template_version)
-from .services import (audit, calculate_status, inputs_hash, normalize_barcode,
-                       notify, notify_role, utcnow, validate_barcode_format)
+from .services import (audit, calculate_status, evaluate_checkpoint, inputs_hash,
+                       normalize_barcode, notify, notify_role, utcnow,
+                       validate_barcode_format)
 
 router = APIRouter(tags=["inspections"])
 settings = get_settings()
@@ -38,6 +41,19 @@ def _load_inspection(db: Session, inspection_id: uuid.UUID) -> models.Inspection
             .filter(models.Inspection.id == inspection_id).populate_existing().first())
 
 
+def _list_load_options():
+    """Eager loads for detail=False payloads (list / barcode-lookup /
+    review queue). inspection_out(detail=False) only reads machine, area,
+    part_revision.part and inspector; the barcodes / checkpoint_results /
+    photos collections were joinedloaded and discarded, multiplying rows
+    (~60x per page — docs/PERFORMANCE.md Finding 2)."""
+    return (joinedload(models.Inspection.machine),
+            joinedload(models.Inspection.area),
+            joinedload(models.Inspection.part_revision)
+            .joinedload(models.PartRevision.part),
+            joinedload(models.Inspection.inspector))
+
+
 def _visible(user: models.User, insp: models.Inspection) -> bool:
     perms = user_permissions(user)
     if "inspections:review" in perms or "dashboard:read" in perms:
@@ -54,7 +70,9 @@ def _get_visible(db, user, inspection_id) -> models.Inspection:
 
 def _get_editable_draft(db, user, inspection_id, expected_version=None) -> models.Inspection:
     insp = _get_visible(db, user, inspection_id)
-    if insp.inspector_id != user.id and "inspections:review" not in user_permissions(user):
+    if insp.inspector_id != user.id:
+        # BH-03: owner-only draft mutation; reviewers must not silently
+        # edit another inspector's draft before submit.
         raise ApiError(403, "FORBIDDEN", "Only the owner can edit this inspection")
     if insp.status != "DRAFT":
         raise ApiError(409, "INVALID_STATE_TRANSITION",
@@ -82,6 +100,11 @@ def _idempotency_replay(db, user, key, endpoint, body_dict):
         return None
     request_hash = hashlib.sha256(json.dumps(body_dict, sort_keys=True, default=str).encode()).hexdigest()
     row = db.query(models.IdempotencyKey).filter_by(user_id=user.id, key=key).first()
+    if row and row.endpoint != endpoint:
+        # BH-02: key reuse on a different endpoint/resource must never
+        # replay another operation's response.
+        raise ApiError(422, "IDEMPOTENCY_KEY_REUSE",
+                       "Idempotency-Key already used for a different operation")
     if row:
         if row.request_hash != request_hash:
             raise ApiError(422, "IDEMPOTENCY_KEY_REUSE",
@@ -101,7 +124,7 @@ def _idempotency_store(db, user, key, endpoint, request_hash, status, body, reso
 
 
 @router.post("/inspections", response_model=schemas.InspectionOut, status_code=201)
-def create_inspection(body: schemas.InspectionCreate,
+def create_inspection(body: schemas.InspectionCreate, response: Response,
                       idempotency_key: str | None = Header(default=None),
                       user: models.User = Depends(require_permission("inspections:create")),
                       db: Session = Depends(get_db)):
@@ -109,7 +132,8 @@ def create_inspection(body: schemas.InspectionCreate,
                                  body.model_dump(mode="json"))
     if isinstance(replay, models.IdempotencyKey):
         return Response(content=json.dumps(replay.response_body),
-                        status_code=replay.response_status, media_type="application/json")
+                        status_code=replay.response_status, media_type="application/json",
+                        headers={"Location": f"/api/v1/inspections/{replay.resource_id}"})
     machine = (db.query(models.Machine).options(joinedload(models.Machine.area))
                .filter(models.Machine.id == body.machine_id,
                        models.Machine.deleted_at.is_(None)).first())
@@ -118,9 +142,9 @@ def create_inspection(body: schemas.InspectionCreate,
                        {"fields": {"machine_id": ["not found or inactive"]}})
     part_rev = (db.query(models.PartRevision).options(joinedload(models.PartRevision.part))
                 .filter(models.PartRevision.id == body.part_revision_id).first())
-    if not part_rev:
-        raise ApiError(422, "VALIDATION_ERROR", "Part revision not found",
-                       {"fields": {"part_revision_id": ["not found"]}})
+    if not part_rev or not part_rev.part.is_active or part_rev.part.deleted_at:
+        raise ApiError(422, "VALIDATION_ERROR", "Part revision not found or inactive",
+                       {"fields": {"part_revision_id": ["not found or inactive"]}})
     tv = resolve_template_version(db, machine, part_id=part_rev.part_id)
     if not tv:
         raise ApiError(422, "VALIDATION_ERROR", "No published inspection template applies",
@@ -130,6 +154,12 @@ def create_inspection(body: schemas.InspectionCreate,
     if existing:  # offline retry with same client UUID
         if existing.inspector_id != user.id:
             raise ApiError(409, "CONFLICT", "Inspection id already exists")
+        if (existing.machine_id != machine.id
+                or existing.part_revision_id != part_rev.id):
+            # BH-19: same client UUID, different payload != retry.
+            raise ApiError(409, "CONFLICT",
+                           "Inspection id already exists with different machine/part")
+        response.headers["Location"] = f"/api/v1/inspections/{existing.id}"
         return inspection_out(db, existing)
     insp = models.Inspection(
         id=insp_id, machine_id=machine.id, area_id=machine.area_id,
@@ -147,9 +177,14 @@ def create_inspection(body: schemas.InspectionCreate,
     db.flush()
     out = inspection_out(db, _load_inspection(db, insp.id))
     if isinstance(replay, tuple):
-        _idempotency_store(db, user, idempotency_key, "POST /inspections",
-                           replay[1], 201, json.loads(json.dumps(out, default=str)), insp.id)
+        # Store the exact serialized wire body (Z timestamps, GAP-C5)
+        # so an idempotency replay is byte-identical to the live 201.
+        _idempotency_store(
+            db, user, idempotency_key, "POST /inspections", replay[1], 201,
+            schemas.InspectionOut.model_validate(out).model_dump(mode="json"),
+            insp.id)
     db.commit()
+    response.headers["Location"] = f"/api/v1/inspections/{insp.id}"
     return out
 
 
@@ -164,17 +199,7 @@ def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=
                      barcode: str | None = None,
                      user: models.User = Depends(require_permission("inspections:read")),
                      db: Session = Depends(get_db)):
-    query = (db.query(models.Inspection)
-             .options(joinedload(models.Inspection.machine),
-                      joinedload(models.Inspection.area),
-                      joinedload(models.Inspection.part_revision)
-                      .joinedload(models.PartRevision.part),
-                      joinedload(models.Inspection.inspector),
-                      joinedload(models.Inspection.surface_grade),
-                      joinedload(models.Inspection.barcodes),
-                      joinedload(models.Inspection.checkpoint_results)
-                      .joinedload(models.InspectionCheckpoint.checkpoint),
-                      joinedload(models.Inspection.photos)))
+    query = db.query(models.Inspection).options(*_list_load_options())
     if not ({"inspections:review", "dashboard:read"} & user_permissions(user)):
         query = query.filter(models.Inspection.inspector_id == user.id)
     if status:
@@ -197,30 +222,25 @@ def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=
     if submitted_to:
         query = query.filter(models.Inspection.submitted_at <= submitted_to)
     if barcode:
-        query = query.join(models.InspectionBarcode).filter(
-            models.InspectionBarcode.normalized_value == normalize_barcode(barcode))
+        # JOIN + DISTINCT: the barcode index drives the lookup (an EXISTS
+        # made SQLite scan inspections in created order probing per row),
+        # and DISTINCT collapses the duplicate if the same value sits
+        # under two barcode types on one inspection (the old collection
+        # joinedloads silently de-duplicated join duplicates).
+        query = (query.join(models.InspectionBarcode)
+                 .filter(models.InspectionBarcode.normalized_value ==
+                         normalize_barcode(barcode)).distinct())
     if cursor:
-        try:
-            created_raw, id_raw = base64.urlsafe_b64decode(cursor.encode()).decode().rsplit("|", 1)
-            cursor_created = datetime.fromisoformat(created_raw)
-            cursor_id = uuid.UUID(id_raw)
-        except Exception:
-            raise ApiError(422, "VALIDATION_ERROR", "Invalid cursor",
-                           {"fields": {"cursor": ["invalid"]}})
+        cursor_created, cursor_id = decode_created_id_cursor(cursor)
         query = query.filter(or_(models.Inspection.created_at < cursor_created,
                                  (models.Inspection.created_at == cursor_created) &
                                  (models.Inspection.id < cursor_id)))
     rows = (query.order_by(models.Inspection.created_at.desc(), models.Inspection.id.desc())
             .limit(limit + 1).all())
-    has_more = len(rows) > limit
-    rows = rows[:limit]
-    next_cursor = None
-    if has_more and rows:
-        last = rows[-1]
-        next_cursor = base64.urlsafe_b64encode(
-            f"{last.created_at.isoformat()}|{last.id}".encode()).decode()
-    return {"data": [inspection_out(db, r, detail=False) for r in rows],
-            "next_cursor": next_cursor, "has_more": has_more}
+    page = cursor_page(rows, limit,
+                       lambda r: created_id_cursor(r.created_at, r.id))
+    page["data"] = [inspection_out(db, r, detail=False) for r in page["data"]]
+    return page
 
 
 @router.get("/inspections/{inspection_id}", response_model=schemas.InspectionOut)
@@ -236,7 +256,7 @@ def patch_inspection(inspection_id: uuid.UUID, body: schemas.InspectionPatch,
                      db: Session = Depends(get_db)):
     insp = _get_editable_draft(db, user, inspection_id, body.expected_version)
     if body.surface_grade_id and not db.query(models.SurfaceGrade).filter_by(
-            id=body.surface_grade_id).first():
+            id=body.surface_grade_id, is_active=True).first():
         raise ApiError(422, "VALIDATION_ERROR", "Unknown surface grade",
                        {"fields": {"surface_grade_id": ["not found"]}})
     for field in ("batch_lot", "surface_grade_id", "grade_note"):
@@ -255,6 +275,9 @@ def put_checkpoints(inspection_id: uuid.UUID, body: schemas.CheckpointResultsReq
                     db: Session = Depends(get_db)):
     insp = _get_editable_draft(db, user, inspection_id, body.expected_version)
     by_cp = {r.checkpoint_id: r for r in insp.checkpoint_results}
+    if len({i.checkpoint_id for i in body.results}) != len(body.results):
+        raise ApiError(422, "VALIDATION_ERROR", "Duplicate checkpoint in payload",
+                       {"fields": {"results": ["duplicate checkpoint_id"]}})
     for item in body.results:
         row = by_cp.get(item.checkpoint_id)
         if not row:
@@ -277,20 +300,32 @@ def put_barcodes(inspection_id: uuid.UUID, body: schemas.BarcodesRequest,
     insp = _get_editable_draft(db, user, inspection_id, body.expected_version)
     patterns = get_setting(db, "barcode.patterns", {}) or {}
     existing = {b.barcode_type: b for b in insp.barcodes}
+    # Validate EVERY item before mutating any row (QA-11): a rejected
+    # payload must never leave a partially-committed barcode behind.
+    # scan_source itself is normalized/validated in the schema
+    # (CAMERA -> SCAN, anything else 422 before we get here).
     seen_values: dict[str, str] = {}
+    if len({i.barcode_type for i in body.barcodes}) != len(body.barcodes):
+        raise ApiError(422, "VALIDATION_ERROR", "Duplicate barcode type in payload",
+                       {"fields": {"barcode_type": ["duplicate type"]}})
     for item in body.barcodes:
         if item.barcode_type not in BARCODE_TYPES:
             raise ApiError(422, "VALIDATION_ERROR", f"Unknown barcode type {item.barcode_type}",
                            {"fields": {"barcode_type": ["must be INTERNAL, EXTERNAL or BIN_CARD"]}})
-        if item.scan_source == "MANUAL" and not item.manual_reason:
+        if item.scan_source == "MANUAL" and not (item.manual_reason or "").strip():
             raise ApiError(422, "VALIDATION_ERROR", "Manual barcode entry requires a reason",
                            {"fields": {"manual_reason": ["required for MANUAL entry"]}})
         normalized = normalize_barcode(item.value)
+        if not normalized:
+            raise ApiError(422, "VALIDATION_ERROR", "Barcode value is empty",
+                           {"fields": {"value": ["empty"]}})
         if normalized in seen_values:
             raise ApiError(422, "VALIDATION_ERROR",
                            "Same barcode value used for two barcode types",
                            {"fields": {"value": ["duplicate within inspection"]}})
         seen_values[normalized] = item.barcode_type
+    for item in body.barcodes:
+        normalized = normalize_barcode(item.value)
         valid_format = validate_barcode_format(normalized, patterns.get(item.barcode_type))
         duplicate = (db.query(models.InspectionBarcode)
                      .filter(models.InspectionBarcode.normalized_value == normalized,
@@ -355,10 +390,26 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
 
     result = calculate_status(cp_inputs, barcode_inputs, grade_code, rule_set,
                               required_photos_ready=photos_ready)
-    if result["missing"]:
+    # PRD FR-061 / AC-06 / BR-04 (QA-02): an NG checkpoint without remarks
+    # blocks submit. Draft checkpoint saves stay permissive (offline
+    # drafts may be half-filled); the submit gate is where it is enforced.
+    missing = list(result["missing"])
+    for r in insp.checkpoint_results:
+        snapshot = r.snapshot or {}
+        if not snapshot.get("is_enabled"):
+            continue
+        verdict = evaluate_checkpoint(
+            snapshot, r.result_value,
+            float(r.numeric_value) if r.numeric_value is not None else None)
+        if verdict == "NG" and not (r.remark or "").strip():
+            missing.append(f"remark:{r.checkpoint.code}")
+    for b in insp.barcodes:
+        if b.scan_source == "MANUAL" and not (b.manual_reason or "").strip():
+            missing.append(f"manual_reason:{b.barcode_type}")
+    if missing:
         raise ApiError(422, "INCOMPLETE_INSPECTION",
                        "Inspection is incomplete; complete missing items before submit",
-                       {"missing": result["missing"]})
+                       {"missing": missing})
 
     # Persist verdicts + snapshot already stored; assign number; advance state
     for r in insp.checkpoint_results:
@@ -395,11 +446,22 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
 
     out = {"id": str(insp.id), "inspection_number": insp.inspection_number,
            "status": insp.status, "status_reasons": insp.status_reasons,
-           "submitted_at": insp.submitted_at.isoformat(), "version": insp.version}
+           # Z-suffixed UTC so live and idempotency-replayed responses are
+           # byte-identical (QA-12 observation, GAP-C5).
+           "submitted_at": utc_iso(insp.submitted_at), "version": insp.version}
     if isinstance(replay, tuple):
         _idempotency_store(db, user, idempotency_key,
                            f"POST /inspections/{inspection_id}/submit",
                            replay[1], 200, out, insp.id)
+    # Advanced Quality Intelligence: automatic repeat-defect detection on
+    # submit. Detection failure must never fail the submission itself.
+    try:
+        db.flush()
+        from .intelligence.defect_detection import run_detection
+        with db.begin_nested():
+            run_detection(db, machine_id=insp.machine_id, actor=user)
+    except Exception:
+        pass  # savepoint rolled back; submission proceeds, detection retries later
     db.commit()
     return out
 
@@ -435,44 +497,61 @@ def list_revisions(inspection_id: uuid.UUID,
     return [{"id": str(r.id), "inspection_id": str(r.inspection_id),
              "superseding_inspection_id": str(r.superseding_inspection_id) if r.superseding_inspection_id else None,
              "revision_number": r.revision_number, "reason": r.reason,
-             "status": r.status, "created_at": r.created_at.isoformat()} for r in rows]
+             "status": r.status, "created_at": utc_iso(r.created_at)} for r in rows]
 
 
 @router.post("/inspections/barcode-lookup", response_model=schemas.CursorPageOut)
 def barcode_lookup(value: str = Query(...),
+                   limit: int = Query(50, ge=1, le=100),
+                   cursor: str | None = None,
                    user: models.User = Depends(require_permission("inspections:review")),
                    db: Session = Depends(get_db)):
+    # Real keyset cursor (GAP-C6), newest first like GET /inspections.
+    # Same barcode value on several inspections (DUPLICATE_WARNING
+    # traceability) pages instead of silently truncating at 50.
     normalized = normalize_barcode(value)
-    rows = (db.query(models.Inspection)
-            .join(models.InspectionBarcode)
-            .filter(models.InspectionBarcode.normalized_value == normalized)
-            .options(joinedload(models.Inspection.machine),
-                     joinedload(models.Inspection.area),
-                     joinedload(models.Inspection.part_revision)
-                     .joinedload(models.PartRevision.part),
-                     joinedload(models.Inspection.inspector),
-                     joinedload(models.Inspection.barcodes),
-                     joinedload(models.Inspection.checkpoint_results)
-                     .joinedload(models.InspectionCheckpoint.checkpoint),
-                     joinedload(models.Inspection.photos))
-            .order_by(models.Inspection.created_at.desc()).limit(50).all())
-    return {"data": [inspection_out(db, r, detail=False) for r in rows],
-            "next_cursor": None, "has_more": False}
+    query = (db.query(models.Inspection)
+             .join(models.InspectionBarcode)
+             .filter(models.InspectionBarcode.normalized_value == normalized)
+             .distinct()
+             .options(*_list_load_options()))
+    if cursor:
+        cursor_created, cursor_id = decode_created_id_cursor(cursor)
+        query = query.filter(or_(models.Inspection.created_at < cursor_created,
+                                 (models.Inspection.created_at == cursor_created) &
+                                 (models.Inspection.id < cursor_id)))
+    rows = (query.order_by(models.Inspection.created_at.desc(),
+                           models.Inspection.id.desc())
+            .limit(limit + 1).all())
+    page = cursor_page(rows, limit,
+                       lambda r: created_id_cursor(r.created_at, r.id))
+    page["data"] = [inspection_out(db, r, detail=False) for r in page["data"]]
+    return page
 
 
 # ---------------- Photos ----------------
 @router.post("/inspections/{inspection_id}/photos", response_model=schemas.PhotoOut,
              status_code=201)
 def create_photo(inspection_id: uuid.UUID, body: schemas.PhotoCreateRequest,
+                 response: Response,
                  user: models.User = Depends(require_permission("photos:upload")),
                  db: Session = Depends(get_db)):
     insp = _get_editable_draft(db, user, inspection_id)
+    if body.checkpoint_id and body.checkpoint_id not in {
+            r.checkpoint_id for r in insp.checkpoint_results}:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Checkpoint is not part of this inspection",
+                       {"fields": {"checkpoint_id": ["not part of inspection"]}})
     if body.content_type not in ("image/jpeg", "image/png", "image/webp"):
         raise ApiError(422, "VALIDATION_ERROR", "Only JPEG/PNG/WebP images allowed",
                        {"fields": {"content_type": ["invalid"]}})
     photo_id = body.id or uuid.uuid4()
     existing = db.query(models.InspectionPhoto).filter_by(id=photo_id).first()
     if existing:
+        if existing.inspection_id != insp.id:
+            raise ApiError(409, "CONFLICT",
+                           "Photo id already exists on another inspection")
+        response.headers["Location"] = f"/api/v1/photos/{existing.id}"
         return _photo_out(existing)
     ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[body.content_type]
     photo = models.InspectionPhoto(
@@ -488,6 +567,7 @@ def create_photo(inspection_id: uuid.UUID, body: schemas.PhotoCreateRequest,
     db.refresh(photo)
     out = _photo_out(photo)
     out["upload_url"] = f"/api/v1/photos/{photo.id}/upload"
+    response.headers["Location"] = f"/api/v1/photos/{photo.id}"
     return out
 
 
@@ -507,10 +587,12 @@ def upload_photo(photo_id: uuid.UUID, file: UploadFile = File(...),
     if not photo:
         raise ApiError(404, "NOT_FOUND", "Photo not found")
     insp = _get_visible(db, user, photo.inspection_id)
+    if insp.inspector_id != user.id:
+        raise ApiError(403, "FORBIDDEN", "Only the owner can upload evidence")
     if insp.status != "DRAFT":
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        "Photos can only be added to DRAFT inspections")
-    content = file.file.read()
+    content = file.file.read(settings.max_photo_bytes + 1)
     if len(content) > settings.max_photo_bytes:
         raise ApiError(422, "VALIDATION_ERROR", "Photo too large (max 10 MB)",
                        {"fields": {"file": ["exceeds max size"]}})
@@ -547,7 +629,13 @@ def finalize_photo(photo_id: uuid.UUID,
     photo = db.query(models.InspectionPhoto).filter_by(id=photo_id).first()
     if not photo:
         raise ApiError(404, "NOT_FOUND", "Photo not found")
-    _get_visible(db, user, photo.inspection_id)
+    insp = _get_visible(db, user, photo.inspection_id)
+    if insp.inspector_id != user.id:
+        raise ApiError(403, "FORBIDDEN", "Only the owner can finalize evidence")
+    if insp.status != "DRAFT":
+        # BH-06: submitted evidence is immutable.
+        raise ApiError(409, "INVALID_STATE_TRANSITION",
+                       "Photos of submitted inspections cannot be finalized")
     path = os.path.join(settings.storage_dir, photo.object_key)
     if photo.upload_status == "PENDING_UPLOAD" and os.path.exists(path):
         photo.upload_status = "READY"
@@ -594,6 +682,8 @@ def delete_photo(photo_id: uuid.UUID,
     if not photo:
         raise ApiError(404, "NOT_FOUND", "Photo not found")
     insp = _get_visible(db, user, photo.inspection_id)
+    if insp.inspector_id != user.id:
+        raise ApiError(403, "FORBIDDEN", "Only the owner can delete evidence")
     if insp.status != "DRAFT":
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        "Photos of submitted inspections cannot be deleted")
@@ -608,23 +698,52 @@ def delete_photo(photo_id: uuid.UUID,
 @router.get("/reviews/queue", response_model=schemas.CursorPageOut)
 def review_queue(status: str = "REJECTED,UNDER_REVIEW",
                  limit: int = Query(25, ge=1, le=100),
+                 cursor: str | None = None,
                  user: models.User = Depends(require_permission("inspections:review")),
                  db: Session = Depends(get_db)):
+    # Real keyset cursor (GAP-C6). FIFO order is preserved:
+    # (submitted_at, created_at, id) ascending, NULL submitted_at
+    # first (SQLite/Postgres ASC default for the queue's statuses is
+    # non-null in practice; drafts only appear if explicitly asked).
     statuses = [s.strip() for s in status.split(",")]
-    rows = (db.query(models.Inspection)
-            .options(joinedload(models.Inspection.machine),
-                     joinedload(models.Inspection.area),
-                     joinedload(models.Inspection.part_revision)
-                     .joinedload(models.PartRevision.part),
-                     joinedload(models.Inspection.inspector),
-                     joinedload(models.Inspection.barcodes),
-                     joinedload(models.Inspection.checkpoint_results)
-                     .joinedload(models.InspectionCheckpoint.checkpoint),
-                     joinedload(models.Inspection.photos))
-            .filter(models.Inspection.status.in_(statuses))
-            .order_by(models.Inspection.submitted_at.asc()).limit(limit).all())
-    return {"data": [inspection_out(db, r, detail=False) for r in rows],
-            "next_cursor": None, "has_more": False}
+    query = (db.query(models.Inspection)
+             .options(*_list_load_options())
+             .filter(models.Inspection.status.in_(statuses)))
+    if cursor:
+        parts = decode_cursor(cursor)
+        try:
+            submitted_raw, created_raw, id_raw = parts
+            cursor_submitted = (datetime.fromisoformat(submitted_raw)
+                                if submitted_raw else None)
+            cursor_created = datetime.fromisoformat(created_raw)
+            cursor_id = uuid.UUID(id_raw)
+        except Exception:
+            raise ApiError(422, "VALIDATION_ERROR", "Invalid cursor",
+                           {"fields": {"cursor": ["invalid"]}})
+        after_tiebreak = or_(
+            models.Inspection.created_at > cursor_created,
+            (models.Inspection.created_at == cursor_created) &
+            (models.Inspection.id > cursor_id))
+        if cursor_submitted is None:
+            query = query.filter(or_(
+                models.Inspection.submitted_at.is_not(None),
+                models.Inspection.submitted_at.is_(None) & after_tiebreak))
+        else:
+            query = query.filter(or_(
+                models.Inspection.submitted_at > cursor_submitted,
+                (models.Inspection.submitted_at == cursor_submitted) &
+                after_tiebreak))
+    rows = (query.order_by(models.Inspection.submitted_at.asc(),
+                           models.Inspection.created_at.asc(),
+                           models.Inspection.id.asc())
+            .limit(limit + 1).all())
+    page = cursor_page(
+        rows, limit,
+        lambda r: encode_cursor(
+            r.submitted_at.isoformat() if r.submitted_at else "",
+            r.created_at.isoformat(), str(r.id)))
+    page["data"] = [inspection_out(db, r, detail=False) for r in page["data"]]
+    return page
 
 
 @router.post("/inspections/{inspection_id}/reviews", response_model=schemas.ReviewResponse)
@@ -649,7 +768,7 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
         "APPROVE": ({"UNDER_REVIEW", "REJECTED"}, "APPROVED"),
         "REJECT_CONFIRM": ({"UNDER_REVIEW", "REJECTED"}, "REJECTED"),
         "ESCALATE": ({"REJECTED"}, "UNDER_REVIEW"),
-        "CLOSE": ({"APPROVED", "REJECTED"}, "CLOSED"),
+        "CLOSE": ({"APPROVED", "REJECTED", "UNDER_REVIEW"}, "CLOSED"),
         "REQUEST_REVISION": ({"REJECTED", "UNDER_REVIEW"}, None),
         "COMMENT": (set(models.INSPECTION_STATUSES), None),
     }
@@ -657,11 +776,19 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
     if from_status not in allowed_from:
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        f"Cannot {action} an inspection in {from_status} state")
-    if action in ("APPROVE", "REJECT_CONFIRM", "REQUEST_REVISION") and not body.comment:
+    if action in ("APPROVE", "REJECT_CONFIRM", "REQUEST_REVISION", "CLOSE") and not (body.comment or "").strip():
         raise ApiError(422, "VALIDATION_ERROR", "Review comment is required",
                        {"fields": {"comment": ["required"]}})
 
     if action == "REQUEST_REVISION":
+        open_revision = (db.query(models.InspectionRevision)
+                         .filter_by(inspection_id=insp.id, status="IN_PROGRESS")
+                         .first())
+        if open_revision:
+            # BH-08: one open correction at a time; second request is a
+            # clean 409, never a unique-constraint 500.
+            raise ApiError(409, "CONFLICT",
+                           "A correction revision is already in progress")
         # New draft record pre-filled from original; original immutable (LLD §6)
         new_insp = models.Inspection(
             machine_id=insp.machine_id, area_id=insp.area_id,
@@ -682,6 +809,8 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
             db.add(models.InspectionBarcode(
                 inspection_id=new_insp.id, barcode_type=b.barcode_type, value=b.value,
                 normalized_value=b.normalized_value, scan_source=b.scan_source,
+                manual_reason=b.manual_reason, scanned_by=b.scanned_by,
+                scanned_at=b.scanned_at,
                 validation_status=b.validation_status))
         db.add(models.InspectionRevision(
             inspection_id=insp.id, superseding_inspection_id=new_insp.id,

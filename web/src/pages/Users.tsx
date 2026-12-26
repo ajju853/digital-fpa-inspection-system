@@ -25,7 +25,11 @@ export default function Users() {
       method: 'POST',
       body: { username: form.username.trim(), full_name: form.full_name.trim(), password: form.password, email: form.email || null, employee_id: form.employee_id || null, roles: form.roles },
     }),
-    onSuccess: () => { toast('success', `User ${form.username} created`); setCreating(false); invalidate(); },
+    onSuccess: () => {
+      toast('success', `User ${form.username} created`); setCreating(false);
+      setForm({ username: '', full_name: '', password: '', email: '', employee_id: '', roles: ['INSPECTOR'] });
+      invalidate();
+    },
     onError: (e) => toast('error', errText(e)),
   });
   const setRoles = useMutation({
@@ -53,7 +57,7 @@ export default function Users() {
   const rolePicker = (value: string[], onChange: (v: string[]) => void) => (
     <div className="chip-row">
       {(roles.data ?? []).map((r) => (
-        <button key={r.code} type="button" className={`chip ${value.includes(r.code) ? 'active' : ''}`}
+        <button key={r.code} type="button" aria-pressed={value.includes(r.code)} className={`chip ${value.includes(r.code) ? 'active' : ''}`}
           onClick={() => onChange(toggleRole(value, r.code))}>{r.name}</button>
       ))}
     </div>
@@ -62,8 +66,16 @@ export default function Users() {
   return (
     <>
       <PageHead title="Users" sub={manage ? 'Create accounts, assign roles, deactivate access' : 'Read-only view for Quality Manager'}
-        actions={manage ? <button className="btn btn-primary" onClick={() => setCreating(true)}><Icon name="plus" size={15} /> Create User</button> : undefined} />
+        actions={manage ? <button type="button" className="btn btn-primary"
+          onClick={() => { setForm({ username: '', full_name: '', password: '', email: '', employee_id: '', roles: ['INSPECTOR'] }); setCreating(true); }}>
+          <Icon name="plus" size={15} /> Create User</button> : undefined} />
 
+      {roles.isError && <ErrorState error={roles.error} onRetry={() => roles.refetch()} />}
+      {(users.data?.total ?? 0) > (users.data?.data.length ?? 0) && (
+        <div className="banner banner-warn"><Icon name="alert" size={18} />
+          <div><b>Showing first {users.data?.data.length} of {users.data?.total} users</b></div>
+        </div>
+      )}
       {users.isLoading ? <SkeletonRows rows={6} />
         : users.isError ? <ErrorState error={users.error} onRetry={() => users.refetch()} />
         : (users.data?.data ?? []).length === 0
@@ -83,11 +95,12 @@ export default function Users() {
                     </td>
                     <td className="mono">{u.employee_id ?? '—'}</td>
                     <td>{u.roles.map((r) => <span key={r} className="tag">{ROLE_LABELS[r] ?? r}</span>)}</td>
-                    <td><span className={`pill ${u.is_active ? 'pill-ok' : 'pill-ng'}`}>{u.is_active ? '● Active' : '○ Deactivated'}</span></td>
+                    <td><span className={`pill ${u.is_active ? 'pill-ok' : 'pill-ng'}`}><><i className="pill-dot" />{u.is_active ? 'Active' : 'Deactivated'}</></span></td>
                     <td><div className="row-actions">
-                      {manage && <button className="btn btn-sm" onClick={() => { setRolesFor(u); setPickedRoles([...u.roles]); }}>Roles</button>}
+                      {manage && <button type="button" className="btn btn-sm" onClick={() => { setRolesFor(u); setPickedRoles([...u.roles]); }}>Roles</button>}
                       {manage && u.is_active && u.id !== me?.id && (
-                        <button className="btn btn-sm" disabled={deactivate.isPending} onClick={() => deactivate.mutate(u)}>Deactivate</button>
+                        <button type="button" className="btn btn-sm" disabled={deactivate.isPending}
+                          onClick={() => { if (window.confirm(`Deactivate ${u.username}? Their sessions are revoked immediately.`)) deactivate.mutate(u); }}>Deactivate</button>
                       )}
                     </div></td>
                   </tr>
@@ -110,16 +123,16 @@ export default function Users() {
       {creating && (
         <Modal title="Create User" onClose={() => setCreating(false)}>
           <form onSubmit={submit}><div className="form-grid">
-            <div className="field"><label>Username</label>
-              <input className="input mono" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></div>
-            <div className="field"><label>Employee ID</label>
-              <input className="input mono" value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })} /></div>
-            <div className="field full"><label>Full name</label>
-              <input className="input" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></div>
-            <div className="field"><label>Email (optional)</label>
-              <input className="input" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
-            <div className="field"><label>Temporary password</label>
-              <input className="input" type="password" autoComplete="new-password" value={form.password}
+            <div className="field"><label htmlFor="user-username">Username</label>
+              <input id="user-username" className="input mono" autoComplete="off" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></div>
+            <div className="field"><label htmlFor="user-employee">Employee ID</label>
+              <input id="user-employee" className="input mono" value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })} /></div>
+            <div className="field full"><label htmlFor="user-fullname">Full name</label>
+              <input id="user-fullname" className="input" autoComplete="off" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></div>
+            <div className="field"><label htmlFor="user-email">Email (optional)</label>
+              <input id="user-email" className="input" type="email" autoComplete="off" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
+            <div className="field"><label htmlFor="user-password">Temporary password</label>
+              <input id="user-password" className="input" type="password" autoComplete="new-password" value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })} />
               <span className="hint">Min 8 characters; user changes it on first sign-in.</span></div>
             <div className="field full"><label>Roles</label>{rolePicker(form.roles, (v) => setForm({ ...form, roles: v }))}</div>
@@ -136,8 +149,8 @@ export default function Users() {
           <p className="muted small" style={{ marginTop: 0 }}>Backend RBAC updates immediately; the user’s next sign-in reflects the new access.</p>
           {rolePicker(pickedRoles, setPickedRoles)}
           <div className="modal-foot">
-            <button className="btn" onClick={() => setRolesFor(null)}>Cancel</button>
-            <button className="btn btn-primary" disabled={setRoles.isPending || pickedRoles.length === 0} onClick={() => setRoles.mutate()}>
+            <button type="button" className="btn" onClick={() => setRolesFor(null)}>Cancel</button>
+            <button type="button" className="btn btn-primary" disabled={setRoles.isPending || pickedRoles.length === 0} onClick={() => setRoles.mutate()}>
               {setRoles.isPending ? 'Saving…' : 'Save Roles'}
             </button>
           </div>

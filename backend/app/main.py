@@ -4,8 +4,10 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
+from . import schemas
 from .config import get_settings
 from .database import Base, SessionLocal, engine
 from .deps import ApiError, error_response
@@ -13,6 +15,8 @@ from .routers_auth import router as auth_router
 from .routers_inspections import router as inspections_router
 from .routers_master import router as master_router
 from .routers_platform import router as platform_router
+from .intelligence import models as _intelligence_models  # noqa: F401 (register tables)
+from .intelligence.router import router as intelligence_router
 
 settings = get_settings()
 app = FastAPI(title="Digital FPA Inspection Management System API",
@@ -25,7 +29,25 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
 
 @app.middleware("http")
 async def request_context(request: Request, call_next):
-    request.state.request_id = request.headers.get("X-Request-Id", str(uuid.uuid4()))
+    # Only echo a sane client request id; anything else gets a fresh UUID
+    # (a 5 KB / control-char header must not be reflected verbatim).
+    rid = request.headers.get("X-Request-Id", "")
+    request.state.request_id = rid if (0 < len(rid) <= 128 and rid.isprintable()
+                                       and " " not in rid) else str(uuid.uuid4())
+    # Offset pagination params are unbounded ints; a huge page overflows
+    # the DB offset (500). Reject out-of-range pages before routing.
+    page = request.query_params.get("page")
+    if page is not None:
+        try:
+            page_val = int(page)
+        except ValueError:
+            page_val = None  # route validation reports it as 422
+        if page_val is not None and page_val > 100_000:
+            resp = error_response(request, 422, "VALIDATION_ERROR",
+                                  "Numeric value out of range",
+                                  {"fields": {"query.page": ["out of range"]}})
+            resp.headers["X-Request-Id"] = request.state.request_id
+            return resp
     start = time.perf_counter()
     response = await call_next(request)
     response.headers["X-Request-Id"] = request.state.request_id
@@ -56,11 +78,41 @@ async def validation_handler(request: Request, exc: RequestValidationError):
 
 @app.exception_handler(Exception)
 async def unhandled_handler(request: Request, exc: Exception):
+    # Out-of-range integers (e.g. ?page=99999999999999999999 reaching the
+    # DB offset) are a client error, never a 500.
+    if isinstance(exc, OverflowError):
+        return error_response(request, 422, "VALIDATION_ERROR",
+                              "Numeric value out of range",
+                              {"fields": {"query": ["out of range"]}})
+    # Concurrent duplicate writes (e.g. parallel idempotent creates racing
+    # the unique key) conflict; the client retries and gets the replay.
+    from sqlalchemy.exc import IntegrityError
+    if isinstance(exc, IntegrityError):
+        return error_response(request, 409, "CONFLICT",
+                              "Concurrent duplicate write; retry the request")
     return error_response(request, 500, "INTERNAL_ERROR",
                           "Internal server error; quote request_id for support")
 
 
-for r in (auth_router, master_router, inspections_router, platform_router):
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    # Unknown routes / wrong methods must use the same error envelope as
+    # every other API error, not FastAPI's bare {"detail": ...} body.
+    codes = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED"}
+    resp = error_response(request, exc.status_code,
+                          codes.get(exc.status_code, "HTTP_ERROR"),
+                          str(exc.detail))
+    if exc.headers:
+        for k, v in exc.headers.items():
+            resp.headers[k] = v
+    return resp
+
+
+for r in (auth_router, master_router, inspections_router, platform_router,
+          intelligence_router):
     app.include_router(r, prefix=settings.api_prefix)
 
 
@@ -71,5 +123,87 @@ def startup():
     db = SessionLocal()
     try:
         seed(db)
+        from .intelligence.common import ensure_defaults
+        ensure_defaults(db)
+        db.commit()
     finally:
         db.close()
+
+
+# ---- OpenAPI error contract (GAP-C1) ----
+# Every operation documents the error responses it can actually return,
+# all in the standard envelope (schemas.ErrorResponse) that the
+# exception handlers above emit — including 422, where FastAPI's
+# default HTTPValidationError schema does NOT match the wire shape.
+# Rules: protected routes 401+403; login/refresh 401 (bad credentials /
+# token reuse); path-parameter routes 404; mutating routes 422, and
+# protected mutating routes 409 (state/version conflicts); /ready 503.
+# 201 responses document the Location header (GAP-C4, design §1.3).
+_PUBLIC_OPERATIONS = {("GET", "/api/v1/health"), ("GET", "/api/v1/ready"),
+                      ("POST", "/api/v1/auth/login"),
+                      ("POST", "/api/v1/auth/refresh")}
+_ERROR_DESCRIPTIONS = {
+    "401": "Unauthenticated (missing/invalid/expired token, bad credentials)",
+    "403": "Forbidden (authenticated but missing permission)",
+    "404": "Not found",
+    "409": "Conflict (invalid state transition or version conflict)",
+    "422": "Validation error (details.fields maps field -> messages)",
+    "503": "Dependency unavailable",
+}
+
+
+def _error_response_doc(code: str) -> dict:
+    return {"description": _ERROR_DESCRIPTIONS[code],
+            "content": {"application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorResponse"}}}}
+
+
+def custom_openapi() -> dict:
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(title=app.title, version=app.version,
+                         description=app.description, routes=app.routes)
+    components = schema.setdefault("components", {}).setdefault("schemas", {})
+    error_schema = schemas.ErrorResponse.model_json_schema(
+        ref_template="#/components/schemas/{model}")
+    for name, definition in error_schema.pop("$defs", {}).items():
+        components.setdefault(name, definition)
+    components.setdefault("ErrorResponse", error_schema)
+    for path, item in schema.get("paths", {}).items():
+        if not path.startswith(settings.api_prefix):
+            continue
+        for method, operation in item.items():
+            if method not in ("get", "post", "put", "patch", "delete"):
+                continue
+            responses = operation.setdefault("responses", {})
+            public = (method.upper(), path) in _PUBLIC_OPERATIONS
+            codes: set[str] = set()
+            if not public:
+                codes |= {"401", "403"}
+            if path in ("/api/v1/auth/login", "/api/v1/auth/refresh"):
+                codes.add("401")
+            if path == "/api/v1/ready":
+                codes.add("503")
+            if "{" in path:
+                codes.add("404")
+            if method in ("post", "put", "patch"):
+                codes.add("422")
+            if not public and method in ("post", "put", "patch", "delete"):
+                codes.add("409")
+            for code in sorted(codes):
+                if code not in responses:
+                    responses[code] = _error_response_doc(code)
+            # Replace any 422 FastAPI auto-generated (incl. GET path/query
+            # validation): its HTTPValidationError schema does not match
+            # the error envelope the validation handler actually returns.
+            if "422" in responses:
+                responses["422"] = _error_response_doc("422")
+            if "201" in responses:
+                responses["201"].setdefault("headers", {})["Location"] = {
+                    "description": "Canonical URI of the created resource",
+                    "schema": {"type": "string"}}
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = custom_openapi

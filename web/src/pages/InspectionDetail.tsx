@@ -9,15 +9,7 @@ import {
   errText, fmtDate, useToast,
 } from '../ui';
 import type { Inspection, InspectionPhoto } from '../types';
-
-const ACTIONS: { action: string; label: string; cls: string; icon: string; needsComment: boolean }[] = [
-  { action: 'APPROVE', label: 'Approve', cls: 'btn-ok', icon: 'check', needsComment: false },
-  { action: 'REJECT_CONFIRM', label: 'Confirm Rejection', cls: 'btn-ng', icon: 'x', needsComment: true },
-  { action: 'REQUEST_REVISION', label: 'Request Revision', cls: '', icon: 'refresh', needsComment: true },
-  { action: 'ESCALATE', label: 'Escalate', cls: '', icon: 'alert', needsComment: true },
-  { action: 'CLOSE', label: 'Close', cls: '', icon: 'shield', needsComment: false },
-  { action: 'COMMENT', label: 'Add Comment', cls: 'btn-ghost', icon: 'clipboard', needsComment: true },
-];
+import { allowedReviewActions, ngRemarkMissing, reviewCommentError } from '../validation';
 
 function PhotoCard({ photo }: { photo: InspectionPhoto }) {
   const [url, setUrl] = useState<string | null>(null);
@@ -80,10 +72,11 @@ export default function InspectionDetail() {
   const enabledCps = r.checkpoints.filter((c) => c.is_enabled !== false);
   const okCount = enabledCps.filter((c) => c.verdict === 'PASS' || c.verdict === 'OK').length;
   const ngCount = enabledCps.filter((c) => c.verdict === 'NG' || c.verdict === 'FAIL').length;
-  const reasons = (r.status_reasons ?? []).map((x) => (typeof x === 'string' ? x : JSON.stringify(x)));
+  const reasons = (r.status_reasons ?? []).map((x: any) => (typeof x === 'string' ? x : x?.message || x?.code || JSON.stringify(x)));
 
-  function act(action: string, needsComment: boolean) {
-    if (needsComment && !comment.trim()) { toast('error', 'A comment is mandatory for this decision.'); return; }
+  function act(action: string) {
+    const commentError = reviewCommentError(action, comment);
+    if (commentError) { toast('error', commentError); return; }
     setPendingAction(action);
     review.mutate(action);
   }
@@ -122,7 +115,7 @@ export default function InspectionDetail() {
           <div className="tabs" role="tablist" aria-label="Inspection evidence" style={{ marginBottom: 18 }}>
             {([['checkpoints', `Checkpoints (${enabledCps.length})`], ['barcodes', `Barcodes (${r.barcodes.length})`],
                ['photos', `Photos (${r.photos.length})`], ['history', 'History']] as const).map(([k, l]) => (
-              <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{l}</button>
+              <button type="button" key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{l}</button>
             ))}
           </div>
 
@@ -138,6 +131,7 @@ export default function InspectionDetail() {
                   <div className="small muted">
                     {c.result_value ?? (c.numeric_value !== null ? String(c.numeric_value) : 'No value')}
                     {c.remark ? ` · “${c.remark}”` : ''}
+                    {ngRemarkMissing(c.verdict, c.remark) && <span className="pill pill-ng" style={{ marginLeft: 8 }}>NG remark missing</span>}
                   </div>
                 </div>
                 <span style={{ marginLeft: 'auto' }}><VerdictPill verdict={c.verdict} /></span>
@@ -180,6 +174,7 @@ export default function InspectionDetail() {
                 </div>
               ))}
               {revisions.isLoading ? <SkeletonRows rows={2} />
+                : revisions.isError ? <ErrorState error={revisions.error} onRetry={() => revisions.refetch()} />
                 : (revisions.data ?? []).length > 0 && (
                   <>
                     <h3 style={{ margin: '18px 0 8px', fontSize: 14.5 }}>Revision chain</h3>
@@ -199,10 +194,10 @@ export default function InspectionDetail() {
         <div className="stack">
           {canReview ? (
             <div className="card">
-              <div className="card-head"><div><h2>Quality Decision</h2><div className="sub">Comment is mandatory except Approve / Close</div></div></div>
+              <div className="card-head"><div><h2>Quality Decision</h2><div className="sub">Comment is mandatory for every action except Close</div></div></div>
               {isOwn && (
                 <div className="banner banner-warn" style={{ marginBottom: 14 }}><Icon name="shield" size={17} />
-                  <div><b>Four-eyes rule</b>You inspected this part — another reviewer must decide. The backend will reject self-approval.</div>
+                  <div><b>Four-eyes rule</b>You inspected this part — another reviewer must decide. Decision actions are hidden; you may only comment.</div>
                 </div>
               )}
               <div className="field">
@@ -211,9 +206,9 @@ export default function InspectionDetail() {
                   value={comment} onChange={(e) => setComment(e.target.value)} />
               </div>
               <div className="review-actions" style={{ marginTop: 16 }}>
-                {ACTIONS.map((a) => (
-                  <button key={a.action} className={`btn ${a.cls}`} disabled={review.isPending}
-                    onClick={() => act(a.action, a.needsComment)}>
+                {allowedReviewActions(r.status, isOwn).map((a) => (
+                  <button type="button" key={a.action} className={`btn ${a.cls}`} disabled={review.isPending}
+                    onClick={() => act(a.action)}>
                     {pendingAction === a.action && review.isPending ? <span className="spinner" /> : <Icon name={a.icon} size={15} />}
                     {a.label}
                   </button>

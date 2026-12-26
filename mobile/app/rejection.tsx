@@ -4,6 +4,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useApp } from '../src/lib/store';
 import { Card, GhostButton, PrimaryButton, Screen, StatusPill } from '../src/components/ui';
+import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 
 export default function Rejection() {
@@ -12,24 +13,28 @@ export default function Rejection() {
   const ngList = (draft?.checkpoints ?? []).filter((c) => draft?.results[c.checkpoint_id]?.result_value === 'NG');
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.lg, alignItems: 'center' }}>
-      <View style={{ width: 118, height: 118, borderRadius: 59, backgroundColor: C.ng + '26', borderWidth: 3, borderColor: C.ng, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ fontSize: 52, color: C.ng, fontWeight: '900' }}>✕</Text>
+      <View style={{ width: 118, height: 118, borderRadius: 59, backgroundColor: C.ngBg, borderWidth: 2, borderColor: C.ng, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name="x" size={52} color={C.ng} strokeWidth={2.2} />
       </View>
-      <Text style={{ color: C.text, fontSize: 28, fontWeight: '900', marginTop: S.lg }}>Inspection rejected</Text>
-      <View style={{ marginTop: S.sm }}><StatusPill status={status || 'REJECTED'} /></View>
+      <Text style={{ color: C.text, fontSize: 28, fontWeight: '900', letterSpacing: -0.5, marginTop: S.lg }}>{(status || '').toUpperCase() === 'REJECTED' ? 'Inspection rejected' : 'Inspection submitted'}</Text>
+      <View style={{ marginTop: S.sm }}><StatusPill status={status || 'UNKNOWN'} /></View>
       <Card style={{ marginTop: S.lg, alignSelf: 'stretch', alignItems: 'center' }}>
         <Text style={{ color: C.muted, fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>REFERENCE NUMBER</Text>
         <Text style={{ color: C.text, fontSize: 20, fontWeight: '900', marginTop: 4 }}>{number || '—'}</Text>
         {reasons ? <Text style={{ color: C.muted, marginTop: 8, textAlign: 'center', lineHeight: 20 }}>{reasons}</Text> : null}
       </Card>
-      {ngList.length ? <Card style={{ marginTop: S.md, alignSelf: 'stretch', borderColor: C.ng + '55' }}>
-        <Text style={{ color: C.ng, fontWeight: '900' }}>NG checkpoints ({ngList.length})</Text>
-        {ngList.map((c) => <Text key={c.checkpoint_id} style={{ color: C.muted, marginTop: 6 }}>✕ {c.code} — {c.label}{draft?.results[c.checkpoint_id]?.remark ? `\n   “${draft.results[c.checkpoint_id]?.remark}”` : ''}</Text>)}
+      {ngList.length ? <Card style={{ marginTop: S.md, alignSelf: 'stretch', borderColor: '#FECDCA' }}>
+        <Text style={{ color: C.ngDark, fontWeight: '900' }}>NG checkpoints ({ngList.length})</Text>
+        {ngList.map((c) => (
+          <View key={c.checkpoint_id} style={{ flexDirection: 'row', gap: 8, marginTop: 8, alignItems: 'flex-start' }}>
+            <Icon name="xCircle" size={17} color={C.ng} />
+            <Text style={{ color: C.muted, flex: 1, lineHeight: 20 }}>{c.code} — {c.label}{draft?.results[c.checkpoint_id]?.remark ? `\n“${draft.results[c.checkpoint_id]?.remark}”` : ''}</Text>
+          </View>))}
       </Card> : null}
       <Text style={{ color: C.muted, textAlign: 'center', marginTop: S.md, lineHeight: 20 }}>Quality Engineering will review. You cannot approve your own rejected inspection.</Text>
       <View style={{ alignSelf: 'stretch', gap: S.sm, marginTop: S.lg }}>
-        <PrimaryButton title="Start next inspection" onPress={() => { setDraft(null); router.replace('/scan-qr'); }} />
-        <GhostButton title="View history" onPress={() => { setDraft(null); router.replace('/(tabs)/history'); }} />
+        <PrimaryButton title="Start next inspection" icon="qr" onPress={() => { setDraft(null); router.replace('/scan-qr'); }} />
+        <GhostButton title="View history" icon="history" onPress={() => { setDraft(null); router.replace('/(tabs)/history'); }} />
       </View>
     </ScrollView></Screen>
   );

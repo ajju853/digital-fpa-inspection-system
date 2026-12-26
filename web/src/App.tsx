@@ -3,7 +3,7 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
 import { api } from './api';
-import { NAV, can, homePath, isInspectorOnly, primaryRoleLabel } from './permissions';
+import { NAV, can, canViewGrades, canViewIntelligence, homePath, isInspectorOnly, primaryRoleLabel } from './permissions';
 import { Icon, Logo, initials } from './ui';
 import type { CursorPage, Inspection, User } from './types';
 
@@ -17,6 +17,7 @@ const Parts = lazy(() => import('./pages/Parts'));
 const Templates = lazy(() => import('./pages/Templates'));
 const Grades = lazy(() => import('./pages/Grades'));
 const Reports = lazy(() => import('./pages/Reports'));
+const QualityIntelligence = lazy(() => import('./pages/QualityIntelligence'));
 const Users = lazy(() => import('./pages/Users'));
 const Audit = lazy(() => import('./pages/Audit'));
 const Settings = lazy(() => import('./pages/Settings'));
@@ -47,6 +48,7 @@ const TITLES: [string, string, string][] = [
   ['/templates', 'Templates & Checkpoints', '20-checkpoint FPA configuration'],
   ['/grades', 'Surface Grades', 'Grade A / B / C references'],
   ['/reports', 'Reports', 'R1–R10 · Excel & PDF'],
+  ['/intelligence', 'Quality Intelligence', 'Repeat defects · Machine health · Handover'],
   ['/users', 'Users', 'Accounts & roles'],
   ['/audit', 'Audit Logs', 'Tamper-evident history'],
   ['/settings', 'Settings', 'System & quality policy'],
@@ -74,6 +76,7 @@ function Shell({ children }: { children: ReactNode }) {
   if (!user) return <Navigate to="/login" replace />;
   const title = TITLES.find(([p]) => location.pathname.startsWith(p));
   const reviewCount = reviewQ.data?.data.length ?? 0;
+  const reviewBadge = reviewQ.data?.has_more ? `${reviewCount}+` : reviewCount;
   const unread = unreadQ.data?.unread_count ?? 0;
 
   return (
@@ -92,7 +95,7 @@ function Shell({ children }: { children: ReactNode }) {
             <NavLink key={n.to} to={n.to} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
               <Icon name={n.icon} size={18} />
               {n.to === '/inspections' && isInspectorOnly(user) ? 'My Inspections' : n.label}
-              {n.badge === 'review' && reviewCount > 0 && <span className="nav-badge">{reviewCount}</span>}
+              {n.badge === 'review' && reviewCount > 0 && <span className="nav-badge" aria-label={`${reviewBadge} awaiting review`}>{reviewBadge}</span>}
               {n.badge === 'notifications' && unread > 0 && <span className="nav-badge soft">{unread}</span>}
             </NavLink>
           ))}
@@ -109,14 +112,14 @@ function Shell({ children }: { children: ReactNode }) {
         <header className="topbar">
           <div className="topbar-title">{title?.[1] ?? 'Digital FPA'}<span>{title?.[2] ?? ''}</span></div>
           <div className="topbar-right">
-            <button className="icon-btn" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={() => navigate('/notifications')}>
+            <button type="button" className="icon-btn" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={() => navigate('/notifications')}>
               <Icon name="bell" size={19} />{unread > 0 && <span className="dot" />}
             </button>
             <div className="user-chip">
               <span className="avatar">{initials(user.full_name)}</span>
               <span><b>{user.full_name}</b><span>{primaryRoleLabel(user)} · {user.username}</span></span>
             </div>
-            <button className="icon-btn" aria-label="Sign out" title="Sign out"
+            <button type="button" className="icon-btn" aria-label="Sign out" title="Sign out"
               onClick={async () => { await logout(); navigate('/login', { replace: true }); }}>
               <Icon name="logout" size={18} />
             </button>
@@ -144,8 +147,9 @@ export default function App() {
         <Route path="/machines" element={<Shell><Guard allow={(u) => can(u, 'machines:read') && !isInspectorOnly(u)}><Machines /></Guard></Shell>} />
         <Route path="/parts" element={<Shell><Guard allow={(u) => can(u, 'parts:read') && !isInspectorOnly(u)}><Parts /></Guard></Shell>} />
         <Route path="/templates" element={<Shell><Guard allow={(u) => can(u, 'templates:read')}><Templates /></Guard></Shell>} />
-        <Route path="/grades" element={<Shell><Guard allow={(u) => !isInspectorOnly(u)}><Grades /></Guard></Shell>} />
+        <Route path="/grades" element={<Shell><Guard allow={(u) => canViewGrades(u)}><Grades /></Guard></Shell>} />
         <Route path="/reports" element={<Shell><Guard allow={(u) => can(u, 'reports:generate')}><Reports /></Guard></Shell>} />
+        <Route path="/intelligence" element={<Shell><Guard allow={(u) => canViewIntelligence(u)}><QualityIntelligence /></Guard></Shell>} />
         <Route path="/users" element={<Shell><Guard allow={(u) => can(u, 'users:read')}><Users /></Guard></Shell>} />
         <Route path="/audit" element={<Shell><Guard allow={(u) => can(u, 'audit:read')}><Audit /></Guard></Shell>} />
         <Route path="/settings" element={<Shell><Guard allow={(u) => can(u, 'settings:read') || can(u, 'settings:manage')}><Settings /></Guard></Shell>} />
