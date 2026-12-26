@@ -1,0 +1,257 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '../api';
+import { useAuth } from '../auth';
+import { can } from '../permissions';
+import {
+  EmptyState, ErrorState, Icon, PageHead, SkeletonRows, StatusPill, errText, useToast,
+} from '../ui';
+import type { CheckpointVersion, Template, TemplateVersion } from '../types';
+
+const RESULT_TYPES = ['PASS_FAIL', 'NUMERIC', 'SELECT', 'TEXT'];
+const isPlaceholder = (c: CheckpointVersion) =>
+  !c.is_enabled || /QE TO CONFIGURE|PLACEHOLDER|CP-\d+/i.test(c.label ?? '');
+
+export default function Templates() {
+  const { user } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const manage = can(user, 'templates:manage');
+  const publish = can(user, 'templates:publish');
+
+  const templates = useQuery({ queryKey: ['templates'], queryFn: () => api<Template[]>('/inspection-templates') });
+  const [templateId, setTemplateId] = useState<string | null>(null);
+  const template = useMemo(
+    () => (templates.data ?? []).find((t) => t.id === templateId) ?? templates.data?.[0] ?? null,
+    [templates.data, templateId]);
+
+  const versions = useQuery({
+    queryKey: ['template-versions', template?.id],
+    queryFn: () => api<TemplateVersion[]>(`/inspection-templates/${template!.id}/versions`),
+    enabled: !!template,
+  });
+  const [versionId, setVersionId] = useState<string | null>(null);
+  const version = useMemo(() => {
+    const list = versions.data ?? [];
+    return list.find((v) => v.id === versionId)
+      ?? list.find((v) => v.status === 'DRAFT')
+      ?? (template?.published_version ? list.find((v) => v.id === template.published_version!.id) : undefined)
+      ?? list[0] ?? template?.published_version ?? null;
+  }, [versions.data, versionId, template]);
+
+  const [draftCps, setDraftCps] = useState<CheckpointVersion[]>([]);
+  const [ruleSetText, setRuleSetText] = useState('');
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    if (version) {
+      setDraftCps([...version.checkpoints].sort((a, b) => a.sort_order - b.sort_order).map((c) => ({ ...c })));
+      setRuleSetText(JSON.stringify(version.rule_set ?? {}, null, 2));
+      setDirty(false);
+    }
+  }, [version?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const editable = manage && version?.status === 'DRAFT';
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['templates'] });
+    qc.invalidateQueries({ queryKey: ['template-versions', template?.id] });
+  };
+
+  const createDraft = useMutation({
+    mutationFn: () => api<TemplateVersion>(`/inspection-templates/${template!.id}/versions`, { method: 'POST', body: {} }),
+    onSuccess: (v) => { toast('success', `Draft version ${v.version_number} created`); setVersionId(v.id); invalidate(); },
+    onError: (e) => toast('error', errText(e)),
+  });
+  const saveCheckpoints = useMutation({
+    mutationFn: () => api(`/template-versions/${version!.id}/checkpoints`, {
+      method: 'PUT',
+      body: {
+        checkpoints: draftCps.map((c, i) => ({
+          checkpoint_id: c.checkpoint_id, label: c.label, instruction: c.instruction,
+          acceptance_criteria: c.acceptance_criteria, result_type: c.result_type,
+          is_required: c.is_required, is_enabled: c.is_enabled, sort_order: i + 1,
+          numeric_min: c.numeric_min, numeric_max: c.numeric_max, unit: c.unit,
+          select_options: c.select_options, ng_values: c.ng_values,
+          photo_required: c.photo_required, config: c.config ?? {},
+        })),
+      },
+    }),
+    onSuccess: () => { toast('success', 'Checkpoints saved to draft'); setDirty(false); invalidate(); },
+    onError: (e) => toast('error', errText(e)),
+  });
+  const saveRules = useMutation({
+    mutationFn: (rule_set: Record<string, unknown>) => api(`/template-versions/${version!.id}`, { method: 'PATCH', body: { rule_set } }),
+    onSuccess: () => { toast('success', 'Decision rule set saved'); invalidate(); },
+    onError: (e) => toast('error', errText(e)),
+  });
+  const publishVersion = useMutation({
+    mutationFn: () => api(`/template-versions/${version!.id}/publish`, { method: 'POST', body: {} }),
+    onSuccess: () => { toast('success', `Version ${version!.version_number} published — inspectors now use it`); invalidate(); },
+    onError: (e) => toast('error', errText(e)),
+  });
+  const retireVersion = useMutation({
+    mutationFn: () => api(`/template-versions/${version!.id}/retire`, { method: 'POST', body: {} }),
+    onSuccess: () => { toast('success', 'Version retired'); invalidate(); },
+    onError: (e) => toast('error', errText(e)),
+  });
+
+  function patchCp(idx: number, patch: Partial<CheckpointVersion>) {
+    setDraftCps((list) => list.map((c, i) => (i === idx ? { ...c, ...patch } : c)));
+    setDirty(true);
+  }
+  function saveRuleSet() {
+    try {
+      const parsed = JSON.parse(ruleSetText) as Record<string, unknown>;
+      saveRules.mutate(parsed);
+    } catch { toast('error', 'Rule set is not valid JSON — fix it before saving.'); }
+  }
+
+  if (templates.isLoading) return <><PageHead title="Templates & Checkpoints" /><SkeletonRows rows={6} /></>;
+  if (templates.isError) return <ErrorState error={templates.error} onRetry={() => templates.refetch()} />;
+  if (!template) return <EmptyState icon="list" title="No templates" hint="The global FPA template is seeded by the backend." />;
+
+  const placeholders = draftCps.filter(isPlaceholder).length;
+  const enabled = draftCps.filter((c) => c.is_enabled).length;
+
+  return (
+    <>
+      <PageHead title="Templates & Checkpoints"
+        sub="Configure the 20 FPA checkpoints and decision rules. QE drafts, QM/Admin publishes."
+        actions={manage ? (
+          <button className="btn btn-primary" disabled={createDraft.isPending} onClick={() => createDraft.mutate()}>
+            <Icon name="plus" size={15} /> {createDraft.isPending ? 'Creating…' : 'New Draft Version'}
+          </button>) : undefined} />
+
+      <div className="toolbar">
+        <select className="input" style={{ maxWidth: 340 }} value={template.id} aria-label="Template"
+          onChange={(e) => { setTemplateId(e.target.value); setVersionId(null); }}>
+          {(templates.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code})</option>)}
+        </select>
+        <div className="chip-row">
+          {(versions.data ?? []).map((v) => (
+            <button key={v.id} className={`chip ${version?.id === v.id ? 'active' : ''}`} onClick={() => setVersionId(v.id)}>
+              v{v.version_number} · {v.status}
+            </button>
+          ))}
+          {versions.isLoading && <span className="muted small">Loading versions…</span>}
+        </div>
+        {version && <span style={{ marginLeft: 'auto' }}><StatusPill status={version.status} /></span>}
+      </div>
+
+      {placeholders > 0 && (
+        <div className="banner banner-warn"><Icon name="alert" size={18} />
+          <div><b>{placeholders} checkpoint(s) marked [QE TO CONFIGURE]</b>
+            Placeholder checkpoints stay disabled and are never shown as required to inspectors until Quality configures real labels, criteria and rules.</div>
+        </div>
+      )}
+      {version && version.status !== 'DRAFT' && (
+        <div className="banner banner-info"><Icon name="shield" size={18} />
+          <div><b>{version.status === 'PUBLISHED' ? 'Published version is locked' : 'Retired version is read-only'}</b>
+            {manage ? 'Create a new draft version to make changes — published history never mutates.' : 'Ask a Quality Engineer to draft changes.'}</div>
+        </div>
+      )}
+
+      <div className="grid-main">
+        <div className="card">
+          <div className="card-head">
+            <div><h2>Checkpoints</h2><div className="sub">{enabled} enabled of {draftCps.length} · order = inspection sequence</div></div>
+            {editable && (
+              <button className="btn btn-primary right" disabled={!dirty || saveCheckpoints.isPending} onClick={() => saveCheckpoints.mutate()}>
+                {saveCheckpoints.isPending ? 'Saving…' : dirty ? 'Save Checkpoints' : 'Saved'}
+              </button>
+            )}
+          </div>
+          {versions.isLoading ? <SkeletonRows rows={6} /> : draftCps.length === 0
+            ? <EmptyState icon="list" title="No checkpoints in this version" hint="Draft versions inherit the 20 checkpoint slots from the published template." />
+            : draftCps.map((c, i) => (
+              <div key={c.checkpoint_id} style={{
+                border: '1px solid var(--border)', borderRadius: 15, padding: 15, marginBottom: 11,
+                background: c.is_enabled ? '#fff' : 'var(--surface2)', opacity: c.is_enabled ? 1 : 0.78,
+              }}>
+                <div style={{ display: 'flex', gap: 11, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span className="feed-dot muted" style={{ width: 34, height: 34, fontWeight: 800, fontSize: 12.5 }}>{i + 1}</span>
+                  <span className="tag mono">{c.code}</span>
+                  {isPlaceholder(c) && <span className="pill pill-warn">[QE TO CONFIGURE]</span>}
+                  <span style={{ marginLeft: 'auto', display: 'flex', gap: 14, alignItems: 'center' }}>
+                    <label className="small" style={{ display: 'flex', gap: 7, alignItems: 'center', fontWeight: 650 }}>Enabled
+                      <span className="switch"><input type="checkbox" disabled={!editable} checked={c.is_enabled}
+                        onChange={(e) => patchCp(i, { is_enabled: e.target.checked })} aria-label={`Enable ${c.code}`} /><i /></span></label>
+                    <label className="small" style={{ display: 'flex', gap: 7, alignItems: 'center', fontWeight: 650 }}>Required
+                      <span className="switch"><input type="checkbox" disabled={!editable} checked={c.is_required}
+                        onChange={(e) => patchCp(i, { is_required: e.target.checked })} aria-label={`Require ${c.code}`} /><i /></span></label>
+                    <label className="small" style={{ display: 'flex', gap: 7, alignItems: 'center', fontWeight: 650 }}>Photo
+                      <span className="switch"><input type="checkbox" disabled={!editable} checked={c.photo_required}
+                        onChange={(e) => patchCp(i, { photo_required: e.target.checked })} aria-label={`Photo required ${c.code}`} /><i /></span></label>
+                  </span>
+                </div>
+                <div className="form-grid" style={{ marginTop: 12 }}>
+                  <div className="field"><label>Label</label>
+                    <input className="input" disabled={!editable} value={c.label} onChange={(e) => patchCp(i, { label: e.target.value })} /></div>
+                  <div className="field"><label>Result type</label>
+                    <select className="input" disabled={!editable} value={c.result_type} onChange={(e) => patchCp(i, { result_type: e.target.value })}>
+                      {RESULT_TYPES.map((t) => <option key={t} value={t}>{t.replace('_', ' / ')}</option>)}
+                    </select></div>
+                  <div className="field"><label>Instruction</label>
+                    <input className="input" disabled={!editable} value={c.instruction ?? ''} placeholder="What the inspector checks"
+                      onChange={(e) => patchCp(i, { instruction: e.target.value || null })} /></div>
+                  <div className="field"><label>Acceptance criteria</label>
+                    <input className="input" disabled={!editable} value={c.acceptance_criteria ?? ''} placeholder="OK vs NG boundary"
+                      onChange={(e) => patchCp(i, { acceptance_criteria: e.target.value || null })} /></div>
+                  {c.result_type === 'NUMERIC' && (
+                    <>
+                      <div className="field"><label>Min</label>
+                        <input className="input num" type="number" disabled={!editable} value={c.numeric_min ?? ''}
+                          onChange={(e) => patchCp(i, { numeric_min: e.target.value === '' ? null : Number(e.target.value) })} /></div>
+                      <div className="field"><label>Max / Unit</label>
+                        <span style={{ display: 'flex', gap: 8 }}>
+                          <input className="input num" type="number" disabled={!editable} value={c.numeric_max ?? ''}
+                            onChange={(e) => patchCp(i, { numeric_max: e.target.value === '' ? null : Number(e.target.value) })} />
+                          <input className="input" style={{ maxWidth: 90 }} disabled={!editable} value={c.unit ?? ''} placeholder="mm"
+                            onChange={(e) => patchCp(i, { unit: e.target.value || null })} />
+                        </span></div>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+        </div>
+
+        <div className="stack">
+          <div className="card">
+            <div className="card-head"><div><h2>Version Control</h2><div className="sub">Publish is QM / Admin only</div></div></div>
+            {version && (
+              <>
+                <div className="mini-row"><span>Version</span><b className="num" style={{ marginLeft: 'auto' }}>v{version.version_number}</b></div>
+                <div className="mini-row"><span>Status</span><span style={{ marginLeft: 'auto' }}><StatusPill status={version.status} /></span></div>
+                <div className="mini-row"><span>Rule set version</span><b className="num" style={{ marginLeft: 'auto' }}>{version.rule_set_version}</b></div>
+                <div className="review-actions" style={{ marginTop: 16 }}>
+                  {publish && version.status === 'DRAFT' && (
+                    <button className="btn btn-ok" disabled={publishVersion.isPending} onClick={() => publishVersion.mutate()}>
+                      <Icon name="check" size={15} /> {publishVersion.isPending ? 'Publishing…' : 'Publish Version'}
+                    </button>
+                  )}
+                  {publish && version.status === 'PUBLISHED' && (
+                    <button className="btn btn-ng" disabled={retireVersion.isPending} onClick={() => retireVersion.mutate()}>
+                      <Icon name="x" size={15} /> Retire Version
+                    </button>
+                  )}
+                  {!publish && <p className="muted small" style={{ margin: 0 }}>You can draft and configure — publishing needs Quality Manager or Admin.</p>}
+                </div>
+              </>
+            )}
+          </div>
+          <div className="card">
+            <div className="card-head"><div><h2>Decision Rule Set</h2><div className="sub">NG policy · grade policy · barcode policy (JSON)</div></div></div>
+            <textarea className="input mono" style={{ minHeight: 230, fontSize: 12.5 }} disabled={!editable}
+              value={ruleSetText} onChange={(e) => setRuleSetText(e.target.value)} aria-label="Rule set JSON" spellCheck={false} />
+            {editable && (
+              <button className="btn btn-primary" style={{ marginTop: 13 }} disabled={saveRules.isPending} onClick={saveRuleSet}>
+                {saveRules.isPending ? 'Saving…' : 'Save Rule Set'}
+              </button>
+            )}
+            <p className="small muted" style={{ marginBottom: 0 }}>Rules decide APPROVED vs UNDER_REVIEW vs REJECTED at submit. Changes apply only after this draft is published.</p>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

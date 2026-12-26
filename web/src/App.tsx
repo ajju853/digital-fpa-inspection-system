@@ -1,0 +1,157 @@
+import { Suspense, lazy, type ReactNode } from 'react';
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { useAuth } from './auth';
+import { api } from './api';
+import { NAV, can, homePath, isInspectorOnly, primaryRoleLabel } from './permissions';
+import { Icon, Logo, initials } from './ui';
+import type { CursorPage, Inspection, User } from './types';
+
+const Login = lazy(() => import('./pages/Login'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Inspections = lazy(() => import('./pages/Inspections'));
+const InspectionDetail = lazy(() => import('./pages/InspectionDetail'));
+const ReviewQueue = lazy(() => import('./pages/ReviewQueue'));
+const Machines = lazy(() => import('./pages/Machines'));
+const Parts = lazy(() => import('./pages/Parts'));
+const Templates = lazy(() => import('./pages/Templates'));
+const Grades = lazy(() => import('./pages/Grades'));
+const Reports = lazy(() => import('./pages/Reports'));
+const Users = lazy(() => import('./pages/Users'));
+const Audit = lazy(() => import('./pages/Audit'));
+const Settings = lazy(() => import('./pages/Settings'));
+const Notifications = lazy(() => import('./pages/Notifications'));
+
+function Guard({ allow, children }: { allow: (u: User) => boolean; children: ReactNode }) {
+  const { user } = useAuth();
+  if (!user) return <Navigate to="/login" replace />;
+  if (!allow(user)) {
+    return (
+      <div className="empty" role="alert">
+        <div className="empty-icon"><Icon name="shield" size={30} /></div>
+        <h3>No access to this section</h3>
+        <p>Your role ({primaryRoleLabel(user)}) does not include this area. The backend enforces the same rule — hiding is only for clarity.</p>
+        <NavLink className="btn btn-primary" to={homePath(user)}>Go to my home</NavLink>
+      </div>
+    );
+  }
+  return <>{children}</>;
+}
+
+const TITLES: [string, string, string][] = [
+  ['/dashboard', 'Quality Dashboard', 'Monitor · Analyse · Ensure quality'],
+  ['/reviews', 'Quality Review', 'Decide with full evidence'],
+  ['/inspections', 'Inspections', 'First Piece Approval register'],
+  ['/machines', 'Machines', '41 stations · QR identity'],
+  ['/parts', 'Parts', 'Part numbers & revisions'],
+  ['/templates', 'Templates & Checkpoints', '20-checkpoint FPA configuration'],
+  ['/grades', 'Surface Grades', 'Grade A / B / C references'],
+  ['/reports', 'Reports', 'R1–R10 · Excel & PDF'],
+  ['/users', 'Users', 'Accounts & roles'],
+  ['/audit', 'Audit Logs', 'Tamper-evident history'],
+  ['/settings', 'Settings', 'System & quality policy'],
+  ['/notifications', 'Notifications', 'Your quality inbox'],
+];
+
+function Shell({ children }: { children: ReactNode }) {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const reviewQ = useQuery({
+    queryKey: ['review-queue-count'],
+    queryFn: () => api<CursorPage<Inspection>>('/reviews/queue?limit=100'),
+    enabled: !!user && can(user, 'inspections:review'),
+    staleTime: 30_000,
+  });
+  const unreadQ = useQuery({
+    queryKey: ['unread-count'],
+    queryFn: () => api<{ unread_count: number }>('/notifications/unread-count'),
+    enabled: !!user,
+    staleTime: 30_000,
+  });
+
+  if (!user) return <Navigate to="/login" replace />;
+  const title = TITLES.find(([p]) => location.pathname.startsWith(p));
+  const reviewCount = reviewQ.data?.data.length ?? 0;
+  const unread = unreadQ.data?.unread_count ?? 0;
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <Logo size={42} />
+          <div>
+            <div className="brand-name">Digital FPA</div>
+            <div className="brand-sub">Inspection System</div>
+          </div>
+        </div>
+        <nav className="nav" aria-label="Primary">
+          <div className="nav-label">Portal</div>
+          {NAV.filter((n) => n.visible(user)).map((n) => (
+            <NavLink key={n.to} to={n.to} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+              <Icon name={n.icon} size={18} />
+              {n.to === '/inspections' && isInspectorOnly(user) ? 'My Inspections' : n.label}
+              {n.badge === 'review' && reviewCount > 0 && <span className="nav-badge">{reviewCount}</span>}
+              {n.badge === 'notifications' && unread > 0 && <span className="nav-badge soft">{unread}</span>}
+            </NavLink>
+          ))}
+        </nav>
+        <div className="sidebar-foot">
+          <div className="quality-card">
+            <b><Icon name="shield" size={16} /> Quality First, Always</b>
+            <p>Digital First Piece Approval — zero defects reach production.</p>
+          </div>
+        </div>
+      </aside>
+
+      <div className="main">
+        <header className="topbar">
+          <div className="topbar-title">{title?.[1] ?? 'Digital FPA'}<span>{title?.[2] ?? ''}</span></div>
+          <div className="topbar-right">
+            <button className="icon-btn" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={() => navigate('/notifications')}>
+              <Icon name="bell" size={19} />{unread > 0 && <span className="dot" />}
+            </button>
+            <div className="user-chip">
+              <span className="avatar">{initials(user.full_name)}</span>
+              <span><b>{user.full_name}</b><span>{primaryRoleLabel(user)} · {user.username}</span></span>
+            </div>
+            <button className="icon-btn" aria-label="Sign out" title="Sign out"
+              onClick={async () => { await logout(); navigate('/login', { replace: true }); }}>
+              <Icon name="logout" size={18} />
+            </button>
+          </div>
+        </header>
+        <main className="content" key={location.pathname}>{children}</main>
+      </div>
+    </div>
+  );
+}
+
+const fallback = <div className="center-load"><span className="spinner" />Loading…</div>;
+
+export default function App() {
+  const { user } = useAuth();
+  return (
+    <Suspense fallback={fallback}>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route path="/" element={<Navigate to={user ? homePath(user) : '/login'} replace />} />
+        <Route path="/dashboard" element={<Shell><Guard allow={(u) => can(u, 'dashboard:read')}><Dashboard /></Guard></Shell>} />
+        <Route path="/reviews" element={<Shell><Guard allow={(u) => can(u, 'inspections:review')}><ReviewQueue /></Guard></Shell>} />
+        <Route path="/inspections" element={<Shell><Guard allow={(u) => can(u, 'inspections:read')}><Inspections /></Guard></Shell>} />
+        <Route path="/inspections/:id" element={<Shell><Guard allow={(u) => can(u, 'inspections:read')}><InspectionDetail /></Guard></Shell>} />
+        <Route path="/machines" element={<Shell><Guard allow={(u) => can(u, 'machines:read') && !isInspectorOnly(u)}><Machines /></Guard></Shell>} />
+        <Route path="/parts" element={<Shell><Guard allow={(u) => can(u, 'parts:read') && !isInspectorOnly(u)}><Parts /></Guard></Shell>} />
+        <Route path="/templates" element={<Shell><Guard allow={(u) => can(u, 'templates:read')}><Templates /></Guard></Shell>} />
+        <Route path="/grades" element={<Shell><Guard allow={(u) => !isInspectorOnly(u)}><Grades /></Guard></Shell>} />
+        <Route path="/reports" element={<Shell><Guard allow={(u) => can(u, 'reports:generate')}><Reports /></Guard></Shell>} />
+        <Route path="/users" element={<Shell><Guard allow={(u) => can(u, 'users:read')}><Users /></Guard></Shell>} />
+        <Route path="/audit" element={<Shell><Guard allow={(u) => can(u, 'audit:read')}><Audit /></Guard></Shell>} />
+        <Route path="/settings" element={<Shell><Guard allow={(u) => can(u, 'settings:read') || can(u, 'settings:manage')}><Settings /></Guard></Shell>} />
+        <Route path="/notifications" element={<Shell><Notifications /></Shell>} />
+        <Route path="*" element={<Navigate to={user ? homePath(user) : '/login'} replace />} />
+      </Routes>
+    </Suspense>
+  );
+}
