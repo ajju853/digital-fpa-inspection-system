@@ -334,6 +334,15 @@ class CheckpointResultItem(RequestModel):
     result_value: str | None = None
     numeric_value: float | None = Field(default=None, allow_inf_nan=False)
     remark: str | None = None
+    # Gauge Calibration Tracker: gauge used for this measurement, by id
+    # (selected) or code/serial (scanned). Presence in the payload is
+    # significant (model_fields_set): sending null explicitly clears a
+    # draft gauge selection; omitting the fields keeps the existing one.
+    # The backend validates active + calibration validity before
+    # accepting the measurement — there is no bypass field.
+    gauge_id: uuid.UUID | None = None
+    gauge_code: str | None = None
+    measurement_unit: str | None = None
 
 
 class CheckpointResultsRequest(RequestModel):
@@ -404,6 +413,7 @@ class InspectionOut(BaseModel):
     inspector_name: str | None = None
     area_name: str | None = None
     checkpoints: list[dict[str, Any]] = []
+    gauge_usages: list[dict[str, Any]] = []
     barcodes: list[dict[str, Any]] = []
     photos: list[dict[str, Any]] = []
     reviews: list[dict[str, Any]] = []
@@ -516,6 +526,8 @@ class AuditLogOut(BaseModel):
     id: uuid.UUID
     actor_id: uuid.UUID | None = None
     actor_role: str | None = None
+    actor_name: str | None = None
+    actor_username: str | None = None
     action: str
     entity_type: str
     entity_id: uuid.UUID | None = None

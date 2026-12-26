@@ -145,6 +145,7 @@ def health_out(s: im.MachineHealthScore) -> dict:
         "machine_code": s.machine.code if s.machine else None,
         "machine_name": s.machine.name if s.machine else None,
         "area_id": str(s.area_id), "area_code": s.area.code if s.area else None,
+        "area_name": s.area.name if s.area else None,
         "period_type": s.period_type,
         "period_start": utc_iso(aware(s.period_start)),
         "period_end": utc_iso(aware(s.period_end)),

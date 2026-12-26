@@ -8,6 +8,10 @@ from app.database import Base
 from app import models  # noqa: F401  (register all tables)
 from app.intelligence import models as intelligence_models  # noqa: F401
 from app import bulk_import_models  # noqa: F401  (bulk import + QR label tables)
+from app import fpa_trigger_models  # noqa: F401  (change-trigger FPA tables)
+from app import i18n_models  # noqa: F401  (checkpoint translations + voice remarks)
+from app import golden_sample_models  # noqa: F401  (golden sample tables)
+from app import gauge_models  # noqa: F401  (gauge calibration tracker tables)
 
 config = context.config
 if config.config_file_name is not None:

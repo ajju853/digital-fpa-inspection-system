@@ -301,6 +301,12 @@ class Inspection(Base, TimestampMixin):
         Index("ix_insp_created_id", desc("created_at"), desc("id")),
         Index("ix_insp_machine_created", "machine_id", desc("created_at")),
         Index("ix_insp_status_created", "status", desc("created_at")),
+        # Perf (docs/PERFORMANCE.md dashboard p95): covering index for the
+        # dashboard grouped scan GROUP BY area/machine/inspector/status
+        # (created_at included so the QA-03 date filter stays index-only).
+        # Without it SQLite planned index+table lookups (~213ms @50k).
+        Index("ix_insp_dashboard_dims", "area_id", "machine_id",
+              "inspector_id", "status", "created_at"),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
     inspection_number: Mapped[str | None] = mapped_column(String(32), unique=True, index=True, nullable=True)
@@ -341,7 +347,13 @@ class InspectionCheckpoint(Base, TimestampMixin):
                       Index("ix_insp_cp_verdict", "checkpoint_id", "verdict"),
                       # Perf: dashboard OK/NG counts + NG pareto filter on
                       # verdict first (docs/PERFORMANCE.md Finding 3).
-                      Index("ix_insp_cp_verdict_cp", "verdict", "checkpoint_id"))
+                      Index("ix_insp_cp_verdict_cp", "verdict", "checkpoint_id"),
+                      # Perf: narrow verdict-only index for the dashboard
+                      # PASS/NG count, which scans ~845k entries @50k
+                      # inspections; carrying checkpoint_id (UUID) in every
+                      # entry made that scan ~100ms. NG pareto / report NG
+                      # codes still use ix_insp_cp_verdict_cp above.
+                      Index("ix_insp_cp_verdict_count", "verdict"))
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
     inspection_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("inspections.id"), nullable=False, index=True)
     checkpoint_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("checkpoints.id"), nullable=False)

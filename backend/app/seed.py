@@ -27,6 +27,9 @@ SETTINGS = {
     "auth.lockout_minutes": (15, "INT", "Lockout duration minutes"),
     "reports.retention_days": (90, "INT", "Report export retention days"),
     "company.name": ("", "STRING", "Company name for reports (configure)"),
+    "gauges.reminder_window_days": (None, "JSON",
+        "Gauge calibration reminder window in days; null = not configured "
+        "(company sets it; no calibration interval is assumed)"),
 }
 
 DEMO_USERS = [
@@ -54,8 +57,12 @@ def seed(db: Session, demo_users: bool | None = None) -> dict:
             r = models.Role(code=code, name=name, is_system=True)
             db.add(r)
             db.flush()
-        if not r.permissions:
-            r.permissions = [perms[c] for c in perm_codes]
+        # Additive only: grant any seeded permission the role is missing
+        # (e.g. gauges:* on an existing DB), never remove one here.
+        have = {p.code for p in r.permissions}
+        for c in perm_codes:
+            if c not in have:
+                r.permissions.append(perms[c])
         roles[code] = r
 
     areas = {}

@@ -228,25 +228,19 @@ def explain_plans(db_path, fixtures):
         "inspections_status_filter": (
             "SELECT id, status, created_at FROM inspections "
             "WHERE status = 'REJECTED' ORDER BY created_at DESC, id DESC LIMIT 26", ()),
-        "dashboard_by_status": (
-            "SELECT status, count(id) FROM inspections GROUP BY status", ()),
-        "dashboard_by_machine": (
-            "SELECT machines.code, inspections.status, count(inspections.id) "
-            "FROM machines JOIN inspections ON inspections.machine_id = machines.id "
-            "GROUP BY machines.code, inspections.status", ()),
-        "dashboard_by_inspector": (
-            "SELECT users.full_name, inspections.status, count(inspections.id) "
-            "FROM users JOIN inspections ON inspections.inspector_id = users.id "
-            "GROUP BY users.full_name, inspections.status", ()),
-        "dashboard_by_area_one_area": (
-            "SELECT status, count(id) FROM inspections WHERE area_id = ? "
-            "GROUP BY status", (area_raw,)),
+        # Current dashboard_summary shapes (routers_platform.py): one
+        # grouped scan rolled up in Python + one verdict GROUP BY.
+        "dashboard_grouped_dims": (
+            "SELECT area_id, machine_id, inspector_id, status, count(*) "
+            "FROM inspections "
+            "GROUP BY area_id, machine_id, inspector_id, status", ()),
         "dashboard_trend_30d": (
-            "SELECT date(created_at), status, count(id) FROM inspections "
+            "SELECT date(created_at), status, count(*) FROM inspections "
             "WHERE created_at >= date('now', '-30 days') "
             "GROUP BY date(created_at), status", ()),
-        "dashboard_verdict_count": (
-            "SELECT count(id) FROM inspection_checkpoints WHERE verdict = 'NG'", ()),
+        "dashboard_verdict_group": (
+            "SELECT verdict, count(*) FROM inspection_checkpoints "
+            "WHERE verdict IN ('PASS', 'NG') GROUP BY verdict", ()),
         "dashboard_recent_10": (
             "SELECT id, status, created_at FROM inspections "
             "ORDER BY created_at DESC LIMIT 10", ()),
@@ -313,6 +307,15 @@ def main():
                         help="isolated dir for the throwaway DB + demo storage")
     parser.add_argument("--out", default=str(
         BACKEND_DIR / "perf" / "results" / "latest.json"))
+    parser.add_argument("--fast-seed", action="store_true",
+                        help="seed with throwaway-DB pragmas (synchronous=OFF, "
+                             "journal_mode=MEMORY, 256MB page cache) on the SEED "
+                             "connection only; defaults are verified/restored "
+                             "and the seed engine disposed before measuring, so "
+                             "measured endpoints run under default pragmas. "
+                             "Dataset is identical (fixed RNG); only seed "
+                             "durability differs, which is irrelevant for a "
+                             "throwaway DB")
     parser.add_argument("--keep", action="store_true",
                         help="keep the workdir (DB + synthetic photos) after the run")
     parser.add_argument("--force-clean", action="store_true",
@@ -347,6 +350,20 @@ def main():
 
     engine = create_engine(f"sqlite:///{db_path}",
                            connect_args={"check_same_thread": False})
+    if args.fast_seed:
+        from sqlalchemy import event
+
+        @event.listens_for(engine, "connect")
+        def _seed_pragmas(dbapi_connection, _record):
+            cur = dbapi_connection.cursor()
+            # Throwaway seed DB only (see --fast-seed). journal_mode=MEMORY
+            # and synchronous/cache_size are per-connection; the app engine
+            # used for measuring never sees them.
+            cur.execute("PRAGMA synchronous=OFF")
+            cur.execute("PRAGMA journal_mode=MEMORY")
+            cur.execute("PRAGMA cache_size=-262144")
+            cur.execute("PRAGMA temp_store=MEMORY")
+            cur.close()
     Base.metadata.create_all(bind=engine)
     session_factory = sessionmaker(bind=engine)
 
@@ -357,6 +374,7 @@ def main():
             "warmup": args.warmup, "report_iterations": args.report_iterations,
             "report_warmup": args.report_warmup,
             "concurrency_workers": args.concurrency,
+            "fast_seed": args.fast_seed,
             "seed": "backend/seed/demo.py generate(), fixed RNG seed 20261226, "
                     "cumulative top-up through scales",
             "auth_user": "demo.qm01 (QUALITY_MANAGER, synthetic demo user)",
@@ -394,9 +412,25 @@ def main():
                     "ORDER BY id LIMIT 1 OFFSET :off"),
                     {"off": max(0, counts["inspection_barcodes"] // 2)}).scalar()
                 db.close()
+                # Drop the seed connection (and its page cache) so measuring
+                # starts from default pragmas on the app engine only.
+                engine.dispose()
+                verify = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+                try:
+                    measure_pragmas = {
+                        "journal_mode": verify.execute(
+                            "PRAGMA journal_mode").fetchone()[0],
+                        "synchronous": verify.execute(
+                            "PRAGMA synchronous").fetchone()[0],
+                        "cache_size": verify.execute(
+                            "PRAGMA cache_size").fetchone()[0],
+                    }
+                finally:
+                    verify.close()
                 gc.collect()
                 print(f"seed top-up: +{summary['created']} inspections in "
-                      f"{seed_s:.1f}s; counts={counts}; by_status={by_status}")
+                      f"{seed_s:.1f}s; counts={counts}; by_status={by_status}; "
+                      f"measure_pragmas={measure_pragmas}")
 
                 login = client.post("/api/v1/auth/login", json={
                     "username": "demo.qm01", "password": DEMO_PASSWORD})
@@ -472,6 +506,7 @@ def main():
                         round(x, 2) for x in os.getloadavg()],
                     "seed_topup_created": summary["created"],
                     "seed_topup_seconds": round(seed_s, 2),
+                    "measure_pragmas": measure_pragmas,
                     "counts": counts,
                     "inspections_by_status": by_status,
                     "db_size_mb": round(db_path.stat().st_size / 1e6, 2),

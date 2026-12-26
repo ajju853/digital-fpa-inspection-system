@@ -78,6 +78,7 @@ def intelligence_dashboard(db: Session, days: int = 7) -> dict:
             {"id": str(p.id), "scope": p.scope,
              "machine_code": p.machine.code if p.machine else None,
              "area_code": p.area.code if p.area else None,
+             "area_name": p.area.name if p.area else None,
              "checkpoint_code": p.checkpoint.code if p.checkpoint else None,
              "total_ng_count": p.total_ng_count,
              "last_seen_at": utc_iso(p.last_seen_at)}

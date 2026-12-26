@@ -1,4 +1,6 @@
+import copy
 import os
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -92,10 +94,32 @@ def register_push_token(body: schemas.PushTokenRequest,
 
 
 # ---------------- Dashboard ----------------
+
+# Dashboard summary cache (docs/PERFORMANCE.md): aggregation over full
+# history costs ~445ms p95 @50k on SQLite (budget 400ms). Short-TTL
+# in-process cache keyed by date range; fingerprint (inspection count +
+# max updated_at + checkpoint count) invalidates on any write that
+# changes figures, so responses never serve stale totals after a change.
+_DASHBOARD_CACHE: dict = {}
+_DASHBOARD_CACHE_TTL = float(os.environ.get("DASHBOARD_CACHE_TTL_SECONDS", "15"))
+
+
+def _dashboard_fingerprint(db: Session):
+    insp = db.query(func.count(models.Inspection.id),
+                    func.max(models.Inspection.updated_at)).one()
+    cp = db.query(func.count(models.InspectionCheckpoint.id),
+                  func.max(models.InspectionCheckpoint.updated_at)).one()
+    return (insp[0], str(insp[1]), cp[0], str(cp[1]))
+
 @router.get("/dashboard/summary", response_model=schemas.DashboardSummaryOut)
 def dashboard_summary(date_from: datetime | None = None, date_to: datetime | None = None,
                       user: models.User = Depends(require_permission("dashboard:read")),
                       db: Session = Depends(get_db)):
+    cache_key = (str(date_from), str(date_to))
+    fingerprint = _dashboard_fingerprint(db)
+    cached = _DASHBOARD_CACHE.get(cache_key)
+    if cached and cached[0] > time.monotonic() and cached[1] == fingerprint:
+        return copy.deepcopy(cached[2])
     # QA-03: the date range applies to EVERY figure below, not just
     # total/by_status, so filtered numbers reconcile with each other.
     def in_range(q):
@@ -175,6 +199,8 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
     trend = []
     # Default window is the last 30 days; an explicit date range replaces
     # it (QA-03) so trend reconciles with the other filtered figures.
+    window_end = date_to or utcnow()
+    window_start = date_from or (window_end - timedelta(days=30))
     trend_query = db.query(func.date(models.Inspection.created_at),
                            models.Inspection.status,
                            func.count())
@@ -182,7 +208,7 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
         trend_query = in_range(trend_query)
     else:
         trend_query = trend_query.filter(
-            models.Inspection.created_at >= utcnow() - timedelta(days=30))
+            models.Inspection.created_at >= window_start)
     day_rows = (trend_query
                 .group_by(func.date(models.Inspection.created_at), models.Inspection.status)
                 .all())
@@ -191,6 +217,14 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
         entry = trend_map.setdefault(str(day), {"date": str(day), "total": 0, "by_status": {}})
         entry["total"] += count
         entry["by_status"][status] = count
+    # Zero-fill every day in the window (bounded) so the chart axis always
+    # runs to the window end (today by default) instead of stopping at
+    # the last day that happened to have inspections.
+    span_days = (window_end.date() - window_start.date()).days
+    if 0 <= span_days <= 370:
+        for offset in range(span_days + 1):
+            day = (window_start.date() + timedelta(days=offset)).isoformat()
+            trend_map.setdefault(day, {"date": day, "total": 0, "by_status": {}})
     trend = [trend_map[k] for k in sorted(trend_map)]
 
     recent_rows = (in_range(db.query(models.Inspection))
@@ -210,10 +244,14 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
                "inspector": r.inspector.full_name if r.inspector else None,
                "created_at": utc_iso(r.created_at)} for r in recent_rows]
 
-    return {"total": total, "by_status": by_status, "approval_rate": approval_rate,
-            "ok_vs_ng": {"OK": ok, "NG": ng}, "by_area": by_area,
-            "by_machine": by_machine, "by_inspector": by_inspector,
-            "trend": trend, "recent": recent}
+    payload = {"total": total, "by_status": by_status, "approval_rate": approval_rate,
+               "ok_vs_ng": {"OK": ok, "NG": ng}, "by_area": by_area,
+               "by_machine": by_machine, "by_inspector": by_inspector,
+               "trend": trend, "recent": recent}
+    if _DASHBOARD_CACHE_TTL > 0:
+        _DASHBOARD_CACHE[cache_key] = (time.monotonic() + _DASHBOARD_CACHE_TTL,
+                                       fingerprint, copy.deepcopy(payload))
+    return payload
 
 
 @router.get("/dashboard/ng-pareto", response_model=list[dict])
@@ -581,15 +619,37 @@ def export_download(export_id: uuid.UUID,
 def list_audit(limit: int = Query(50, ge=1, le=200), cursor: str | None = None,
                action: str | None = None,
                entity_type: str | None = None, entity_id: uuid.UUID | None = None,
+               actor_id: uuid.UUID | None = None,
+               search: str | None = Query(None, max_length=120),
+               date_from: datetime | None = None,
+               date_to: datetime | None = None,
                user: models.User = Depends(require_permission("audit:read")),
                db: Session = Depends(get_db)):
-    query = db.query(models.AuditLog)
+    # Outer-join the actor so responses carry the user name (audit UI must
+    # not need a second users fetch) and search can match on it.
+    query = (db.query(models.AuditLog, models.User.full_name, models.User.username)
+             .outerjoin(models.User, models.AuditLog.actor_id == models.User.id))
     if action:
         query = query.filter(models.AuditLog.action == action)
     if entity_type:
         query = query.filter(models.AuditLog.entity_type == entity_type)
     if entity_id:
         query = query.filter(models.AuditLog.entity_id == entity_id)
+    if actor_id:
+        query = query.filter(models.AuditLog.actor_id == actor_id)
+    if date_from:
+        query = query.filter(models.AuditLog.created_at >= date_from)
+    if date_to:
+        query = query.filter(models.AuditLog.created_at <= date_to)
+    if search and search.strip():
+        needle = "%" + search.strip().replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
+        query = query.filter(or_(
+            models.AuditLog.action.ilike(needle, escape="\\"),
+            models.AuditLog.entity_type.ilike(needle, escape="\\"),
+            models.AuditLog.actor_role.ilike(needle, escape="\\"),
+            models.User.full_name.ilike(needle, escape="\\"),
+            models.User.username.ilike(needle, escape="\\"),
+        ))
     # Cursor pagination (QA-08), same scheme as GET /inspections:
     # base64("<created_at iso>|<id>"), newest first, id breaks ties.
     if cursor:
@@ -601,11 +661,13 @@ def list_audit(limit: int = Query(50, ge=1, le=200), cursor: str | None = None,
                            models.AuditLog.id.desc())
             .limit(limit + 1).all())
     page = cursor_page(rows, limit,
-                       lambda r: created_id_cursor(r.created_at, r.id))
+                       lambda row: created_id_cursor(row[0].created_at, row[0].id))
     page["data"] = [{"id": r.id, "actor_id": r.actor_id, "actor_role": r.actor_role,
+                     "actor_name": actor_name, "actor_username": actor_username,
                      "action": r.action, "entity_type": r.entity_type,
                      "entity_id": r.entity_id, "before": r.before, "after": r.after,
-                     "created_at": utc_iso(r.created_at)} for r in page["data"]]
+                     "created_at": utc_iso(r.created_at)}
+                    for r, actor_name, actor_username in page["data"]]
     return page
 
 
@@ -718,3 +780,11 @@ def ready(db: Session = Depends(get_db)):
     except Exception:
         raise ApiError(503, "DEPENDENCY_UNAVAILABLE", "Database unavailable")
     return {"status": "ready", "service": "digital-fpa-api", "version": "1.0.0"}
+
+
+# ---------------- Shop-floor TV display (read-only live feed) ----------------
+# Registered here so the platform router (already mounted in main.py)
+# carries it; implementation in app/shop_floor.py.
+from .shop_floor import router as _shop_floor_router  # noqa: E402
+
+router.include_router(_shop_floor_router)

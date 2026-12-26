@@ -19,6 +19,9 @@ PERMISSIONS = [
     "machine_health:read", "machine_health:manage",
     "shift_handover:read", "shift_handover:manage",
     "intelligence:configure",
+    # Gauge Calibration Tracker: read for every role (select + status),
+    # manage (register/renew/certificates/reports) QM + Administrator.
+    "gauges:read", "gauges:manage",
 ]
 
 ROLES = {
@@ -28,6 +31,7 @@ ROLES = {
         "inspections:submit", "inspections:delete", "photos:upload",
         "reports:read",
         "quality_alerts:read", "machine_health:read", "shift_handover:read",
+        "gauges:read",
     ]),
     "QUALITY_ENGINEER": ("Quality Engineer", [
         "machines:read", "parts:read", "parts:manage",
@@ -38,6 +42,7 @@ ROLES = {
         "quality_alerts:read", "quality_alerts:manage",
         "machine_health:read", "machine_health:manage",
         "shift_handover:read", "shift_handover:manage",
+        "gauges:read",
     ]),
     "QUALITY_MANAGER": ("Quality Manager", [
         "users:read", "machines:read", "machines:manage",
@@ -51,6 +56,7 @@ ROLES = {
         "machine_health:read", "machine_health:manage",
         "shift_handover:read", "shift_handover:manage",
         "intelligence:configure",
+        "gauges:read", "gauges:manage",
     ]),
     # Separation of duties (PRD §5.3, QA-01): Administrator manages the
     # system but cannot approve/reject inspections — no inspections:review.

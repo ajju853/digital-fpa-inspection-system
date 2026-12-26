@@ -17,6 +17,9 @@ from .deps import (ApiError, created_id_cursor, cursor_page, decode_cursor,
 from .routers_master import storage_path
 from .schemas import utc_iso
 from .serializers import (get_setting, inspection_out, resolve_template_version)
+from .gauge_models import Gauge, GaugeUsage
+from .gauge_service import (gauge_required, record_usage,
+                            validate_gauge_for_checkpoint)
 from .services import (audit, calculate_status, evaluate_checkpoint, inputs_hash,
                        normalize_barcode, notify, notify_role, utcnow,
                        validate_barcode_format)
@@ -28,6 +31,44 @@ BARCODE_TYPES = ("INTERNAL", "EXTERNAL", "BIN_CARD")
 BARCODE_PHOTO_TYPES = {t: f"BARCODE_{t}" for t in BARCODE_TYPES}
 PHOTO_TYPES = ("CHECKPOINT", "SURFACE", "GENERAL", *BARCODE_PHOTO_TYPES.values())
 
+
+def _approval_missing(db: Session, insp: models.Inspection) -> list[str]:
+    """Completeness gate for APPROVE (defense in depth behind submit):
+    every required checkpoint of the template version must have a result
+    row with a verdict (not UNSET/missing), and READY INTERNAL / EXTERNAL
+    / BIN_CARD barcode photos must exist. Legacy/seeded/imported records
+    that reached UNDER_REVIEW/REJECTED without passing the submit gate
+    must not be approvable."""
+    missing: list[str] = []
+    rows = {r.checkpoint_id: r for r in insp.checkpoint_results}
+    tv = (db.query(models.InspectionTemplateVersion)
+          .filter_by(id=insp.template_version_id).first())
+    required: dict = {}
+    if tv:
+        for cv in tv.checkpoint_versions:
+            if cv.is_required:
+                code = cv.checkpoint.code if cv.checkpoint else str(cv.checkpoint_id)
+                required[cv.checkpoint_id] = code
+    for r in insp.checkpoint_results:
+        if (r.snapshot or {}).get("is_required"):
+            required.setdefault(r.checkpoint_id, r.checkpoint.code)
+    for checkpoint_id, code in required.items():
+        row = rows.get(checkpoint_id)
+        if row is None or not row.verdict or row.verdict == "UNSET":
+            missing.append(f"checkpoint:{code}")
+    ready_photo_types = {p.photo_type for p in insp.photos
+                         if p.upload_status == "READY"}
+    for btype, ptype in BARCODE_PHOTO_TYPES.items():
+        if ptype not in ready_photo_types:
+            missing.append(f"barcode_photo:{btype}")
+    return missing
+
+
+
+def _same_measurement(a, b) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    return float(a) == float(b)
 
 def _load_inspection(db: Session, inspection_id: uuid.UUID) -> models.Inspection | None:
     return (db.query(models.Inspection)
@@ -199,6 +240,9 @@ def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=
                      inspector_id: uuid.UUID | None = None,
                      submitted_from: datetime | None = None,
                      submitted_to: datetime | None = None,
+                     date_from: datetime | None = None,
+                     date_to: datetime | None = None,
+                     search: str | None = Query(None, max_length=120),
                      barcode: str | None = None,
                      user: models.User = Depends(require_permission("inspections:read")),
                      db: Session = Depends(get_db)):
@@ -220,10 +264,34 @@ def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=
         query = query.filter(models.Inspection.part_revision_id == part_revision_id)
     if inspector_id:
         query = query.filter(models.Inspection.inspector_id == inspector_id)
-    if submitted_from:
-        query = query.filter(models.Inspection.submitted_at >= submitted_from)
-    if submitted_to:
-        query = query.filter(models.Inspection.submitted_at <= submitted_to)
+    # date_from/date_to are the register UI's names for the submitted range.
+    effective_from = submitted_from or date_from
+    effective_to = submitted_to or date_to
+    if effective_from:
+        query = query.filter(models.Inspection.submitted_at >= effective_from)
+    if effective_to:
+        query = query.filter(models.Inspection.submitted_at <= effective_to)
+    if search and search.strip():
+        # Server-side register search across the human identifiers shown in
+        # the table. Escaped so %/_ in user input match literally.
+        needle = "%" + search.strip().replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
+        query = (query
+                 .join(models.Machine, models.Inspection.machine_id == models.Machine.id)
+                 .join(models.ProductionArea, models.Inspection.area_id == models.ProductionArea.id)
+                 .join(models.PartRevision, models.Inspection.part_revision_id == models.PartRevision.id)
+                 .join(models.Part, models.PartRevision.part_id == models.Part.id)
+                 .join(models.User, models.Inspection.inspector_id == models.User.id)
+                 .filter(or_(
+                     models.Inspection.inspection_number.ilike(needle, escape="\\"),
+                     models.Inspection.batch_lot.ilike(needle, escape="\\"),
+                     models.Machine.code.ilike(needle, escape="\\"),
+                     models.Machine.name.ilike(needle, escape="\\"),
+                     models.ProductionArea.name.ilike(needle, escape="\\"),
+                     models.Part.part_number.ilike(needle, escape="\\"),
+                     models.Part.name.ilike(needle, escape="\\"),
+                     models.User.full_name.ilike(needle, escape="\\"),
+                     models.User.username.ilike(needle, escape="\\"),
+                 )).distinct())
     if barcode:
         # JOIN + DISTINCT: the barcode index drives the lookup (an EXISTS
         # made SQLite scan inspections in created order probing per row),
@@ -281,14 +349,109 @@ def put_checkpoints(inspection_id: uuid.UUID, body: schemas.CheckpointResultsReq
     if len({i.checkpoint_id for i in body.results}) != len(body.results):
         raise ApiError(422, "VALIDATION_ERROR", "Duplicate checkpoint in payload",
                        {"fields": {"results": ["duplicate checkpoint_id"]}})
+    # --- Gauge Calibration Tracker gate (backend-enforced, no bypass) ---
+    # Validate EVERY gauge/measurement before mutating any row, so a
+    # blocked (expired/inactive/unapproved) gauge never leaves a
+    # partially-accepted measurement behind.
+    existing_usage = {u.inspection_checkpoint_id: u for u in
+                      db.query(GaugeUsage).filter_by(inspection_id=insp.id).all()}
+    planned = []  # (item, row, gauge|None, clear_usage)
     for item in body.results:
         row = by_cp.get(item.checkpoint_id)
         if not row:
             raise ApiError(422, "VALIDATION_ERROR", "Checkpoint not part of this inspection",
                            {"fields": {"checkpoint_id": [str(item.checkpoint_id)]}})
+        snapshot = row.snapshot or {}
+        has_result = item.result_value is not None or item.numeric_value is not None
+        gauge_fields_sent = bool({"gauge_id", "gauge_code"} & item.model_fields_set)
+        gauge = None
+        clear_usage = False
+        if gauge_fields_sent and (item.gauge_id or (item.gauge_code or "").strip()):
+            if item.gauge_id:
+                gauge = db.query(Gauge).filter_by(id=item.gauge_id).first()
+            else:
+                code = item.gauge_code.strip()
+                gauge = (db.query(Gauge)
+                         .filter(func.lower(Gauge.code) == code.lower())
+                         .first()
+                         or db.query(Gauge)
+                         .filter(func.lower(Gauge.serial_number) == code.lower())
+                         .first())
+            if not gauge:
+                raise ApiError(422, "GAUGE_NOT_FOUND",
+                               "Gauge not found; scan or select a registered gauge",
+                               {"fields": {"gauge_id": ["not found"]}})
+            unit = item.measurement_unit or snapshot.get("unit") or gauge.range_unit
+            # Expired -> exact blocking message; inactive / unapproved
+            # type / range / out-of-range measurement likewise blocked.
+            # Sole exception: re-saving the SAME unchanged measurement
+            # that was already accepted while this gauge was valid keeps
+            # its frozen snapshot (clients re-send the whole checklist);
+            # any changed value is a new measurement and re-validates.
+            prev = existing_usage.get(row.id)
+            unchanged = (
+                prev is not None and prev.gauge_id == gauge.id
+                and (prev.snapshot or {}).get("calibration_status_at_use") == "VALID"
+                and _same_measurement(prev.measurement_value, item.numeric_value))
+            if not unchanged:
+                validate_gauge_for_checkpoint(
+                    gauge, snapshot, measurement_value=item.numeric_value,
+                    measurement_unit=unit)
+        elif gauge_fields_sent:
+            clear_usage = True  # explicit null gauge = clear selection
+        if gauge_required(snapshot) and has_result and gauge is None:
+            kept = existing_usage.get(row.id) if not clear_usage else None
+            if kept is None:
+                raise ApiError(
+                    422, "GAUGE_REQUIRED",
+                    "This checkpoint requires a calibrated gauge; select "
+                    "or scan a gauge before entering the measurement.",
+                    {"fields": {"gauge_id": ["required for this checkpoint"]},
+                     "checkpoint_id": str(item.checkpoint_id)})
+            # Kept gauge from an earlier validated save: re-validate it
+            # against the (possibly changed) measurement value, so an
+            # out-of-range edit or a gauge expired/deactivated since
+            # selection cannot slip through by omitting the gauge field.
+            kept_gauge = db.query(Gauge).filter_by(id=kept.gauge_id).first()
+            if kept_gauge is None:
+                raise ApiError(422, "GAUGE_REQUIRED",
+                               "This checkpoint requires a calibrated gauge; "
+                               "select or scan a gauge before entering the "
+                               "measurement.",
+                               {"fields": {"gauge_id": ["required"]}})
+            unit = item.measurement_unit or kept.measurement_unit \
+                or snapshot.get("unit") or kept_gauge.range_unit
+            if not _same_measurement(kept.measurement_value,
+                                     item.numeric_value):
+                validate_gauge_for_checkpoint(
+                    kept_gauge, snapshot,
+                    measurement_value=item.numeric_value,
+                    measurement_unit=unit)
+            gauge = kept_gauge
+        planned.append((item, row, gauge, clear_usage))
+    for item, row, gauge, clear_usage in planned:
         row.result_value = item.result_value
         row.numeric_value = item.numeric_value
         row.remark = item.remark
+        if gauge is not None:
+            unit = item.measurement_unit or (row.snapshot or {}).get("unit") \
+                or gauge.range_unit
+            prev = existing_usage.get(row.id)
+            if prev is not None and prev.gauge_id == gauge.id and \
+                    _same_measurement(prev.measurement_value,
+                                      item.numeric_value) and \
+                    (prev.snapshot or {}).get(
+                        "calibration_status_at_use") == "VALID":
+                pass  # unchanged accepted measurement: keep frozen snapshot
+            else:
+                record_usage(db, gauge=gauge, inspection_id=insp.id,
+                             checkpoint_id=row.checkpoint_id,
+                             inspection_checkpoint_id=row.id,
+                             measurement_value=item.numeric_value,
+                             measurement_unit=unit, used_by=user.id)
+        elif clear_usage:
+            db.query(GaugeUsage).filter_by(
+                inspection_checkpoint_id=row.id).delete()
     insp.version += 1
     audit(db, user, "INSPECTION_CHECKPOINTS_UPDATED", "inspection", insp.id,
           after={"count": len(body.results)})
@@ -424,6 +587,23 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
     for b in insp.barcodes:
         if b.scan_source == "MANUAL" and not (b.manual_reason or "").strip():
             missing.append(f"manual_reason:{b.barcode_type}")
+    # Gauge gate at submit (defense in depth behind the checkpoint-save
+    # gate): a gauge-required checkpoint with a result must carry a
+    # usage snapshot that was VALID when the measurement was accepted.
+    # Validity is judged from the frozen snapshot, so a gauge expiring
+    # after a valid measurement does not retroactively block submit,
+    # and a renewal never rewrites the historical snapshot.
+    usage_by_cp = {u.inspection_checkpoint_id: u for u in
+                   db.query(GaugeUsage).filter_by(inspection_id=insp.id).all()}
+    for r in insp.checkpoint_results:
+        if not gauge_required(r.snapshot):
+            continue
+        if r.result_value is None and r.numeric_value is None:
+            continue  # UNSET handling above already blocks if required
+        usage = usage_by_cp.get(r.id)
+        if usage is None or (usage.snapshot or {}).get(
+                "calibration_status_at_use") != "VALID":
+            missing.append(f"gauge:{r.checkpoint.code}")
     if missing:
         raise ApiError(422, "INCOMPLETE_INSPECTION",
                        "Inspection is incomplete; complete missing items before submit",
@@ -495,6 +675,7 @@ def delete_inspection(inspection_id: uuid.UUID,
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        "Only DRAFT inspections can be deleted; history is preserved")
     audit(db, user, "INSPECTION_DRAFT_DELETED", "inspection", insp.id)
+    db.query(GaugeUsage).filter_by(inspection_id=insp.id).delete()
     db.query(models.InspectionCheckpoint).filter_by(inspection_id=insp.id).delete()
     db.query(models.InspectionBarcode).filter_by(inspection_id=insp.id).delete()
     db.query(models.InspectionPhoto).filter_by(inspection_id=insp.id).delete()
@@ -812,6 +993,15 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
     if action in ("APPROVE", "REJECT_CONFIRM", "REQUEST_REVISION", "CLOSE") and not (body.comment or "").strip():
         raise ApiError(422, "VALIDATION_ERROR", "Review comment is required",
                        {"fields": {"comment": ["required"]}})
+    if action == "APPROVE":
+        # Same completeness gate as submit: no approval with UNSET/missing
+        # required verdicts or missing barcode evidence photos.
+        missing = _approval_missing(db, insp)
+        if missing:
+            raise ApiError(422, "INCOMPLETE_INSPECTION",
+                           "Inspection is incomplete; it cannot be approved "
+                           "until missing items are completed",
+                           {"missing": missing})
 
     if action == "REQUEST_REVISION":
         open_revision = (db.query(models.InspectionRevision)
@@ -832,12 +1022,27 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
             revision_number=insp.revision_number + 1)
         db.add(new_insp)
         db.flush()
+        old_usage = {u.inspection_checkpoint_id: u for u in
+                     db.query(GaugeUsage).filter_by(inspection_id=insp.id).all()}
         for r in insp.checkpoint_results:
-            db.add(models.InspectionCheckpoint(
+            new_row = models.InspectionCheckpoint(
                 inspection_id=new_insp.id, checkpoint_id=r.checkpoint_id,
                 checkpoint_version_id=r.checkpoint_version_id, snapshot=dict(r.snapshot or {}),
                 result_value=r.result_value, numeric_value=r.numeric_value,
-                remark=r.remark, verdict="UNSET"))
+                remark=r.remark, verdict="UNSET")
+            db.add(new_row)
+            db.flush()
+            prev_usage = old_usage.get(r.id)
+            if prev_usage is not None:
+                db.add(GaugeUsage(
+                    gauge_id=prev_usage.gauge_id, inspection_id=new_insp.id,
+                    checkpoint_id=r.checkpoint_id,
+                    inspection_checkpoint_id=new_row.id,
+                    calibration_record_id=prev_usage.calibration_record_id,
+                    measurement_value=prev_usage.measurement_value,
+                    measurement_unit=prev_usage.measurement_unit,
+                    snapshot=dict(prev_usage.snapshot or {}),
+                    used_by=prev_usage.used_by, used_at=prev_usage.used_at))
         for b in insp.barcodes:
             db.add(models.InspectionBarcode(
                 inspection_id=new_insp.id, barcode_type=b.barcode_type, value=b.value,

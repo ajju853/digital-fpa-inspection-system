@@ -109,6 +109,15 @@ def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) ->
     if detail:
         results = sorted(insp.checkpoint_results,
                          key=lambda r: (r.snapshot or {}).get("sort_order", 99))
+        # Gauge Calibration Tracker: usage + frozen validity snapshot per
+        # checkpoint (empty for checkpoints measured without a gauge).
+        from .gauge_models import GaugeUsage
+        from .gauge_service import usage_out as _gauge_usage_out
+        _usage_by_cp = {u.inspection_checkpoint_id: u for u in
+                        db.query(GaugeUsage)
+                        .filter_by(inspection_id=insp.id).all()}
+        out["gauge_usages"] = [_gauge_usage_out(u) for u in
+                               _usage_by_cp.values()]
         out["checkpoints"] = [{
             "id": str(r.id), "checkpoint_id": str(r.checkpoint_id),
             "code": r.checkpoint.code if r.checkpoint else "",
@@ -121,6 +130,8 @@ def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) ->
             "result_value": r.result_value,
             "numeric_value": float(r.numeric_value) if r.numeric_value is not None else None,
             "verdict": r.verdict, "remark": r.remark, "snapshot": r.snapshot or {},
+            "gauge": (_gauge_usage_out(_usage_by_cp[r.id])
+                      if r.id in _usage_by_cp else None),
         } for r in results]
         out["barcodes"] = [{
             "id": str(b.id), "barcode_type": b.barcode_type, "value": b.value,
