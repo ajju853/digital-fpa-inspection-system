@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+.expo/
+dist/
+*.db
+storage/
+.env
+coverage/
