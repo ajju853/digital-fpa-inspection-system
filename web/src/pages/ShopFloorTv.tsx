@@ -3,7 +3,8 @@ import { useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { fmtDateTimeIST, fmtTimeIST } from '../dates';
 import {
-  connectionState, isStale, nextPollDelayMs, nextRotationView,
+  areaCountSummary, connectionState, effectiveView, isStale,
+  nextPollDelayMs, nextRotationView,
   parseRefreshSeconds, parseRotateSeconds, statusLabel, statusTone,
   visibleAreas, type ShopFloorPayload,
 } from '../shopFloor';
@@ -72,6 +73,7 @@ export default function ShopFloorTv() {
     refreshSeconds);
   const stale = !!data && isStale(lastSuccessMs, nowMs, refreshSeconds);
   const counts = data?.machine_status_counts ?? {};
+  const shownView = data ? effectiveView(data, view) : view;
   const pending = (counts.PENDING ?? 0) + (counts.UNDER_REVIEW ?? 0);
 
   return (
@@ -99,6 +101,14 @@ export default function ShopFloorTv() {
           </span>
         </div>
       </header>
+
+      {!data && failures > 0 && (
+        <div className="tv-stale-banner" role="alert">
+          ⚠ NO LIVE DATA — cannot reach the shop-floor feed
+          ({failures} failed attempt{failures === 1 ? '' : 's'}).
+          Retrying automatically…
+        </div>
+      )}
 
       {stale && (
         <div className="tv-stale-banner" role="alert">
@@ -128,7 +138,7 @@ export default function ShopFloorTv() {
           <div className="tv-controls" aria-label="Display controls">
             {['ALL', ...data.areas.map((a) => a.area_code)].map((code) => (
               <button key={code} type="button"
-                className={view === code ? 'tv-chip active' : 'tv-chip'}
+                className={shownView === code ? 'tv-chip active' : 'tv-chip'}
                 onClick={() => { setView(code); setRotating(false); }}>
                 {code === 'ALL' ? 'All Areas'
                   : data.areas.find((a) => a.area_code === code)?.area_name ?? code}
@@ -144,7 +154,7 @@ export default function ShopFloorTv() {
           </div>
 
           <main className="tv-areas">
-            {visibleAreas(data, view).map((area) => (
+            {visibleAreas(data, shownView).map((area) => (
               <section key={area.area_code} className="tv-area"
                 // Share screen height by grid rows (~10 cards/row):
                 // Moulding 29 -> 3 rows, Assembly 7 / Firewall 5 -> 1.
@@ -153,14 +163,11 @@ export default function ShopFloorTv() {
                 <h2>
                   {area.area_name}
                   <span>
-                    {area.machine_status_counts.APPROVED ?? 0} approved ·{' '}
-                    {area.machine_status_counts.REJECTED ?? 0} rejected ·{' '}
-                    {(area.machine_status_counts.PENDING ?? 0)
-                      + (area.machine_status_counts.UNDER_REVIEW ?? 0)} pending ·{' '}
-                    {area.machine_total} machines
+                    {areaCountSummary(area.machine_status_counts,
+                      area.machine_total)}
                   </span>
                 </h2>
-                <div className={visibleAreas(data, view).length === 1
+                <div className={visibleAreas(data, shownView).length === 1
                     ? 'tv-grid tv-grid-single' : 'tv-grid'}>
                   {area.machines.map((m) => (
                     <div key={m.machine_code}

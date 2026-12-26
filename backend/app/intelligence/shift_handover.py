@@ -15,7 +15,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from .. import models
 from ..deps import ApiError
@@ -27,7 +27,7 @@ from .defect_detection import NG_CONDITION, _superseded_inspection_ids
 from .machine_health import compute_all_health
 
 
-def _summary_for_period(db: Session, area_id, start, end) -> tuple[dict, list]:
+def _summary_for_period(db: Session, area_id, start, end, health_cache: dict | None = None) -> tuple[dict, list]:
     base = (db.query(models.Inspection)
             .filter(models.Inspection.area_id == area_id,
                     models.Inspection.submitted_at.isnot(None),
@@ -54,14 +54,28 @@ def _summary_for_period(db: Session, area_id, start, end) -> tuple[dict, list]:
                .group_by(models.Checkpoint.code)
                .order_by(func.count(func.distinct(models.Inspection.id)).desc()).all())
     open_alerts = (db.query(im.RepeatDefectAlert)
+                   .options(joinedload(im.RepeatDefectAlert.machine),
+                            joinedload(im.RepeatDefectAlert.checkpoint))
                    .filter(im.RepeatDefectAlert.area_id == area_id,
                            im.RepeatDefectAlert.status.in_(im.OPEN_ALERT_STATUSES))
                    .order_by(im.RepeatDefectAlert.created_at.desc()).all())
-    pending_reviews = (db.query(models.Inspection)
-                       .filter(models.Inspection.area_id == area_id,
-                               models.Inspection.status.in_(("SUBMITTED", "UNDER_REVIEW", "REJECTED")))
-                       .order_by(models.Inspection.submitted_at.asc()).all())
-    health = compute_all_health(db, "DAILY", now=end, area_id=area_id)
+    # Perf: count in SQL, load only the 50 rows that become items
+    # (was: every pending inspection in the area, unbounded).
+    pending_q = (db.query(models.Inspection)
+                 .filter(models.Inspection.area_id == area_id,
+                         models.Inspection.status.in_(("SUBMITTED", "UNDER_REVIEW", "REJECTED"))))
+    pending_count = pending_q.count()
+    pending_reviews = (pending_q.options(joinedload(models.Inspection.machine))
+                       .order_by(models.Inspection.submitted_at.asc())
+                       .limit(50).all())
+    # Perf: generate-due runs 3 shifts/area; recomputing area health
+    # per shift tripled the cost. Cache per area within one batch.
+    if health_cache is not None and area_id in health_cache:
+        health = health_cache[area_id]
+    else:
+        health = compute_all_health(db, "DAILY", now=end, area_id=area_id)
+        if health_cache is not None:
+            health_cache[area_id] = health
     attention = [h for h in health if h.category in ("NEEDS_ATTENTION", "POOR", "CRITICAL")]
 
     summary = {
@@ -78,7 +92,7 @@ def _summary_for_period(db: Session, area_id, start, end) -> tuple[dict, list]:
             {"machine_code": h.machine.code if h.machine else None,
              "score": h.score, "category": h.category} for h in attention],
         "unresolved_quality_issues": len(open_alerts),
-        "pending_quality_reviews": len(pending_reviews),
+        "pending_quality_reviews": pending_count,
         "open_escalations": sum(1 for a in open_alerts if a.status == "ESCALATED"),
     }
     items = []
@@ -111,14 +125,15 @@ def _summary_for_period(db: Session, area_id, start, end) -> tuple[dict, list]:
 
 def generate_handover(db: Session, shift: im.ProductionShift,
                       period_start: datetime, period_end: datetime,
-                      actor=None, generation: str = "MANUAL"):
+                      actor=None, generation: str = "MANUAL",
+                      health_cache: dict | None = None):
     """Create (or return existing) handover for one shift instance."""
     period_start, period_end = aware(period_start), aware(period_end)
     existing = (db.query(im.ShiftHandoverRecord)
                 .filter_by(shift_id=shift.id, period_start=period_start).first())
     if existing:
         return existing, False
-    summary, items = _summary_for_period(db, shift.area_id, period_start, period_end)
+    summary, items = _summary_for_period(db, shift.area_id, period_start, period_end, health_cache)
     record = im.ShiftHandoverRecord(
         shift_id=shift.id, area_id=shift.area_id, period_start=period_start,
         period_end=period_end, status="GENERATED", summary=summary,
@@ -150,10 +165,12 @@ def generate_due_handovers(db: Session, now: datetime | None = None, actor=None)
     for its most recently completed instance (idempotent)."""
     now = aware(now) or datetime.now(timezone.utc)
     results = []
+    health_cache: dict = {}
     for shift in db.query(im.ProductionShift).filter_by(is_active=True).all():
         start, end = latest_completed_shift_period(shift, now)
         record, created = generate_handover(db, shift, start, end, actor=actor,
-                                            generation="AUTOMATIC")
+                                            generation="AUTOMATIC",
+                                            health_cache=health_cache)
         results.append({"shift_id": str(shift.id), "shift_name": shift.name,
                         "handover_id": str(record.id), "created": created})
     return results

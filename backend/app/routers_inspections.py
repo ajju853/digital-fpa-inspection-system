@@ -338,6 +338,8 @@ def create_inspection(body: schemas.InspectionCreate, response: Response,
 
 @router.get("/inspections", response_model=schemas.CursorPageOut)
 def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=100),
+                     page: int | None = Query(None, ge=1),
+                     page_size: int | None = Query(None, ge=1, le=100),
                      status: str | None = None, area_id: uuid.UUID | None = None,
                      machine_id: uuid.UUID | None = None,
                      part_revision_id: uuid.UUID | None = None,
@@ -418,6 +420,20 @@ def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=
         query = (query.join(models.InspectionBarcode)
                  .filter(models.InspectionBarcode.normalized_value ==
                          normalize_barcode(barcode)).distinct())
+    if page is not None:
+        # page/page_size alias mode (docs/API-PAGINATION.md): offset
+        # paging for register-style clients; cursor mode is unchanged
+        # when page is omitted. page_size defaults to limit.
+        size = page_size or limit
+        total = query.count()
+        rows = (query.order_by(models.Inspection.created_at.desc(),
+                               models.Inspection.id.desc())
+                .offset((page - 1) * size).limit(size).all())
+        return {"data": [inspection_out(db, r, detail=False) for r in rows],
+                "next_cursor": None, "has_more": page * size < total,
+                "total": total, "page": page, "page_size": size}
+    if page_size is not None:
+        limit = page_size
     if cursor:
         cursor_created, cursor_id = decode_created_id_cursor(cursor)
         query = query.filter(or_(models.Inspection.created_at < cursor_created,
@@ -425,10 +441,10 @@ def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=
                                  (models.Inspection.id < cursor_id)))
     rows = (query.order_by(models.Inspection.created_at.desc(), models.Inspection.id.desc())
             .limit(limit + 1).all())
-    page = cursor_page(rows, limit,
-                       lambda r: created_id_cursor(r.created_at, r.id))
-    page["data"] = [inspection_out(db, r, detail=False) for r in page["data"]]
-    return page
+    result = cursor_page(rows, limit,
+                         lambda r: created_id_cursor(r.created_at, r.id))
+    result["data"] = [inspection_out(db, r, detail=False) for r in result["data"]]
+    return result
 
 
 @router.get("/inspections/{inspection_id}", response_model=schemas.InspectionOut)
@@ -848,7 +864,12 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
 def delete_inspection(inspection_id: uuid.UUID,
                       user: models.User = Depends(require_permission("inspections:delete")),
                       db: Session = Depends(get_db)):
-    insp = _get_visible(db, user, inspection_id)
+    # Perf: light column load — _get_visible joinedloads checkpoints/
+    # barcodes/photos that delete then bulk-deletes anyway.
+    insp = (db.query(models.Inspection)
+            .filter(models.Inspection.id == inspection_id).first())
+    if not insp or not _visible(user, insp):
+        raise ApiError(404, "NOT_FOUND", "Inspection not found")
     if insp.inspector_id != user.id:
         raise ApiError(403, "FORBIDDEN", "Only the owner can delete a draft")
     if insp.status != "DRAFT":

@@ -44,6 +44,7 @@ def list_areas(user: models.User = Depends(get_current_user), db: Session = Depe
 
 @router.get("/machines", response_model=schemas.PageOut)
 def list_machines(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
+                  limit: int | None = Query(None, ge=1, le=200),
                   area_id: uuid.UUID | None = None, q: str | None = None,
                   is_active: bool | None = None,
                   user: models.User = Depends(require_permission("machines:read")),
@@ -57,6 +58,8 @@ def list_machines(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, l
     if q:
         like = f"%{q}%"
         query = query.filter((models.Machine.code.ilike(like)) | (models.Machine.name.ilike(like)))
+    if limit is not None:  # alias, see docs/API-PAGINATION.md
+        page_size = limit
     total = query.count()
     rows = (query.order_by(models.Machine.code)
             .offset((page - 1) * page_size).limit(page_size).all())
@@ -125,7 +128,7 @@ def patch_machine(machine_id: uuid.UUID, body: schemas.MachinePatch,
     return machine_out(db, m, include_qr=True)
 
 
-@router.delete("/machines/{machine_id}", response_model=schemas.MessageOut)
+@router.delete("/machines/{machine_id}", response_model=schemas.MachineOut)
 def delete_machine(machine_id: uuid.UUID,
                    user: models.User = Depends(require_permission("machines:manage")),
                    db: Session = Depends(get_db)):
@@ -136,7 +139,11 @@ def delete_machine(machine_id: uuid.UUID,
     m.is_active = False
     audit(db, user, "MACHINE_DELETED", "machine", m.id)
     db.commit()
-    return {"message": "Machine deactivated (soft delete; history preserved)"}
+    db.refresh(m)
+    # Standardized with user deactivate: return the updated object
+    # (message kept for backward compatibility).
+    return {**machine_out(db, m, include_qr=True),
+            "message": "Machine deactivated (soft delete; history preserved)"}
 
 
 @router.post("/machines/{machine_id}/qr-codes", response_model=schemas.MachineOut)
@@ -199,7 +206,7 @@ def validate_qr(body: schemas.QrValidateRequest,
             .filter(models.Inspection.machine_id == machine.id,
                     models.Inspection.submitted_at.is_not(None))
             .order_by(models.Inspection.submitted_at.desc()).first())
-    return {"machine": machine_out(db, machine),
+    return {"machine": machine_out(db, machine, include_qr=True),
             "applicable_template": ({"template_id": str(tv.template_id),
                                      "template_version_id": str(tv.id),
                                      "version_number": tv.version_number} if tv else None),
@@ -481,8 +488,17 @@ def bulk_checkpoints(version_id: uuid.UUID, body: schemas.CheckpointBulkRequest,
                                           sort_order=item.sort_order)
             db.add(cv)
         for field, value in item.model_dump().items():
-            if field != "checkpoint_id":
-                setattr(cv, field, value)
+            if field == "checkpoint_id":
+                continue
+            if field == "ng_values" and value is None:
+                # Review finding: omitting ng_values wiped it to null,
+                # silently disabling NG detection for the version.
+                # Preserve the existing value; for a new PASS_FAIL row
+                # default to ["NG"] (the seeded convention).
+                if cv.ng_values is None and item.result_type == "PASS_FAIL":
+                    cv.ng_values = ["NG"]
+                continue
+            setattr(cv, field, value)
     audit(db, user, "TEMPLATE_CHECKPOINTS_UPDATED", "inspection_template", tv.template_id,
           after={"version_number": tv.version_number, "count": len(body.checkpoints)})
     db.commit()

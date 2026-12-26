@@ -205,8 +205,17 @@ def compute_machine_health(db: Session, machine: models.Machine, period_type: st
         existing = (db.query(im.MachineHealthScore)
                     .filter_by(machine_id=machine.id, period_type=period_type,
                                period_start=start, config_version=cfg.version).first())
+    changed = True
     if existing:
         row = existing
+        # Perf (review finding): GET ranking/comparison recomputes all
+        # 41 machines; appending history + audit rows when nothing
+        # changed made every read a 82-row write. Only record
+        # history/audit on an actual change.
+        changed = (row.score != score or row.category != category
+                   or row.inspection_count != stats["total"]
+                   or row.data_sufficiency != sufficiency
+                   or (row.components or {}) != components)
         row.period_end, row.score, row.category = end, score, category
         row.data_sufficiency = sufficiency
         row.inspection_count = stats["total"]
@@ -223,6 +232,9 @@ def compute_machine_health(db: Session, machine: models.Machine, period_type: st
         db.add(row)
     if not _batch:
         db.flush()
+    if not changed:
+        row._audit_entry_hash = _audit_prev_hash
+        return row
     db.add(im.MachineHealthScoreHistory(
         score_id=row.id, machine_id=machine.id, period_type=period_type,
         period_start=start, score=score, category=category,

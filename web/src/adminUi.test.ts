@@ -24,9 +24,10 @@ describe('Users page (area 11)', () => {
     expect(usersSrc).toContain('<PasswordField id="user-password"');
     expect(usersSrc).toContain('Loading roles…');
   });
-  it('role cards expose their permissions, not empty boxes', () => {
-    expect(usersSrc).toContain('r.permissions.length');
-    expect(usersSrc).toContain('r.permissions.map');
+  it('role cards are informative without raw permission strings', () => {
+    // Ajju decision: no raw permission strings/counts on the Users page.
+    expect(usersSrc).toContain('Access is enforced by the server for this role.');
+    expect(usersSrc).not.toContain('r.permissions.map');
   });
 });
 

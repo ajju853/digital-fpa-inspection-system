@@ -87,7 +87,7 @@ def seed(db: Session, demo_users: bool | None = None,
             "placeholder checkpoints stay disabled until QE configures "
             "real names/limits.")
         demo_placeholders = False
-    created = {"machines": 0, "checkpoints": 0, "users": 0}
+    created = {"machines": 0, "checkpoints": 0, "users": 0, "parts": 0}
     perms = {}
     for code in PERMISSIONS:
         p = db.query(models.Permission).filter_by(code=code).first()
@@ -208,6 +208,26 @@ def seed(db: Session, demo_users: bool | None = None,
             db.add(models.ApplicationSetting(key=key, value=value, value_type=vtype, description=desc))
 
     if demo_users:
+        # Review finding: basic seed had no parts, so a fresh demo DB
+        # could not create an inspection (part_revision_id required).
+        # DEMO-labelled parts+revisions, demo mode only — never in
+        # production (demo_users is refused there above).
+        for i in range(1, 6):
+            pnum = f"DEMO-PN-{i:04d}"
+            part = db.query(models.Part).filter_by(part_number=pnum).first()
+            if not part:
+                part = models.Part(
+                    part_number=pnum,
+                    name=f"DEMO Part {i} [UNAPPROVED - synthetic demo data]",
+                    description="Synthetic demo part; not a real company part")
+                db.add(part)
+                db.flush()
+                created["parts"] += 1
+            if not db.query(models.PartRevision).filter_by(
+                    part_id=part.id, revision_code="Rev A").first():
+                db.add(models.PartRevision(part_id=part.id,
+                                           revision_code="Rev A",
+                                           is_current=True))
         password = os.getenv("DEMO_USER_PASSWORD", "ChangeMe@123")
         for username, full_name, role_code in DEMO_USERS:
             u = db.query(models.User).filter_by(username=username).first()

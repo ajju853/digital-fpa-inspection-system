@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  connectionState, isStale, nextPollDelayMs, nextRotationView,
+  areaCountSummary, connectionState, effectiveView, isStale,
+  nextPollDelayMs, nextRotationView,
   parseRefreshSeconds, parseRotateSeconds, statusLabel, statusTone,
   visibleAreas, type ShopFloorPayload,
 } from './shopFloor';
@@ -105,5 +106,25 @@ describe('TV view is read-only', () => {
   it('shows stale banner and connection status', () => {
     expect(tvSrc).toContain('STALE DATA');
     expect(tvSrc).toContain('Reconnecting');
+  });
+});
+
+describe('area counts reconcile + view fallback', () => {
+  it('areaCountSummary names every bucket so figures sum to total', () => {
+    const counts = { APPROVED: 10, REJECTED: 2, PENDING: 1, UNDER_REVIEW: 3,
+      UNDER_INSPECTION: 4, NONE: 5, CLOSED: 1, INACTIVE: 2 };
+    expect(areaCountSummary(counts, 28)).toBe(
+      '10 approved · 2 rejected · 4 pending · 4 under inspection · '
+      + '8 no/closed/inactive · 28 machines');
+    expect(areaCountSummary({}, 0)).toContain('0 machines');
+  });
+  it('effectiveView falls back to ALL for unknown ?area= codes', () => {
+    const payload = { areas: [{ area_code: 'MOULDING' }] } as unknown as ShopFloorPayload;
+    expect(effectiveView(payload, 'MOULDING')).toBe('MOULDING');
+    expect(effectiveView(payload, 'NOPE')).toBe('ALL');
+    expect(effectiveView(payload, 'ALL')).toBe('ALL');
+  });
+  it('TV explains a feed that never connected', () => {
+    expect(tvSrc).toContain('NO LIVE DATA');
   });
 });

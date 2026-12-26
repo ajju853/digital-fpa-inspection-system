@@ -39,7 +39,12 @@ HEALTH_DISCLAIMER = ("Quality-health indicator based on available inspection "
 
 
 def ensure_defaults(db: Session) -> None:
-    """Idempotently create DEMO config v1 + DEMO shifts per area."""
+    """Idempotently create DEMO config v1 + DEMO shifts per area.
+
+    Perf: called from active_*_config on every intelligence request;
+    once verified in this session, skip the ~12 existence queries."""
+    if db.info.get("_intelligence_defaults_ensured"):
+        return
     if not db.query(im.QualityAlertConfig).first():
         db.add(im.QualityAlertConfig(version=1, is_active=True, is_demo=True,
                                      **DEMO_ALERT_CONFIG))
@@ -55,6 +60,7 @@ def ensure_defaults(db: Session) -> None:
                                           end_time=end, timezone="Asia/Kolkata",
                                           is_demo=True))
     db.flush()
+    db.info["_intelligence_defaults_ensured"] = True
 
 
 def active_alert_config(db: Session) -> im.QualityAlertConfig:

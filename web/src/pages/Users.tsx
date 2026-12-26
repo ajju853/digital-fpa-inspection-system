@@ -30,10 +30,10 @@ export default function Users() {
   const create = useMutation({
     mutationFn: () => api('/users', {
       method: 'POST',
-      body: { username: form.username.trim(), full_name: form.full_name.trim(), password: form.password, email: form.email || null, employee_id: form.employee_id || null, roles: form.roles },
+      body: { username: form.username.trim(), full_name: form.full_name.trim(), password: form.password, email: form.email.trim() || null, employee_id: form.employee_id.trim() || null, roles: form.roles },
     }),
     onSuccess: () => {
-      toast('success', `User ${form.username} created`); setCreating(false);
+      toast('success', `User ${form.username.trim()} created`); setCreating(false);
       setForm({ username: '', full_name: '', password: '', email: '', employee_id: '', roles: ['INSPECTOR'] });
       invalidate();
     },
@@ -139,7 +139,8 @@ export default function Users() {
                         title={u.id === me?.id ? 'You cannot change your own roles' : undefined}
                         onClick={() => { setRolesFor(u); setPickedRoles([...u.roles]); }}>Roles</button>
                       {u.is_active && u.id !== me?.id && (
-                        <button type="button" className="btn btn-sm" disabled={deactivate.isPending}
+                        <button type="button" className="btn btn-sm"
+                          disabled={deactivate.isPending && deactivate.variables?.id === u.id}
                           onClick={() => { if (window.confirm(`Deactivate ${u.username}? Their sessions are revoked immediately.`)) deactivate.mutate(u); }}>Deactivate</button>
                       )}
                       {!u.is_active && (
@@ -159,14 +160,7 @@ export default function Users() {
           {(roles.data ?? []).map((r) => (
             <div className="card" key={r.id}>
               <div className="card-head"><div><h2>{r.name}</h2><div className="sub mono">{r.code}</div></div></div>
-              <details>
-                <summary className="small" style={{ cursor: 'pointer', fontWeight: 650 }}>
-                  {r.permissions.length} permission{r.permissions.length === 1 ? '' : 's'}
-                </summary>
-                <div style={{ marginTop: 10 }}>
-                  {r.permissions.map((p) => <span key={p} className="tag mono">{p}</span>)}
-                </div>
-              </details>
+              <div className="sub">Access is enforced by the server for this role.</div>
             </div>
           ))}
         </div>

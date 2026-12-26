@@ -16,3 +16,6 @@ coverage/
 tsconfig.tsbuildinfo
 .DS_Store
 backup/
+
+backend/storage-demo/
+storage-demo/

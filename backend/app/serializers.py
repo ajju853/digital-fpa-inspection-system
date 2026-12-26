@@ -1,3 +1,4 @@
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from . import models
@@ -19,10 +20,25 @@ def area_out(a: models.ProductionArea, machine_count: int = 0) -> dict:
             "sort_order": a.sort_order, "machine_count": machine_count}
 
 
+def _area_machine_count(db: Session, area_id) -> int:
+    """Active-machine count for the nested area projection, cached per
+    session so list endpoints don't N+1 (review finding: nested
+    area.machine_count was always 0, contradicting /production-areas)."""
+    cache = db.info.setdefault("_area_machine_counts", {})
+    if area_id not in cache:
+        cache[area_id] = (db.query(func.count(models.Machine.id))
+                          .filter(models.Machine.area_id == area_id,
+                                  models.Machine.deleted_at.is_(None),
+                                  models.Machine.is_active.is_(True))
+                          .scalar() or 0)
+    return cache[area_id]
+
+
 def machine_out(db: Session, m: models.Machine, include_qr: bool = False) -> dict:
     out = {"id": m.id, "code": m.code, "name": m.name, "description": m.description,
            "is_active": m.is_active, "version": m.version,
-           "area": area_out(m.area) if m.area else None,
+           "area": (area_out(m.area, _area_machine_count(db, m.area_id))
+                    if m.area else None),
            "area_name": m.area.name if m.area else None, "qr_payload": None,
            "qr_id": None}
     if include_qr:

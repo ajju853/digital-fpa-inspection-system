@@ -164,6 +164,11 @@ class CursorPageOut(BaseModel):
     data: list[Any]
     next_cursor: str | None = None
     has_more: bool
+    # Present only when page/page_size mode was requested
+    # (docs/API-PAGINATION.md); cursor mode leaves them null.
+    total: int | None = None
+    page: int | None = None
+    page_size: int | None = None
 
 
 # ---- Master data ----
@@ -185,6 +190,7 @@ class MachineOut(BaseModel):
     version: int
     area: AreaOut | None = None
     area_name: str | None = None
+    message: str | None = None  # set on soft-delete response
     qr_payload: str | None = None
     # Id of the ACTIVE MachineQrCode row (GAP-C2): the identifier
     # POST /machines/{id}/qr-codes/{qr_id}/revoke expects. Present

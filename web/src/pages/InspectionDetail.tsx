@@ -95,7 +95,7 @@ export default function InspectionDetail() {
       // queue without going back to the list. Own inspections are
       // skipped (four-eyes). Comment-only actions stay on this record.
       // Scan past the first page: 100 own/just-decided rows must not
-      // hide a reviewable record (or fake a "queue clear") beyond it.
+      // hide a reviewable record (or falsely show "queue clear") beyond it.
       if (shouldAutoNextReview(action)) {
         try {
           let cursor: string | null = null;
