@@ -60,7 +60,7 @@ describe('submit-gate validation states', () => {
     ],
     checkpoints: [{ checkpoint_id: 'c1', code: 'CP-01', is_enabled: true, is_required: true }],
     results: { c1: { checkpoint_id: 'c1', result_value: 'OK' } },
-    gradeId: 'g1', photoUris: [{ uri: 'file://x.jpg', photo_type: 'GENERAL', serverPhotoId: 'ph1' }],
+    gradeId: 'g1', photoUris: [{ uri: 'file://x.jpg', photo_type: 'GENERAL', serverPhotoId: 'ph1' }, ...['BARCODE_INTERNAL','BARCODE_EXTERNAL','BARCODE_BIN_CARD'].map((t,i)=>({uri:`bc${i}`,photo_type:t,serverPhotoId:`bp${i}`}))],
     serverId: 's1',
   };
   it('complete draft has no missing items', () => { expect(missingItems(base)).toEqual([]); });

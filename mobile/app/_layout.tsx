@@ -40,6 +40,7 @@ export default function RootLayout() {
           <Stack.Screen name="part-info" options={{ title: 'Part information' }} />
           <Stack.Screen name="barcode/[step]" options={{ title: 'Barcode scan' }} />
           <Stack.Screen name="barcode-verify" options={{ title: 'Barcode verification' }} />
+          <Stack.Screen name="barcode-photos" options={{ title: 'Barcode photos' }} />
           <Stack.Screen name="checklist" options={{ title: 'Inspection checklist' }} />
           <Stack.Screen name="checkpoint/[id]" options={{ title: 'Checkpoint' }} />
           <Stack.Screen name="grades" options={{ title: 'Surface grade references' }} />

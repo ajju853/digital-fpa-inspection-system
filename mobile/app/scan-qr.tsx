@@ -31,7 +31,8 @@ export default function ScanQr() {
   };
   return (
     <Screen>
-      <Scanner title="Scan machine QR" hint="Point the camera at the machine QR label." manualLabel="Machine QR payload" onCode={onCode} />
+      {/* Header already carries the title — no in-page duplicate. */}
+      <Scanner hint="Point the camera at the machine QR label." manualLabel="Machine QR payload" onCode={onCode} />
       <View style={{ paddingHorizontal: S.md, paddingBottom: S.lg }}>
         <GhostButton title="Pick machine manually" icon="factory" onPress={() => router.push('/areas')} />
         {busy ? <Text style={{ color: C.muted, textAlign: 'center', marginTop: S.sm }}>Validating QR with server…</Text> : null}

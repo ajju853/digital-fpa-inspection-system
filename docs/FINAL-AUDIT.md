@@ -19,7 +19,7 @@ open in code: every QA/contract gap found was fixed and is regression-tested.
 | Web | `cd web && npm test && npm run build` | **16 passed**, build ✓ |
 | Mobile | `cd mobile && npx tsc --noEmit && npm test` | tsc clean, **13 passed** |
 | Performance | `backend/perf/benchmark.py` 5k→50k, docs/PERFORMANCE.md | list p95 11.9ms@50k, report R7 2.0s Excel/1.05s PDF@50k; dashboard p95 495ms@50k SQLite (budget 400, Partial) |
-| Screenshots | mobile/screenshots/ (16), web/screenshots/ | Expo web export 390×844, real backend data |
+| Screenshots | mobile/screenshots/ (16), web/screenshots/ (8) | Fresh post-redesign capture 2026-12-26 evening, Expo web export 390×844 + web 1600×1000, real DEMO backend data (5,000 inspections) |
 
 ## Phase status (0–15)
 
@@ -62,9 +62,13 @@ error responses, missing Location, naive timestamps.
    benchmark re-run + backup/restore drill.
 3. **Physical device verification** — camera/QR/barcode on real Android, push
    notifications (sandbox adapter only; no paid SMS/WhatsApp activated).
-4. **Dashboard p95 @50k on SQLite 495ms > 400ms budget** — verify on Postgres;
-   if still over, add cache/materialised summary.
-5. Dependency audit (pip-audit/npm audit) runs in CI; Python lockfile absent.
+4. **Dashboard p95 @50k on SQLite 444.83ms after covering indexes** (budget
+   400ms, shared VM under load); short-TTL fingerprint-invalidated cache added
+   2026-12-26 evening. Certify on quiet machine/Postgres — Partial until then.
+5. Python lockfile added (`backend/requirements.lock.txt`); pip-audit run
+   locally: 1 vuln, pillow CVE-2026-137940, no fix published yet. npm audit
+   blocked by registry policy on this machine — CI gate. See
+   docs/DEPENDENCY-AUDIT.md.
 6. UAT execution + sign-off by QE/QM/Admin/Plant pending.
 
 ## Release gate checklist for production (Phase 15)

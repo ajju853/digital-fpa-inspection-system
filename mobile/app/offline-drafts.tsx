@@ -7,6 +7,8 @@ import { Card, EmptyState, GhostButton, PrimaryButton, Screen, SectionTitle, Sta
 import { C, S } from '../src/theme';
 import { offlineDisplayStatus } from '../src/lib/outbox';
 import { missingItems } from '../src/lib/completeness';
+import { formatDateTimeIST } from '../src/lib/dates';
+import { draftLabel } from '../src/lib/draftLabel';
 
 export default function OfflineDrafts() {
   const { drafts, outbox, syncNow, retryOutboxOp, setDraft, canInspect } = useApp(); const router = useRouter();
@@ -36,11 +38,11 @@ export default function OfflineDrafts() {
       renderItem={({ item }) => (
         <Card style={{ marginBottom: S.sm }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Text style={{ color: C.text, fontWeight: '800', flex: 1 }} numberOfLines={2} ellipsizeMode="tail">{item.machine?.name || 'Machine TBD'} · {item.part?.part_number || 'Part TBD'}</Text>
+            <Text style={{ color: C.text, fontWeight: '800', flex: 1 }} numberOfLines={2} ellipsizeMode="tail">{draftLabel(item)}</Text>
             <StatusPill status={item.queuedSubmit ? 'QUEUED' : 'DRAFT'} />
           </View>
           <Text style={{ color: item.queuedSubmit ? C.amberDark : C.muted, fontWeight: '700', marginTop: 4, fontSize: 12 }}>{offlineDisplayStatus(!!item.queuedSubmit)}</Text>
-          <Text style={{ color: C.muted, marginTop: 3 }}>Lot {item.batchLot || '—'} · {Object.keys(item.results).length} checkpoint(s) · {item.photoUris.length} photo(s) · {new Date(item.updatedAt).toLocaleString()}</Text>
+          <Text style={{ color: C.muted, marginTop: 3 }}>Lot {item.batchLot || '—'} · {Object.keys(item.results).length} checkpoint(s) · {item.photoUris.length} photo(s) · {formatDateTimeIST(item.updatedAt)}</Text>
           {missingItems(item).length ? <Text style={{ color: C.amberDark, fontWeight: '600', marginTop: 4, fontSize: 12, lineHeight: 17 }}>Missing: {missingItems(item).join(', ')}</Text> : null}
           <View style={{ marginTop: S.sm }}><GhostButton title="Resume draft" icon="arrowRight" onPress={() => { setDraft(item); router.push(item.serverId ? '/summary' : '/part-info'); }} /></View>
         </Card>)} /></Screen>

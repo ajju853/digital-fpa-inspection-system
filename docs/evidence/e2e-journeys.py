@@ -151,11 +151,23 @@ check("Valid machine QR validates", s == 200 and qr["machine"]["code"] == machin
 s, _, _ = req("POST", "/machines/qr/validate", toks["inspector"],
               body={"qr_payload": "FPA:garbage"})
 check("Malformed QR blocked", s in (404, 422), s, "UAT-07")
-# throwaway machine for revoke/replace/deactivate
+# throwaway machine for revoke/replace/deactivate. Reuse the E2E machine
+# from a previous run on this isolated demo DB (reactivating it) instead
+# of accumulating a new E2E machine on every run.
 area_id = areas[0]["id"]
-s, tm, _ = req("POST", "/machines", toks["admin"], body={
-    "area_id": area_id, "code": f"E2E-{STAMP}", "name": "E2E Test Machine (DEMO)"})
-check("Admin creates machine", s in (200, 201), s, "UAT-38")
+existing_e2e = sql("select id from machines where code like 'E2E-%' "
+                   "order by created_at limit 1")
+if existing_e2e:
+    s, tm, _ = req("PATCH", f"/machines/{existing_e2e[0][0]}", toks["admin"],
+                   body={"is_active": True})
+    check("Admin reactivates reused E2E machine", s == 200, s, "UAT-38")
+    # Fresh QR payload to exercise revoke/replace below.
+    s, tm, _ = req("POST", f"/machines/{tm['id']}/qr-codes", toks["admin"])
+    check("QR issued for reused E2E machine", s in (200, 201), s, "UAT-38")
+else:
+    s, tm, _ = req("POST", "/machines", toks["admin"], body={
+        "area_id": area_id, "code": f"E2E-{STAMP}", "name": "E2E Test Machine (DEMO)"})
+    check("Admin creates machine", s in (200, 201), s, "UAT-38")
 old_payload = tm.get("qr_payload")
 s, _, r = req("GET", f"/machines/{tm['id']}/qr-label.pdf", toks["admin"])
 check("QR label PDF downloads", s == 200 and r.content[:4] == b"%PDF", len(r.content), "UAT-38")

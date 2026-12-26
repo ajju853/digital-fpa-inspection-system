@@ -4,12 +4,14 @@ import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { api, getBase, setBase } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
-import { Card, Field, GhostButton, IconTile, PrimaryButton, Screen } from '../src/components/ui';
+import { Card, Field, GhostButton, IconTile, PasswordField, PrimaryButton, Screen } from '../src/components/ui';
+import { passwordRules } from '../src/lib/password';
 import { C, S } from '../src/theme';
 import { safeErrorMessage, validateServerUrl } from '../src/lib/validate';
+import { LanguageSelector } from '../src/components/LanguageSelector';
 
 export default function Settings() {
-  const { user, lang, setLang, logout } = useApp(); const router = useRouter();
+  const { user, t, logout } = useApp(); const router = useRouter();
   const [url, setUrl] = useState(''); const [urlError, setUrlError] = useState('');
   const [cur, setCur] = useState(''); const [next, setNext] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => { getBase().then(setUrl); }, []);
@@ -49,23 +51,18 @@ export default function Settings() {
       <Card style={{ marginTop: S.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginBottom: S.md }}>
           <IconTile name="sliders" size={40} iconSize={20} bg="#E6F7F3" color={C.teal} />
-          <Text style={{ color: C.text, fontWeight: '900', fontSize: 16, letterSpacing: -0.2 }}>Language / भाषा</Text>
+          <Text style={{ color: C.text, fontWeight: '900', fontSize: 16, letterSpacing: -0.2 }}>{t('language.title')} / भाषा</Text>
         </View>
-        <View style={{ flexDirection: 'row', gap: S.sm }}>
-          {([['en', 'English'], ['hi', 'हिन्दी (Hinglish)']] as const).map(([code, label]) => (
-            <Pressable key={code} accessibilityRole="button" accessibilityLabel={`Language ${label}`} accessibilityState={{ selected: lang === code }} onPress={() => setLang(code)} style={{ flex: 1, minHeight: 52, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: lang === code ? C.primary : C.surfaceMuted, borderWidth: 1, borderColor: lang === code ? C.primary : C.border }}>
-              <Text style={{ color: lang === code ? '#fff' : C.muted, fontWeight: '800' }}>{label}</Text>
-            </Pressable>))}
-        </View>
-        <Text style={{ color: C.muted, fontSize: 12, marginTop: 8 }}>{lang === 'hi' ? 'Hindi labels rollout in progress — key actions stay English for safety.' : 'Hindi/Hinglish label preference saved on device.'}</Text>
+        <LanguageSelector />
       </Card>
       {user ? <Card style={{ marginTop: S.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginBottom: S.md }}>
           <IconTile name="lock" size={40} iconSize={20} />
           <Text style={{ color: C.text, fontWeight: '900', fontSize: 16, letterSpacing: -0.2 }}>Change password</Text>
         </View>
-        <Field label="Current password" value={cur} onChangeText={setCur} secureTextEntry placeholder="••••••••" />
-        <Field label="New password" value={next} onChangeText={setNext} secureTextEntry placeholder="Min 8 characters" />
+        <PasswordField label="Current password" value={cur} onChangeText={setCur} placeholder="••••••••" />
+        <PasswordField label="New password" value={next} onChangeText={setNext} placeholder="Min 8 characters"
+          rules={passwordRules(next, cur)} />
         <PrimaryButton title="Change password" icon="lock" onPress={changePassword} loading={busy} disabled={!cur || !next} />
       </Card> : null}
       <Card style={{ marginTop: S.md }}>

@@ -5,7 +5,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useApp } from '../../src/lib/store';
 import { BARCODE_STEPS } from '../../src/lib/barcodes';
 import { Scanner } from '../../src/components/scanner';
-import { Card, EmptyState, Field, GhostButton, ProgressBar, Screen } from '../../src/components/ui';
+import { Card, EmptyState, Field, GhostButton, ManualBadge, ProgressBar, Screen } from '../../src/components/ui';
 import { Icon } from '../../src/components/icons';
 import { C, S } from '../../src/theme';
 import { validateBarcode } from '../../src/lib/validate';
@@ -22,7 +22,7 @@ export default function BarcodeStep() {
   const onCode = (raw: string, source: 'SCAN' | 'MANUAL') => {
     const v = validateBarcode(raw);
     if (!v.ok) return Alert.alert('Invalid barcode', v.error);
-    if (source === 'MANUAL' && !reason.trim()) return Alert.alert('Reason required', 'Manual barcode entry needs a reason (audit trail). Type it below, then submit the code again.');
+    if (source === 'MANUAL' && !reason.trim()) return Alert.alert('Reason required', 'Manual barcode entry needs a reason (audit trail). Type it under the barcode heading, then submit the code again.');
     const dup = draft.barcodes.find((b) => b.value === v.value && b.barcode_type !== def.type);
     const save = () => {
       const barcodes = [...draft.barcodes.filter((b) => b.barcode_type !== def.type),
@@ -40,14 +40,10 @@ export default function BarcodeStep() {
       <View style={{ paddingHorizontal: S.md, paddingTop: S.md }}>
         <Text style={{ color: C.primary, fontWeight: '900', fontSize: 12, letterSpacing: 1.4 }}>BARCODE {idx + 1} OF 3</Text>
         <View style={{ marginTop: 8 }}><ProgressBar done={idx} total={3} /></View>
-        {existing ? <Card style={{ marginTop: S.md, borderColor: '#A6F4C5', backgroundColor: C.okBg, flexDirection: 'row', alignItems: 'center', gap: S.sm }}><Icon name="checkCircle" size={20} color={C.ok} /><Text style={{ color: C.okDark, fontWeight: '800', flex: 1, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">Current: {existing.value} ({existing.scan_source})</Text></Card> : null}
+        {existing ? <Card style={{ marginTop: S.md, borderColor: '#A6F4C5', backgroundColor: C.okBg, flexDirection: 'row', alignItems: 'center', gap: S.sm }}><Icon name="checkCircle" size={20} color={C.ok} /><Text style={{ color: C.okDark, fontWeight: '800', flex: 1, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">Current: {existing.value}</Text>{existing.scan_source === 'MANUAL' ? <ManualBadge /> : null}</Card> : null}
       </View>
-      {/* Reason field above the scanner: visible on small screens before the
-          user submits a manual code (was below the 340dp camera, off-fold). */}
-      <View style={{ paddingHorizontal: S.md, paddingTop: S.sm }}>
-        <Field label="Manual-entry reason (required if typing)" value={reason} onChangeText={setReason} placeholder="e.g. label damaged, unreadable" />
-      </View>
-      <Scanner title={def.title} hint={def.hint} manualLabel={def.title} onCode={onCode} />
+      <Scanner title={def.title} hint={def.hint} manualLabel={def.title} onCode={onCode}
+        belowHeading={<Field label="Manual-entry reason (required)" value={reason} onChangeText={setReason} placeholder="e.g. label damaged, unreadable" />} />
       <View style={{ paddingHorizontal: S.md, paddingBottom: S.lg }}>
         {idx > 0 ? <GhostButton title="Previous barcode" icon="arrowLeft" onPress={() => router.back()} /> : null}
       </View>

@@ -8,6 +8,8 @@ import { Inspection } from '../../src/lib/types';
 import { Card, EmptyState, ErrorBox, Field, GhostButton, PrimaryButton, Screen, Skeleton, StatusPill } from '../../src/components/ui';
 import { C, S } from '../../src/theme';
 import { safeErrorMessage } from '../../src/lib/validate';
+import { formatDateTimeIST } from '../../src/lib/dates';
+import { draftLabel } from '../../src/lib/draftLabel';
 
 export default function Pending() {
   const { isReviewer, canInspect, drafts, user } = useApp(); const router = useRouter();
@@ -45,9 +47,9 @@ export default function Pending() {
         renderItem={({ item }) => (
           <Card style={{ marginBottom: S.sm }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-              <Text style={{ color: C.text, fontWeight: '800', fontVariant: ['tabular-nums'], flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{item.inspection_number || item.id.slice(0, 8)}</Text><StatusPill status={item.status} />
+              <Text style={{ color: C.text, fontWeight: '800', fontVariant: ['tabular-nums'], flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{item.inspection_number || draftLabel(item as any)}</Text><StatusPill status={item.status} />
             </View>
-            <Text style={{ color: C.muted, marginTop: 4 }} numberOfLines={2} ellipsizeMode="tail">{item.machine?.name || item.machine_name || ''}{(item.inspector?.full_name || item.inspector_name) ? ` · by ${item.inspector?.full_name || item.inspector_name}` : ''}{item.created_at ? ` · ${new Date(item.created_at).toLocaleString()}` : ''}</Text>
+            <Text style={{ color: C.muted, marginTop: 4 }} numberOfLines={2} ellipsizeMode="tail">{item.machine?.name || item.machine_name || ''}{(item.inspector?.full_name || item.inspector_name) ? ` · by ${item.inspector?.full_name || item.inspector_name}` : ''}{item.created_at ? ` · ${formatDateTimeIST(item.created_at)}` : ''}</Text>
             <View style={{ marginTop: S.sm }}><GhostButton title="Open detail" icon="file" onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })} /></View>
             {isReviewer && item.inspector?.id && user?.id && item.inspector.id === user.id ?
               <Text style={{ color: C.amberDark, fontWeight: '700', marginTop: S.sm }}>Your own inspection — another QE/QM must review it (four-eyes).</Text> : null}

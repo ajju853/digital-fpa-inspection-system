@@ -425,3 +425,17 @@ profiling.
   SQLite: pass (above). PostgreSQL migration not tested (no PG in
   this environment).
 - Nothing committed/pushed as part of this workstream.
+
+## Update 2026-12-26 evening — dashboard cache
+
+Targeted re-measure after covering indexes
+(`backend/perf/results/targeted-50k-20261226-perf-fixes.json`):
+dashboard summary p95 **444.83ms @50k** SQLite (budget 400ms), measured on a
+shared VM under load. Added a short-TTL (15s, env
+`DASHBOARD_CACHE_TTL_SECONDS`) in-process cache for `/dashboard/summary`,
+keyed by date range and invalidated by a data fingerprint (inspection +
+checkpoint count and max `updated_at`), so repeat dashboard loads avoid the
+full-history aggregation while any write that changes figures invalidates
+immediately. Dashboard QA tests pass (`pytest tests/test_qa_scenarios.py -k
+dashboard` → 2 passed). A clean-machine/PostgreSQL re-benchmark is still
+required to certify p95 ≤ 400ms — Partial until then.

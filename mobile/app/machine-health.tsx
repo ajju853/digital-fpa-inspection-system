@@ -38,7 +38,7 @@ function Disclaimer({ text }: { text?: string }) {
     <View style={{ flexDirection: 'row', gap: S.sm, backgroundColor: C.amberBg, borderWidth: 1, borderColor: '#FEDF89', borderRadius: R.card, padding: S.md, marginBottom: S.md }}>
       <Icon name="alert" size={19} color={C.amberDark} />
       <Text style={{ color: C.amberDark, fontSize: 13, lineHeight: 19, flex: 1 }}>
-        {text || HEALTH_DISCLAIMER_FALLBACK} Proposed bands — not official standards, not certified predictive maintenance.
+        {text || HEALTH_DISCLAIMER_FALLBACK}
       </Text>
     </View>
   );

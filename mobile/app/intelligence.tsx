@@ -7,6 +7,7 @@ import { Card, ErrorBox, IconTile, Screen, SectionTitle, Skeleton } from '../src
 import { Icon, IconName } from '../src/components/icons';
 import { C, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
+import { formatDateIST } from '../src/lib/dates';
 import {
   IntelligenceDashboard, fetchIntelligenceDashboard, severityMeta,
 } from '../src/lib/intelligence';
@@ -34,6 +35,7 @@ export default function IntelligenceHub() {
     { route: '/machine-health', icon: 'factory', title: 'Machine health', hint: 'Quality-health ranking by machine', bg: '#E6F7F3', color: C.teal },
     { route: '/shift-handover', icon: 'send', title: 'Shift handover', hint: 'Shift summaries & pending issues', bg: '#E7F0FE', color: C.primary },
     { route: '/defect-history', icon: 'history', title: 'Defect history', hint: 'Past NG results by checkpoint', bg: C.amberBg, color: C.amberDark },
+    { route: '/production-change', icon: 'clipboard', title: 'Production change & FPA', hint: 'Record changes · pending FPA requirements', bg: '#E7F0FE', color: C.primary },
   ];
 
   const maxTrend = Math.max(1, ...(data?.historical_trends ?? []).map((t) => t.inspections_with_ng));
@@ -43,7 +45,7 @@ export default function IntelligenceHub() {
       <Stack.Screen options={{ title: 'Quality intelligence' }} />
       <ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={C.primary} />}>
-        <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4 }}>Quality intelligence</Text>
+        {/* Header already carries the title — no in-page duplicate. */}
         <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
           Repeat defects, machine health and shift handovers — calculated by the server from inspection records.
         </Text>
@@ -110,7 +112,7 @@ export default function IntelligenceHub() {
                       style={{ flex: 1, alignItems: 'center', gap: 4 }}>
                       <Text style={{ color: C.muted, fontSize: 10, fontWeight: '700' }}>{t.inspections_with_ng}</Text>
                       <View style={{ width: '100%', height: Math.max(4, (t.inspections_with_ng / maxTrend) * 40), borderRadius: 4, backgroundColor: t.inspections_with_ng > 0 ? C.ng : C.card2 }} />
-                      <Text style={{ color: C.faint, fontSize: 9 }}>{t.date.slice(5)}</Text>
+                      <Text style={{ color: C.faint, fontSize: 9 }}>{formatDateIST(t.date).slice(0, 5)}</Text>
                     </View>
                   ))}
                 </View>

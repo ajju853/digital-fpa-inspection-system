@@ -9,6 +9,7 @@ import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 import { missingItems } from '../src/lib/completeness';
 import { safeErrorMessage } from '../src/lib/validate';
+import { barcodePhotoStatus } from '../src/lib/barcodePhotos';
 
 export default function Submit() {
   const { draft, setDraft, queueSubmit } = useApp(); const router = useRouter(); const [busy, setBusy] = useState(false);
@@ -16,6 +17,15 @@ export default function Submit() {
   const missing = missingItems(draft).filter((m) => !m.includes('Not created on server'));
   const ng = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'NG');
   const confirmSubmit = () => {
+    const photoSteps = barcodePhotoStatus(draft.photoUris);
+    const photoMissing = photoSteps.filter((s) => !s.present);
+    const photoPending = photoSteps.filter((s) => s.present && !s.uploaded);
+    if (photoMissing.length) return Alert.alert('Barcode photos required',
+      `Capture a photo of each barcode label before submitting. Missing: ${photoMissing.map((s) => s.title).join(', ')}.`,
+      [{ text: 'Capture now', onPress: () => router.push('/barcode-photos') }, { text: 'Cancel', style: 'cancel' }]);
+    if (photoPending.length) return Alert.alert('Barcode photos not uploaded',
+      `${photoPending.map((s) => s.title).join(', ')} photo(s) are only on this device. Reconnect so they upload, then submit.`,
+      [{ text: 'View barcode photos', onPress: () => router.push('/barcode-photos') }, { text: 'Cancel', style: 'cancel' }]);
     if (missing.length) Alert.alert('Still missing', `${missing.join('\n')}\n\nServer will reject an incomplete submit (422). Submit anyway?`,
       [{ text: 'Go back & complete', style: 'cancel' }, { text: 'Submit anyway', onPress: doSubmit }]);
     else doSubmit();

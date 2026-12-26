@@ -6,11 +6,12 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { api, isNetworkError } from '../../src/lib/api';
 import { useApp } from '../../src/lib/store';
 import { Area, Inspection } from '../../src/lib/types';
-import { Card, EmptyState, ErrorBox, GhostButton, IconTile, OfflineBanner, PrimaryButton, ProgressRing, Screen, SectionTitle, Skeleton, StatusPill } from '../../src/components/ui';
+import { Card, EmptyState, ErrorBox, IconTile, OfflineBanner, PrimaryButton, ProgressRing, Screen, SectionTitle, Skeleton, StatusPill } from '../../src/components/ui';
 import { Icon } from '../../src/components/icons';
 import { C, GRAD, GRAD_HERO, S } from '../../src/theme';
 import { pendingCount } from '../../src/lib/outbox';
 import { safeErrorMessage } from '../../src/lib/validate';
+import { formatDateIST } from '../../src/lib/dates';
 import { KEYS, getJSON, setJSON } from '../../src/lib/storage';
 
 export default function Home() {
@@ -28,7 +29,7 @@ export default function Home() {
     } finally { setLoading(false); }
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
-  const today = items.filter((i) => i.created_at && new Date(i.created_at).toDateString() === new Date().toDateString());
+  const today = items.filter((i) => i.created_at && formatDateIST(i.created_at) === formatDateIST(Date.now())); // IST calendar day
   const doneToday = today.filter((i) => ['APPROVED', 'REJECTED', 'UNDER_REVIEW'].includes(i.status)).length;
   const queued = pendingCount(outbox);
   return (
@@ -71,16 +72,15 @@ export default function Home() {
               <Icon name="chevronRight" size={24} color="#fff" strokeWidth={2.2} />
             </LinearGradient>
           </Pressable> : <Card style={{ marginTop: S.md }}><Text style={{ color: C.muted, lineHeight: 20 }}>Administrator account: user & system management is on the web portal. Inspection creation is for Inspector / QE / QM, and review is QE / QM only.</Text></Card>}
-          {(canInspect || isReviewer) ? <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.sm }}>
-            {canInspect ? <View style={{ flex: 1 }}><GhostButton title="Browse areas" icon="factory" onPress={() => router.push('/areas')} /></View> : null}
-            {isReviewer ? <View style={{ flex: 1 }}><PrimaryButton title="Review queue" icon="shieldCheck" onPress={() => router.push('/(tabs)/pending')} /></View> : null}
-          </View> : null}
+          {/* No "Browse areas" button: the Production areas cards below are
+              the single area entry point (one tap straight to machines). */}
+          {isReviewer ? <View style={{ marginTop: S.sm }}><PrimaryButton title="Review queue" icon="shieldCheck" onPress={() => router.push('/(tabs)/pending')} /></View> : null}
           <SectionTitle style={{ marginTop: S.lg, marginBottom: S.sm }}>Production areas</SectionTitle>
           {loading && !areas.length ? <><Skeleton height={72} /><Skeleton height={72} /></> :
             areas.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm }}>
               {areas.map((a) => (
                 <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={canInspect ? `Browse machines in ${a.name}` : a.name} accessibilityState={{ disabled: !canInspect }} disabled={!canInspect} onPress={() => router.push({ pathname: '/machines', params: { areaId: a.id, areaName: a.name } })} style={{ width: '48%' }}>
-                  <Card><IconTile name="factory" size={44} iconSize={22} /><Text style={{ color: C.text, fontWeight: '800', fontSize: 16, letterSpacing: -0.2, marginTop: 10 }} numberOfLines={2} ellipsizeMode="tail">{a.name}</Text>
+                  <Card style={{ minHeight: 132 }}><IconTile name="factory" size={44} iconSize={22} /><Text style={{ color: C.text, fontWeight: '800', fontSize: 15.5, lineHeight: 20, letterSpacing: -0.2, marginTop: 10 }} numberOfLines={3} ellipsizeMode="tail">{a.name}</Text>
                   <Text style={{ color: C.muted, marginTop: 2 }} numberOfLines={1}>{a.machine_count != null ? `${a.machine_count} machines` : a.code || ''}</Text></Card>
                 </Pressable>))}
             </View> : <EmptyState icon="factory" title="No areas loaded" hint="Connect to the server or check server URL in Settings." actionTitle="Retry" onAction={load} />}

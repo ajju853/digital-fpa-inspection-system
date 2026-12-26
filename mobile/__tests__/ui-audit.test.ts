@@ -106,7 +106,7 @@ describe('completeness gates', () => {
       { barcode_type: 'BIN_CARD', value: 'BIN-1', scan_source: 'SCAN' },
     ],
     checkpoints: [{ checkpoint_id: 'c1', code: 'CP-01', is_enabled: true, is_required: true }],
-    results: { c1: { result_value: 'OK' } }, photoUris: [{ uri: 'x' }],
+    results: { c1: { result_value: 'OK' } }, photoUris: ['BARCODE_INTERNAL','BARCODE_EXTERNAL','BARCODE_BIN_CARD'].map((t,i)=>({uri:`bc${i}`,photo_type:t,serverPhotoId:`bp${i}`})),
   };
   it('complete draft passes', () => expect(missingItems(full)).toEqual([]));
   it('manual barcode without reason + invalid barcode flagged', () => {
@@ -121,7 +121,7 @@ describe('completeness gates', () => {
     expect(missingItems(d).some((x) => x.includes('Photo required'))).toBe(true);
     const localOnly = { ...d, photoUris: [{ uri: 'x', checkpoint_id: 'c1' }] };
     expect(missingItems(localOnly).some((x) => x.includes('Photo required'))).toBe(true);
-    const uploaded = { ...d, photoUris: [{ uri: 'x', checkpoint_id: 'c1', serverPhotoId: 'ph1' }] };
+    const uploaded = { ...d, photoUris: [{ uri: 'x', checkpoint_id: 'c1', serverPhotoId: 'ph1' }, ...['BARCODE_INTERNAL','BARCODE_EXTERNAL','BARCODE_BIN_CARD'].map((t,i)=>({uri:`bc${i}`,photo_type:t,serverPhotoId:`bp${i}`}))] };
     expect(missingItems(uploaded)).toEqual([]);
   });
   it('disabled placeholder checkpoints are never required', () => {
@@ -134,7 +134,9 @@ describe('completeness gates', () => {
   it('NG without remark flagged; checklist blocks before grades', () => {
     const d = { ...full, results: { c1: { result_value: 'NG', remark: '  ' } } };
     expect(missingItems(d).some((x) => x.includes('NG'))).toBe(true);
-    expect(read('app/checklist.tsx')).toContain('NG remark required');
+    // i18n: the English string lives in locales/en.ts ('NG remark required')
+    expect(read('app/checklist.tsx')).toContain('checklist.ngRemarkTitle');
+    expect(read('src/i18n/locales/en.ts')).toContain('NG remark required');
   });
 });
 

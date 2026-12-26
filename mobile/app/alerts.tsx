@@ -148,8 +148,8 @@ export default function Alerts() {
               </Pressable>
 
               {canAck && !ackOpen ? (
-                <View style={{ marginTop: S.md }}>
-                  <PrimaryButton title="Acknowledge alert" icon="check"
+                <View style={{ marginTop: S.sm, alignSelf: 'flex-start', minWidth: 190 }}>
+                  <PrimaryButton size="small" title="Acknowledge alert" icon="check"
                     onPress={() => { setAckFor(item.id); setRemarks(''); setAckError(''); }} />
                 </View>
               ) : null}
@@ -158,9 +158,11 @@ export default function Alerts() {
                   <Field label="Remarks (optional)" value={remarks} onChangeText={setRemarks}
                     placeholder="What action is being taken?" multiline />
                   {ackError ? <ErrorBox message={ackError} /> : null}
-                  <PrimaryButton title="Confirm acknowledgement" icon="check" loading={acking} onPress={() => doAck(item)} />
-                  <View style={{ marginTop: S.sm }}>
-                    <GhostButton title="Cancel" onPress={() => { setAckFor(null); setAckError(''); }} />
+                  <View style={{ flexDirection: 'row', gap: S.sm, alignItems: 'center' }}>
+                    <View style={{ minWidth: 210 }}>
+                      <PrimaryButton size="small" title="Confirm acknowledgement" icon="check" loading={acking} onPress={() => doAck(item)} />
+                    </View>
+                    <GhostButton size="small" title="Cancel" onPress={() => { setAckFor(null); setAckError(''); }} />
                   </View>
                 </View>
               ) : null}

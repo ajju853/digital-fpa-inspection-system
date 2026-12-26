@@ -7,6 +7,7 @@ import { AppNotification } from '../../src/lib/types';
 import { Card, EmptyState, ErrorBox, GhostButton, IconTile, Screen, Skeleton } from '../../src/components/ui';
 import { C, S } from '../../src/theme';
 import { safeErrorMessage } from '../../src/lib/validate';
+import { formatDateTimeIST } from '../../src/lib/dates';
 
 export default function Notifications() {
   const [items, setItems] = useState<AppNotification[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
@@ -35,7 +36,7 @@ export default function Notifications() {
                   <Text style={{ color: C.text, fontWeight: item.is_read ? '600' : '900', flex: 1 }} numberOfLines={2} ellipsizeMode="tail">{item.title}</Text>
                 </View>
                 {item.body ? <Text style={{ color: C.muted, marginTop: 4, lineHeight: 20 }} numberOfLines={4} ellipsizeMode="tail">{item.body}</Text> : null}
-                {item.created_at ? <Text style={{ color: C.faint, marginTop: 6, fontSize: 12 }}>{new Date(item.created_at).toLocaleString()}</Text> : null}
+                {item.created_at ? <Text style={{ color: C.faint, marginTop: 6, fontSize: 12 }}>{formatDateTimeIST(item.created_at)}</Text> : null}
               </View>
             </Card>
           </Pressable>)} />

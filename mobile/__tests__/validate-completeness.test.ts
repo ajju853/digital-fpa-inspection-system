@@ -34,7 +34,7 @@ describe('completeness (submit gate)', () => {
     barcodes: [{ barcode_type: 'INTERNAL', value: 'INT-1', scan_source: 'SCAN' }, { barcode_type: 'EXTERNAL', value: 'EXT-1', scan_source: 'SCAN' }, { barcode_type: 'BIN_CARD', value: 'BIN-1', scan_source: 'SCAN' }],
     checkpoints: [{ checkpoint_id: 'c1', is_required: true }, { checkpoint_id: 'c2', is_required: true }],
     results: { c1: { result_value: 'OK' }, c2: { result_value: 'NG', remark: 'scratch' } },
-    photoUris: [{ uri: 'file://x.jpg' }],
+    photoUris: ['BARCODE_INTERNAL','BARCODE_EXTERNAL','BARCODE_BIN_CARD'].map((t,i)=>({ uri:`file://${i}.jpg`, photo_type:t, serverPhotoId:`p${i}` })),
   };
   it('complete draft has no missing items', () => { expect(missingItems(full)).toEqual([]); });
   it('NG without remark + missing barcode flagged', () => {

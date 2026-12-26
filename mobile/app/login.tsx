@@ -4,7 +4,8 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } fro
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useApp } from '../src/lib/store';
-import { Card, ErrorBox, Field, PrimaryButton, ShieldLogo } from '../src/components/ui';
+import { Card, ErrorBox, Field, PasswordField, PrimaryButton, ShieldLogo } from '../src/components/ui';
+import { PASSWORD_MIN_LENGTH } from '../src/lib/password';
 import { C, GRAD_HERO, S } from '../src/theme';
 import { Icon } from '../src/components/icons';
 import { safeErrorMessage } from '../src/lib/validate';
@@ -12,7 +13,7 @@ import { safeErrorMessage } from '../src/lib/validate';
 export default function Login() {
   const { login } = useApp(); const router = useRouter();
   const [username, setUsername] = useState(''); const [password, setPassword] = useState('');
-  const [show, setShow] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const submit = async () => {
     if (!username.trim()) return setError('Username is required.');
     if (!password) return setError('Password is required.');
@@ -34,8 +35,8 @@ export default function Login() {
           <Card>
             {error ? <ErrorBox message={error} /> : null}
             <Field label="Username" value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} autoComplete="username" textContentType="username" placeholder="e.g. inspector01" returnKeyType="next" />
-            <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry={!show} autoComplete="password" textContentType="password" placeholder="••••••••" returnKeyType="go" onSubmitEditing={submit} />
-            <Pressable accessibilityRole="button" accessibilityLabel={show ? 'Hide password' : 'Show password'} onPress={() => setShow(!show)} style={{ flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 48, marginBottom: S.sm }}><Icon name={show ? 'eyeOff' : 'eye'} size={19} color={C.primary} /><Text style={{ color: C.primary, fontWeight: '700' }}>{show ? 'Hide password' : 'Show password'}</Text></Pressable>
+            <PasswordField label="Password" value={password} onChangeText={setPassword} autoComplete="password" textContentType="password" placeholder="••••••••" returnKeyType="go" onSubmitEditing={submit}
+              hint={`Your account password is at least ${PASSWORD_MIN_LENGTH} characters. Tap the eye to show or hide it.`} />
             <PrimaryButton title="Sign in" icon="arrowRight" onPress={submit} loading={busy} />
             <Pressable accessibilityRole="button" accessibilityLabel="Forgot password" onPress={() => router.push('/forgot-password')} style={{ alignItems: 'center', justifyContent: 'center', minHeight: 48, marginTop: S.sm }}>
               <Text style={{ color: C.muted, fontWeight: '600' }}>Forgot password?</Text>

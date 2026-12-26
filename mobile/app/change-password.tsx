@@ -5,7 +5,8 @@ import { ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { api } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
-import { Card, ErrorBox, Field, GhostButton, PrimaryButton } from '../src/components/ui';
+import { Card, ErrorBox, GhostButton, PasswordField, PrimaryButton } from '../src/components/ui';
+import { passwordRules } from '../src/lib/password';
 import { C, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 
@@ -35,9 +36,10 @@ export default function ChangePassword() {
       </Text>
       <Card>
         {error ? <ErrorBox message={error} /> : null}
-        <Field label="Current password" value={current} onChangeText={setCurrent} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="current-password" textContentType="password" returnKeyType="next" />
-        <Field label="New password" value={next} onChangeText={setNext} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="new-password" textContentType="newPassword" returnKeyType="next" />
-        <Field label="Confirm new password" value={confirm} onChangeText={setConfirm} secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="new-password" textContentType="newPassword" returnKeyType="go" onSubmitEditing={submit} />
+        <PasswordField label="Current password" value={current} onChangeText={setCurrent} autoComplete="current-password" textContentType="password" returnKeyType="next" />
+        <PasswordField label="New password" value={next} onChangeText={setNext} autoComplete="new-password" textContentType="newPassword" returnKeyType="next"
+          rules={passwordRules(next, current, confirm)} />
+        <PasswordField label="Confirm new password" value={confirm} onChangeText={setConfirm} autoComplete="new-password" textContentType="newPassword" returnKeyType="go" onSubmitEditing={submit} />
         <PrimaryButton title="Change password" icon="check" onPress={submit} loading={busy} />
         <View style={{ marginTop: S.sm }}>
           <GhostButton title="Log out" icon="logout" danger onPress={async () => { await logout(); router.replace('/login'); }} />

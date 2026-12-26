@@ -19,11 +19,11 @@ export async function compress(uri: string): Promise<string> {
   } catch { return uri; }
 }
 export default function CameraCapture() {
-  const { photoType, checkpointId } = useLocalSearchParams<{ photoType?: string; checkpointId?: string }>();
-  const { draft, setDraft } = useApp(); const router = useRouter();
+  const { photoType, checkpointId, returnTo } = useLocalSearchParams<{ photoType?: string; checkpointId?: string; returnTo?: string }>();
+  const { draft, setDraft, t } = useApp(); const router = useRouter();
   const [perm, requestPerm] = useCameraPermissions();
   const cam = useRef<CameraView>(null); const [busy, setBusy] = useState(false);
-  if (!draft) return <Screen><EmptyState icon="camera" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!draft) return <Screen><EmptyState icon="camera" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
   const attach = async (rawUri: string) => {
     setBusy(true);
     const uri = await compress(rawUri);
@@ -39,7 +39,7 @@ export default function CameraCapture() {
         next = { ...next, photoUris: next.photoUris.map((x) => (x.uri === uri ? { ...x, serverPhotoId: p.id } : x)) };
         setDraft(next);
       } catch (e: any) {
-        Alert.alert(isNetworkError(e) ? 'Saved locally' : 'Upload pending', isNetworkError(e) ? 'Photo kept in draft; upload when back online.' : safeErrorMessage(e));
+        Alert.alert(isNetworkError(e) ? t('camera.savedLocally') : t('camera.uploadPending'), isNetworkError(e) ? t('camera.savedLocallyBody') : safeErrorMessage(e));
       }
     }
     setBusy(false);
@@ -58,27 +58,30 @@ export default function CameraCapture() {
       ) : (
         <Card style={{ margin: S.md, alignItems: 'center', paddingVertical: S.lg }}>
           <IconTile name="camera" size={68} iconSize={32} radius={22} />
-          <Text style={{ color: C.text, fontWeight: '800', fontSize: 16, marginTop: S.md }}>{Platform.OS === 'web' ? 'Use photo picker on web' : 'Camera permission needed'}</Text>
-          {Platform.OS !== 'web' && !perm?.granted ? <View style={{ marginTop: S.md, alignSelf: 'stretch' }}><PrimaryButton title="Allow camera" icon="camera" onPress={requestPerm} /></View> : null}
+          <Text style={{ color: C.text, fontWeight: '800', fontSize: 16, marginTop: S.md }}>{Platform.OS === 'web' ? t('camera.usePickerWeb') : t('camera.permissionNeeded')}</Text>
+          {Platform.OS !== 'web' && !perm?.granted ? <View style={{ marginTop: S.md, alignSelf: 'stretch' }}><PrimaryButton title={t('camera.allow')} icon="camera" onPress={requestPerm} /></View> : null}
         </Card>
       )}
       <View style={{ paddingHorizontal: S.md, gap: S.sm }}>
-        {Platform.OS !== 'web' && perm?.granted ? <PrimaryButton title={busy ? 'Processing…' : 'Capture photo'} icon="camera" onPress={shoot} loading={busy} /> : null}
-        <GhostButton title="Pick from gallery" icon="image" onPress={pick} />
+        {Platform.OS !== 'web' && perm?.granted ? <PrimaryButton title={busy ? t('camera.processing') : t('camera.capture')} icon="camera" onPress={shoot} loading={busy} /> : null}
+        <GhostButton title={t('camera.pickGallery')} icon="image" onPress={pick} />
+        <GhostButton title="Golden sample overlay" icon="layers" onPress={() => router.push('/golden-compare')} />
       </View>
-      <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2, padding: S.md, paddingBottom: 4 }}>Attached ({draft.photoUris.length})</Text>
+      <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2, padding: S.md, paddingBottom: 4 }}>{t('camera.attached', { count: draft.photoUris.length })}</Text>
+      <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, paddingHorizontal: S.md, paddingBottom: 4 }}>{t('camera.instruction')}</Text>
       <FlatList data={draft.photoUris} keyExtractor={(p, i) => `${p.uri}-${i}`} numColumns={3} contentContainerStyle={{ padding: S.md }}
-        ListEmptyComponent={<Text style={{ color: C.muted }}>No photos yet. Capture at least one evidence photo.</Text>}
+        ListEmptyComponent={<Text style={{ color: C.muted }}>{t('camera.none')}</Text>}
         renderItem={({ item }) => (
           <Pressable accessibilityRole="button" accessibilityLabel={`Open attached photo, ${item.photo_type}, ${item.serverPhotoId ? 'uploaded' : 'local only'}`} style={{ flex: 1, margin: 4, minHeight: 48 }} onPress={() => router.push({ pathname: '/image-preview', params: { uri: item.uri, title: item.photo_type } })}>
             <Image source={{ uri: item.uri }} style={{ height: 96, borderRadius: 14, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}>
               <Icon name={item.serverPhotoId ? 'checkCircle' : 'clock'} size={13} color={item.serverPhotoId ? C.okDark : C.amberDark} strokeWidth={2.2} />
-              <Text style={{ color: item.serverPhotoId ? C.okDark : C.amberDark, fontSize: 11, fontWeight: '800' }}>{item.serverPhotoId ? 'Uploaded' : 'Local only'}</Text>
+              <Text style={{ color: item.serverPhotoId ? C.okDark : C.amberDark, fontSize: 11, fontWeight: '800' }}>{item.serverPhotoId ? t('camera.uploaded') : t('camera.localOnly')}</Text>
             </View>
           </Pressable>)} />
       <View style={{ padding: S.md, borderTopWidth: 1, borderColor: C.border, backgroundColor: C.card }}>
-        <PrimaryButton title="Continue to summary" icon="arrowRight" onPress={() => router.push('/summary')} />
+        <PrimaryButton title={returnTo === '/barcode-photos' ? 'Back to barcode photos' : t('camera.continueSummary')} icon="arrowRight"
+          onPress={() => (returnTo === '/barcode-photos' ? router.push('/barcode-photos') : router.push('/summary'))} />
       </View>
     </Screen>
   );

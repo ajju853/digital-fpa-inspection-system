@@ -34,10 +34,6 @@ export default function Profile() {
           </View>
         ) : null}
       </Card>
-      <Card style={{ marginTop: S.md }}>
-        <Text style={{ color: C.text, fontWeight: '800', marginBottom: 6 }}>Permissions</Text>
-        <Text style={{ color: C.muted, lineHeight: 21 }}>{(me?.permissions ?? []).join(', ') || '—'}</Text>
-      </Card>
       <Card style={{ marginTop: S.md, paddingVertical: 4 }}>
         {([
           ['gear', 'Settings', '/settings'],

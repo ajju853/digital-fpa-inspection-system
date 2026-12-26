@@ -9,8 +9,9 @@ import { Card, EmptyState, ErrorBox, PrimaryButton, Screen, Skeleton } from '../
 import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
+import { GRADE_COLORS, GRADE_TINTS } from '../src/lib/grades';
 
-const GRADE_COLORS: Record<string, string> = { A: C.okDark, B: C.amberDark, C: C.orangeDark }; // AA text variants
+// A green / B amber / C violet — see src/lib/grades.ts
 export default function Grades() {
   const { draft, setDraft } = useApp(); const router = useRouter();
   const [grades, setGrades] = useState<Grade[]>([]); const [tab, setTab] = useState('A');
@@ -49,7 +50,7 @@ export default function Grades() {
             const selected = draft?.gradeId && g && draft.gradeId === g.id;
             return (
               <Pressable key={code} accessibilityRole="button" accessibilityLabel={`View Grade ${code} references`} accessibilityState={{ selected: tab === code }} onPress={() => setTab(code)}
-                style={{ flex: 1, minHeight: 68, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: tab === code ? GRADE_COLORS[code] + '1F' : C.card, borderWidth: tab === code ? 2 : 1, borderColor: tab === code ? GRADE_COLORS[code] : C.border }}>
+                style={{ flex: 1, minHeight: 68, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: tab === code ? GRADE_TINTS[code] : C.card, borderWidth: tab === code ? 2 : 1, borderColor: tab === code ? GRADE_COLORS[code] : C.border }}>
                 <Text style={{ color: GRADE_COLORS[code], fontSize: 22, fontWeight: '900' }}>Grade {code}</Text>
                 {selected ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}><Icon name="check" size={13} color={GRADE_COLORS[code]} strokeWidth={2.6} /><Text style={{ color: GRADE_COLORS[code], fontWeight: '900', fontSize: 11, letterSpacing: 0.5 }}>SELECTED</Text></View> : null}
               </Pressable>);

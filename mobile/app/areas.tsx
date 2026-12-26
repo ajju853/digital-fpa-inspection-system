@@ -33,7 +33,7 @@ export default function Areas() {
         <Card accessibilityLabel={`Browse machines in ${item.name}`} onPress={() => router.push({ pathname: '/machines', params: { areaId: item.id, areaName: item.name } })} style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
           <IconTile name="factory" size={52} iconSize={26} radius={16} />
           <View style={{ flex: 1 }}>
-            <Text style={{ color: C.text, fontSize: 17, fontWeight: '800', letterSpacing: -0.2 }} numberOfLines={2} ellipsizeMode="tail">{item.name}</Text>
+            <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontWeight: '800', letterSpacing: -0.2 }} numberOfLines={3} ellipsizeMode="tail">{item.name}</Text>
             <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600', marginTop: 2 }}>{item.machine_count != null ? `${item.machine_count} machines` : item.code || ''}</Text>
           </View>
           <Icon name="chevronRight" size={21} color={C.faint} />

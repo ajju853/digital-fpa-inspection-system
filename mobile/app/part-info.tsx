@@ -9,6 +9,7 @@ import { Card, EmptyState, ErrorBox, Field, IconTile, PrimaryButton, Screen, Sec
 import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 import { safeErrorMessage, validateBatchLot } from '../src/lib/validate';
+import { RepeatDefectWarningPanel } from '../src/components/repeat-defect-warning';
 
 export default function PartInfo() {
   const { draft, setDraft } = useApp(); const router = useRouter();
@@ -55,6 +56,8 @@ export default function PartInfo() {
             <Text style={{ color: C.muted, marginTop: 1 }}>{draft.machine.code || ''}{(draft.machine.area?.name || draft.machine.area_name) ? ` · ${draft.machine.area?.name || draft.machine.area_name}` : ''}</Text>
           </View>
         </Card>
+        <RepeatDefectWarningPanel machineId={draft.machine.id} machineCode={draft.machine.code}
+          partId={draft.part?.id ?? null} partRevisionId={draft.revision?.id ?? null} />
         <SectionTitle style={{ marginBottom: S.sm }}>Select part</SectionTitle>
         {error ? <ErrorBox message={error} onRetry={loadParts} /> : null}
       </>}

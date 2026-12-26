@@ -4,18 +4,20 @@ import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { api } from '../src/lib/api';
 import { useApp, newId, newIdempotencyKey } from '../src/lib/store';
-import { Machine } from '../src/lib/types';
-import { Card, EmptyState, ErrorBox, Field, GhostButton, IconTile, Screen, Skeleton } from '../src/components/ui';
+import { Inspection, Machine } from '../src/lib/types';
+import { Card, EmptyState, ErrorBox, Field, GhostButton, IconTile, Screen, Skeleton, StatusPill } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
-import { filterMachinesForArea } from '../src/lib/machines';
+import { filterMachinesForArea, latestInspectionByMachine, machineFpaStatus } from '../src/lib/machines';
 import { EmptyState as BlockedState } from '../src/components/ui';
 
 export default function Machines() {
   const { areaId, areaName } = useLocalSearchParams<{ areaId?: string; areaName?: string }>();
   const router = useRouter(); const { setDraft, canInspect } = useApp();
   const [machines, setMachines] = useState<Machine[]>([]); const [q, setQ] = useState('');
+  const [latestByMachine, setLatestByMachine] = useState<Record<string, Inspection>>({});
+  const [statusKnown, setStatusKnown] = useState(false);
   const [loading, setLoading] = useState(true); const [error, setError] = useState('');
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -26,6 +28,17 @@ export default function Machines() {
       if (areaId) q.set('area_id', areaId);
       const d = await api<any>(`/machines?${q.toString()}`);
       setMachines(filterMachinesForArea(d.data ?? d ?? [], areaId));
+      // Today's / latest FPA status per machine, derived from real
+      // inspection rows (area-filtered when an area is selected).
+      // Failure here must not block machine selection — status then
+      // reads "unavailable", never a fabricated value.
+      try {
+        const iq = new URLSearchParams({ limit: '100' });
+        if (areaId) iq.set('area_id', areaId);
+        const insp = await api<any>(`/inspections?${iq.toString()}`);
+        setLatestByMachine(latestInspectionByMachine(insp.data ?? insp ?? []));
+        setStatusKnown(true);
+      } catch { setStatusKnown(false); }
     } catch (e: any) { setError(safeErrorMessage(e)); } finally { setLoading(false); }
   }, [areaId]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -48,14 +61,25 @@ export default function Machines() {
         {error ? <ErrorBox message={error} onRetry={load} /> : null}
       </>}
       ListEmptyComponent={loading ? <><Skeleton height={76} /><Skeleton height={76} /></> : <EmptyState icon="gear" title="No machines found" hint="Try another search or area." actionTitle="Retry" onAction={load} />}
-      renderItem={({ item }) => (
-        <Card accessibilityLabel={`Select machine ${item.name}${item.code ? `, code ${item.code}` : ''}`} onPress={() => pick(item)} style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-          <IconTile name="gear" size={52} iconSize={26} radius={16} bg="#E6F7F3" color={C.teal} />
+      renderItem={({ item }) => {
+        const fpa = machineFpaStatus(item.id, latestByMachine);
+        return (
+        <Card accessibilityLabel={`Select machine ${item.name}${item.code ? `, code ${item.code}` : ''}${fpa.status ? `, ${fpa.caption} FPA ${fpa.status.replace(/_/g, ' ')}` : ''}`} onPress={() => pick(item)} style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+          <IconTile name="gear" size={48} iconSize={24} radius={15} bg="#E6F7F3" color={C.teal} />
           <View style={{ flex: 1 }}>
-            <Text style={{ color: C.text, fontSize: 17, fontWeight: '800', letterSpacing: -0.2 }} numberOfLines={2} ellipsizeMode="tail">{item.name}</Text>
-            <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600', marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail">{item.code || ''}{(item.area?.name || item.area_name) ? ` · ${item.area?.name || item.area_name}` : ''}</Text>
+            <Text style={{ color: C.text, fontSize: 21, fontWeight: '900', letterSpacing: -0.3, fontVariant: ['tabular-nums'] }} numberOfLines={1} ellipsizeMode="tail">{item.code || item.name}</Text>
+            <Text style={{ color: C.muted, fontSize: 14, fontWeight: '600', marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail">
+              {item.code ? item.name : ''}{(item.area?.name || item.area_name) ? `${item.code ? ' · ' : ''}${item.area?.name || item.area_name}` : ''}
+            </Text>
+          </View>
+          <View style={{ alignItems: 'flex-end', gap: 4 }}>
+            {fpa.status ? <StatusPill status={fpa.status} /> : null}
+            <Text style={{ color: fpa.kind === 'today' ? C.primaryDeep : C.faint, fontSize: 12, fontWeight: '800' }}>
+              {statusKnown ? fpa.caption : 'FPA status unavailable'}
+            </Text>
           </View>
           <Icon name="chevronRight" size={21} color={C.faint} />
-        </Card>)} /></Screen>
+        </Card>);
+      }} /></Screen>
   );
 }
