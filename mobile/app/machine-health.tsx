@@ -1,0 +1,227 @@
+/** Machine health — quality-health ranking + per-machine detail.
+ * INSUFFICIENT_DATA machines are never shown as healthy; proposed bands are
+ * labelled as not official standards (disclaimer from the API). */
+import React, { useCallback, useState } from 'react';
+import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Stack, useFocusEffect } from 'expo-router';
+import {
+  Card, EmptyState, ErrorBox, GhostButton, IconTile, Screen, SectionTitle, Skeleton,
+} from '../src/components/ui';
+import { Icon } from '../src/components/icons';
+import { C, R, S } from '../src/theme';
+import { safeErrorMessage } from '../src/lib/validate';
+import {
+  HEALTH_DISCLAIMER_FALLBACK, MachineHealth, PeriodType, categoryMeta,
+  componentLabel, fetchMachineHealth, fetchMachineHealthDetail, formatPeriod,
+  isInsufficientData, scoreLabel,
+} from '../src/lib/intelligence';
+
+const PERIODS: { key: PeriodType; label: string }[] = [
+  { key: 'DAILY', label: 'Daily' },
+  { key: 'WEEKLY', label: 'Weekly' },
+  { key: 'MONTHLY', label: 'Monthly' },
+];
+
+function CategoryPill({ category }: { category: string }) {
+  const m = categoryMeta(category);
+  return (
+    <View accessible accessibilityLabel={`Health category ${m.label}`}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: m.bg, borderWidth: 1, borderColor: m.color + '59', borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
+      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: m.color }} />
+      <Text style={{ color: m.textColor, fontSize: 11, fontWeight: '800', letterSpacing: 0.5 }}>{m.label.toUpperCase()}</Text>
+    </View>
+  );
+}
+
+function Disclaimer({ text }: { text?: string }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: S.sm, backgroundColor: C.amberBg, borderWidth: 1, borderColor: '#FEDF89', borderRadius: R.card, padding: S.md, marginBottom: S.md }}>
+      <Icon name="alert" size={19} color={C.amberDark} />
+      <Text style={{ color: C.amberDark, fontSize: 13, lineHeight: 19, flex: 1 }}>
+        {text || HEALTH_DISCLAIMER_FALLBACK}
+      </Text>
+    </View>
+  );
+}
+
+export default function MachineHealthScreen() {
+  const [period, setPeriod] = useState<PeriodType>('WEEKLY');
+  const [ranking, setRanking] = useState<MachineHealth[]>([]);
+  const [disclaimer, setDisclaimer] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [selected, setSelected] = useState<MachineHealth | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
+
+  const load = useCallback(async (p = period, refresh = false) => {
+    if (refresh) setRefreshing(true); else setLoading(true);
+    setError('');
+    try {
+      const d = await fetchMachineHealth(p);
+      setRanking(d.ranking ?? []);
+      setDisclaimer(d.disclaimer ?? '');
+    } catch (e: any) { setError(safeErrorMessage(e)); }
+    finally { setLoading(false); setRefreshing(false); }
+  }, [period]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const pickPeriod = (p: PeriodType) => { setPeriod(p); setSelected(null); load(p); };
+
+  const openDetail = async (row: MachineHealth) => {
+    setSelected(row); setDetailError(''); setDetailLoading(true);
+    try { setSelected(await fetchMachineHealthDetail(row.machine_id, period)); }
+    catch (e: any) { setDetailError(safeErrorMessage(e)); }
+    finally { setDetailLoading(false); }
+  };
+
+  if (selected) {
+    const m = categoryMeta(selected.category);
+    const insufficient = isInsufficientData(selected);
+    const components = Object.entries(selected.components ?? {});
+    return (
+      <Screen>
+        <Stack.Screen options={{ title: 'Machine health detail' }} />
+        <ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
+          refreshControl={<RefreshControl refreshing={detailLoading} onRefresh={() => openDetail(selected)} tintColor={C.primary} />}>
+          <View style={{ alignSelf: 'flex-start' }}><GhostButton size="small" title="Back to ranking" icon="arrowLeft" onPress={() => setSelected(null)} /></View>
+          <View style={{ height: S.md }} />
+          {detailError ? <ErrorBox message={detailError} onRetry={() => openDetail(selected)} /> : null}
+          <Card style={{ marginBottom: S.md }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+              <IconTile name="factory" size={56} iconSize={28} radius={18} bg={m.bg} color={m.textColor} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: C.text, fontSize: 20, fontWeight: '900', letterSpacing: -0.3 }} numberOfLines={2}>
+                  {selected.machine_code ?? 'Machine'}
+                </Text>
+                <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18 }} numberOfLines={2}>
+                  {[selected.machine_name, selected.area_code].filter(Boolean).join(' · ')}
+                </Text>
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={{ color: insufficient ? C.muted : m.textColor, fontSize: 34, fontWeight: '900', letterSpacing: -0.5 }}>
+                  {scoreLabel(selected.score)}
+                </Text>
+                <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700' }}>{insufficient ? 'NO SCORE' : 'HEALTH SCORE'}</Text>
+              </View>
+            </View>
+            <View style={{ marginTop: S.sm }}><CategoryPill category={selected.category} /></View>
+            <Text style={{ color: C.muted, fontSize: 13, marginTop: S.sm, lineHeight: 19 }}>
+              {period.charAt(0) + period.slice(1).toLowerCase()} period · {formatPeriod(selected.period_start, selected.period_end)}
+              {'\n'}{selected.inspection_count} inspection(s) in period
+              {selected.config_version ? ` · model config v${selected.config_version}` : ''}
+            </Text>
+            {insufficient ? (
+              <Text style={{ color: C.muted, fontSize: 14, lineHeight: 20, marginTop: S.sm }}>
+                Not enough inspections in this period to calculate a reliable score.
+                This machine is not classified as healthy — more inspection data is needed.
+              </Text>
+            ) : null}
+          </Card>
+
+          {components.length > 0 ? (
+            <Card style={{ marginBottom: S.md }}>
+              <SectionTitle style={{ marginBottom: S.sm }}>Score components</SectionTitle>
+              {components.map(([key, comp]) => (
+                <View key={key} style={{ marginBottom: S.md }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <Text style={{ color: C.text, fontWeight: '700', flex: 1, paddingRight: S.sm, lineHeight: 20 }}>{componentLabel(key)}</Text>
+                    <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700', marginRight: S.sm }}>
+                      weight {Math.round((comp.weight ?? 0) * 100)}%
+                    </Text>
+                    <Text style={{ color: C.text, fontWeight: '800' }}>{scoreLabel(comp.score)}</Text>
+                  </View>
+                  <View accessible accessibilityLabel={`${componentLabel(key)} score ${scoreLabel(comp.score)} of 100`}
+                    style={{ height: 8, borderRadius: 4, backgroundColor: '#E1EAF6', overflow: 'hidden', marginTop: 6 }}>
+                    <View style={{ height: 8, borderRadius: 4, width: `${Math.max(0, Math.min(100, comp.score ?? 0))}%`, backgroundColor: m.color }} />
+                  </View>
+                </View>
+              ))}
+              <Text style={{ color: C.muted, fontSize: 12 }}>100 = no concern in that component.</Text>
+            </Card>
+          ) : null}
+
+          {(selected.explanation ?? []).length > 0 ? (
+            <Card style={{ marginBottom: S.md }}>
+              <SectionTitle style={{ marginBottom: S.sm }}>Why this score</SectionTitle>
+              {selected.explanation.map((line, i) => (
+                <View key={i} style={{ flexDirection: 'row', gap: S.sm, marginBottom: 6 }}>
+                  <Icon name="check" size={17} color={C.primary} />
+                  <Text style={{ color: C.text, flex: 1, lineHeight: 20 }}>{line}</Text>
+                </View>
+              ))}
+            </Card>
+          ) : null}
+
+          <Disclaimer text={selected.disclaimer || disclaimer} />
+        </ScrollView>
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen>
+      <Stack.Screen options={{ title: 'Machine health' }} />
+      <FlatList data={ranking} keyExtractor={(r) => r.machine_id}
+        contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(period, true)} tintColor={C.primary} />}
+        ListHeaderComponent={<>
+          {/* Header already carries the title — no in-page duplicate. */}
+          <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
+            Quality-health ranking from inspection records. Tap a machine for its score breakdown.
+          </Text>
+          <View style={{ flexDirection: 'row', gap: S.sm, marginBottom: S.md }}>
+            {PERIODS.map((p) => {
+              const sel = p.key === period;
+              return (
+                <Pressable key={p.key} accessibilityRole="button" accessibilityState={{ selected: sel }}
+                  accessibilityLabel={`${p.label} period`} onPress={() => pickPeriod(p.key)}
+                  style={({ pressed }) => ({
+                    flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: R.ctrl, borderWidth: 1,
+                    minHeight: 48, paddingVertical: 11, paddingHorizontal: 4, backgroundColor: sel ? C.primary : C.card,
+                    borderColor: sel ? C.primary : C.border, opacity: pressed ? 0.85 : 1,
+                  })}>
+                  <Text style={{ color: sel ? C.white : C.text, fontWeight: '800', fontSize: 14 }} numberOfLines={1}>{p.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Disclaimer text={disclaimer} />
+          {error ? <ErrorBox message={error} onRetry={() => load()} /> : null}
+        </>}
+        ListEmptyComponent={loading
+          ? <><Skeleton height={92} /><Skeleton height={92} /><Skeleton height={92} /></>
+          : !error ? <EmptyState icon="factory" title="No machine health data"
+              hint="No machines were scored for this period yet." actionTitle="Retry" onAction={() => load()} /> : null}
+        renderItem={({ item, index }) => {
+          const m = categoryMeta(item.category);
+          const insufficient = isInsufficientData(item);
+          return (
+            <Card accessibilityLabel={`${item.machine_code ?? 'Machine'}, ${insufficient ? 'insufficient data' : `score ${scoreLabel(item.score)}, ${m.label}`}, ${item.inspection_count} inspections. Open detail.`}
+              onPress={() => openDetail(item)}
+              style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+              <Text style={{ color: C.muted, fontSize: 15, fontWeight: '900', width: 26, textAlign: 'center' }} numberOfLines={1}>{index + 1}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }} numberOfLines={1}>
+                  {item.machine_code ?? '—'}{item.area_code ? ` · ${item.area_code}` : ''}
+                </Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2 }} numberOfLines={2}>
+                  {item.inspection_count} inspection(s)
+                  {item.explanation?.[0] ? ` · ${item.explanation[0]}` : ''}
+                </Text>
+                <View style={{ marginTop: 6 }}><CategoryPill category={item.category} /></View>
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={{ color: insufficient ? C.muted : m.textColor, fontSize: 26, fontWeight: '900' }}>
+                  {scoreLabel(item.score)}
+                </Text>
+                <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.4 }}>{insufficient ? 'NO DATA' : 'SCORE'}</Text>
+              </View>
+              <Icon name="chevronRight" size={20} color={C.muted} />
+            </Card>
+          );
+        }} />
+    </Screen>
+  );
+}

@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+tests/
+seed/
+*.db
+*.sqlite3
+storage/
+.env

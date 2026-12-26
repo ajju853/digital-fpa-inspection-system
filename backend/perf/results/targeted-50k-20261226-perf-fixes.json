@@ -1,0 +1,54 @@
+{
+  "scale_inspections": 50000,
+  "method": "TestClient on kept benchmark DB, post-refinement",
+  "loadavg": [
+    0.93,
+    1.29,
+    1.69
+  ],
+  "endpoints": {
+    "dashboard_summary": {
+      "n": 20,
+      "p50_ms": 376.1,
+      "p95_ms": 444.83,
+      "max_ms": 453.11,
+      "sql_statements_one_call_incl_auth": 8
+    },
+    "dashboard_ng_pareto": {
+      "n": 20,
+      "p50_ms": 14.84,
+      "p95_ms": 27.62,
+      "max_ms": 39.8,
+      "sql_statements_one_call_incl_auth": 3
+    },
+    "inspections_list_limit25": {
+      "n": 20,
+      "p50_ms": 18.88,
+      "p95_ms": 37.65,
+      "max_ms": 76.44,
+      "sql_statements_one_call_incl_auth": 2
+    },
+    "inspections_status_filter": {
+      "n": 20,
+      "p50_ms": 12.81,
+      "p95_ms": 13.39,
+      "max_ms": 13.47,
+      "sql_statements_one_call_incl_auth": 2
+    },
+    "report_r7_excel": {
+      "n": 3,
+      "p50_ms": 2004.66,
+      "p95_ms": 2058.1,
+      "max_ms": 2064.03,
+      "sql_statements_one_call_incl_auth": 12
+    },
+    "report_r7_pdf": {
+      "n": 3,
+      "p50_ms": 1045.32,
+      "p95_ms": 1055.93,
+      "max_ms": 1057.11,
+      "sql_statements_one_call_incl_auth": 13
+    }
+  },
+  "peak_rss_mb": 151
+}

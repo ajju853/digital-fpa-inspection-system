@@ -1,0 +1,204 @@
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from . import models
+from .deps import user_permissions
+from .schemas import utc_iso
+from .security import qr_payload
+
+
+def user_out(u: models.User) -> dict:
+    return {"id": u.id, "username": u.username, "full_name": u.full_name,
+            "email": u.email, "employee_id": u.employee_id, "is_active": u.is_active,
+            "must_change_password": u.must_change_password,
+            "roles": [r.code for r in u.roles],
+            "permissions": sorted(user_permissions(u))}
+
+
+def area_out(a: models.ProductionArea, machine_count: int = 0) -> dict:
+    return {"id": a.id, "code": a.code, "name": a.name, "is_active": a.is_active,
+            "sort_order": a.sort_order, "machine_count": machine_count}
+
+
+def _area_machine_count(db: Session, area_id) -> int:
+    """Active-machine count for the nested area projection, cached per
+    session so list endpoints don't N+1 (review finding: nested
+    area.machine_count was always 0, contradicting /production-areas)."""
+    cache = db.info.setdefault("_area_machine_counts", {})
+    if area_id not in cache:
+        cache[area_id] = (db.query(func.count(models.Machine.id))
+                          .filter(models.Machine.area_id == area_id,
+                                  models.Machine.deleted_at.is_(None),
+                                  models.Machine.is_active.is_(True))
+                          .scalar() or 0)
+    return cache[area_id]
+
+
+def machine_out(db: Session, m: models.Machine, include_qr: bool = False) -> dict:
+    out = {"id": m.id, "code": m.code, "name": m.name, "description": m.description,
+           "is_active": m.is_active, "version": m.version,
+           "area": (area_out(m.area, _area_machine_count(db, m.area_id))
+                    if m.area else None),
+           "area_name": m.area.name if m.area else None, "qr_payload": None,
+           "qr_id": None}
+    if include_qr:
+        qr = (db.query(models.MachineQrCode)
+              .filter_by(machine_id=m.id, status="ACTIVE").first())
+        if qr:
+            out["qr_payload"] = qr_payload(qr.payload_token)
+            # GAP-C2: expose the QR row id so admins can actually call
+            # POST /machines/{id}/qr-codes/{qr_id}/revoke.
+            out["qr_id"] = qr.id
+    return out
+
+
+def part_out(p: models.Part) -> dict:
+    return {"id": p.id, "part_number": p.part_number, "name": p.name,
+            "description": p.description, "is_active": p.is_active, "version": p.version,
+            "revisions": [{"id": str(r.id), "revision_code": r.revision_code,
+                           "is_current": r.is_current} for r in p.revisions]}
+
+
+def checkpoint_version_out(cv: models.CheckpointVersion) -> dict:
+    return {"id": cv.id, "checkpoint_id": cv.checkpoint_id,
+            "code": cv.checkpoint.code if cv.checkpoint else "",
+            "label": cv.label, "instruction": cv.instruction,
+            "acceptance_criteria": cv.acceptance_criteria,
+            "result_type": cv.result_type, "is_required": cv.is_required,
+            "is_enabled": cv.is_enabled, "sort_order": cv.sort_order,
+            "numeric_min": float(cv.numeric_min) if cv.numeric_min is not None else None,
+            "numeric_max": float(cv.numeric_max) if cv.numeric_max is not None else None,
+            "unit": cv.unit, "select_options": cv.select_options,
+            "ng_values": cv.ng_values, "photo_required": cv.photo_required,
+            "config": cv.config or {}}
+
+
+def template_version_out(tv: models.InspectionTemplateVersion) -> dict:
+    return {"id": tv.id, "template_id": tv.template_id,
+            "version_number": tv.version_number, "status": tv.status,
+            "rule_set": tv.rule_set, "rule_set_version": tv.rule_set_version,
+            "change_note": tv.change_note,
+            "checkpoints": [checkpoint_version_out(cv) for cv in tv.checkpoint_versions]}
+
+
+def grade_out(db: Session, g: models.SurfaceGrade) -> dict:
+    photos = (db.query(models.ReferencePhoto)
+              .filter_by(surface_grade_id=g.id, is_active=True).all())
+    return {"id": g.id, "code": g.code, "label": g.label, "description": g.description,
+            "sort_order": g.sort_order, "is_active": g.is_active,
+            "reference_photos": [{"id": str(p.id), "object_key": p.object_key,
+                                  "caption": p.caption, "content_type": p.content_type,
+                                  "part_id": str(p.part_id) if p.part_id else None,
+                                  "area_id": str(p.area_id) if p.area_id else None}
+                                 for p in photos]}
+
+
+def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) -> dict:
+    out = {"id": insp.id, "inspection_number": insp.inspection_number,
+           "status": insp.status, "version": insp.version,
+           "revision_number": insp.revision_number, "machine_id": insp.machine_id,
+           "area_id": insp.area_id, "part_revision_id": insp.part_revision_id,
+           "template_version_id": insp.template_version_id,
+           "inspector_id": insp.inspector_id, "surface_grade_id": insp.surface_grade_id,
+           "grade_note": insp.grade_note, "batch_lot": insp.batch_lot,
+           "status_reasons": insp.status_reasons or [],
+           "submitted_at": utc_iso(insp.submitted_at),
+           "created_at": utc_iso(insp.created_at),
+           "updated_at": utc_iso(insp.updated_at),
+           "machine": {"id": str(insp.machine.id), "code": insp.machine.code,
+                       "name": insp.machine.name} if insp.machine else None,
+           "part": None, "inspector": None,
+           "machine_name": insp.machine.name if insp.machine else None,
+           "inspector_name": insp.inspector.full_name if insp.inspector else None,
+           "area_name": insp.area.name if insp.area else None,
+           "checkpoints": [], "barcodes": [], "photos": [], "reviews": [],
+           "gauge_usages": []}
+    if insp.part_revision and insp.part_revision.part:
+        out["part"] = {"id": str(insp.part_revision.part.id),
+                       "part_number": insp.part_revision.part.part_number,
+                       "name": insp.part_revision.part.name,
+                       "revision_code": insp.part_revision.revision_code,
+                       "part_revision_id": str(insp.part_revision.id)}
+    if insp.inspector:
+        out["inspector"] = {"id": str(insp.inspector.id),
+                            "full_name": insp.inspector.full_name,
+                            "username": insp.inspector.username}
+    if detail:
+        results = sorted(insp.checkpoint_results,
+                         key=lambda r: (r.snapshot or {}).get("sort_order", 99))
+        # Gauge Calibration Tracker: usage + frozen validity snapshot per
+        # checkpoint (empty for checkpoints measured without a gauge).
+        from .gauge_models import GaugeUsage
+        from .gauge_service import usage_out as _gauge_usage_out
+        _usage_by_cp = {u.inspection_checkpoint_id: u for u in
+                        db.query(GaugeUsage)
+                        .filter_by(inspection_id=insp.id).all()}
+        out["gauge_usages"] = [_gauge_usage_out(u) for u in
+                               _usage_by_cp.values()]
+        out["checkpoints"] = [{
+            "id": str(r.id), "checkpoint_id": str(r.checkpoint_id),
+            "code": r.checkpoint.code if r.checkpoint else "",
+            "label": (r.snapshot or {}).get("label"),
+            "result_type": (r.snapshot or {}).get("result_type"),
+            "is_required": (r.snapshot or {}).get("is_required"),
+            "is_enabled": (r.snapshot or {}).get("is_enabled"),
+            "sort_order": (r.snapshot or {}).get("sort_order"),
+            "photo_required": (r.snapshot or {}).get("photo_required"),
+            "result_value": r.result_value,
+            "numeric_value": float(r.numeric_value) if r.numeric_value is not None else None,
+            "verdict": r.verdict, "remark": r.remark, "snapshot": r.snapshot or {},
+            "gauge": (_gauge_usage_out(_usage_by_cp[r.id])
+                      if r.id in _usage_by_cp else None),
+        } for r in results]
+        out["barcodes"] = [{
+            "id": str(b.id), "barcode_type": b.barcode_type, "value": b.value,
+            "normalized_value": b.normalized_value, "scan_source": b.scan_source,
+            "manual_reason": b.manual_reason,
+            "validation_status": b.validation_status,
+            "scanned_at": utc_iso(b.scanned_at),
+        } for b in insp.barcodes]
+        out["photos"] = [{
+            "id": str(p.id), "checkpoint_id": str(p.checkpoint_id) if p.checkpoint_id else None,
+            "photo_type": p.photo_type, "content_type": p.content_type,
+            "size_bytes": p.size_bytes, "sha256": p.sha256,
+            "upload_status": p.upload_status, "caption": p.caption,
+        } for p in insp.photos]
+        reviews = (db.query(models.QualityReview)
+                   .filter_by(inspection_id=insp.id)
+                   .order_by(models.QualityReview.created_at).all())
+        out["reviews"] = [{
+            "id": str(r.id), "reviewer_id": str(r.reviewer_id), "action": r.action,
+            "from_status": r.from_status, "to_status": r.to_status,
+            "reason_code": r.reason_code, "comment": r.comment,
+            "created_at": utc_iso(r.created_at),
+        } for r in reviews]
+    return out
+
+
+def resolve_template_version(db: Session, machine: models.Machine,
+                             part_id=None) -> models.InspectionTemplateVersion | None:
+    """Precedence part+area > part > area > global (LLD §4.3)."""
+    templates = (db.query(models.InspectionTemplate)
+                 .filter(models.InspectionTemplate.is_active.is_(True)).all())
+    def score(t):
+        if part_id and t.part_id == part_id and t.area_id == machine.area_id:
+            return 4
+        if part_id and t.part_id == part_id and t.area_id is None:
+            return 3
+        if t.part_id is None and t.area_id == machine.area_id:
+            return 2
+        if t.part_id is None and t.area_id is None:
+            return 1
+        return 0
+    ranked = sorted([t for t in templates if score(t) > 0], key=score, reverse=True)
+    for t in ranked:
+        tv = (db.query(models.InspectionTemplateVersion)
+              .filter_by(template_id=t.id, status="PUBLISHED").first())
+        if tv:
+            return tv
+    return None
+
+
+def get_setting(db: Session, key: str, default=None):
+    row = db.query(models.ApplicationSetting).filter_by(key=key).first()
+    return row.value if row else default

@@ -1,0 +1,52 @@
+/** Central date formatting: Asia/Kolkata, DD/MM/YYYY (HH:mm 24h when time shown).
+ * Backend timestamps are UTC; never format with device locale/timezone.
+ * Date-only values (YYYY-MM-DD) are calendar dates and never shift a day;
+ * naive datetimes are UTC (backend stores UTC), matching web/src/dates.ts. */
+export const APP_TIME_ZONE = 'Asia/Kolkata';
+
+const dateFmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: APP_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric',
+});
+const dateTimeFmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: APP_TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const HAS_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+function toDate(value?: string | number | Date | null): Date | null {
+  if (value == null || value === '') return null;
+  if (value instanceof Date || typeof value === 'number') {
+    const d = value instanceof Date ? value : new Date(value);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const s = value.trim();
+  const m = DATE_ONLY.exec(s);
+  if (m) {
+    // Noon UTC keeps the calendar date intact in IST.
+    return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12));
+  }
+  const d = new Date(HAS_OFFSET.test(s) ? s : `${s.replace(' ', 'T')}Z`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** DD/MM/YYYY in IST, '—' for missing/invalid. Date-only never shifts. */
+export function formatDateIST(value?: string | number | Date | null): string {
+  if (typeof value === 'string') {
+    const m = DATE_ONLY.exec(value.trim());
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  }
+  const d = toDate(value);
+  return d ? dateFmt.format(d) : '—';
+}
+
+/** DD/MM/YYYY HH:mm (24h) in IST, '—' for missing/invalid. */
+export function formatDateTimeIST(value?: string | number | Date | null): string {
+  if (typeof value === 'string' && DATE_ONLY.test(value.trim())) {
+    return formatDateIST(value);
+  }
+  const d = toDate(value);
+  // en-GB joins date/time with ', ' — normalise to a single space.
+  return d ? dateTimeFmt.format(d).replace(', ', ' ') : '—';
+}

@@ -1,0 +1,191 @@
+/** Screen 15 — Checkpoint detail: Grade A/B/C refs, big OK/NG, remarks, photo, Prev/Next */
+import React, { useEffect, useState } from 'react';
+import { Alert, ScrollView, Text, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { api } from '../../src/lib/api';
+import { useApp } from '../../src/lib/store';
+import { Grade } from '../../src/lib/types';
+import { OkNg } from '../../src/components/okng';
+import { Card, EmptyState, Field, GhostButton, PrimaryButton, ProgressBar, Screen } from '../../src/components/ui';
+import { Icon } from '../../src/components/icons';
+import { checkpointInstruction, checkpointLabel } from '../../src/i18n';
+import { LanguageSelector } from '../../src/components/LanguageSelector';
+import { VoiceRemarkPanel } from '../../src/components/VoiceRemarkPanel';
+import { Scanner } from '../../src/components/scanner';
+import {
+  Gauge, checkpointNeedsGauge, gaugeBlockMessage, gaugeRangeLabel,
+  gaugeStatusLabel, gaugeTypeApproved, gaugesForCheckpoint, isGaugeUsable,
+} from '../../src/lib/gauges';
+import { safeErrorMessage } from '../../src/lib/validate';
+import { C, S } from '../../src/theme';
+
+const GRADE_COLORS: Record<string, string> = { A: C.okDark, B: C.amberDark, C: C.orangeDark }; // AA text variants
+export default function CheckpointDetail() {
+  const { id, voice } = useLocalSearchParams<{ id: string; voice?: string }>();
+  const { draft, setDraft, lang, t, checkpointTranslations } = useApp(); const router = useRouter();
+  const [grades, setGrades] = useState<Grade[]>([]);
+  const [gauges, setGauges] = useState<Gauge[]>([]);
+  const [gaugeError, setGaugeError] = useState('');
+  const [showScanner, setShowScanner] = useState(false);
+  useEffect(() => { api<any>('/surface-grades').then((d) => setGrades(d.data ?? d ?? [])).catch(() => {}); }, []);
+  const gaugeCp = draft?.checkpoints.find((c) => c.checkpoint_id === id);
+  const showGauge = !!gaugeCp && (checkpointNeedsGauge(gaugeCp)
+    || gaugeCp.snapshot?.result_type === 'NUMERIC');
+  useEffect(() => {
+    if (!showGauge) return;
+    api<any>('/gauges?page_size=200')
+      .then((d) => { setGauges(d.data ?? []); setGaugeError(''); })
+      .catch((e) => setGaugeError(safeErrorMessage(e, 'Could not load gauges. Check connection and retry.')));
+  }, [showGauge, id]);
+  if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="clipboard" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
+  const idx = draft.checkpoints.findIndex((c) => c.checkpoint_id === id);
+  const cp = draft.checkpoints[idx];
+  if (!cp) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="file" title={t('checkpoint.notFound')} actionTitle={t('checkpoint.backToChecklist')} onAction={() => router.replace('/checklist')} /></Screen>;
+  const result = draft.results[cp.checkpoint_id] ?? { checkpoint_id: cp.checkpoint_id, result_value: null };
+  const patch = (p: Partial<typeof result>) => setDraft({ ...draft, results: { ...draft.results, [cp.checkpoint_id]: { ...result, ...p } }, updatedAt: Date.now() });
+  const needsGauge = checkpointNeedsGauge(cp);
+  const selectGauge = (g: Gauge) => {
+    const blocked = gaugeBlockMessage(g);
+    if (blocked) return Alert.alert('Gauge cannot be used', blocked);
+    if (!gaugeTypeApproved(g, cp))
+      return Alert.alert('Gauge type not approved',
+        `Gauge type '${g.gauge_type}' is not approved for this checkpoint.`);
+    patch({ gauge_id: g.id, gauge_code: g.code,
+            measurement_unit: cp.snapshot?.unit || g.range_unit || undefined });
+    setShowScanner(false);
+  };
+  const lookupGauge = async (code: string) => {
+    try {
+      const g = await api<Gauge>(`/gauges/lookup?code=${encodeURIComponent(code.trim())}`);
+      selectGauge(g);
+    } catch (e: any) {
+      Alert.alert('Gauge not found', safeErrorMessage(e, `No gauge found for code '${code}'.`));
+    }
+  };
+  const go = (next: number) => {
+    const target = draft.checkpoints[next];
+    if (target) router.replace({ pathname: '/checkpoint/[id]', params: { id: target.checkpoint_id } });
+    else router.replace('/checklist');
+  };
+  return (
+    <Screen><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: S.sm }}>
+        <Text style={{ color: C.primary, fontWeight: '900', fontSize: 12, letterSpacing: 1.3, flexShrink: 1 }} numberOfLines={1}>{cp.code}</Text>
+        <Text style={{ color: C.muted, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{idx + 1} / {draft.checkpoints.length}</Text>
+      </View>
+      <View style={{ marginVertical: 8 }}><ProgressBar done={idx + 1} total={draft.checkpoints.length} /></View>
+      <Text style={{ color: C.text, fontSize: 24, fontWeight: '900', letterSpacing: -0.4, lineHeight: 31 }}>{checkpointLabel(lang, cp, checkpointTranslations)}</Text>
+      {checkpointInstruction(lang, cp, checkpointTranslations) ? (
+        <Text style={{ color: C.muted, fontSize: 14, lineHeight: 20, marginTop: 6 }}>{checkpointInstruction(lang, cp, checkpointTranslations)}</Text>
+      ) : null}
+      <View style={{ marginTop: S.md }}><LanguageSelector compact /></View>
+      {cp.is_required ? <View style={{ flexDirection: 'row', marginTop: 8 }}><View style={{ backgroundColor: C.amberBg, borderWidth: 1, borderColor: '#FEDF89', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}><Text style={{ color: C.amberDark, fontWeight: '800', fontSize: 11, letterSpacing: 0.5 }}>{t('checkpoint.requiredBadge')}</Text></View></View> : null}
+
+      <Text style={{ color: C.muted, fontWeight: '800', fontSize: 12, marginTop: S.lg, marginBottom: S.sm, letterSpacing: 1 }}>{t('checkpoint.gradeReference')}</Text>
+      <View style={{ flexDirection: 'row', gap: S.sm }}>
+        {['A', 'B', 'C'].map((code) => {
+          const g = grades.find((x) => x.code?.toUpperCase() === code);
+          const selected = draft.gradeId && g && draft.gradeId === g.id;
+          return (
+            <Card key={code} accessibilityLabel={g ? `Select surface grade ${code}` : `Grade ${code} not configured yet`} accessibilityState={{ selected: !!selected, disabled: !g }} onPress={() => g && setDraft({ ...draft, gradeId: g.id })} style={{ flex: 1, alignItems: 'center', borderColor: selected ? GRADE_COLORS[code] : C.border, opacity: g ? 1 : 0.55 }}>
+              <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: GRADE_COLORS[code] + '2A', alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: GRADE_COLORS[code], fontSize: 24, fontWeight: '900' }}>{code}</Text>
+              </View>
+              <Text style={{ color: C.muted, fontSize: 12, marginTop: 6, textAlign: 'center', lineHeight: 16 }} numberOfLines={2} ellipsizeMode="tail">{g ? (g.name || `Grade ${code}`) : t('checkpoint.gradeNotConfigured')}</Text>
+              {selected ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 4, marginTop: 4 }}><Icon name="check" size={13} color={GRADE_COLORS[code]} strokeWidth={2.6} /><Text style={{ color: GRADE_COLORS[code], fontWeight: '900', fontSize: 11, letterSpacing: 0.5 }}>{t('checkpoint.selected')}</Text></View> : null}
+            </Card>);
+        })}
+      </View>
+      <View style={{ marginTop: S.sm }}><GhostButton title={t('checkpoint.gradeGallery')} icon="layers" onPress={() => router.push('/grades')} /></View>
+
+      <View style={{ marginTop: S.lg }}><OkNg value={result.result_value} onChange={(v) => patch({ result_value: v })}
+        labels={{ ok: t('result.okWord'), ng: t('result.ngWord'), markOk: t('result.markOk'), markNg: t('result.markNg') }} /></View>
+      {result.result_value === 'NG' ? (
+        <VoiceRemarkPanel checkpointId={cp.checkpoint_id} checkpointCode={cp.code}
+          initialTranscript={result.remark || ''} autoStart={voice === '1'}
+          onSaved={(transcript) => patch({ remark: transcript })} />
+      ) : null}
+
+      {showGauge ? (
+        <View style={{ marginTop: S.lg }}>
+          <Text style={{ color: C.muted, fontWeight: '800', fontSize: 12, marginBottom: S.sm, letterSpacing: 1 }}>
+            {needsGauge ? 'CALIBRATED GAUGE (REQUIRED)' : 'CALIBRATED GAUGE (OPTIONAL)'}
+          </Text>
+          {result.gauge_id || result.gauge_code ? (
+            <Card style={{ borderColor: C.okDark, marginBottom: S.sm }}>
+              <Text style={{ color: C.text, fontWeight: '800', fontSize: 15 }}>
+                {result.gauge_code ? `Gauge ${result.gauge_code} selected` : 'Gauge selected'}
+              </Text>
+              <Text style={{ color: C.muted, marginTop: 2 }}>
+                Calibration validity is verified by the server when the measurement is saved.
+              </Text>
+              <View style={{ marginTop: S.sm }}>
+                <GhostButton title="Clear gauge selection" icon="x"
+                  onPress={() => patch({ gauge_id: null, gauge_code: null })} />
+              </View>
+            </Card>
+          ) : needsGauge ? (
+            <Text style={{ color: C.amberDark, fontWeight: '700', marginBottom: S.sm }}>
+              Select or scan a calibrated gauge before entering the measurement. Expired gauges are blocked.
+            </Text>
+          ) : null}
+          <GhostButton title={showScanner ? 'Hide gauge scanner' : 'Scan gauge code / serial'} icon="camera"
+            onPress={() => setShowScanner(!showScanner)} />
+          {showScanner ? (
+            <View style={{ minHeight: 560, marginTop: S.sm }}>
+              <Scanner title="Scan gauge" hint="Scan the gauge ID / serial label, or type it manually."
+                manualLabel="Gauge code / serial number"
+                onCode={(code) => lookupGauge(code)} />
+            </View>
+          ) : null}
+          {gaugeError ? (
+            <View style={{ marginTop: S.sm }}>
+              <Text style={{ color: C.ngDark, fontWeight: '700', marginBottom: S.sm }}>{gaugeError}</Text>
+              <GhostButton title="Retry loading gauges" icon="sync" onPress={() => {
+                api<any>('/gauges?page_size=200').then((d) => { setGauges(d.data ?? []); setGaugeError(''); })
+                  .catch((e) => setGaugeError(safeErrorMessage(e)));
+              }} />
+            </View>
+          ) : gauges.length === 0 ? (
+            <Text style={{ color: C.muted, marginTop: S.sm }}>
+              No gauges registered yet. Ask Quality Manager / Admin to register gauges in the web portal.
+            </Text>
+          ) : gaugesForCheckpoint(gauges, cp).map((g) => {
+            const usable = isGaugeUsable(g) && gaugeTypeApproved(g, cp);
+            const selected = result.gauge_id === g.id;
+            return (
+              <Card key={g.id} onPress={() => selectGauge(g)}
+                accessibilityLabel={`Select gauge ${g.code}, ${gaugeStatusLabel(g)}`}
+                accessibilityState={{ selected, disabled: !usable }}
+                style={{ marginTop: S.sm, opacity: usable ? 1 : 0.6,
+                         borderColor: selected ? C.okDark : C.border }}>
+                <Text style={{ color: C.text, fontWeight: '800', fontSize: 15, lineHeight: 20 }}>
+                  {g.code} · {g.name}{selected ? ' · SELECTED' : ''}
+                </Text>
+                <Text style={{ color: C.muted, marginTop: 2, lineHeight: 19 }}>{gaugeRangeLabel(g)}</Text>
+                <Text style={{ color: usable ? C.okDark : C.ngDark, fontWeight: '800', marginTop: 4 }}>
+                  {gaugeStatusLabel(g)}
+                  {!gaugeTypeApproved(g, cp) ? ' · type not approved for this checkpoint' : ''}
+                </Text>
+                {!usable && gaugeBlockMessage(g) ? (
+                  <Text style={{ color: C.ngDark, marginTop: 2 }}>{gaugeBlockMessage(g)}</Text>
+                ) : null}
+              </Card>
+            );
+          })}
+        </View>
+      ) : null}
+      <View style={{ marginTop: S.md }}>
+        <Field label={t('checkpoint.remarks')} value={result.remark || ''} onChangeText={(text: string) => patch({ remark: text })} placeholder={result.result_value === 'NG' ? t('checkpoint.remarkNgPlaceholder') : t('checkpoint.remarkPlaceholder')} multiline
+          error={result.result_value === 'NG' && !result.remark?.trim() ? t('checkpoint.remarkRequiredError') : undefined} />
+        <Field label={t('checkpoint.measuredValue')} value={result.numeric_value != null ? String(result.numeric_value) : ''} keyboardType="decimal-pad"
+          onChangeText={(t: string) => { const v = Number(t); patch({ numeric_value: t.trim() === '' || Number.isNaN(v) ? null : v }); }} placeholder="e.g. 12.45" />
+      </View>
+      <GhostButton title={t('checkpoint.capturePhoto', { count: draft.photoUris.length })} icon="camera" onPress={() => router.push({ pathname: '/camera', params: { photoType: 'CHECKPOINT', checkpointId: cp.checkpoint_id } })} />
+      <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.lg }}>
+        <View style={{ flex: 1 }}><GhostButton title={t('common.previous')} icon="arrowLeft" onPress={() => go(idx - 1)} /></View>
+        <View style={{ flex: 1 }}><PrimaryButton title={idx + 1 < draft.checkpoints.length ? t('common.next') : t('common.done')} icon={idx + 1 < draft.checkpoints.length ? 'arrowRight' : 'check'} onPress={() => go(idx + 1)} /></View>
+      </View>
+    </ScrollView></Screen>
+  );
+}

@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#07182E"
+      },
+      "package": "com.fpa.inspection"
+    },
+    "experiments": {
+      "typedRoutes": false
+    },
+    "ios": {
+      "bundleIdentifier": "com.fpa.inspection",
+      "supportsTablet": true
+    },
+    "name": "Digital FPA Inspection",
+    "orientation": "portrait",
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Digital FPA Inspection to use the camera to scan machine QR codes, barcodes and capture inspection photos."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Digital FPA Inspection to attach inspection evidence photos."
+        }
+      ],
+      "expo-asset"
+    ],
+    "scheme": "fpa-inspection",
+    "slug": "digital-fpa-inspection",
+    "splash": {
+      "backgroundColor": "#07182E"
+    },
+    "userInterfaceStyle": "light",
+    "version": "1.0.0",
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    }
+  }
+}

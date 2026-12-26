@@ -1,0 +1,207 @@
+/**
+ * Storage policy (security):
+ * - Auth tokens ONLY in SecureStore (Keychain/Keystore). NEVER AsyncStorage.
+ * - Sensitive offline records (drafts, outbox, voice queue, cached user,
+ *   reference cache) are ENCRYPTED at rest in AsyncStorage: AES-256-CTR +
+ *   HMAC-SHA256 encrypt-then-MAC envelope {v:2, iv, ct, mac} (lib/crypto.ts).
+ *   The random 32-byte master key lives ONLY in SecureStore
+ *   (WHEN_UNLOCKED_THIS_DEVICE_ONLY) and is deleted on logout/wipe, which
+ *   also renders any leftover ciphertext unrecoverable.
+ * - Legacy plaintext (v1) sensitive records are migrated transparently on
+ *   first read: read once, re-written encrypted.
+ * - Plaintext by design (non-sensitive, justified): serverUrl + lang are
+ *   device config needed before login; deviceId is a stable install
+ *   identifier (not a credential) that must survive logout; cpTranslations
+ *   are checkpoint label translations (shared reference data, no user or
+ *   inspection content). None of these reveal inspection/user data.
+ * - Logout wipes tokens + encryption key + drafts + outbox + caches
+ *   (shared-device safety).
+ * Web fallback: SecureStore unavailable → sessionStorage (tab-scoped) for
+ * tokens AND the encryption key. LIMITATION: on web the key is readable by
+ * any same-origin script, so an XSS payload could decrypt the AsyncStorage
+ * (localStorage) ciphertext — encryption on web only protects against a
+ * storage dump without the tab session. Native Keychain/Keystore storage
+ * does not have this exposure. See docs/SECURITY.md.
+ * Randomness: key/IV generation needs a CSPRNG. Web/Node use global
+ * WebCrypto; native RN/Hermes uses expo-crypto registered at app entry
+ * (lib/csprng.ts, FPA-QA-001). With no source at all, encryption fails
+ * closed (see lib/crypto.ts header). Plaintext fallback is NEVER used
+ * for new sensitive writes.
+ */
+import { Platform } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  base64Decode, base64Encode, decryptEnvelope, encryptToEnvelope,
+  isEnvelope, randomBytes,
+} from './crypto';
+
+const ACCESS = 'fpa_access_token'; const REFRESH = 'fpa_refresh_token';
+const OFFLINE_KEY = 'fpa_offline_key_v2';
+async function secureSet(k: string, v: string | null) {
+  if (Platform.OS === 'web') { if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); return; }
+  if (v) await SecureStore.setItemAsync(k, v, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
+  else await SecureStore.deleteItemAsync(k);
+}
+async function secureGet(k: string): Promise<string | null> {
+  if (Platform.OS === 'web') return sessionStorage.getItem(k);
+  return SecureStore.getItemAsync(k);
+}
+export const tokens = {
+  getAccess: () => secureGet(ACCESS),
+  getRefresh: () => secureGet(REFRESH),
+  async save(access: string, refresh: string) { await secureSet(ACCESS, access); await secureSet(REFRESH, refresh); },
+  async clear() { await secureSet(ACCESS, null); await secureSet(REFRESH, null); },
+};
+export const KEYS = {
+  serverUrl: 'fpa_server_url', lang: 'fpa_lang', drafts: 'fpa_drafts_v1',
+  outbox: 'fpa_outbox_v1', refCache: 'fpa_refcache_v1', userCache: 'fpa_user_v1',
+  deviceId: 'fpa_device_id', voiceQueue: 'fpa_voice_queue_v1',
+  cpTranslations: 'fpa_cp_translations_v1',
+  partsCache: 'fpa_parts_cache_v1', gradesCache: 'fpa_grades_cache_v1',
+  quarantine: 'fpa_quarantine_v1',
+};
+/** Keys whose values contain user/inspection content → encrypted at rest. */
+const SENSITIVE_KEYS: ReadonlySet<string> = new Set([
+  KEYS.drafts, KEYS.outbox, KEYS.voiceQueue, KEYS.userCache, KEYS.refCache,
+  KEYS.partsCache, KEYS.gradesCache, KEYS.quarantine,
+]);
+
+/** A persistence failure the caller MUST surface. setJSON used to swallow
+ * storage errors (full disk, no CSPRNG for the encryption key, …), so the
+ * UI believed an offline draft/queue was saved when it existed only in
+ * memory and vanished on app kill. Now every failure rejects with this. */
+export class StorageError extends Error {
+  key: string;
+  cause: unknown;
+  constructor(key: string, cause: unknown) {
+    super(`Could not save ${key} on this device — `
+      + `${cause instanceof Error ? cause.message : String(cause)}. `
+      + 'Data is kept in memory only and would be lost if the app closes.');
+    this.name = 'StorageError';
+    this.key = key;
+    this.cause = cause;
+  }
+}
+export const isSensitiveKey = (key: string): boolean => SENSITIVE_KEYS.has(key);
+
+// Master key: generated once (CSPRNG), cached in memory, single-flight so
+// concurrent first writes cannot create two different keys.
+let keyCache: Uint8Array | null = null;
+let keyPromise: Promise<Uint8Array> | null = null;
+async function getOrCreateKey(): Promise<Uint8Array> {
+  if (keyCache) return keyCache;
+  if (!keyPromise) {
+    keyPromise = (async () => {
+      const saved = await secureGet(OFFLINE_KEY);
+      if (saved) {
+        try {
+          const key = base64Decode(saved);
+          if (key.length === 32) { keyCache = key; return key; }
+        } catch { /* invalid base64: fall through and replace it below */ }
+        // Corrupt/short/undecodable stored key: replace it. Records
+        // encrypted under it are already unrecoverable; getJSON falls
+        // back for those. (Without this, one corrupt key value made
+        // every sensitive write fail forever.)
+      }
+      const key = randomBytes(32); // throws CryptoUnavailableError — fail closed
+      await secureSet(OFFLINE_KEY, base64Encode(key));
+      keyCache = key;
+      return key;
+    })().finally(() => { keyPromise = null; });
+  }
+  return keyPromise;
+}
+/** Master key for the photo vault (lib/photoVault.ts) — same SecureStore
+ * key that encrypts drafts, so logout key deletion shreds both. */
+export const getOfflineMasterKey = (): Promise<Uint8Array> => getOrCreateKey();
+/** Existing master key only — never creates one. Decryption paths must
+ * use this: after logout deletes the key, a leftover ciphertext must
+ * stay dead, not resurrect a fresh key in SecureStore. */
+export const getExistingOfflineMasterKey =
+  (): Promise<Uint8Array | null> => getExistingKey();
+async function getExistingKey(): Promise<Uint8Array | null> {
+  if (keyCache) return keyCache;
+  const saved = await secureGet(OFFLINE_KEY).catch(() => null);
+  if (!saved) return null;
+  try {
+    const key = base64Decode(saved);
+    if (key.length !== 32) return null;
+    keyCache = key;
+    return key;
+  } catch { return null; }
+}
+let warnedNoCrypto = false;
+function warnPersistFailure(key: string, e: unknown) {
+  if (warnedNoCrypto) return;
+  warnedNoCrypto = true;
+  console.warn(`[storage] could not persist ${key}; kept in memory only ` +
+    '(storage full, or CSPRNG unavailable for the encryption key). ' +
+    'The error is also thrown to the caller for UI surfacing.', e);
+}
+
+export async function getJSON<T>(key: string, fallback: T): Promise<T> {
+  try {
+    const raw = await AsyncStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed: unknown = JSON.parse(raw);
+    if (isEnvelope(parsed)) {
+      const master = await getExistingKey();
+      if (!master) return fallback; // key wiped (logout) → record unrecoverable by design
+      try { return JSON.parse(decryptEnvelope(master, parsed)) as T; }
+      catch { return fallback; } // tampered/corrupt record: reject, never surface partial data
+    }
+    if (SENSITIVE_KEYS.has(key)) {
+      // Legacy plaintext v1 → migrate: re-write encrypted (best effort;
+      // if encryption is unavailable, plaintext stays readable and data
+      // is not lost; the next sensitive write surfaces the failure).
+      try { await setJSON(key, parsed); } catch { /* migration is best-effort; plaintext stays readable, next write surfaces any persistent failure */ }
+    }
+    return parsed as T;
+  } catch { return fallback; }
+}
+/** Persist a record. REJECTS with StorageError on any failure (storage
+ * full, no CSPRNG for the encryption key, …) — callers must surface it in
+ * UI state; silently pretending an offline draft was saved loses data.
+ * NEVER falls back to plaintext for sensitive records. */
+export async function setJSON(key: string, value: unknown): Promise<void> {
+  try {
+    if (SENSITIVE_KEYS.has(key)) {
+      const master = await getOrCreateKey();
+      const envelope = encryptToEnvelope(master, JSON.stringify(value));
+      await AsyncStorage.setItem(key, JSON.stringify(envelope));
+    } else {
+      await AsyncStorage.setItem(key, JSON.stringify(value));
+    }
+  } catch (e) {
+    if (SENSITIVE_KEYS.has(key)) warnPersistFailure(key, e);
+    throw new StorageError(key, e);
+  }
+}
+export async function wipeLocalData() {
+  // Encrypted photo vault (FPA-QA-018): delete the files too, not just
+  // the key. Best-effort — key deletion below crypto-shreds leftovers.
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('expo-file-system');
+    if (fs.documentDirectory) {
+      await fs.deleteAsync(`${fs.documentDirectory}fpa-photo-vault/`,
+        { idempotent: true });
+    }
+  } catch { /* native module absent (web/old binary): key shred still applies */ }
+  keyCache = null; keyPromise = null;
+  // Best-effort EVERY step: one failing delete (e.g. SecureStore error
+  // clearing a token) must not abort the wipe and leave the encryption
+  // key + drafts on a shared device for the next user. The first error
+  // is rethrown after all steps were attempted, so callers still know
+  // the wipe was imperfect.
+  let firstError: unknown = null;
+  const attempt = async (fn: () => Promise<void>) => {
+    try { await fn(); } catch (e) { if (!firstError) firstError = e; }
+  };
+  await attempt(() => tokens.clear());
+  // Deleting the key crypto-shreds any leftover ciphertext.
+  await attempt(() => secureSet(OFFLINE_KEY, null));
+  await attempt(() => AsyncStorage.multiRemove([KEYS.drafts, KEYS.outbox, KEYS.refCache, KEYS.userCache, KEYS.voiceQueue, KEYS.cpTranslations, KEYS.partsCache, KEYS.gradesCache, KEYS.quarantine]));
+  if (firstError) throw firstError;
+}

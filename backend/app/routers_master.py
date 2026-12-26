@@ -1,0 +1,667 @@
+import hashlib
+import io
+import os
+import uuid
+
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session, joinedload
+
+from . import models, schemas
+from .config import get_settings
+from .database import get_db
+from .deps import ApiError, get_current_user, require_permission
+from .security import parse_qr_payload, qr_payload
+from .schemas import utc_iso
+from .serializers import (area_out, checkpoint_version_out, grade_out,
+                          machine_out, part_out, resolve_template_version,
+                          template_version_out)
+from .services import audit, is_placeholder_label, is_production_env, utcnow
+from .upload_validation import InvalidImageError, validate_image_bytes
+
+router = APIRouter(tags=["master"])
+settings = get_settings()
+
+
+def storage_path(object_key: str) -> str:
+    path = os.path.join(settings.storage_dir, object_key)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return path
+
+
+# ---------------- Areas & machines ----------------
+@router.get("/production-areas", response_model=list[schemas.AreaOut])
+def list_areas(user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    areas = db.query(models.ProductionArea).order_by(models.ProductionArea.sort_order).all()
+    # E2E-BUG-1: machine_count must count ACTIVE machines only — deactivated
+    # machines inflated the area counts shown in mobile/web (29 became 30).
+    counts = dict(db.query(models.Machine.area_id, func.count(models.Machine.id))
+                  .filter(models.Machine.deleted_at.is_(None),
+                          models.Machine.is_active.is_(True))
+                  .group_by(models.Machine.area_id).all())
+    return [area_out(a, counts.get(a.id, 0)) for a in areas]
+
+
+@router.get("/machines", response_model=schemas.PageOut)
+def list_machines(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
+                  limit: int | None = Query(None, ge=1, le=200),
+                  area_id: uuid.UUID | None = None, q: str | None = None,
+                  is_active: bool | None = None,
+                  user: models.User = Depends(require_permission("machines:read")),
+                  db: Session = Depends(get_db)):
+    query = (db.query(models.Machine).options(joinedload(models.Machine.area))
+             .filter(models.Machine.deleted_at.is_(None)))
+    if area_id:
+        query = query.filter(models.Machine.area_id == area_id)
+    if is_active is not None:
+        query = query.filter(models.Machine.is_active.is_(is_active))
+    if q:
+        like = f"%{q}%"
+        query = query.filter((models.Machine.code.ilike(like)) | (models.Machine.name.ilike(like)))
+    if limit is not None:  # alias, see docs/API-PAGINATION.md
+        page_size = limit
+    total = query.count()
+    rows = (query.order_by(models.Machine.code)
+            .offset((page - 1) * page_size).limit(page_size).all())
+    return {"data": [machine_out(db, m, include_qr=True) for m in rows],
+            "total": total, "page": page, "page_size": page_size}
+
+
+@router.post("/machines", response_model=schemas.MachineOut, status_code=201)
+def create_machine(body: schemas.MachineCreate, response: Response,
+                   user: models.User = Depends(require_permission("machines:manage")),
+                   db: Session = Depends(get_db)):
+    if not db.query(models.ProductionArea).filter_by(id=body.area_id).first():
+        raise ApiError(422, "VALIDATION_ERROR", "Unknown production area",
+                       {"fields": {"area_id": ["not found"]}})
+    if db.query(models.Machine).filter_by(code=body.code).first():
+        raise ApiError(422, "VALIDATION_ERROR", "Machine code already exists",
+                       {"fields": {"code": ["duplicate"]}})
+    m = models.Machine(area_id=body.area_id, code=body.code, name=body.name,
+                       description=body.description)
+    db.add(m)
+    db.flush()
+    db.add(models.MachineQrCode(machine_id=m.id, payload_token=uuid.uuid4(),
+                                status="ACTIVE", issued_by=user.id))
+    audit(db, user, "MACHINE_CREATED", "machine", m.id, after={"code": m.code})
+    db.commit()
+    db.refresh(m)
+    response.headers["Location"] = f"/api/v1/machines/{m.id}"
+    return machine_out(db, m, include_qr=True)
+
+
+@router.get("/machines/{machine_id}", response_model=schemas.MachineOut)
+def get_machine(machine_id: uuid.UUID,
+                user: models.User = Depends(require_permission("machines:read")),
+                db: Session = Depends(get_db)):
+    m = (db.query(models.Machine).options(joinedload(models.Machine.area))
+         .filter(models.Machine.id == machine_id, models.Machine.deleted_at.is_(None)).first())
+    if not m:
+        raise ApiError(404, "NOT_FOUND", "Machine not found")
+    return machine_out(db, m, include_qr=True)
+
+
+@router.patch("/machines/{machine_id}", response_model=schemas.MachineOut)
+def patch_machine(machine_id: uuid.UUID, body: schemas.MachinePatch,
+                  user: models.User = Depends(require_permission("machines:manage")),
+                  db: Session = Depends(get_db)):
+    m = db.query(models.Machine).filter(models.Machine.id == machine_id).first()
+    if not m:
+        raise ApiError(404, "NOT_FOUND", "Machine not found")
+    updates = body.model_dump(exclude_unset=True)
+    for field in ("name", "is_active", "area_id"):
+        if field in updates and updates[field] is None:
+            raise ApiError(422, "VALIDATION_ERROR", f"{field} cannot be null",
+                           {"fields": {field: ["cannot be null"]}})
+    if updates.get("area_id") and not db.query(models.ProductionArea).filter_by(
+            id=updates["area_id"]).first():
+        raise ApiError(422, "VALIDATION_ERROR", "Unknown production area",
+                       {"fields": {"area_id": ["not found"]}})
+    before = {"name": m.name, "is_active": m.is_active}
+    for field, value in updates.items():
+        setattr(m, field, value)
+    m.version += 1
+    audit(db, user, "MACHINE_UPDATED", "machine", m.id, before=before,
+          after=body.model_dump(exclude_unset=True, mode="json"))
+    db.commit()
+    db.refresh(m)
+    return machine_out(db, m, include_qr=True)
+
+
+@router.delete("/machines/{machine_id}", response_model=schemas.MachineOut)
+def delete_machine(machine_id: uuid.UUID,
+                   user: models.User = Depends(require_permission("machines:manage")),
+                   db: Session = Depends(get_db)):
+    m = db.query(models.Machine).filter(models.Machine.id == machine_id).first()
+    if not m:
+        raise ApiError(404, "NOT_FOUND", "Machine not found")
+    m.deleted_at = utcnow()
+    m.is_active = False
+    audit(db, user, "MACHINE_DELETED", "machine", m.id)
+    db.commit()
+    db.refresh(m)
+    # Standardized with user deactivate: return the updated object
+    # (message kept for backward compatibility).
+    return {**machine_out(db, m, include_qr=True),
+            "message": "Machine deactivated (soft delete; history preserved)"}
+
+
+@router.post("/machines/{machine_id}/qr-codes", response_model=schemas.MachineOut)
+def replace_qr(machine_id: uuid.UUID,
+               user: models.User = Depends(require_permission("machines:manage")),
+               db: Session = Depends(get_db)):
+    m = db.query(models.Machine).filter(models.Machine.id == machine_id).first()
+    if not m:
+        raise ApiError(404, "NOT_FOUND", "Machine not found")
+    db.query(models.MachineQrCode).filter_by(machine_id=m.id, status="ACTIVE").update(
+        {"status": "REPLACED", "revoked_at": utcnow(), "revoke_reason": "replaced"})
+    db.add(models.MachineQrCode(machine_id=m.id, payload_token=uuid.uuid4(),
+                                status="ACTIVE", issued_by=user.id))
+    audit(db, user, "MACHINE_QR_REPLACED", "machine", m.id)
+    db.commit()
+    db.refresh(m)
+    return machine_out(db, m, include_qr=True)
+
+
+@router.post("/machines/{machine_id}/qr-codes/{qr_id}/revoke", response_model=schemas.MessageOut)
+def revoke_qr(machine_id: uuid.UUID, qr_id: uuid.UUID,
+              user: models.User = Depends(require_permission("machines:manage")),
+              db: Session = Depends(get_db)):
+    # GAP-C2: qr_id is the MachineQrCode row id exposed as MachineOut.qr_id.
+    # The payload token (the UUID inside qr_payload, the only identifier
+    # older clients could see) is also accepted so revoke stays reachable
+    # from a scanned/printed label.
+    qr = (db.query(models.MachineQrCode)
+          .filter(models.MachineQrCode.machine_id == machine_id,
+                  or_(models.MachineQrCode.id == qr_id,
+                      models.MachineQrCode.payload_token == qr_id))
+          .first())
+    if not qr:
+        raise ApiError(404, "NOT_FOUND", "QR code not found")
+    qr.status = "REVOKED"
+    qr.revoked_at = utcnow()
+    audit(db, user, "MACHINE_QR_REVOKED", "machine", machine_id)
+    db.commit()
+    return {"message": "QR code revoked"}
+
+
+@router.post("/machines/qr/validate", response_model=schemas.QrValidateResponse)
+def validate_qr(body: schemas.QrValidateRequest,
+                user: models.User = Depends(require_permission("inspections:create")),
+                db: Session = Depends(get_db)):
+    token = parse_qr_payload(body.qr_payload)
+    if token is None:
+        raise ApiError(422, "VALIDATION_ERROR", "Malformed QR payload",
+                       {"fields": {"qr_payload": ["invalid format or checksum"]}})
+    qr = (db.query(models.MachineQrCode)
+          .options(joinedload(models.MachineQrCode.machine).joinedload(models.Machine.area))
+          .filter_by(payload_token=token, status="ACTIVE").first())
+    if not qr or not qr.machine.is_active or qr.machine.deleted_at:
+        audit(db, user, "MACHINE_QR_INVALID", "machine", qr.machine_id if qr else None)
+        db.commit()
+        raise ApiError(404, "NOT_FOUND", "Machine QR not recognized")
+    machine = qr.machine
+    tv = resolve_template_version(db, machine)
+    last = (db.query(models.Inspection)
+            .filter(models.Inspection.machine_id == machine.id,
+                    models.Inspection.submitted_at.is_not(None))
+            .order_by(models.Inspection.submitted_at.desc()).first())
+    return {"machine": machine_out(db, machine, include_qr=True),
+            "applicable_template": ({"template_id": str(tv.template_id),
+                                     "template_version_id": str(tv.id),
+                                     "version_number": tv.version_number} if tv else None),
+            "last_inspection": ({"inspection_number": last.inspection_number,
+                                 "status": last.status,
+                                 "submitted_at": utc_iso(last.submitted_at)} if last else None)}
+
+
+@router.get("/machines/{machine_id}/qr-label.pdf")
+def qr_label_pdf(machine_id: uuid.UUID,
+                 user: models.User = Depends(require_permission("machines:manage")),
+                 db: Session = Depends(get_db)):
+    m = (db.query(models.Machine).options(joinedload(models.Machine.area))
+         .filter(models.Machine.id == machine_id).first())
+    if not m:
+        raise ApiError(404, "NOT_FOUND", "Machine not found")
+    qr = db.query(models.MachineQrCode).filter_by(machine_id=m.id, status="ACTIVE").first()
+    if not qr:
+        raise ApiError(404, "NOT_FOUND", "No active QR for machine")
+    from reportlab.lib.pagesizes import A6
+    from reportlab.lib.units import mm
+    from reportlab.pdfgen import canvas
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A6)
+    c.setFont("Helvetica-Bold", 16)
+    c.drawCentredString(A6[0] / 2, A6[1] - 18 * mm, m.code)
+    c.setFont("Helvetica", 11)
+    c.drawCentredString(A6[0] / 2, A6[1] - 26 * mm, m.name[:40])
+    c.drawCentredString(A6[0] / 2, A6[1] - 33 * mm, m.area.name if m.area else "")
+    c.setFont("Courier", 8)
+    c.drawCentredString(A6[0] / 2, A6[1] - 48 * mm, qr_payload(qr.payload_token))
+    c.setFont("Helvetica", 9)
+    c.drawCentredString(A6[0] / 2, A6[1] - 56 * mm, "Scan with FPA app to start inspection")
+    c.showPage()
+    c.save()
+    audit(db, user, "MACHINE_QR_LABEL_DOWNLOADED", "machine", m.id)
+    db.commit()
+    return Response(content=buf.getvalue(), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="qr-{m.code}.pdf"'})
+
+
+# ---------------- Parts ----------------
+@router.get("/parts", response_model=schemas.PageOut)
+def list_parts(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
+               q: str | None = None,
+               user: models.User = Depends(require_permission("parts:read")),
+               db: Session = Depends(get_db)):
+    query = (db.query(models.Part).options(joinedload(models.Part.revisions))
+             .filter(models.Part.deleted_at.is_(None)))
+    if q:
+        like = f"%{q}%"
+        query = query.filter((models.Part.part_number.ilike(like)) | (models.Part.name.ilike(like)))
+    total = query.count()
+    rows = query.order_by(models.Part.part_number).offset((page - 1) * page_size).limit(page_size).all()
+    return {"data": [part_out(p) for p in rows], "total": total,
+            "page": page, "page_size": page_size}
+
+
+@router.post("/parts", response_model=schemas.PartOut, status_code=201)
+def create_part(body: schemas.PartCreate, response: Response,
+                user: models.User = Depends(require_permission("parts:manage")),
+                db: Session = Depends(get_db)):
+    if db.query(models.Part).filter_by(part_number=body.part_number).first():
+        raise ApiError(422, "VALIDATION_ERROR", "Part number already exists",
+                       {"fields": {"part_number": ["duplicate"]}})
+    p = models.Part(part_number=body.part_number, name=body.name, description=body.description)
+    db.add(p)
+    db.flush()
+    db.add(models.PartRevision(part_id=p.id, revision_code=body.revision_code, is_current=True))
+    audit(db, user, "PART_CREATED", "part", p.id, after={"part_number": p.part_number})
+    db.commit()
+    db.refresh(p)
+    response.headers["Location"] = f"/api/v1/parts/{p.id}"
+    return part_out(p)
+
+
+@router.patch("/parts/{part_id}", response_model=schemas.PartOut)
+def patch_part(part_id: uuid.UUID, body: schemas.PartPatch,
+               user: models.User = Depends(require_permission("parts:manage")),
+               db: Session = Depends(get_db)):
+    p = db.query(models.Part).filter(models.Part.id == part_id).first()
+    if not p:
+        raise ApiError(404, "NOT_FOUND", "Part not found")
+    for field in ("name", "is_active"):
+        if field in body.model_dump(exclude_unset=True) and getattr(body, field) is None:
+            raise ApiError(422, "VALIDATION_ERROR", f"{field} cannot be null",
+                           {"fields": {field: ["cannot be null"]}})
+    for field, value in body.model_dump(exclude_unset=True).items():
+        setattr(p, field, value)
+    p.version += 1
+    audit(db, user, "PART_UPDATED", "part", p.id, after=body.model_dump(exclude_unset=True))
+    db.commit()
+    db.refresh(p)
+    return part_out(p)
+
+
+@router.post("/parts/{part_id}/revisions", response_model=schemas.PartOut, status_code=201)
+def create_revision(part_id: uuid.UUID, body: schemas.RevisionCreate,
+                    response: Response,
+                    user: models.User = Depends(require_permission("parts:manage")),
+                    db: Session = Depends(get_db)):
+    p = db.query(models.Part).filter(models.Part.id == part_id).first()
+    if not p:
+        raise ApiError(404, "NOT_FOUND", "Part not found")
+    if db.query(models.PartRevision).filter_by(part_id=p.id, revision_code=body.revision_code).first():
+        raise ApiError(422, "VALIDATION_ERROR", "Revision already exists",
+                       {"fields": {"revision_code": ["duplicate"]}})
+    if body.make_current:
+        db.query(models.PartRevision).filter_by(part_id=p.id).update({"is_current": False})
+    revision = models.PartRevision(part_id=p.id, revision_code=body.revision_code,
+                                   is_current=body.make_current, notes=body.notes)
+    db.add(revision)
+    db.flush()
+    audit(db, user, "PART_REVISION_CREATED", "part", p.id,
+          after={"revision_code": body.revision_code})
+    db.commit()
+    db.refresh(p)
+    response.headers["Location"] = f"/api/v1/parts/{p.id}/revisions/{revision.id}"
+    return part_out(p)
+
+
+# ---------------- Templates / checkpoints ----------------
+@router.get("/inspection-templates", response_model=list[schemas.TemplateOut])
+def list_templates(user: models.User = Depends(require_permission("templates:read")),
+                   db: Session = Depends(get_db)):
+    out = []
+    for t in db.query(models.InspectionTemplate).order_by(models.InspectionTemplate.code).all():
+        tv = (db.query(models.InspectionTemplateVersion)
+              .filter_by(template_id=t.id, status="PUBLISHED").first())
+        out.append({"id": t.id, "code": t.code, "name": t.name,
+                    "description": t.description, "area_id": t.area_id,
+                    "part_id": t.part_id, "is_active": t.is_active,
+                    "published_version": template_version_out(tv) if tv else None})
+    return out
+
+
+@router.post("/inspection-templates", response_model=schemas.TemplateOut, status_code=201)
+def create_template(body: schemas.TemplateCreate, response: Response,
+                    user: models.User = Depends(require_permission("templates:manage")),
+                    db: Session = Depends(get_db)):
+    if body.area_id and not db.query(models.ProductionArea).filter_by(id=body.area_id).first():
+        raise ApiError(422, "VALIDATION_ERROR", "Unknown production area",
+                       {"fields": {"area_id": ["not found"]}})
+    if body.part_id and not db.query(models.Part).filter_by(id=body.part_id).first():
+        raise ApiError(422, "VALIDATION_ERROR", "Unknown part",
+                       {"fields": {"part_id": ["not found"]}})
+    if db.query(models.InspectionTemplate).filter_by(code=body.code).first():
+        raise ApiError(422, "VALIDATION_ERROR", "Template code already exists",
+                       {"fields": {"code": ["duplicate"]}})
+    t = models.InspectionTemplate(**body.model_dump())
+    db.add(t)
+    db.flush()
+    audit(db, user, "TEMPLATE_CREATED", "inspection_template", t.id, after={"code": t.code})
+    db.commit()
+    db.refresh(t)
+    response.headers["Location"] = f"/api/v1/inspection-templates/{t.id}"
+    return {"id": t.id, "code": t.code, "name": t.name, "description": t.description,
+            "area_id": t.area_id, "part_id": t.part_id, "is_active": t.is_active,
+            "published_version": None}
+
+
+@router.get("/inspection-templates/{template_id}/versions",
+            response_model=list[schemas.TemplateVersionOut])
+def list_template_versions(template_id: uuid.UUID,
+                           user: models.User = Depends(require_permission("templates:read")),
+                           db: Session = Depends(get_db)):
+    rows = (db.query(models.InspectionTemplateVersion)
+            .filter_by(template_id=template_id)
+            .order_by(models.InspectionTemplateVersion.version_number).all())
+    return [template_version_out(tv) for tv in rows]
+
+
+@router.post("/inspection-templates/{template_id}/versions",
+             response_model=schemas.TemplateVersionOut, status_code=201)
+def create_template_version(template_id: uuid.UUID, response: Response,
+                            user: models.User = Depends(require_permission("templates:manage")),
+                            db: Session = Depends(get_db)):
+    t = db.query(models.InspectionTemplate).filter_by(id=template_id).first()
+    if not t:
+        raise ApiError(404, "NOT_FOUND", "Template not found")
+    latest = (db.query(models.InspectionTemplateVersion)
+              .filter_by(template_id=t.id)
+              .order_by(models.InspectionTemplateVersion.version_number.desc()).first())
+    tv = models.InspectionTemplateVersion(
+        template_id=t.id, version_number=(latest.version_number + 1 if latest else 1),
+        status="DRAFT",
+        rule_set=dict(latest.rule_set) if latest else dict(models.DEFAULT_RULE_SET),
+        rule_set_version=(latest.rule_set_version + 1 if latest else 1))
+    db.add(tv)
+    db.flush()
+    if latest:  # clone checkpoint definitions
+        for cv in latest.checkpoint_versions:
+            db.add(models.CheckpointVersion(
+                checkpoint_id=cv.checkpoint_id, template_version_id=tv.id,
+                label=cv.label, instruction=cv.instruction,
+                acceptance_criteria=cv.acceptance_criteria, result_type=cv.result_type,
+                is_required=cv.is_required, is_enabled=cv.is_enabled,
+                sort_order=cv.sort_order, numeric_min=cv.numeric_min,
+                numeric_max=cv.numeric_max, unit=cv.unit,
+                select_options=cv.select_options, ng_values=cv.ng_values,
+                photo_required=cv.photo_required, config=dict(cv.config or {})))
+    audit(db, user, "TEMPLATE_VERSION_CREATED", "inspection_template", t.id,
+          after={"version_number": tv.version_number})
+    db.commit()
+    db.refresh(tv)
+    response.headers["Location"] = f"/api/v1/template-versions/{tv.id}"
+    return template_version_out(tv)
+
+
+@router.get("/template-versions/{version_id}", response_model=schemas.TemplateVersionOut)
+def get_template_version(version_id: uuid.UUID,
+                         user: models.User = Depends(require_permission("templates:read")),
+                         db: Session = Depends(get_db)):
+    tv = db.query(models.InspectionTemplateVersion).filter_by(id=version_id).first()
+    if not tv:
+        raise ApiError(404, "NOT_FOUND", "Template version not found")
+    return template_version_out(tv)
+
+
+@router.patch("/template-versions/{version_id}", response_model=schemas.TemplateVersionOut)
+def patch_template_version(version_id: uuid.UUID, body: schemas.TemplateVersionPatch,
+                           user: models.User = Depends(require_permission("templates:manage")),
+                           db: Session = Depends(get_db)):
+    tv = db.query(models.InspectionTemplateVersion).filter_by(id=version_id).first()
+    if not tv:
+        raise ApiError(404, "NOT_FOUND", "Template version not found")
+    if tv.status != "DRAFT":
+        raise ApiError(409, "INVALID_STATE_TRANSITION",
+                       "Only DRAFT template versions can be edited; create a new version")
+    if body.rule_set is not None:
+        tv.rule_set = body.rule_set
+        tv.rule_set_version += 1
+    if body.change_note is not None:
+        tv.change_note = body.change_note
+    audit(db, user, "TEMPLATE_VERSION_UPDATED", "inspection_template", tv.template_id,
+          after={"version_number": tv.version_number})
+    db.commit()
+    db.refresh(tv)
+    return template_version_out(tv)
+
+
+@router.put("/template-versions/{version_id}/checkpoints",
+            response_model=schemas.TemplateVersionOut)
+def bulk_checkpoints(version_id: uuid.UUID, body: schemas.CheckpointBulkRequest,
+                     user: models.User = Depends(require_permission("templates:manage")),
+                     db: Session = Depends(get_db)):
+    tv = db.query(models.InspectionTemplateVersion).filter_by(id=version_id).first()
+    if not tv:
+        raise ApiError(404, "NOT_FOUND", "Template version not found")
+    if tv.status != "DRAFT":
+        raise ApiError(409, "INVALID_STATE_TRANSITION",
+                       "Only DRAFT template versions can be edited")
+    existing = {cv.checkpoint_id: cv for cv in tv.checkpoint_versions}
+    if len({i.checkpoint_id for i in body.checkpoints}) != len(body.checkpoints):
+        raise ApiError(422, "VALIDATION_ERROR", "Duplicate checkpoint in payload",
+                       {"fields": {"checkpoints": ["duplicate checkpoint_id"]}})
+    # sort_order uniqueness across payload + untouched existing rows
+    payload_orders = [i.sort_order for i in body.checkpoints]
+    untouched_orders = {cv.sort_order for cid, cv in existing.items()
+                        if cid not in {i.checkpoint_id for i in body.checkpoints}}
+    if len(set(payload_orders)) != len(payload_orders) or set(payload_orders) & untouched_orders:
+        raise ApiError(422, "VALIDATION_ERROR", "Duplicate sort_order",
+                       {"fields": {"sort_order": ["duplicate"]}})
+    for item in body.checkpoints:
+        if item.result_type not in ("PASS_FAIL", "NUMERIC", "TEXT", "SELECT", "GRADE"):
+            raise ApiError(422, "VALIDATION_ERROR", "Unknown result_type",
+                           {"fields": {"result_type": ["unknown"]}})
+        if (item.numeric_min is not None and item.numeric_max is not None
+                and item.numeric_min > item.numeric_max):
+            raise ApiError(422, "VALIDATION_ERROR", "numeric_min exceeds numeric_max",
+                           {"fields": {"numeric_min": ["greater than numeric_max"]}})
+        if not db.query(models.Checkpoint).filter_by(id=item.checkpoint_id).first():
+            raise ApiError(422, "VALIDATION_ERROR", "Unknown checkpoint",
+                           {"fields": {"checkpoint_id": [str(item.checkpoint_id)]}})
+        cv = existing.get(item.checkpoint_id)
+        if cv is None:
+            cv = models.CheckpointVersion(checkpoint_id=item.checkpoint_id,
+                                          template_version_id=tv.id, label=item.label,
+                                          sort_order=item.sort_order)
+            db.add(cv)
+        for field, value in item.model_dump().items():
+            if field == "checkpoint_id":
+                continue
+            if field == "ng_values" and value is None:
+                # Review finding: omitting ng_values wiped it to null,
+                # silently disabling NG detection for the version.
+                # Preserve the existing value; for a new PASS_FAIL row
+                # default to ["NG"] (the seeded convention).
+                if cv.ng_values is None and item.result_type == "PASS_FAIL":
+                    cv.ng_values = ["NG"]
+                continue
+            setattr(cv, field, value)
+    audit(db, user, "TEMPLATE_CHECKPOINTS_UPDATED", "inspection_template", tv.template_id,
+          after={"version_number": tv.version_number, "count": len(body.checkpoints)})
+    db.commit()
+    db.refresh(tv)
+    return template_version_out(tv)
+
+
+@router.post("/template-versions/{version_id}/publish",
+             response_model=schemas.TemplateVersionOut)
+def publish_template_version(version_id: uuid.UUID,
+                             user: models.User = Depends(require_permission("templates:publish")),
+                             db: Session = Depends(get_db)):
+    tv = db.query(models.InspectionTemplateVersion).filter_by(id=version_id).first()
+    if not tv:
+        raise ApiError(404, "NOT_FOUND", "Template version not found")
+    if tv.status != "DRAFT":
+        raise ApiError(409, "INVALID_STATE_TRANSITION", "Only DRAFT versions can be published")
+    if is_production_env():
+        # Placeholders must never be presented as approved quality
+        # criteria: in production a version with enabled placeholder
+        # (DEMO/UNAPPROVED/[QE TO CONFIGURE]) checkpoints cannot be
+        # published. QE replaces them with real names/limits first.
+        placeholders = sorted(
+            cv.checkpoint.code for cv in tv.checkpoint_versions
+            if cv.is_enabled and cv.checkpoint
+            and is_placeholder_label(cv.label))
+        if placeholders:
+            raise ApiError(
+                422, "UNAPPROVED_PLACEHOLDER_CHECKPOINTS",
+                "Cannot publish in production: enabled checkpoints are "
+                "unapproved placeholders. Quality Engineer must configure "
+                "real checkpoint names/limits first.",
+                {"placeholder_checkpoints": placeholders})
+    # All 20 required checkpoints must be present and enabled before a
+    # template version may be published.
+    required = [cv for cv in tv.checkpoint_versions if cv.is_required]
+    enabled_required = [cv for cv in required if cv.is_enabled]
+    if len(enabled_required) < 20 or len(enabled_required) != len(required):
+        disabled = sorted(cv.checkpoint.code for cv in required
+                          if not cv.is_enabled and cv.checkpoint)
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Cannot publish: all 20 required checkpoints must be enabled "
+                       f"({len(enabled_required)}/20 enabled)",
+                       {"fields": {"checkpoints": [
+                           "all 20 required checkpoints must be enabled"]},
+                        "enabled_required": len(enabled_required),
+                        "required_total": len(required),
+                        "disabled_required": disabled})
+    db.query(models.InspectionTemplateVersion).filter_by(
+        template_id=tv.template_id, status="PUBLISHED").update({"status": "RETIRED"})
+    tv.status = "PUBLISHED"
+    tv.published_by = user.id
+    tv.published_at = utcnow()
+    audit(db, user, "TEMPLATE_VERSION_PUBLISHED", "inspection_template", tv.template_id,
+          after={"version_number": tv.version_number})
+    db.commit()
+    db.refresh(tv)
+    return template_version_out(tv)
+
+
+@router.post("/template-versions/{version_id}/retire",
+             response_model=schemas.TemplateVersionOut)
+def retire_template_version(version_id: uuid.UUID,
+                            user: models.User = Depends(require_permission("templates:publish")),
+                            db: Session = Depends(get_db)):
+    tv = db.query(models.InspectionTemplateVersion).filter_by(id=version_id).first()
+    if not tv:
+        raise ApiError(404, "NOT_FOUND", "Template version not found")
+    if tv.status == "RETIRED":
+        raise ApiError(409, "INVALID_STATE_TRANSITION", "Version already retired")
+    tv.status = "RETIRED"
+    audit(db, user, "TEMPLATE_VERSION_RETIRED", "inspection_template", tv.template_id,
+          after={"version_number": tv.version_number})
+    db.commit()
+    db.refresh(tv)
+    return template_version_out(tv)
+
+
+@router.get("/checkpoints", response_model=list[dict])
+def list_checkpoints(user: models.User = Depends(require_permission("templates:read")),
+                     db: Session = Depends(get_db)):
+    return [{"id": str(cp.id), "code": cp.code, "is_active": cp.is_active}
+            for cp in db.query(models.Checkpoint).order_by(models.Checkpoint.code).all()]
+
+
+# ---------------- Surface grades & reference photos ----------------
+@router.get("/surface-grades", response_model=list[schemas.GradeOut])
+def list_grades(user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return [grade_out(db, g) for g in db.query(models.SurfaceGrade)
+            .order_by(models.SurfaceGrade.sort_order).all()]
+
+
+@router.patch("/surface-grades/{grade_id}", response_model=schemas.GradeOut)
+def patch_grade(grade_id: uuid.UUID, body: schemas.GradePatch,
+                user: models.User = Depends(require_permission("grades:manage")),
+                db: Session = Depends(get_db)):
+    g = db.query(models.SurfaceGrade).filter_by(id=grade_id).first()
+    if not g:
+        raise ApiError(404, "NOT_FOUND", "Grade not found")
+    for field in ("label", "is_active"):
+        if field in body.model_dump(exclude_unset=True) and getattr(body, field) is None:
+            raise ApiError(422, "VALIDATION_ERROR", f"{field} cannot be null",
+                           {"fields": {field: ["cannot be null"]}})
+    for field, value in body.model_dump(exclude_unset=True).items():
+        setattr(g, field, value)
+    audit(db, user, "GRADE_UPDATED", "surface_grade", g.id,
+          after=body.model_dump(exclude_unset=True))
+    db.commit()
+    db.refresh(g)
+    return grade_out(db, g)
+
+
+@router.post("/surface-grades/{grade_id}/reference-photos", response_model=schemas.GradeOut,
+             status_code=201)
+def upload_reference_photo(grade_id: uuid.UUID, response: Response,
+                           file: UploadFile = File(...),
+                           user: models.User = Depends(require_permission("grades:manage")),
+                           db: Session = Depends(get_db)):
+    g = db.query(models.SurfaceGrade).filter_by(id=grade_id).first()
+    if not g:
+        raise ApiError(404, "NOT_FOUND", "Grade not found")
+    content = file.file.read(settings.max_photo_bytes + 1)
+    if len(content) > settings.max_photo_bytes:
+        raise ApiError(422, "VALIDATION_ERROR", "Photo too large",
+                       {"fields": {"file": ["exceeds max size"]}})
+    if file.content_type not in ("image/jpeg", "image/png", "image/webp"):
+        raise ApiError(422, "VALIDATION_ERROR", "Only JPEG/PNG/WebP images allowed",
+                       {"fields": {"file": ["invalid content type"]}})
+    # FPA-QA-011: magic must match the declared type + full decode.
+    try:
+        validate_image_bytes(content, file.content_type)
+    except InvalidImageError:
+        raise ApiError(422, "VALIDATION_ERROR", "File content is not a valid image",
+                       {"fields": {"file": ["invalid image content"]}})
+    sha = hashlib.sha256(content).hexdigest()
+    ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[file.content_type]
+    object_key = f"reference/{g.code}/{sha}.{ext}"
+    with open(storage_path(object_key), "wb") as fh:
+        fh.write(content)
+    photo = models.ReferencePhoto(surface_grade_id=g.id, object_key=object_key,
+                                  content_type=file.content_type, size_bytes=len(content),
+                                  sha256=sha, uploaded_by=user.id)
+    db.add(photo)
+    db.flush()
+    audit(db, user, "REFERENCE_PHOTO_UPLOADED", "surface_grade", g.id,
+          after={"object_key": object_key})
+    db.commit()
+    db.refresh(g)
+    response.headers["Location"] = (
+        f"/api/v1/surface-grades/{g.id}/reference-photos/{photo.id}")
+    return grade_out(db, g)
+
+
+@router.delete("/surface-grades/{grade_id}/reference-photos/{photo_id}",
+               response_model=schemas.MessageOut)
+def delete_reference_photo(grade_id: uuid.UUID, photo_id: uuid.UUID,
+                           user: models.User = Depends(require_permission("grades:manage")),
+                           db: Session = Depends(get_db)):
+    p = db.query(models.ReferencePhoto).filter_by(id=photo_id, surface_grade_id=grade_id).first()
+    if not p:
+        raise ApiError(404, "NOT_FOUND", "Reference photo not found")
+    p.is_active = False
+    audit(db, user, "REFERENCE_PHOTO_DEACTIVATED", "surface_grade", grade_id,
+          after={"photo_id": str(photo_id)})
+    db.commit()
+    return {"message": "Reference photo deactivated"}

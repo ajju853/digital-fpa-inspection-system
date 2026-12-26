@@ -1,0 +1,3 @@
+# Throwaway benchmark DB + synthetic photo storage (deleted after each run)
+.work/
+__pycache__/

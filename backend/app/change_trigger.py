@@ -1,0 +1,511 @@
+"""Change-Trigger FPA service: production change -> rule evaluation ->
+PENDING FPA requirement -> in-app notification -> QE review / fulfilment.
+
+Rules are configuration, never invented factory standards: shipped
+defaults are proposed/DEMO and labelled as such. In particular a SHIFT
+change does NOT raise an FPA requirement by default — Quality must
+explicitly enable that rule. MOULD / MATERIAL / OPERATOR default enabled
+as proposed starting points for Quality to confirm or disable.
+
+Invariants:
+- The same event (client_event_id) never creates a second event or a
+  second requirement; replays return the original record.
+- A requirement is linked 1:1 to its change event (unique FK).
+- Nothing here approves, edits or deletes an inspection. An already
+  APPROVED FPA after the change suppresses a new requirement (configurable)
+  and is left byte-for-byte untouched.
+- Notifications are in-app only (existing Notification table via
+  notify_role); no external channel is contacted.
+- Every state change is audited (existing hash-chained AuditLog).
+"""
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy.orm import Session, joinedload
+
+from . import fpa_trigger_models as tm
+from . import models
+from .deps import ApiError
+from .intelligence.common import aware
+from .schemas import utc_iso
+from .services import audit, notify_role
+
+# Proposed defaults — Quality must confirm official trigger rules.
+# SHIFT defaults OFF: a shift change alone is not assumed to need FPA.
+DEMO_TRIGGER_CONFIG = {
+    "rules": {
+        "MOULD": {"enabled": True},
+        "MATERIAL": {"enabled": True},
+        "OPERATOR": {"enabled": True},
+        "SHIFT": {"enabled": False},
+        "OTHER": {"enabled": False},
+    },
+    "exclusions": {"machine_ids": [], "part_ids": [], "area_ids": []},
+    "minimum_conditions": {
+        "require_reason": True,
+        "suppress_duplicate_pending": True,
+        "suppress_if_approved_fpa_after_change": True,
+    },
+    "note": ("DEMO proposed trigger rules — Quality must confirm official rules. "
+             "Shift-change trigger defaults OFF (not assumed)."),
+}
+
+
+def ensure_trigger_config(db: Session) -> tm.ChangeTriggerConfig:
+    cfg = (db.query(tm.ChangeTriggerConfig).filter_by(is_active=True)
+           .order_by(tm.ChangeTriggerConfig.version.desc()).first())
+    if cfg:
+        return cfg
+    cfg = tm.ChangeTriggerConfig(
+        version=1, is_active=True, is_demo=True,
+        rules={k: dict(v) for k, v in DEMO_TRIGGER_CONFIG["rules"].items()},
+        exclusions={k: list(v) for k, v in DEMO_TRIGGER_CONFIG["exclusions"].items()},
+        minimum_conditions=dict(DEMO_TRIGGER_CONFIG["minimum_conditions"]),
+        note=DEMO_TRIGGER_CONFIG["note"])
+    db.add(cfg)
+    db.flush()
+    return cfg
+
+
+def _config_is_demo(values: dict, current: tm.ChangeTriggerConfig) -> bool:
+    """Saving unchanged DEMO values keeps is_demo=True (never relabel
+    proposed rules as official because someone pressed save)."""
+    def core(rules, exclusions, minimum):
+        return (rules, exclusions, minimum)
+    if core(values["rules"], values["exclusions"], values["minimum_conditions"]) == \
+            core(current.rules, current.exclusions, current.minimum_conditions):
+        return bool(current.is_demo)
+    return core(values["rules"], values["exclusions"], values["minimum_conditions"]) == \
+        core(DEMO_TRIGGER_CONFIG["rules"], DEMO_TRIGGER_CONFIG["exclusions"],
+             DEMO_TRIGGER_CONFIG["minimum_conditions"])
+
+
+def update_trigger_config(db: Session, user, values: dict) -> tm.ChangeTriggerConfig:
+    current = ensure_trigger_config(db)
+    current.is_active = False
+    cfg = tm.ChangeTriggerConfig(
+        version=current.version + 1, is_active=True,
+        is_demo=_config_is_demo(values, current),
+        rules=values["rules"], exclusions=values["exclusions"],
+        minimum_conditions=values["minimum_conditions"],
+        note=values.get("note"), created_by=user.id)
+    db.add(cfg)
+    db.flush()
+    audit(db, user, "CHANGE_TRIGGER_CONFIG_UPDATED", "change_trigger_config",
+          cfg.id, after={"version": cfg.version, "rules": cfg.rules,
+                         "is_demo": cfg.is_demo})
+    return cfg
+
+
+def config_out(cfg: tm.ChangeTriggerConfig) -> dict:
+    return {
+        "version": cfg.version, "is_demo": cfg.is_demo,
+        "rules": cfg.rules or {}, "exclusions": cfg.exclusions or {},
+        "minimum_conditions": cfg.minimum_conditions or {},
+        "note": cfg.note,
+        "disclaimer": ("Configured trigger rules — proposed/DEMO defaults are not "
+                       "official factory standards. Shift-change trigger is "
+                       "configurable and defaults OFF."),
+    }
+
+
+# ---------------- serializers ----------------
+def change_event_out(event: tm.ProductionChangeEvent) -> dict:
+    req = event.requirement
+    return {
+        "id": str(event.id),
+        "client_event_id": event.client_event_id,
+        "machine_id": str(event.machine_id),
+        "machine_code": event.machine.code if event.machine else None,
+        "machine_name": event.machine.name if event.machine else None,
+        "area_id": str(event.area_id),
+        "area_code": event.area.code if event.area else None,
+        "part_id": str(event.part_id) if event.part_id else None,
+        "part_number": event.part.part_number if event.part else None,
+        "part_revision_id": (str(event.part_revision_id)
+                             if event.part_revision_id else None),
+        "change_types": event.change_types or [],
+        "previous_mould": event.previous_mould, "new_mould": event.new_mould,
+        "previous_material": event.previous_material,
+        "new_material": event.new_material,
+        "previous_operator": event.previous_operator,
+        "new_operator": event.new_operator,
+        "previous_shift": event.previous_shift, "new_shift": event.new_shift,
+        "operator_name": event.operator_name, "shift_name": event.shift_name,
+        "reason": event.reason, "notes": event.notes,
+        "changed_by": str(event.changed_by),
+        "changed_by_name": (event.changed_by_user.full_name
+                            if event.changed_by_user else None),
+        "occurred_at": utc_iso(aware(event.occurred_at)),
+        "fpa_required": bool(event.fpa_required),
+        "evaluation": event.evaluation or {},
+        "config_version": event.config_version,
+        "requirement_id": str(req.id) if req else None,
+        "requirement_status": req.status if req else None,
+        "created_at": utc_iso(aware(event.created_at)),
+        "updated_at": utc_iso(aware(event.updated_at)),
+    }
+
+
+def requirement_out(req: tm.FpaRequirement) -> dict:
+    event = req.change_event
+    return {
+        "id": str(req.id),
+        "change_event_id": str(req.change_event_id),
+        "machine_id": str(req.machine_id),
+        "machine_code": req.machine.code if req.machine else None,
+        "machine_name": req.machine.name if req.machine else None,
+        "area_id": str(req.area_id),
+        "area_code": req.area.code if req.area else None,
+        "part_id": str(req.part_id) if req.part_id else None,
+        "part_number": req.part.part_number if req.part else None,
+        "part_revision_id": (str(req.part_revision_id)
+                             if req.part_revision_id else None),
+        "status": req.status,
+        "reasons": req.reasons or [],
+        "change_types": (event.change_types or []) if event else [],
+        "change_reason": event.reason if event else None,
+        "change_occurred_at": utc_iso(aware(event.occurred_at)) if event else None,
+        "config_version": req.config_version,
+        "linked_inspection_id": (str(req.linked_inspection_id)
+                                 if req.linked_inspection_id else None),
+        "linked_inspection_number": (req.linked_inspection.inspection_number
+                                     if req.linked_inspection else None),
+        "linked_inspection_status": (req.linked_inspection.status
+                                     if req.linked_inspection else None),
+        "fulfilled_at": utc_iso(aware(req.fulfilled_at)) if req.fulfilled_at else None,
+        "reviewed_by": str(req.reviewed_by) if req.reviewed_by else None,
+        "reviewed_at": utc_iso(aware(req.reviewed_at)) if req.reviewed_at else None,
+        "review_action": req.review_action,
+        "review_remarks": req.review_remarks,
+        "version": req.version,
+        "created_at": utc_iso(aware(req.created_at)),
+        "updated_at": utc_iso(aware(req.updated_at)),
+    }
+
+
+def _event_query(db: Session):
+    return (db.query(tm.ProductionChangeEvent)
+            .options(joinedload(tm.ProductionChangeEvent.machine),
+                     joinedload(tm.ProductionChangeEvent.area),
+                     joinedload(tm.ProductionChangeEvent.part),
+                     joinedload(tm.ProductionChangeEvent.changed_by_user),
+                     joinedload(tm.ProductionChangeEvent.requirement)))
+
+
+def _requirement_query(db: Session):
+    return (db.query(tm.FpaRequirement)
+            .options(joinedload(tm.FpaRequirement.machine),
+                     joinedload(tm.FpaRequirement.area),
+                     joinedload(tm.FpaRequirement.part),
+                     joinedload(tm.FpaRequirement.change_event),
+                     joinedload(tm.FpaRequirement.linked_inspection)))
+
+
+def get_event(db: Session, event_id: uuid.UUID):
+    return _event_query(db).filter(tm.ProductionChangeEvent.id == event_id).first()
+
+
+def get_requirement(db: Session, requirement_id: uuid.UUID):
+    return _requirement_query(db).filter(
+        tm.FpaRequirement.id == requirement_id).first()
+
+
+# ---------------- evaluation ----------------
+_NEW_VALUE_FIELD = {
+    "MOULD": "new_mould", "MATERIAL": "new_material",
+    "OPERATOR": "new_operator", "SHIFT": "new_shift",
+}
+_PREV_VALUE_FIELD = {
+    "MOULD": "previous_mould", "MATERIAL": "previous_material",
+    "OPERATOR": "previous_operator", "SHIFT": "previous_shift",
+}
+
+
+def validate_change_payload(cfg: tm.ChangeTriggerConfig, data: dict) -> None:
+    """Minimum conditions + per-type value checks. Raises ApiError(422)."""
+    fields: dict[str, list[str]] = {}
+    change_types = data.get("change_types") or []
+    if not change_types:
+        fields["change_types"] = ["at least one change type is required"]
+    for change_type in change_types:
+        if change_type not in tm.CHANGE_TYPES:
+            fields.setdefault("change_types", []).append(
+                f"unknown change type: {change_type}")
+            continue
+        new_field = _NEW_VALUE_FIELD.get(change_type)
+        if new_field:
+            new_value = (data.get(new_field) or "").strip()
+            prev_value = (data.get(_PREV_VALUE_FIELD[change_type]) or "").strip()
+            if not new_value:
+                fields.setdefault(new_field, []).append(
+                    f"required for a {change_type} change")
+            elif prev_value and prev_value.casefold() == new_value.casefold():
+                fields.setdefault(new_field, []).append(
+                    "new value is identical to previous value — not a change")
+    minimum = cfg.minimum_conditions or {}
+    if minimum.get("require_reason", True) and not (data.get("reason") or "").strip():
+        fields["reason"] = ["required by trigger configuration"]
+    if fields:
+        raise ApiError(422, "VALIDATION_ERROR", "Production change is incomplete",
+                       {"fields": fields})
+
+
+def _approved_fpa_after(db: Session, event: tm.ProductionChangeEvent):
+    """An APPROVED inspection for the same machine (+ part) submitted at or
+    after the change. Read-only: the approved record is never modified."""
+    q = (db.query(models.Inspection)
+         .filter(models.Inspection.machine_id == event.machine_id,
+                 models.Inspection.status == "APPROVED",
+                 models.Inspection.submitted_at.isnot(None),
+                 models.Inspection.submitted_at >= aware(event.occurred_at)))
+    if event.part_id:
+        q = q.join(models.PartRevision,
+                   models.PartRevision.id == models.Inspection.part_revision_id) \
+             .filter(models.PartRevision.part_id == event.part_id)
+    return q.order_by(models.Inspection.submitted_at).first()
+
+
+def _open_requirement_for(db: Session, machine_id, part_id):
+    q = (db.query(tm.FpaRequirement)
+         .filter(tm.FpaRequirement.machine_id == machine_id,
+                 tm.FpaRequirement.status.in_(tm.OPEN_REQUIREMENT_STATUSES)))
+    if part_id:
+        q = q.filter(tm.FpaRequirement.part_id == part_id)
+    else:
+        q = q.filter(tm.FpaRequirement.part_id.is_(None))
+    return q.order_by(tm.FpaRequirement.created_at).first()
+
+
+def evaluate_and_raise(db: Session, user, event: tm.ProductionChangeEvent,
+                       cfg: tm.ChangeTriggerConfig) -> tm.FpaRequirement | None:
+    """Apply trigger rules to a freshly recorded event.
+
+    Creates at most one PENDING requirement, notifies Inspector + QE roles
+    in-app, and freezes the evaluation on the event. Returns the
+    requirement or None (with the reason recorded in event.evaluation).
+    """
+    rules = cfg.rules or {}
+    exclusions = cfg.exclusions or {}
+    minimum = cfg.minimum_conditions or {}
+    matched = [t for t in (event.change_types or [])
+               if (rules.get(t) or {}).get("enabled")]
+    disabled = [t for t in (event.change_types or []) if t not in matched]
+    evaluation = {
+        "matched_change_types": matched,
+        "disabled_change_types": disabled,
+        "config_version": cfg.version,
+        "config_is_demo": bool(cfg.is_demo),
+    }
+
+    def finish(required: bool, outcome: str, **extra):
+        evaluation.update({"outcome": outcome, **extra})
+        event.fpa_required = required
+        event.evaluation = evaluation
+        event.config_version = cfg.version
+        return None
+
+    if not matched:
+        return finish(False, "NO_ENABLED_TRIGGER",
+                      detail="No enabled trigger rule matches this change "
+                             "(disabled triggers never raise FPA).")
+    if str(event.machine_id) in [str(x) for x in exclusions.get("machine_ids", [])]:
+        return finish(False, "EXCLUDED_MACHINE")
+    if event.part_id and str(event.part_id) in [str(x) for x in exclusions.get("part_ids", [])]:
+        return finish(False, "EXCLUDED_PART")
+    if str(event.area_id) in [str(x) for x in exclusions.get("area_ids", [])]:
+        return finish(False, "EXCLUDED_AREA")
+    if minimum.get("suppress_if_approved_fpa_after_change", True):
+        approved = _approved_fpa_after(db, event)
+        if approved:
+            return finish(False, "APPROVED_FPA_ALREADY_AFTER_CHANGE",
+                          approved_inspection_id=str(approved.id),
+                          detail="An approved FPA already exists after this "
+                                 "change; it is left untouched.")
+    if minimum.get("suppress_duplicate_pending", True):
+        existing = _open_requirement_for(db, event.machine_id, event.part_id)
+        if existing:
+            return finish(True, "PENDING_REQUIREMENT_ALREADY_OPEN",
+                          existing_requirement_id=str(existing.id),
+                          detail="An open FPA requirement already covers this "
+                                 "machine/part; no duplicate was created.")
+
+    reasons = [f"{t} change on {event.machine.code if event.machine else 'machine'}"
+               + (f" for part {event.part.part_number}" if event.part else "")
+               + " requires First Piece Approval (configured trigger rule)"
+               for t in matched]
+    requirement = tm.FpaRequirement(
+        change_event_id=event.id, machine_id=event.machine_id,
+        area_id=event.area_id, part_id=event.part_id,
+        part_revision_id=event.part_revision_id, status="PENDING",
+        reasons=reasons, config_version=cfg.version)
+    db.add(requirement)
+    db.flush()
+    evaluation.update({"outcome": "REQUIREMENT_CREATED",
+                       "requirement_id": str(requirement.id)})
+    event.fpa_required = True
+    event.evaluation = evaluation
+    event.config_version = cfg.version
+    audit(db, user, "FPA_REQUIREMENT_CREATED", "fpa_requirement", requirement.id,
+          after={"change_event_id": str(event.id),
+                 "machine_id": str(event.machine_id),
+                 "matched_change_types": matched,
+                 "config_version": cfg.version})
+    machine_code = event.machine.code if event.machine else "machine"
+    title = f"FPA required: {machine_code} ({', '.join(matched)} change)"
+    body = ("; ".join(reasons)
+            + (f". Reason: {event.reason}" if event.reason else "")
+            + ". A pending FPA requirement was created; it is not an approval.")
+    for role in ("INSPECTOR", "QUALITY_ENGINEER"):
+        notify_role(db, role, "FPA_REQUIREMENT_CREATED", title, body,
+                    entity_type="fpa_requirement", entity_id=requirement.id,
+                    dedupe_prefix=f"fpa-requirement:{requirement.id}")
+    return requirement
+
+
+def record_change(db: Session, user, data: dict) -> tuple[tm.ProductionChangeEvent, bool]:
+    """Record a production change idempotently.
+
+    Returns (event, created). A replay of the same client_event_id returns
+    the original event with created=False and creates nothing new — in
+    particular never a second requirement or second notification.
+    """
+    existing = (db.query(tm.ProductionChangeEvent)
+                .filter_by(client_event_id=data["client_event_id"]).first())
+    if existing:
+        if existing.changed_by != user.id:
+            raise ApiError(409, "CONFLICT",
+                           "client_event_id already used by another user")
+        return get_event(db, existing.id), False
+
+    machine = (db.query(models.Machine).options(joinedload(models.Machine.area))
+               .filter(models.Machine.id == data["machine_id"],
+                       models.Machine.deleted_at.is_(None)).first())
+    if not machine or not machine.is_active:
+        raise ApiError(422, "VALIDATION_ERROR", "Machine not found or inactive",
+                       {"fields": {"machine_id": ["not found or inactive"]}})
+    part = None
+    part_revision = None
+    if data.get("part_revision_id"):
+        part_revision = (db.query(models.PartRevision)
+                         .options(joinedload(models.PartRevision.part))
+                         .filter(models.PartRevision.id == data["part_revision_id"])
+                         .first())
+        if not part_revision:
+            raise ApiError(422, "VALIDATION_ERROR", "Part revision not found",
+                           {"fields": {"part_revision_id": ["not found"]}})
+        part = part_revision.part
+        if data.get("part_id") and data["part_id"] != part.id:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "part_id does not match part_revision_id",
+                           {"fields": {"part_id": ["mismatch with revision"]}})
+    elif data.get("part_id"):
+        part = db.query(models.Part).filter(
+            models.Part.id == data["part_id"],
+            models.Part.deleted_at.is_(None)).first()
+        if not part or not part.is_active:
+            raise ApiError(422, "VALIDATION_ERROR", "Part not found or inactive",
+                           {"fields": {"part_id": ["not found or inactive"]}})
+
+    cfg = ensure_trigger_config(db)
+    validate_change_payload(cfg, data)
+    occurred_at = aware(data.get("occurred_at")) or datetime.now(timezone.utc)
+    event = tm.ProductionChangeEvent(
+        client_event_id=data["client_event_id"],
+        machine_id=machine.id, area_id=machine.area_id,
+        part_id=part.id if part else None,
+        part_revision_id=part_revision.id if part_revision else None,
+        change_types=list(data.get("change_types") or []),
+        previous_mould=data.get("previous_mould"), new_mould=data.get("new_mould"),
+        previous_material=data.get("previous_material"),
+        new_material=data.get("new_material"),
+        previous_operator=data.get("previous_operator"),
+        new_operator=data.get("new_operator"),
+        previous_shift=data.get("previous_shift"), new_shift=data.get("new_shift"),
+        operator_name=data.get("operator_name"), shift_name=data.get("shift_name"),
+        reason=data.get("reason"), notes=data.get("notes"),
+        changed_by=user.id, occurred_at=occurred_at)
+    event.machine = machine
+    event.area = machine.area
+    event.part = part
+    db.add(event)
+    db.flush()
+    audit(db, user, "PRODUCTION_CHANGE_RECORDED", "production_change_event",
+          event.id, after={"machine": machine.code,
+                           "change_types": event.change_types,
+                           "part": part.part_number if part else None})
+    evaluate_and_raise(db, user, event, cfg)
+    db.flush()
+    return get_event(db, event.id), True
+
+
+def review_requirement(db: Session, user, requirement: tm.FpaRequirement,
+                       action: str, remarks: str | None) -> tm.FpaRequirement:
+    """QE review: CONFIRM (requirement stands) or WAIVE (remarks required).
+
+    Reviewing never approves an inspection and never deletes the
+    requirement or its change event — the audit trail stays complete.
+    """
+    if action not in ("CONFIRM", "WAIVE"):
+        raise ApiError(422, "VALIDATION_ERROR", "Unknown review action",
+                       {"fields": {"action": ["must be CONFIRM or WAIVE"]}})
+    if requirement.status not in tm.OPEN_REQUIREMENT_STATUSES:
+        raise ApiError(409, "INVALID_STATE_TRANSITION",
+                       f"Requirement is {requirement.status}; only an open "
+                       "requirement can be reviewed",
+                       {"current_status": requirement.status})
+    if action == "WAIVE" and not (remarks or "").strip():
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Remarks are required to waive an FPA requirement",
+                       {"fields": {"remarks": ["required"]}})
+    before = requirement.status
+    requirement.status = "CONFIRMED" if action == "CONFIRM" else "WAIVED"
+    requirement.reviewed_by = user.id
+    requirement.reviewed_at = datetime.now(timezone.utc)
+    requirement.review_action = action
+    requirement.review_remarks = remarks
+    requirement.version += 1
+    audit(db, user, f"FPA_REQUIREMENT_{action}", "fpa_requirement",
+          requirement.id, before={"status": before},
+          after={"status": requirement.status, "remarks": remarks})
+    db.flush()
+    return requirement
+
+
+def link_inspection(db: Session, user, requirement: tm.FpaRequirement,
+                    inspection: models.Inspection) -> tm.FpaRequirement:
+    """Fulfil a requirement by linking a submitted FPA inspection.
+
+    The inspection itself is not modified in any way (no auto-approve);
+    a DRAFT cannot fulfil a requirement because it has not been submitted.
+    """
+    if requirement.status not in tm.OPEN_REQUIREMENT_STATUSES:
+        raise ApiError(409, "INVALID_STATE_TRANSITION",
+                       f"Requirement is {requirement.status}; it cannot be "
+                       "fulfilled again", {"current_status": requirement.status})
+    if inspection.machine_id != requirement.machine_id:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Inspection machine does not match the requirement",
+                       {"fields": {"inspection_id": ["machine mismatch"]}})
+    if requirement.part_id:
+        revision = db.get(models.PartRevision, inspection.part_revision_id)
+        if not revision or revision.part_id != requirement.part_id:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "Inspection part does not match the requirement",
+                           {"fields": {"inspection_id": ["part mismatch"]}})
+    if inspection.status == "DRAFT" or inspection.submitted_at is None:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Only a submitted FPA inspection can fulfil a "
+                       "requirement (drafts never fulfil)",
+                       {"fields": {"inspection_id": ["not submitted"]}})
+    requirement.linked_inspection_id = inspection.id
+    requirement.linked_inspection = inspection
+    requirement.status = "FULFILLED"
+    requirement.fulfilled_at = datetime.now(timezone.utc)
+    requirement.fulfilled_by = user.id
+    requirement.version += 1
+    audit(db, user, "FPA_REQUIREMENT_FULFILLED", "fpa_requirement",
+          requirement.id, after={"inspection_id": str(inspection.id),
+                                 "inspection_status": inspection.status})
+    db.flush()
+    return requirement

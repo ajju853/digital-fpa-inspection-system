@@ -1,0 +1,129 @@
+import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api, qs } from '../api';
+import { useAuth } from '../auth';
+import { can } from '../permissions';
+import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, fmtDate } from '../ui';
+import type { AuditLog, CursorPage, Page, User } from '../types';
+import { auditActorLabel } from '../listFilters';
+import {
+  AUDIT_ENTITY_OPTIONS, auditActionLabel, auditActorDisplay,
+  auditDateRangeInvalid, auditEntityLabel,
+} from '../auditUi';
+
+export default function Audit() {
+  const { user } = useAuth();
+  const [search, setSearch] = useState('');
+  const [entityType, setEntityType] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const cursor = cursors[cursors.length - 1];
+  const resetPage = () => setCursors([null]);
+  const invalidRange = auditDateRangeInvalid(dateFrom, dateTo);
+  // Server-side filters: search matches action/entity/actor name/username.
+  const q = useQuery({
+    enabled: !invalidRange,
+    queryKey: ['audit', cursor, search, entityType, dateFrom, dateTo],
+    queryFn: () => api<CursorPage<AuditLog>>(`/audit-logs${qs({
+      limit: 50, cursor: cursor ?? undefined,
+      search: search.trim() || undefined,
+      entity_type: entityType || undefined,
+      date_from: dateFrom ? `${dateFrom}T00:00:00+05:30` : undefined,
+      date_to: dateTo ? `${dateTo}T23:59:59+05:30` : undefined,
+    })}`),
+  });
+  // The audit API now returns actor_name; the users list is only a
+  // fallback for rows from older responses.
+  const usersQ = useQuery({
+    queryKey: ['users'],
+    queryFn: () => api<Page<User>>(`/users${qs({ page_size: 200 })}`),
+    enabled: can(user, 'users:read'),
+  });
+  const usersById = useMemo(
+    () => new Map((usersQ.data?.data ?? []).map((u) => [u.id, u])),
+    [usersQ.data],
+  );
+  const rows = q.data?.data ?? [];
+  const filtering = !!search.trim() || !!entityType || !!dateFrom || !!dateTo;
+
+  return (
+    <>
+      <PageHead title="Audit Logs" sub="Hash-chained, tamper-evident record of every significant action" />
+      <div className="toolbar">
+        <div className="search-box grow" style={{ maxWidth: 360 }}>
+          <Icon name="search" size={16} />
+          <input className="input" placeholder="Search: action, entity, user name or username…" value={search}
+            onChange={(e) => { setSearch(e.target.value); resetPage(); }} aria-label="Search audit logs" />
+        </div>
+        <select className="input filter-select" value={entityType} aria-label="Filter by entity type"
+          onChange={(e) => { setEntityType(e.target.value); resetPage(); }}>
+          <option value="">All entities</option>
+          {AUDIT_ENTITY_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
+        </select>
+        <label className="date-filter" htmlFor="audit-date-from">From
+          <input id="audit-date-from" type="date" lang="en-GB" className="input" value={dateFrom} max={dateTo || undefined}
+            onChange={(e) => { setDateFrom(e.target.value); resetPage(); }} aria-label="Audit from date" />
+        </label>
+        <label className="date-filter" htmlFor="audit-date-to">to
+          <input id="audit-date-to" type="date" lang="en-GB" className="input" value={dateTo} min={dateFrom || undefined}
+            onChange={(e) => { setDateTo(e.target.value); resetPage(); }} aria-label="Audit to date" />
+        </label>
+        {filtering && (
+          <button type="button" className="btn btn-sm"
+            onClick={() => { setSearch(''); setEntityType(''); setDateFrom(''); setDateTo(''); resetPage(); }}>
+            <Icon name="x" size={14} /> Clear
+          </button>
+        )}
+        <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => q.refetch()}><Icon name="refresh" size={15} /> Refresh</button>
+      </div>
+
+      {invalidRange && (
+        <div className="banner banner-warn" role="alert"><Icon name="alert" size={18} />
+          <div><b>From date is after To date</b> — swap or clear the dates to see audit entries.</div>
+        </div>
+      )}
+      {invalidRange ? null
+        : q.isLoading ? <SkeletonRows rows={8} />
+        : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
+        : rows.length === 0
+          ? <EmptyState icon="scroll" title={filtering ? 'No audit entries match filters' : 'No audit entries'} hint="Logins, reviews, configuration changes and exports are recorded here automatically." />
+          : (
+            <div className="table-wrap"><table>
+              <thead><tr><th>When</th><th>Action</th><th>Entity</th><th>Actor</th><th>Entity ID</th></tr></thead>
+              <tbody>
+                {rows.map((a) => {
+                  const actor = auditActorDisplay(a, auditActorLabel(a, usersById));
+                  return (
+                    <tr key={a.id}>
+                      <td className="muted" style={{ whiteSpace: 'nowrap' }}>{fmtDate(a.created_at)}</td>
+                      <td><span className="tag" title={a.action}>{auditActionLabel(a.action)}</span></td>
+                      <td style={{ fontWeight: 600 }} title={a.entity_type}>{auditEntityLabel(a.entity_type)}</td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{actor.name}</div>
+                        {actor.username && <div className="td-sub">@{actor.username}</div>}
+                        {actor.role && <span className="pill pill-info" style={{ marginTop: 3 }}>{actor.role}</span>}
+                      </td>
+                      <td className="mono small muted" title={a.entity_id ?? undefined}>{a.entity_id ? a.entity_id.slice(0, 13) + '…' : '—'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table></div>
+          )}
+
+      <div className="pager">
+        <span>Page {cursors.length}</span>
+        <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
+            <Icon name="chevL" size={14} /> Previous</button>
+          <button type="button" className="btn btn-sm" disabled={invalidRange || !q.data?.has_more}
+            onClick={() => q.data?.next_cursor && setCursors((c) => [...c, q.data!.next_cursor])}>
+            Next <Icon name="chevR" size={14} /></button>
+        </span>
+      </div>
+    </>
+  );
+}

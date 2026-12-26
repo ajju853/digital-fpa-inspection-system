@@ -1,0 +1,182 @@
+/** Repeat-defect alerts — severity-coloured list, QE/QM acknowledgement.
+ * Inspectors can read alerts; acknowledge is hidden without
+ * quality_alerts:manage and any 403 is surfaced, never swallowed. */
+import React, { useCallback, useState } from 'react';
+import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import {
+  Card, EmptyState, ErrorBox, Field, GhostButton, IconTile, PrimaryButton, Screen, Skeleton, StatusPill,
+} from '../src/components/ui';
+import { Icon } from '../src/components/icons';
+import { C, R, S } from '../src/theme';
+import { useApp } from '../src/lib/store';
+import { safeErrorMessage } from '../src/lib/validate';
+import {
+  ACTIVE_ALERT_STATUSES, QualityAlert, acknowledgeAlert, alertStatusLabel,
+  canAcknowledgeAlert, fetchAlerts, formatDateTime, isAlertOverdue,
+  severityMeta, sortAlertsByUrgency,
+} from '../src/lib/intelligence';
+
+const FILTERS: { key: string; label: string; statuses: string[] }[] = [
+  { key: 'active', label: 'Active', statuses: ACTIVE_ALERT_STATUSES },
+  { key: 'open', label: 'Open', statuses: ['OPEN'] },
+  { key: 'ack', label: 'Acknowledged', statuses: ['ACKNOWLEDGED'] },
+  { key: 'esc', label: 'Escalated', statuses: ['ESCALATED'] },
+  { key: 'closed', label: 'Resolved / closed', statuses: ['RESOLVED', 'CLOSED'] },
+];
+
+export default function Alerts() {
+  const router = useRouter();
+  const { user } = useApp();
+  const [filter, setFilter] = useState(FILTERS[0]);
+  const [alerts, setAlerts] = useState<QualityAlert[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [ackFor, setAckFor] = useState<string | null>(null);
+  const [remarks, setRemarks] = useState('');
+  const [acking, setAcking] = useState(false);
+  const [ackError, setAckError] = useState('');
+
+  const load = useCallback(async (f = filter, refresh = false) => {
+    if (refresh) setRefreshing(true); else setLoading(true);
+    setError('');
+    try { setAlerts(sortAlertsByUrgency(await fetchAlerts(f.statuses))); }
+    catch (e: any) { setError(safeErrorMessage(e)); }
+    finally { setLoading(false); setRefreshing(false); }
+  }, [filter]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const pickFilter = (f: typeof FILTERS[number]) => { setFilter(f); setAckFor(null); load(f); };
+
+  const doAck = async (alert: QualityAlert) => {
+    setAcking(true); setAckError('');
+    try {
+      const updated = await acknowledgeAlert(alert.id, remarks);
+      setAlerts((prev) => prev.map((a) => (a.id === alert.id ? { ...a, ...updated } : a)));
+      setAckFor(null); setRemarks('');
+    } catch (e: any) {
+      setAckError(e?.status === 403
+        ? 'Only Quality Engineer / Quality Manager can acknowledge alerts.'
+        : safeErrorMessage(e));
+    } finally { setAcking(false); }
+  };
+
+  return (
+    <Screen>
+      <Stack.Screen options={{ title: 'Repeat-defect alerts' }} />
+      <FlatList data={alerts} keyExtractor={(a) => a.id}
+        contentContainerStyle={{ padding: S.md, paddingBottom: S.lg }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(filter, true)} tintColor={C.primary} />}
+        ListHeaderComponent={<>
+          {/* Header already titles this screen — no duplicate heading. */}
+          <Text style={{ color: C.muted, marginBottom: S.sm, lineHeight: 20 }}>
+            Raised automatically when the same checkpoint keeps failing NG. Tap an alert for its defect history.
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginBottom: S.sm }}>
+            {FILTERS.map((f) => {
+              const selected = f.key === filter.key;
+              return (
+                <Pressable key={f.key} accessibilityRole="button" accessibilityState={{ selected }}
+                  accessibilityLabel={`Show ${f.label} alerts`} onPress={() => pickFilter(f)}
+                  style={({ pressed }) => ({
+                    borderRadius: R.pill, borderWidth: 1, paddingHorizontal: 14, minHeight: 48, justifyContent: 'center',
+                    backgroundColor: selected ? C.primary : C.card,
+                    borderColor: selected ? C.primary : C.border, opacity: pressed ? 0.8 : 1,
+                  })}>
+                  <Text style={{ color: selected ? C.white : C.text, fontWeight: '700', fontSize: 13 }}>{f.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {error ? <ErrorBox message={error} onRetry={() => load()} /> : null}
+        </>}
+        ListEmptyComponent={loading
+          ? <><Skeleton height={110} /><Skeleton height={110} /></>
+          : !error ? <EmptyState icon="checkCircle" title="No alerts here"
+              hint={`No ${filter.label.toLowerCase()} repeat-defect alerts right now.`}
+              actionTitle="Refresh" onAction={() => load()} /> : null}
+        renderItem={({ item }) => {
+          const sev = severityMeta(item.severity);
+          const overdue = isAlertOverdue(item);
+          const canAck = canAcknowledgeAlert(item, user?.permissions);
+          const ackOpen = ackFor === item.id;
+          const where = [item.machine_code, item.area_name || item.area_code].filter(Boolean).join(' · ');
+          return (
+            <Card style={{ marginBottom: S.sm, borderLeftWidth: 5, borderLeftColor: sev.color }}>
+              <Pressable accessibilityRole="button"
+                accessibilityLabel={`${sev.label} severity alert, checkpoint ${item.checkpoint_code ?? 'unknown'}, ${item.repeat_count} repeats, status ${alertStatusLabel(item.status)}. Open defect history.`}
+                onPress={() => router.push({
+                  pathname: '/defect-history',
+                  params: {
+                    ...(item.checkpoint_code ? { checkpoint_code: item.checkpoint_code } : {}),
+                    ...(item.machine_id ? { machine_id: item.machine_id } : {}),
+                    ...(item.machine_code ? { machine_code: item.machine_code } : {}),
+                  },
+                })}
+                style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: sev.bg, borderWidth: 1, borderColor: sev.color + '59', borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
+                    <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: sev.color }} />
+                    <Text style={{ color: sev.textColor, fontSize: 11, fontWeight: '800', letterSpacing: 0.5 }}>{sev.label.toUpperCase()}</Text>
+                  </View>
+                  <StatusPill status={item.status} />
+                  <View style={{ flex: 1 }} />
+                  <Icon name="chevronRight" size={19} color={C.faint} />
+                </View>
+                <Text style={{ color: C.text, fontSize: 17, fontWeight: '800', marginTop: S.sm }} numberOfLines={2}>
+                  Checkpoint {item.checkpoint_code ?? '—'} · {item.repeat_count}× NG
+                </Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 19 }}>
+                  {where ? `${where} · ` : ''}{item.scope === 'AREA' ? 'Area pattern' : 'Machine pattern'}
+                  {' · '}within {item.window_hours}h window
+                </Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2 }}>
+                  Raised {formatDateTime(item.created_at)}
+                  {item.acknowledged_at ? ` · Acknowledged ${formatDateTime(item.acknowledged_at)}` : ''}
+                </Text>
+                {item.escalation_deadline && (item.status === 'OPEN' || item.status === 'ESCALATED') ? (
+                  <Text style={{ color: overdue || item.status === 'ESCALATED' ? C.ngDark : C.amberDark, fontSize: 13, fontWeight: '700', marginTop: 2 }}>
+                    {item.status === 'ESCALATED' ? 'Escalated — acknowledgement overdue since '
+                      : overdue ? 'Escalation overdue since ' : 'Escalates if unacknowledged by '}
+                    {formatDateTime(item.escalation_deadline)}
+                  </Text>
+                ) : null}
+                {item.resolution_remarks ? (
+                  <Text style={{ color: C.muted, fontSize: 13, marginTop: 4 }}>Resolution: {item.resolution_remarks}</Text>
+                ) : null}
+              </Pressable>
+
+              {canAck && !ackOpen ? (
+                <View style={{ marginTop: S.sm, alignSelf: 'flex-start' }}>
+                  <PrimaryButton size="small" title="Acknowledge alert" icon="check"
+                    onPress={() => { setAckFor(item.id); setRemarks(''); setAckError(''); }} />
+                </View>
+              ) : null}
+              {canAck && ackOpen ? (
+                <View style={{ marginTop: S.md }}>
+                  <Field label="Remarks (optional)" value={remarks} onChangeText={setRemarks}
+                    placeholder="What action is being taken?" multiline />
+                  {ackError ? <ErrorBox message={ackError} /> : null}
+                  <View style={{ flexDirection: 'row', gap: S.sm, alignItems: 'center' }}>
+                    <View>
+                      <PrimaryButton size="small" title="Confirm acknowledgement" icon="check" loading={acking} onPress={() => doAck(item)} />
+                    </View>
+                    <GhostButton size="small" title="Cancel" onPress={() => { setAckFor(null); setAckError(''); }} />
+                  </View>
+                </View>
+              ) : null}
+              {!canAck && (item.status === 'OPEN' || item.status === 'ESCALATED') ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: S.md }}>
+                  <IconTile name="lock" size={26} iconSize={14} radius={8} bg={C.surfaceMuted} color={C.muted} />
+                  <Text style={{ color: C.muted, fontSize: 13, flex: 1 }}>
+                    Acknowledgement is for Quality Engineer / Quality Manager.
+                  </Text>
+                </View>
+              ) : null}
+            </Card>
+          );
+        }} />
+    </Screen>
+  );
+}
