@@ -1,0 +1,730 @@
+import base64
+import hashlib
+import json
+import os
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, File, Header, Query, Request, Response, UploadFile
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session, joinedload
+
+from . import models, schemas
+from .config import get_settings
+from .database import get_db
+from .deps import ApiError, get_current_user, require_permission, user_permissions
+from .routers_master import storage_path
+from .serializers import (get_setting, inspection_out, resolve_template_version)
+from .services import (audit, calculate_status, inputs_hash, normalize_barcode,
+                       notify, notify_role, utcnow, validate_barcode_format)
+
+router = APIRouter(tags=["inspections"])
+settings = get_settings()
+BARCODE_TYPES = ("INTERNAL", "EXTERNAL", "BIN_CARD")
+
+
+def _load_inspection(db: Session, inspection_id: uuid.UUID) -> models.Inspection | None:
+    return (db.query(models.Inspection)
+            .options(joinedload(models.Inspection.machine),
+                     joinedload(models.Inspection.area),
+                     joinedload(models.Inspection.part_revision)
+                     .joinedload(models.PartRevision.part),
+                     joinedload(models.Inspection.inspector),
+                     joinedload(models.Inspection.surface_grade),
+                     joinedload(models.Inspection.checkpoint_results)
+                     .joinedload(models.InspectionCheckpoint.checkpoint),
+                     joinedload(models.Inspection.barcodes),
+                     joinedload(models.Inspection.photos))
+            .filter(models.Inspection.id == inspection_id).populate_existing().first())
+
+
+def _visible(user: models.User, insp: models.Inspection) -> bool:
+    perms = user_permissions(user)
+    if "inspections:review" in perms or "dashboard:read" in perms:
+        return True
+    return insp.inspector_id == user.id
+
+
+def _get_visible(db, user, inspection_id) -> models.Inspection:
+    insp = _load_inspection(db, inspection_id)
+    if not insp or not _visible(user, insp):
+        raise ApiError(404, "NOT_FOUND", "Inspection not found")
+    return insp
+
+
+def _get_editable_draft(db, user, inspection_id, expected_version=None) -> models.Inspection:
+    insp = _get_visible(db, user, inspection_id)
+    if insp.inspector_id != user.id and "inspections:review" not in user_permissions(user):
+        raise ApiError(403, "FORBIDDEN", "Only the owner can edit this inspection")
+    if insp.status != "DRAFT":
+        raise ApiError(409, "INVALID_STATE_TRANSITION",
+                       f"Inspection is {insp.status}; submitted records are immutable — use revision flow")
+    if expected_version is not None and expected_version != insp.version:
+        raise ApiError(409, "CONFLICT", "Version conflict; reload latest",
+                       {"current": inspection_out(db, insp)})
+    return insp
+
+
+def _snapshot(cv: models.CheckpointVersion) -> dict:
+    return {"label": cv.label, "instruction": cv.instruction,
+            "acceptance_criteria": cv.acceptance_criteria,
+            "result_type": cv.result_type, "is_required": cv.is_required,
+            "is_enabled": cv.is_enabled, "sort_order": cv.sort_order,
+            "numeric_min": float(cv.numeric_min) if cv.numeric_min is not None else None,
+            "numeric_max": float(cv.numeric_max) if cv.numeric_max is not None else None,
+            "unit": cv.unit, "select_options": cv.select_options,
+            "ng_values": cv.ng_values, "photo_required": cv.photo_required,
+            "config": cv.config or {}}
+
+
+def _idempotency_replay(db, user, key, endpoint, body_dict):
+    if not key:
+        return None
+    request_hash = hashlib.sha256(json.dumps(body_dict, sort_keys=True, default=str).encode()).hexdigest()
+    row = db.query(models.IdempotencyKey).filter_by(user_id=user.id, key=key).first()
+    if row:
+        if row.request_hash != request_hash:
+            raise ApiError(422, "IDEMPOTENCY_KEY_REUSE",
+                           "Idempotency-Key already used with a different payload")
+        return row
+    return ("new", request_hash)
+
+
+def _idempotency_store(db, user, key, endpoint, request_hash, status, body, resource_id=None):
+    if not key:
+        return
+    from datetime import timedelta
+    db.add(models.IdempotencyKey(
+        key=key, user_id=user.id, endpoint=endpoint, request_hash=request_hash,
+        response_status=status, response_body=body, resource_id=resource_id,
+        expires_at=utcnow() + timedelta(days=7)))
+
+
+@router.post("/inspections", response_model=schemas.InspectionOut, status_code=201)
+def create_inspection(body: schemas.InspectionCreate,
+                      idempotency_key: str | None = Header(default=None),
+                      user: models.User = Depends(require_permission("inspections:create")),
+                      db: Session = Depends(get_db)):
+    replay = _idempotency_replay(db, user, idempotency_key, "POST /inspections",
+                                 body.model_dump(mode="json"))
+    if isinstance(replay, models.IdempotencyKey):
+        return Response(content=json.dumps(replay.response_body),
+                        status_code=replay.response_status, media_type="application/json")
+    machine = (db.query(models.Machine).options(joinedload(models.Machine.area))
+               .filter(models.Machine.id == body.machine_id,
+                       models.Machine.deleted_at.is_(None)).first())
+    if not machine or not machine.is_active:
+        raise ApiError(422, "VALIDATION_ERROR", "Machine not found or inactive",
+                       {"fields": {"machine_id": ["not found or inactive"]}})
+    part_rev = (db.query(models.PartRevision).options(joinedload(models.PartRevision.part))
+                .filter(models.PartRevision.id == body.part_revision_id).first())
+    if not part_rev:
+        raise ApiError(422, "VALIDATION_ERROR", "Part revision not found",
+                       {"fields": {"part_revision_id": ["not found"]}})
+    tv = resolve_template_version(db, machine, part_id=part_rev.part_id)
+    if not tv:
+        raise ApiError(422, "VALIDATION_ERROR", "No published inspection template applies",
+                       {"fields": {"machine_id": ["no applicable template"]}})
+    insp_id = body.id or uuid.uuid4()
+    existing = _load_inspection(db, insp_id)
+    if existing:  # offline retry with same client UUID
+        if existing.inspector_id != user.id:
+            raise ApiError(409, "CONFLICT", "Inspection id already exists")
+        return inspection_out(db, existing)
+    insp = models.Inspection(
+        id=insp_id, machine_id=machine.id, area_id=machine.area_id,
+        part_revision_id=part_rev.id, template_version_id=tv.id,
+        inspector_id=user.id, status="DRAFT", batch_lot=body.batch_lot,
+        client_created_at=body.client_created_at, device_id=body.device_id)
+    db.add(insp)
+    db.flush()
+    for cv in tv.checkpoint_versions:
+        db.add(models.InspectionCheckpoint(
+            inspection_id=insp.id, checkpoint_id=cv.checkpoint_id,
+            checkpoint_version_id=cv.id, snapshot=_snapshot(cv), verdict="UNSET"))
+    audit(db, user, "INSPECTION_CREATED", "inspection", insp.id,
+          after={"machine": machine.code, "part": part_rev.part.part_number})
+    db.flush()
+    out = inspection_out(db, _load_inspection(db, insp.id))
+    if isinstance(replay, tuple):
+        _idempotency_store(db, user, idempotency_key, "POST /inspections",
+                           replay[1], 201, json.loads(json.dumps(out, default=str)), insp.id)
+    db.commit()
+    return out
+
+
+@router.get("/inspections", response_model=schemas.CursorPageOut)
+def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=100),
+                     status: str | None = None, area_id: uuid.UUID | None = None,
+                     machine_id: uuid.UUID | None = None,
+                     part_revision_id: uuid.UUID | None = None,
+                     inspector_id: uuid.UUID | None = None,
+                     submitted_from: datetime | None = None,
+                     submitted_to: datetime | None = None,
+                     barcode: str | None = None,
+                     user: models.User = Depends(require_permission("inspections:read")),
+                     db: Session = Depends(get_db)):
+    query = (db.query(models.Inspection)
+             .options(joinedload(models.Inspection.machine),
+                      joinedload(models.Inspection.area),
+                      joinedload(models.Inspection.part_revision)
+                      .joinedload(models.PartRevision.part),
+                      joinedload(models.Inspection.inspector),
+                      joinedload(models.Inspection.surface_grade),
+                      joinedload(models.Inspection.barcodes),
+                      joinedload(models.Inspection.checkpoint_results)
+                      .joinedload(models.InspectionCheckpoint.checkpoint),
+                      joinedload(models.Inspection.photos)))
+    if not ({"inspections:review", "dashboard:read"} & user_permissions(user)):
+        query = query.filter(models.Inspection.inspector_id == user.id)
+    if status:
+        statuses = [s.strip() for s in status.split(",")]
+        invalid = [s for s in statuses if s not in models.INSPECTION_STATUSES]
+        if invalid:
+            raise ApiError(422, "VALIDATION_ERROR", f"Unknown status: {invalid}",
+                           {"fields": {"status": ["unknown value"]}})
+        query = query.filter(models.Inspection.status.in_(statuses))
+    if area_id:
+        query = query.filter(models.Inspection.area_id == area_id)
+    if machine_id:
+        query = query.filter(models.Inspection.machine_id == machine_id)
+    if part_revision_id:
+        query = query.filter(models.Inspection.part_revision_id == part_revision_id)
+    if inspector_id:
+        query = query.filter(models.Inspection.inspector_id == inspector_id)
+    if submitted_from:
+        query = query.filter(models.Inspection.submitted_at >= submitted_from)
+    if submitted_to:
+        query = query.filter(models.Inspection.submitted_at <= submitted_to)
+    if barcode:
+        query = query.join(models.InspectionBarcode).filter(
+            models.InspectionBarcode.normalized_value == normalize_barcode(barcode))
+    if cursor:
+        try:
+            created_raw, id_raw = base64.urlsafe_b64decode(cursor.encode()).decode().rsplit("|", 1)
+            cursor_created = datetime.fromisoformat(created_raw)
+            cursor_id = uuid.UUID(id_raw)
+        except Exception:
+            raise ApiError(422, "VALIDATION_ERROR", "Invalid cursor",
+                           {"fields": {"cursor": ["invalid"]}})
+        query = query.filter(or_(models.Inspection.created_at < cursor_created,
+                                 (models.Inspection.created_at == cursor_created) &
+                                 (models.Inspection.id < cursor_id)))
+    rows = (query.order_by(models.Inspection.created_at.desc(), models.Inspection.id.desc())
+            .limit(limit + 1).all())
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    next_cursor = None
+    if has_more and rows:
+        last = rows[-1]
+        next_cursor = base64.urlsafe_b64encode(
+            f"{last.created_at.isoformat()}|{last.id}".encode()).decode()
+    return {"data": [inspection_out(db, r, detail=False) for r in rows],
+            "next_cursor": next_cursor, "has_more": has_more}
+
+
+@router.get("/inspections/{inspection_id}", response_model=schemas.InspectionOut)
+def get_inspection(inspection_id: uuid.UUID,
+                   user: models.User = Depends(require_permission("inspections:read")),
+                   db: Session = Depends(get_db)):
+    return inspection_out(db, _get_visible(db, user, inspection_id))
+
+
+@router.patch("/inspections/{inspection_id}", response_model=schemas.InspectionOut)
+def patch_inspection(inspection_id: uuid.UUID, body: schemas.InspectionPatch,
+                     user: models.User = Depends(require_permission("inspections:update")),
+                     db: Session = Depends(get_db)):
+    insp = _get_editable_draft(db, user, inspection_id, body.expected_version)
+    if body.surface_grade_id and not db.query(models.SurfaceGrade).filter_by(
+            id=body.surface_grade_id).first():
+        raise ApiError(422, "VALIDATION_ERROR", "Unknown surface grade",
+                       {"fields": {"surface_grade_id": ["not found"]}})
+    for field in ("batch_lot", "surface_grade_id", "grade_note"):
+        value = getattr(body, field)
+        if value is not None:
+            setattr(insp, field, value)
+    insp.version += 1
+    audit(db, user, "INSPECTION_UPDATED", "inspection", insp.id)
+    db.commit()
+    return inspection_out(db, _load_inspection(db, insp.id))
+
+
+@router.put("/inspections/{inspection_id}/checkpoints", response_model=schemas.InspectionOut)
+def put_checkpoints(inspection_id: uuid.UUID, body: schemas.CheckpointResultsRequest,
+                    user: models.User = Depends(require_permission("inspections:update")),
+                    db: Session = Depends(get_db)):
+    insp = _get_editable_draft(db, user, inspection_id, body.expected_version)
+    by_cp = {r.checkpoint_id: r for r in insp.checkpoint_results}
+    for item in body.results:
+        row = by_cp.get(item.checkpoint_id)
+        if not row:
+            raise ApiError(422, "VALIDATION_ERROR", "Checkpoint not part of this inspection",
+                           {"fields": {"checkpoint_id": [str(item.checkpoint_id)]}})
+        row.result_value = item.result_value
+        row.numeric_value = item.numeric_value
+        row.remark = item.remark
+    insp.version += 1
+    audit(db, user, "INSPECTION_CHECKPOINTS_UPDATED", "inspection", insp.id,
+          after={"count": len(body.results)})
+    db.commit()
+    return inspection_out(db, _load_inspection(db, insp.id))
+
+
+@router.put("/inspections/{inspection_id}/barcodes", response_model=schemas.InspectionOut)
+def put_barcodes(inspection_id: uuid.UUID, body: schemas.BarcodesRequest,
+                 user: models.User = Depends(require_permission("inspections:update")),
+                 db: Session = Depends(get_db)):
+    insp = _get_editable_draft(db, user, inspection_id, body.expected_version)
+    patterns = get_setting(db, "barcode.patterns", {}) or {}
+    existing = {b.barcode_type: b for b in insp.barcodes}
+    seen_values: dict[str, str] = {}
+    for item in body.barcodes:
+        if item.barcode_type not in BARCODE_TYPES:
+            raise ApiError(422, "VALIDATION_ERROR", f"Unknown barcode type {item.barcode_type}",
+                           {"fields": {"barcode_type": ["must be INTERNAL, EXTERNAL or BIN_CARD"]}})
+        if item.scan_source == "MANUAL" and not item.manual_reason:
+            raise ApiError(422, "VALIDATION_ERROR", "Manual barcode entry requires a reason",
+                           {"fields": {"manual_reason": ["required for MANUAL entry"]}})
+        normalized = normalize_barcode(item.value)
+        if normalized in seen_values:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "Same barcode value used for two barcode types",
+                           {"fields": {"value": ["duplicate within inspection"]}})
+        seen_values[normalized] = item.barcode_type
+        valid_format = validate_barcode_format(normalized, patterns.get(item.barcode_type))
+        duplicate = (db.query(models.InspectionBarcode)
+                     .filter(models.InspectionBarcode.normalized_value == normalized,
+                             models.InspectionBarcode.inspection_id != insp.id).first())
+        validation = ("INVALID_FORMAT" if not valid_format
+                      else "DUPLICATE_WARNING" if duplicate else "VALID")
+        row = existing.get(item.barcode_type)
+        if row is None:
+            row = models.InspectionBarcode(inspection_id=insp.id,
+                                           barcode_type=item.barcode_type,
+                                           value=item.value, normalized_value=normalized)
+            db.add(row)
+        elif row.normalized_value != normalized:
+            audit(db, user, "BARCODE_CORRECTED", "inspection", insp.id,
+                  before={"type": item.barcode_type, "value": row.value},
+                  after={"type": item.barcode_type, "value": item.value,
+                         "reason": item.manual_reason})
+            row.value = item.value
+            row.normalized_value = normalized
+        row.scan_source = item.scan_source
+        row.manual_reason = item.manual_reason
+        row.scanned_by = user.id
+        row.scanned_at = item.scanned_at or utcnow()
+        row.validation_status = validation
+        row.validated_at = utcnow()
+    insp.version += 1
+    audit(db, user, "INSPECTION_BARCODES_UPDATED", "inspection", insp.id,
+          after={"types": [b.barcode_type for b in body.barcodes]})
+    db.commit()
+    return inspection_out(db, _load_inspection(db, insp.id))
+
+
+@router.post("/inspections/{inspection_id}/submit", response_model=schemas.SubmitResponse)
+def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
+                      idempotency_key: str | None = Header(default=None),
+                      user: models.User = Depends(require_permission("inspections:submit")),
+                      db: Session = Depends(get_db)):
+    replay = _idempotency_replay(db, user, idempotency_key,
+                                 f"POST /inspections/{inspection_id}/submit",
+                                 body.model_dump(mode="json"))
+    if isinstance(replay, models.IdempotencyKey):
+        return Response(content=json.dumps(replay.response_body),
+                        status_code=replay.response_status, media_type="application/json")
+    insp = _get_editable_draft(db, user, inspection_id, body.expected_version)
+    tv = db.query(models.InspectionTemplateVersion).filter_by(id=insp.template_version_id).first()
+    rule_set = tv.rule_set if tv else dict(models.DEFAULT_RULE_SET)
+
+    cp_inputs = [{"code": r.checkpoint.code, "snapshot": r.snapshot or {},
+                  "result_value": r.result_value,
+                  "numeric_value": float(r.numeric_value) if r.numeric_value is not None else None}
+                 for r in insp.checkpoint_results]
+    barcode_inputs = [{"barcode_type": b.barcode_type, "normalized_value": b.normalized_value,
+                       "validation_status": b.validation_status} for b in insp.barcodes]
+    grade_code = insp.surface_grade.code if insp.surface_grade else None
+
+    required_photo_cp = {r.checkpoint_id for r in insp.checkpoint_results
+                         if (r.snapshot or {}).get("is_enabled") and (r.snapshot or {}).get("photo_required")}
+    ready_photo_cp = {p.checkpoint_id for p in insp.photos if p.upload_status == "READY"}
+    photos_ready = required_photo_cp.issubset(ready_photo_cp)
+    if get_setting(db, "photos.allow_submit_with_pending", False):
+        photos_ready = True
+
+    result = calculate_status(cp_inputs, barcode_inputs, grade_code, rule_set,
+                              required_photos_ready=photos_ready)
+    if result["missing"]:
+        raise ApiError(422, "INCOMPLETE_INSPECTION",
+                       "Inspection is incomplete; complete missing items before submit",
+                       {"missing": result["missing"]})
+
+    # Persist verdicts + snapshot already stored; assign number; advance state
+    for r in insp.checkpoint_results:
+        r.verdict = result["verdicts"].get(r.checkpoint.code, "UNSET")
+    if not insp.inspection_number:
+        year = utcnow().year
+        count = (db.query(func.count(models.Inspection.id))
+                 .filter(models.Inspection.inspection_number.like(f"FPA-{year}-%")).scalar() or 0)
+        insp.inspection_number = f"FPA-{year}-{count + 1:06d}"
+    insp.status = result["status"]  # backend-calculated; client status never trusted
+    insp.status_reasons = result["reasons"]
+    insp.rule_set_version = tv.rule_set_version if tv else None
+    insp.status_inputs_hash = inputs_hash(cp_inputs, barcode_inputs, grade_code,
+                                          insp.rule_set_version)
+    insp.submitted_at = utcnow()
+    insp.version += 1
+    audit(db, user, "INSPECTION_SUBMITTED", "inspection", insp.id,
+          after={"status": insp.status, "inspection_number": insp.inspection_number,
+                 "reasons": [r["code"] for r in result["reasons"]]})
+
+    if insp.status in ("REJECTED", "UNDER_REVIEW"):
+        notify_role(db, "QUALITY_ENGINEER",
+                    "INSPECTION_REJECTED" if insp.status == "REJECTED" else "REVIEW_REQUESTED",
+                    f"FPA {insp.inspection_number} {insp.status.replace('_', ' ').lower()}",
+                    f"Machine {insp.machine.code if insp.machine else ''} inspection "
+                    f"{insp.inspection_number} needs Quality review.",
+                    entity_type="inspection", entity_id=insp.id,
+                    dedupe_prefix=f"submit:{insp.id}:{insp.version}",
+                    exclude_user_id=user.id)
+    notify(db, user.id, "INSPECTION_SUBMITTED", f"FPA {insp.inspection_number} submitted",
+           f"Status calculated by system: {insp.status}",
+           entity_type="inspection", entity_id=insp.id,
+           dedupe_key=f"submitted:{insp.id}:{insp.version}")
+
+    out = {"id": str(insp.id), "inspection_number": insp.inspection_number,
+           "status": insp.status, "status_reasons": insp.status_reasons,
+           "submitted_at": insp.submitted_at.isoformat(), "version": insp.version}
+    if isinstance(replay, tuple):
+        _idempotency_store(db, user, idempotency_key,
+                           f"POST /inspections/{inspection_id}/submit",
+                           replay[1], 200, out, insp.id)
+    db.commit()
+    return out
+
+
+@router.delete("/inspections/{inspection_id}", response_model=schemas.MessageOut)
+def delete_inspection(inspection_id: uuid.UUID,
+                      user: models.User = Depends(require_permission("inspections:delete")),
+                      db: Session = Depends(get_db)):
+    insp = _get_visible(db, user, inspection_id)
+    if insp.inspector_id != user.id:
+        raise ApiError(403, "FORBIDDEN", "Only the owner can delete a draft")
+    if insp.status != "DRAFT":
+        raise ApiError(409, "INVALID_STATE_TRANSITION",
+                       "Only DRAFT inspections can be deleted; history is preserved")
+    audit(db, user, "INSPECTION_DRAFT_DELETED", "inspection", insp.id)
+    db.query(models.InspectionCheckpoint).filter_by(inspection_id=insp.id).delete()
+    db.query(models.InspectionBarcode).filter_by(inspection_id=insp.id).delete()
+    db.query(models.InspectionPhoto).filter_by(inspection_id=insp.id).delete()
+    db.delete(insp)
+    db.commit()
+    return {"message": "Draft deleted"}
+
+
+@router.get("/inspections/{inspection_id}/revisions", response_model=list[dict])
+def list_revisions(inspection_id: uuid.UUID,
+                   user: models.User = Depends(require_permission("inspections:read")),
+                   db: Session = Depends(get_db)):
+    insp = _get_visible(db, user, inspection_id)
+    rows = (db.query(models.InspectionRevision)
+            .filter(or_(models.InspectionRevision.inspection_id == insp.id,
+                        models.InspectionRevision.superseding_inspection_id == insp.id))
+            .order_by(models.InspectionRevision.created_at).all())
+    return [{"id": str(r.id), "inspection_id": str(r.inspection_id),
+             "superseding_inspection_id": str(r.superseding_inspection_id) if r.superseding_inspection_id else None,
+             "revision_number": r.revision_number, "reason": r.reason,
+             "status": r.status, "created_at": r.created_at.isoformat()} for r in rows]
+
+
+@router.post("/inspections/barcode-lookup", response_model=schemas.CursorPageOut)
+def barcode_lookup(value: str = Query(...),
+                   user: models.User = Depends(require_permission("inspections:review")),
+                   db: Session = Depends(get_db)):
+    normalized = normalize_barcode(value)
+    rows = (db.query(models.Inspection)
+            .join(models.InspectionBarcode)
+            .filter(models.InspectionBarcode.normalized_value == normalized)
+            .options(joinedload(models.Inspection.machine),
+                     joinedload(models.Inspection.area),
+                     joinedload(models.Inspection.part_revision)
+                     .joinedload(models.PartRevision.part),
+                     joinedload(models.Inspection.inspector),
+                     joinedload(models.Inspection.barcodes),
+                     joinedload(models.Inspection.checkpoint_results)
+                     .joinedload(models.InspectionCheckpoint.checkpoint),
+                     joinedload(models.Inspection.photos))
+            .order_by(models.Inspection.created_at.desc()).limit(50).all())
+    return {"data": [inspection_out(db, r, detail=False) for r in rows],
+            "next_cursor": None, "has_more": False}
+
+
+# ---------------- Photos ----------------
+@router.post("/inspections/{inspection_id}/photos", response_model=schemas.PhotoOut,
+             status_code=201)
+def create_photo(inspection_id: uuid.UUID, body: schemas.PhotoCreateRequest,
+                 user: models.User = Depends(require_permission("photos:upload")),
+                 db: Session = Depends(get_db)):
+    insp = _get_editable_draft(db, user, inspection_id)
+    if body.content_type not in ("image/jpeg", "image/png", "image/webp"):
+        raise ApiError(422, "VALIDATION_ERROR", "Only JPEG/PNG/WebP images allowed",
+                       {"fields": {"content_type": ["invalid"]}})
+    photo_id = body.id or uuid.uuid4()
+    existing = db.query(models.InspectionPhoto).filter_by(id=photo_id).first()
+    if existing:
+        return _photo_out(existing)
+    ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[body.content_type]
+    photo = models.InspectionPhoto(
+        id=photo_id, inspection_id=insp.id, checkpoint_id=body.checkpoint_id,
+        photo_type=body.photo_type, object_key=f"inspections/{insp.id}/{photo_id}.{ext}",
+        content_type=body.content_type, caption=body.caption,
+        captured_at=body.captured_at, uploaded_by=user.id,
+        upload_status="PENDING_UPLOAD")
+    db.add(photo)
+    audit(db, user, "PHOTO_UPLOAD_STARTED", "inspection", insp.id,
+          after={"photo_id": str(photo_id), "photo_type": body.photo_type})
+    db.commit()
+    db.refresh(photo)
+    out = _photo_out(photo)
+    out["upload_url"] = f"/api/v1/photos/{photo.id}/upload"
+    return out
+
+
+def _photo_out(p: models.InspectionPhoto) -> dict:
+    return {"id": p.id, "inspection_id": p.inspection_id,
+            "checkpoint_id": p.checkpoint_id, "photo_type": p.photo_type,
+            "content_type": p.content_type, "size_bytes": p.size_bytes,
+            "sha256": p.sha256, "upload_status": p.upload_status,
+            "caption": p.caption, "upload_url": None, "created_at": p.created_at}
+
+
+@router.post("/photos/{photo_id}/upload", response_model=schemas.PhotoOut)
+def upload_photo(photo_id: uuid.UUID, file: UploadFile = File(...),
+                 user: models.User = Depends(require_permission("photos:upload")),
+                 db: Session = Depends(get_db)):
+    photo = db.query(models.InspectionPhoto).filter_by(id=photo_id).first()
+    if not photo:
+        raise ApiError(404, "NOT_FOUND", "Photo not found")
+    insp = _get_visible(db, user, photo.inspection_id)
+    if insp.status != "DRAFT":
+        raise ApiError(409, "INVALID_STATE_TRANSITION",
+                       "Photos can only be added to DRAFT inspections")
+    content = file.file.read()
+    if len(content) > settings.max_photo_bytes:
+        raise ApiError(422, "VALIDATION_ERROR", "Photo too large (max 10 MB)",
+                       {"fields": {"file": ["exceeds max size"]}})
+    if file.content_type not in ("image/jpeg", "image/png", "image/webp"):
+        raise ApiError(422, "VALIDATION_ERROR", "Only JPEG/PNG/WebP images allowed",
+                       {"fields": {"file": ["invalid content type"]}})
+    # Magic-byte check (do not trust declared content type alone)
+    magic_ok = (content[:3] == b"\xff\xd8\xff" or content[:8] == b"\x89PNG\r\n\x1a\n"
+                or (content[:4] == b"RIFF" and content[8:12] == b"WEBP"))
+    if not magic_ok:
+        photo.upload_status = "QUARANTINED"
+        audit(db, user, "PHOTO_QUARANTINED", "inspection", insp.id,
+              after={"photo_id": str(photo_id), "reason": "magic byte mismatch"})
+        db.commit()
+        raise ApiError(422, "VALIDATION_ERROR", "File content is not a valid image",
+                       {"fields": {"file": ["invalid image content"]}})
+    with open(storage_path(photo.object_key), "wb") as fh:
+        fh.write(content)
+    photo.size_bytes = len(content)
+    photo.sha256 = hashlib.sha256(content).hexdigest()
+    photo.upload_status = "READY"
+    photo.finalized_at = utcnow()
+    audit(db, user, "PHOTO_UPLOADED", "inspection", insp.id,
+          after={"photo_id": str(photo_id), "size_bytes": len(content)})
+    db.commit()
+    db.refresh(photo)
+    return _photo_out(photo)
+
+
+@router.post("/photos/{photo_id}/finalize", response_model=schemas.PhotoOut)
+def finalize_photo(photo_id: uuid.UUID,
+                   user: models.User = Depends(require_permission("photos:upload")),
+                   db: Session = Depends(get_db)):
+    photo = db.query(models.InspectionPhoto).filter_by(id=photo_id).first()
+    if not photo:
+        raise ApiError(404, "NOT_FOUND", "Photo not found")
+    _get_visible(db, user, photo.inspection_id)
+    path = os.path.join(settings.storage_dir, photo.object_key)
+    if photo.upload_status == "PENDING_UPLOAD" and os.path.exists(path):
+        photo.upload_status = "READY"
+        photo.finalized_at = utcnow()
+        db.commit()
+        db.refresh(photo)
+    return _photo_out(photo)
+
+
+@router.get("/photos/{photo_id}/download-url", response_model=schemas.DownloadUrlOut)
+def photo_download_url(photo_id: uuid.UUID,
+                       user: models.User = Depends(require_permission("inspections:read")),
+                       db: Session = Depends(get_db)):
+    photo = db.query(models.InspectionPhoto).filter_by(id=photo_id).first()
+    if not photo:
+        raise ApiError(404, "NOT_FOUND", "Photo not found")
+    _get_visible(db, user, photo.inspection_id)
+    return {"url": f"/api/v1/photos/{photo.id}/content", "expires_in_seconds": 900}
+
+
+@router.get("/photos/{photo_id}/content")
+def photo_content(photo_id: uuid.UUID,
+                  user: models.User = Depends(require_permission("inspections:read")),
+                  db: Session = Depends(get_db)):
+    photo = db.query(models.InspectionPhoto).filter_by(id=photo_id).first()
+    if not photo or photo.upload_status != "READY":
+        raise ApiError(404, "NOT_FOUND", "Photo not available")
+    _get_visible(db, user, photo.inspection_id)
+    path = os.path.join(settings.storage_dir, photo.object_key)
+    if not os.path.exists(path):
+        raise ApiError(404, "NOT_FOUND", "Photo file missing")
+    with open(path, "rb") as fh:
+        content = fh.read()
+    return Response(content=content, media_type=photo.content_type,
+                    headers={"Content-Disposition": f'inline; filename="{photo.id}"',
+                             "X-Content-Type-Options": "nosniff"})
+
+
+@router.delete("/photos/{photo_id}", response_model=schemas.MessageOut)
+def delete_photo(photo_id: uuid.UUID,
+                 user: models.User = Depends(require_permission("photos:upload")),
+                 db: Session = Depends(get_db)):
+    photo = db.query(models.InspectionPhoto).filter_by(id=photo_id).first()
+    if not photo:
+        raise ApiError(404, "NOT_FOUND", "Photo not found")
+    insp = _get_visible(db, user, photo.inspection_id)
+    if insp.status != "DRAFT":
+        raise ApiError(409, "INVALID_STATE_TRANSITION",
+                       "Photos of submitted inspections cannot be deleted")
+    audit(db, user, "PHOTO_DELETED", "inspection", insp.id,
+          after={"photo_id": str(photo_id)})
+    db.delete(photo)
+    db.commit()
+    return {"message": "Photo deleted"}
+
+
+# ---------------- Reviews ----------------
+@router.get("/reviews/queue", response_model=schemas.CursorPageOut)
+def review_queue(status: str = "REJECTED,UNDER_REVIEW",
+                 limit: int = Query(25, ge=1, le=100),
+                 user: models.User = Depends(require_permission("inspections:review")),
+                 db: Session = Depends(get_db)):
+    statuses = [s.strip() for s in status.split(",")]
+    rows = (db.query(models.Inspection)
+            .options(joinedload(models.Inspection.machine),
+                     joinedload(models.Inspection.area),
+                     joinedload(models.Inspection.part_revision)
+                     .joinedload(models.PartRevision.part),
+                     joinedload(models.Inspection.inspector),
+                     joinedload(models.Inspection.barcodes),
+                     joinedload(models.Inspection.checkpoint_results)
+                     .joinedload(models.InspectionCheckpoint.checkpoint),
+                     joinedload(models.Inspection.photos))
+            .filter(models.Inspection.status.in_(statuses))
+            .order_by(models.Inspection.submitted_at.asc()).limit(limit).all())
+    return {"data": [inspection_out(db, r, detail=False) for r in rows],
+            "next_cursor": None, "has_more": False}
+
+
+@router.post("/inspections/{inspection_id}/reviews", response_model=schemas.ReviewResponse)
+def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
+                      user: models.User = Depends(require_permission("inspections:review")),
+                      db: Session = Depends(get_db)):
+    insp = _load_inspection(db, inspection_id)
+    if not insp:
+        raise ApiError(404, "NOT_FOUND", "Inspection not found")
+    action = body.action.upper()
+    if action not in ("APPROVE", "REJECT_CONFIRM", "REQUEST_REVISION", "CLOSE",
+                      "ESCALATE", "COMMENT"):
+        raise ApiError(422, "VALIDATION_ERROR", f"Unknown review action {action}",
+                       {"fields": {"action": ["unknown"]}})
+    four_eyes = get_setting(db, "review.four_eyes", True)
+    if four_eyes and insp.inspector_id == user.id and action != "COMMENT":
+        raise ApiError(403, "FORBIDDEN",
+                       "Four-eyes rule: reviewer cannot be the inspector who submitted")
+    from_status = insp.status
+    revision_id = None
+    transitions = {
+        "APPROVE": ({"UNDER_REVIEW", "REJECTED"}, "APPROVED"),
+        "REJECT_CONFIRM": ({"UNDER_REVIEW", "REJECTED"}, "REJECTED"),
+        "ESCALATE": ({"REJECTED"}, "UNDER_REVIEW"),
+        "CLOSE": ({"APPROVED", "REJECTED"}, "CLOSED"),
+        "REQUEST_REVISION": ({"REJECTED", "UNDER_REVIEW"}, None),
+        "COMMENT": (set(models.INSPECTION_STATUSES), None),
+    }
+    allowed_from, to_status = transitions[action]
+    if from_status not in allowed_from:
+        raise ApiError(409, "INVALID_STATE_TRANSITION",
+                       f"Cannot {action} an inspection in {from_status} state")
+    if action in ("APPROVE", "REJECT_CONFIRM", "REQUEST_REVISION") and not body.comment:
+        raise ApiError(422, "VALIDATION_ERROR", "Review comment is required",
+                       {"fields": {"comment": ["required"]}})
+
+    if action == "REQUEST_REVISION":
+        # New draft record pre-filled from original; original immutable (LLD §6)
+        new_insp = models.Inspection(
+            machine_id=insp.machine_id, area_id=insp.area_id,
+            part_revision_id=insp.part_revision_id,
+            template_version_id=insp.template_version_id,
+            inspector_id=insp.inspector_id, status="DRAFT",
+            surface_grade_id=insp.surface_grade_id, batch_lot=insp.batch_lot,
+            revision_number=insp.revision_number + 1)
+        db.add(new_insp)
+        db.flush()
+        for r in insp.checkpoint_results:
+            db.add(models.InspectionCheckpoint(
+                inspection_id=new_insp.id, checkpoint_id=r.checkpoint_id,
+                checkpoint_version_id=r.checkpoint_version_id, snapshot=dict(r.snapshot or {}),
+                result_value=r.result_value, numeric_value=r.numeric_value,
+                remark=r.remark, verdict="UNSET"))
+        for b in insp.barcodes:
+            db.add(models.InspectionBarcode(
+                inspection_id=new_insp.id, barcode_type=b.barcode_type, value=b.value,
+                normalized_value=b.normalized_value, scan_source=b.scan_source,
+                validation_status=b.validation_status))
+        db.add(models.InspectionRevision(
+            inspection_id=insp.id, superseding_inspection_id=new_insp.id,
+            revision_number=new_insp.revision_number, requested_by=user.id,
+            reason=body.comment, status="IN_PROGRESS"))
+        revision_id = new_insp.id
+        to_status = from_status
+        notify(db, insp.inspector_id, "CORRECTION_REQUESTED",
+               f"Correction requested for {insp.inspection_number}",
+               body.comment, entity_type="inspection", entity_id=new_insp.id,
+               dedupe_key=f"revision:{new_insp.id}")
+    elif action == "COMMENT":
+        to_status = from_status
+    else:
+        insp.status = to_status
+        if to_status == "CLOSED":
+            insp.closed_at = utcnow()
+        insp.version += 1
+        notify(db, insp.inspector_id,
+               "INSPECTION_APPROVED" if to_status == "APPROVED"
+               else "INSPECTION_REJECTED" if to_status == "REJECTED" else "REVIEW_UPDATED",
+               f"FPA {insp.inspection_number}: {to_status.replace('_', ' ').lower()}",
+               body.comment or f"Quality review action: {action}",
+               entity_type="inspection", entity_id=insp.id,
+               dedupe_key=f"review:{insp.id}:{insp.version}:{action}")
+
+    review = models.QualityReview(
+        inspection_id=insp.id, reviewer_id=user.id, action=action,
+        from_status=from_status, to_status=to_status,
+        reason_code=body.reason_code, comment=body.comment)
+    db.add(review)
+    db.flush()
+    audit(db, user, f"REVIEW_{action}", "inspection", insp.id,
+          before={"status": from_status}, after={"status": to_status})
+    db.commit()
+    return {"inspection_id": insp.id, "from_status": from_status,
+            "to_status": to_status, "review_id": review.id,
+            "revision_inspection_id": revision_id}
+
+
+@router.post("/inspections/{inspection_id}/close", response_model=schemas.ReviewResponse)
+def close_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
+                     user: models.User = Depends(require_permission("inspections:review")),
+                     db: Session = Depends(get_db)):
+    body.action = "CLOSE"
+    return review_inspection(inspection_id, body, user, db)
