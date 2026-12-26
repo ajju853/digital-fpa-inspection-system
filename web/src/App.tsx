@@ -3,7 +3,7 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
 import { api } from './api';
-import { NAV, can, canBulkImport, canQrLabels, canViewGrades, canViewIntelligence, homePath, isInspectorOnly, primaryRoleLabel } from './permissions';
+import { can, canBulkImport, canQrLabels, canViewGauges, canViewGoldenSamples, canViewGrades, canViewIntelligence, homePath, isInspectorOnly, navGroupsFor, primaryRoleLabel } from './permissions';
 import { Icon, Logo, initials } from './ui';
 import type { CursorPage, Inspection, User } from './types';
 
@@ -15,6 +15,7 @@ const ReviewQueue = lazy(() => import('./pages/ReviewQueue'));
 const Machines = lazy(() => import('./pages/Machines'));
 const Parts = lazy(() => import('./pages/Parts'));
 const Templates = lazy(() => import('./pages/Templates'));
+const GoldenSamples = lazy(() => import('./pages/GoldenSamples'));
 const Grades = lazy(() => import('./pages/Grades'));
 const Reports = lazy(() => import('./pages/Reports'));
 const QualityIntelligence = lazy(() => import('./pages/QualityIntelligence'));
@@ -24,6 +25,8 @@ const Settings = lazy(() => import('./pages/Settings'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const BulkImport = lazy(() => import('./pages/BulkImport'));
 const QrLabels = lazy(() => import('./pages/QrLabels'));
+const Gauges = lazy(() => import('./pages/Gauges'));
+const ShopFloorTv = lazy(() => import('./pages/ShopFloorTv'));
 
 function Guard({ allow, children }: { allow: (u: User) => boolean; children: ReactNode }) {
   const { user } = useAuth();
@@ -47,6 +50,7 @@ const TITLES: [string, string, string][] = [
   ['/inspections', 'Inspections', 'First Piece Approval register'],
   ['/machines', 'Machines', '41 stations · QR identity'],
   ['/parts', 'Parts', 'Part numbers & revisions'],
+  ['/golden-samples', 'Golden Samples', 'Master reference photos · visual aid only'],
   ['/templates', 'Templates & Checkpoints', '20-checkpoint FPA configuration'],
   ['/grades', 'Surface Grades', 'Grade A / B / C references'],
   ['/reports', 'Reports', 'R1–R10 · Excel & PDF'],
@@ -56,6 +60,7 @@ const TITLES: [string, string, string][] = [
   ['/settings', 'Settings', 'System & quality policy'],
   ['/bulk-import', 'Bulk Import', 'Machines · Parts · Checkpoints from Excel'],
   ['/qr-labels', 'QR Labels', 'Print-ready machine QR labels'],
+  ['/gauges', 'Gauge Calibration', 'Gauge master · Calibration validity · Expiry reports'],
   ['/notifications', 'Notifications', 'Your quality inbox'],
 ];
 
@@ -94,14 +99,18 @@ function Shell({ children }: { children: ReactNode }) {
           </div>
         </div>
         <nav className="nav" aria-label="Primary">
-          <div className="nav-label">Portal</div>
-          {NAV.filter((n) => n.visible(user)).map((n) => (
-            <NavLink key={n.to} to={n.to} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-              <Icon name={n.icon} size={18} />
-              {n.to === '/inspections' && isInspectorOnly(user) ? 'My Inspections' : n.label}
-              {n.badge === 'review' && reviewCount > 0 && <span className="nav-badge" aria-label={`${reviewBadge} awaiting review`}>{reviewBadge}</span>}
-              {n.badge === 'notifications' && unread > 0 && <span className="nav-badge soft">{unread}</span>}
-            </NavLink>
+          {navGroupsFor(user).map((g) => (
+            <div key={g.label} className="nav-group" role="group" aria-label={g.label}>
+              <div className="nav-label">{g.label}</div>
+              {g.items.map((n) => (
+                <NavLink key={n.to} to={n.to} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+                  <Icon name={n.icon} size={18} />
+                  {n.to === '/inspections' && isInspectorOnly(user) ? 'My Inspections' : n.label}
+                  {n.badge === 'review' && reviewCount > 0 && <span className="nav-badge" aria-label={`${reviewBadge} awaiting review`}>{reviewBadge}</span>}
+                  {n.badge === 'notifications' && unread > 0 && <span className="nav-badge soft">{unread}</span>}
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
         <div className="sidebar-foot">
@@ -143,6 +152,8 @@ export default function App() {
     <Suspense fallback={fallback}>
       <Routes>
         <Route path="/login" element={<Login />} />
+        {/* Shop-floor TV: full-screen read-only, outside Shell (no nav) */}
+        <Route path="/tv" element={<Guard allow={() => true}><ShopFloorTv /></Guard>} />
         <Route path="/" element={<Navigate to={user ? homePath(user) : '/login'} replace />} />
         <Route path="/dashboard" element={<Shell><Guard allow={(u) => can(u, 'dashboard:read')}><Dashboard /></Guard></Shell>} />
         <Route path="/reviews" element={<Shell><Guard allow={(u) => can(u, 'inspections:review')}><ReviewQueue /></Guard></Shell>} />
@@ -150,6 +161,7 @@ export default function App() {
         <Route path="/inspections/:id" element={<Shell><Guard allow={(u) => can(u, 'inspections:read')}><InspectionDetail /></Guard></Shell>} />
         <Route path="/machines" element={<Shell><Guard allow={(u) => can(u, 'machines:read') && !isInspectorOnly(u)}><Machines /></Guard></Shell>} />
         <Route path="/parts" element={<Shell><Guard allow={(u) => can(u, 'parts:read') && !isInspectorOnly(u)}><Parts /></Guard></Shell>} />
+        <Route path="/golden-samples" element={<Shell><Guard allow={(u) => canViewGoldenSamples(u)}><GoldenSamples /></Guard></Shell>} />
         <Route path="/templates" element={<Shell><Guard allow={(u) => can(u, 'templates:read')}><Templates /></Guard></Shell>} />
         <Route path="/grades" element={<Shell><Guard allow={(u) => canViewGrades(u)}><Grades /></Guard></Shell>} />
         <Route path="/reports" element={<Shell><Guard allow={(u) => can(u, 'reports:generate')}><Reports /></Guard></Shell>} />
@@ -159,6 +171,7 @@ export default function App() {
         <Route path="/settings" element={<Shell><Guard allow={(u) => can(u, 'settings:read') || can(u, 'settings:manage')}><Settings /></Guard></Shell>} />
         <Route path="/bulk-import" element={<Shell><Guard allow={(u) => canBulkImport(u)}><BulkImport /></Guard></Shell>} />
         <Route path="/qr-labels" element={<Shell><Guard allow={(u) => canQrLabels(u)}><QrLabels /></Guard></Shell>} />
+        <Route path="/gauges" element={<Shell><Guard allow={(u) => canViewGauges(u)}><Gauges /></Guard></Shell>} />
         <Route path="/notifications" element={<Shell><Notifications /></Shell>} />
         <Route path="*" element={<Navigate to={user ? homePath(user) : '/login'} replace />} />
       </Routes>

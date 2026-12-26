@@ -74,7 +74,7 @@ export default function Parts() {
               action={manage ? <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}><Icon name="plus" size={15} /> Add Part</button> : undefined} />
           : (
             <div className="table-wrap"><table>
-              <thead><tr><th>Part Number</th><th>Name</th><th>Revisions</th><th>Status</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+              <thead><tr><th>Part Number</th><th>Name</th><th>Revisions</th><th>Status</th>{manage && <th style={{ textAlign: 'right' }}>Actions</th>}</tr></thead>
               <tbody>
                 {rows.map((p) => (
                   <tr key={p.id} style={p.is_active ? undefined : { opacity: 0.55 }}>
@@ -85,12 +85,12 @@ export default function Parts() {
                         Rev {r.revision_code}{r.is_current ? ' · current' : ''}
                       </span>))}</td>
                     <td><span className={`pill ${p.is_active ? 'pill-ok' : 'pill-muted'}`}><><i className="pill-dot" />{p.is_active ? 'Active' : 'Inactive'}</></span></td>
-                    <td><div className="row-actions">
+                    {manage && <td><div className="row-actions">
                       {manage && <button type="button" className="btn btn-sm" onClick={() => setRevFor(p)}><Icon name="plus" size={13} /> Revision</button>}
                       {manage && <button type="button" className="btn btn-sm" onClick={() => { setEditing(p); setForm({ part_number: p.part_number, name: p.name, description: p.description ?? '', revision_code: 'A' }); }}>Edit</button>}
                       {manage && <button type="button" className="btn btn-sm" disabled={toggle.isPending}
                         onClick={() => { if (!p.is_active || window.confirm(`Deactivate part ${p.part_number}?`)) toggle.mutate(p); }}>{p.is_active ? 'Deactivate' : 'Activate'}</button>}
-                    </div></td>
+                    </div></td>}
                   </tr>
                 ))}
               </tbody>

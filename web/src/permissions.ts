@@ -30,24 +30,41 @@ export function primaryRoleLabel(user: User | null): string {
   return ROLE_LABELS[top] ?? top;
 }
 
-export interface NavItem { to: string; label: string; icon: string; visible: (u: User | null) => boolean; badge?: 'review' | 'notifications'; }
+export type NavGroup = 'Operations' | 'Setup' | 'Admin';
+export const NAV_GROUPS: NavGroup[] = ['Operations', 'Setup', 'Admin'];
+
+export interface NavItem { to: string; label: string; icon: string; group: NavGroup; visible: (u: User | null) => boolean; badge?: 'review' | 'notifications'; }
+
+/**
+ * Sidebar sections in display order. Visibility rules are exactly the
+ * per-item `visible` predicates — grouping changes presentation only, and
+ * empty groups (e.g. Admin for a Quality Engineer) are omitted.
+ */
+export function navGroupsFor(user: User | null): { label: NavGroup; items: NavItem[] }[] {
+  return NAV_GROUPS
+    .map((label) => ({ label, items: NAV.filter((n) => n.group === label && n.visible(user)) }))
+    .filter((g) => g.items.length > 0);
+}
 
 export const NAV: NavItem[] = [
-  { to: '/dashboard', label: 'Dashboard', icon: 'grid', visible: (u) => can(u, 'dashboard:read') },
-  { to: '/reviews', label: 'Quality Review', icon: 'shield', badge: 'review', visible: (u) => can(u, 'inspections:review') },
-  { to: '/inspections', label: 'Inspections', icon: 'clipboard', visible: (u) => can(u, 'inspections:read') },
-  { to: '/machines', label: 'Machines', icon: 'factory', visible: (u) => can(u, 'machines:read') && !isInspectorOnly(u) },
-  { to: '/parts', label: 'Parts', icon: 'box', visible: (u) => can(u, 'parts:read') && !isInspectorOnly(u) },
-  { to: '/templates', label: 'Templates & Checkpoints', icon: 'list', visible: (u) => can(u, 'templates:read') },
-  { to: '/grades', label: 'Surface Grades', icon: 'layers', visible: (u) => canViewGrades(u) },
-  { to: '/reports', label: 'Reports', icon: 'chart', visible: (u) => can(u, 'reports:generate') },
-  { to: '/bulk-import', label: 'Bulk Import', icon: 'upload', visible: (u) => canBulkImport(u) },
-  { to: '/qr-labels', label: 'QR Labels', icon: 'qr', visible: (u) => canQrLabels(u) },
-  { to: '/intelligence', label: 'Quality Intelligence', icon: 'zap', visible: (u) => canViewIntelligence(u) },
-  { to: '/users', label: 'Users', icon: 'users', visible: (u) => can(u, 'users:read') },
-  { to: '/audit', label: 'Audit Logs', icon: 'scroll', visible: (u) => can(u, 'audit:read') },
-  { to: '/settings', label: 'Settings', icon: 'gear', visible: (u) => canAny(u, ['settings:read', 'settings:manage']) },
-  { to: '/notifications', label: 'Notifications', icon: 'bell', badge: 'notifications', visible: (u) => !!u },
+  { to: '/dashboard', label: 'Dashboard', icon: 'grid', group: 'Operations', visible: (u) => can(u, 'dashboard:read') },
+  { to: '/tv', label: 'Shop Floor TV', icon: 'factory', group: 'Operations', visible: (u) => !!u && !isInspectorOnly(u) },
+  { to: '/reviews', label: 'Quality Review', icon: 'shield', group: 'Operations', badge: 'review', visible: (u) => can(u, 'inspections:review') },
+  { to: '/inspections', label: 'Inspections', icon: 'clipboard', group: 'Operations', visible: (u) => can(u, 'inspections:read') },
+  { to: '/machines', label: 'Machines', icon: 'factory', group: 'Setup', visible: (u) => can(u, 'machines:read') && !isInspectorOnly(u) },
+  { to: '/parts', label: 'Parts', icon: 'box', group: 'Setup', visible: (u) => can(u, 'parts:read') && !isInspectorOnly(u) },
+  { to: '/golden-samples', label: 'Golden Samples', icon: 'camera', group: 'Setup', visible: (u) => canViewGoldenSamples(u) },
+  { to: '/templates', label: 'Templates & Checkpoints', icon: 'list', group: 'Setup', visible: (u) => can(u, 'templates:read') },
+  { to: '/grades', label: 'Surface Grades', icon: 'layers', group: 'Setup', visible: (u) => canViewGrades(u) },
+  { to: '/reports', label: 'Reports', icon: 'chart', group: 'Operations', visible: (u) => can(u, 'reports:generate') },
+  { to: '/bulk-import', label: 'Bulk Import', icon: 'upload', group: 'Setup', visible: (u) => canBulkImport(u) },
+  { to: '/qr-labels', label: 'QR Labels', icon: 'qr', group: 'Setup', visible: (u) => canQrLabels(u) },
+  { to: '/gauges', label: 'Gauge Calibration', icon: 'award', group: 'Setup', visible: (u) => canViewGauges(u) },
+  { to: '/intelligence', label: 'Quality Intelligence', icon: 'zap', group: 'Operations', visible: (u) => canViewIntelligence(u) },
+  { to: '/users', label: 'Users', icon: 'users', group: 'Admin', visible: (u) => can(u, 'users:read') },
+  { to: '/audit', label: 'Audit Logs', icon: 'scroll', group: 'Admin', visible: (u) => can(u, 'audit:read') },
+  { to: '/settings', label: 'Settings', icon: 'gear', group: 'Admin', visible: (u) => canAny(u, ['settings:read', 'settings:manage']) },
+  { to: '/notifications', label: 'Notifications', icon: 'bell', group: 'Operations', badge: 'notifications', visible: (u) => !!u },
 ];
 
 export function homePath(user: User | null): string {
@@ -73,9 +90,26 @@ export function canQrLabels(user: User | null): boolean {
   return can(user, 'machines:manage');
 }
 
+/** Gauge Calibration visibility — gauges:read (all roles) but the web
+ * portal page is for QE/QM/Admin; inspectors select gauges in mobile.
+ * Role fallback mirrors canViewGrades so nav never disappears if a
+ * permission grant lags; the backend enforces gauges:read/manage. */
+export function canViewGauges(user: User | null): boolean {
+  return (can(user, 'gauges:read') && !isInspectorOnly(user))
+    || hasRole(user, 'QUALITY_ENGINEER', 'QUALITY_MANAGER', 'ADMINISTRATOR');
+}
+
 /** Quality Intelligence visibility — same rule for nav and route guard.
  * Backend requires quality_alerts:read (all roles have it); dashboard:read
  * is accepted too so QE/QM/Admin nav never disappears if permissions lag. */
 export function canViewIntelligence(user: User | null): boolean {
   return canAny(user, ['quality_alerts:read', 'machine_health:read', 'shift_handover:read', 'dashboard:read']);
+}
+
+/** Golden Samples visibility — QE/QM manage master photos (backend enforces
+ * that role gate for create/edit/approve/supersede); Administrator may view
+ * the effective reference read-only, like Grades. Inspectors use the mobile
+ * overlay, not this management page. */
+export function canViewGoldenSamples(user: User | null): boolean {
+  return hasRole(user, 'QUALITY_ENGINEER', 'QUALITY_MANAGER', 'ADMINISTRATOR');
 }

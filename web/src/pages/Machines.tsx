@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type MouseEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiBlob, downloadBlob, qs } from '../api';
 import { useAuth } from '../auth';
@@ -16,6 +16,32 @@ export default function Machines() {
   const [areaId, setAreaId] = useState('ALL');
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Machine | 'new' | null>(null);
+  // ⋯ overflow menu (Edit / Activate / Deactivate), fixed-positioned from
+  // the button rect so .table-wrap overflow never clips it.
+  const [menu, setMenu] = useState<{ machine: Machine; top: number; right: number } | null>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onDown = (e: globalThis.MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('.menu,.menu-wrap')) close();
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [menu]);
+  function toggleMenu(e: MouseEvent<HTMLButtonElement>, m: Machine) {
+    if (menu?.machine.id === m.id) { setMenu(null); return; }
+    const r = e.currentTarget.getBoundingClientRect();
+    setMenu({ machine: m, top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) });
+  }
   const [qrFor, setQrFor] = useState<Machine | null>(null);
   const [form, setForm] = useState({ code: '', name: '', description: '', area_id: '' });
 
@@ -110,7 +136,7 @@ export default function Machines() {
         : rows.length === 0 ? <EmptyState icon="factory" title="No machines match" hint="Try another area or search term." />
         : (
           <div className="table-wrap"><table>
-            <thead><tr><th>Code</th><th>Machine</th><th>Area</th><th>Status</th><th>QR Payload</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+            <thead><tr><th>Code</th><th>Machine</th><th>Area</th><th>Status</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
             <tbody>
               {rows.map((m) => (
                 <tr key={m.id} style={m.is_active ? undefined : { opacity: 0.55 }}>
@@ -118,16 +144,18 @@ export default function Machines() {
                   <td><div style={{ fontWeight: 600 }}>{m.name}</div>{m.description && <div className="td-sub">{m.description}</div>}</td>
                   <td>{m.area?.name ?? '—'}</td>
                   <td><span className={`pill ${m.is_active ? 'pill-ok' : 'pill-muted'}`}><><i className="pill-dot" />{m.is_active ? 'Active' : 'Inactive'}</></span></td>
-                  <td className="mono small" title={m.qr_payload ?? undefined} style={{ maxWidth: 210, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.qr_payload ?? '—'}</td>
                   <td>
                     <div className="row-actions">
                       <button type="button" className="btn btn-sm" onClick={() => setQrFor(m)} title="View QR"><Icon name="qr" size={14} /> QR</button>
                       <button type="button" className="btn btn-sm" onClick={() => copyPayload(m)} title="Copy QR payload" aria-label={`Copy QR payload for ${m.code}`}><Icon name="copy" size={14} /></button>
                       <button type="button" className="btn btn-sm" onClick={() => labelPdf(m)} title="Download QR label PDF"><Icon name="download" size={14} /> Label</button>
-                      {manage && <button type="button" className="btn btn-sm" onClick={() => openForm(m)}>Edit</button>}
                       {manage && (
-                        <button type="button" className={`btn btn-sm ${m.is_active ? '' : 'btn-ok'}`} disabled={toggleActive.isPending}
-                          onClick={() => { if (!m.is_active || window.confirm(`Deactivate ${m.code}? Inspectors will no longer be able to start FPAs on it.`)) toggleActive.mutate(m); }}>{m.is_active ? 'Deactivate' : 'Activate'}</button>
+                        <span className="menu-wrap">
+                          <button type="button" className="btn btn-sm" aria-haspopup="menu" aria-expanded={menu?.machine.id === m.id}
+                            aria-label={`More actions for ${m.code}`} title="More actions" onClick={(e) => toggleMenu(e, m)}>
+                            <Icon name="dots" size={15} />
+                          </button>
+                        </span>
                       )}
                     </div>
                   </td>
@@ -136,6 +164,24 @@ export default function Machines() {
             </tbody>
           </table></div>
         )}
+
+      {menu && manage && (
+        <div className="menu" role="menu" aria-label={`Actions for ${menu.machine.code}`}
+          style={{ top: menu.top, right: menu.right }}>
+          <button type="button" role="menuitem" className="menu-item"
+            onClick={() => { const m = menu.machine; setMenu(null); openForm(m); }}>
+            <Icon name="list" size={15} /> Edit {menu.machine.code}
+          </button>
+          <button type="button" role="menuitem" className={`menu-item ${menu.machine.is_active ? 'danger' : ''}`}
+            disabled={toggleActive.isPending}
+            onClick={() => {
+              const m = menu.machine; setMenu(null);
+              if (!m.is_active || window.confirm(`Deactivate ${m.code}? Inspectors will no longer be able to start FPAs on it.`)) toggleActive.mutate(m);
+            }}>
+            <Icon name={menu.machine.is_active ? 'x' : 'check'} size={15} /> {menu.machine.is_active ? 'Deactivate' : 'Activate'}
+          </button>
+        </div>
+      )}
 
       {editing && (
         <Modal title={editing === 'new' ? 'Add Machine' : `Edit ${editing.code}`} onClose={() => setEditing(null)}>

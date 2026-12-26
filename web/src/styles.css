@@ -93,6 +93,10 @@ h1,h2,h3{margin:0;letter-spacing:-.022em;color:var(--ink)}
 .user-chip b{font-size:13.5px;display:block;line-height:1.15;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
 .user-chip span span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
 .user-chip span{font-size:11.5px;color:var(--muted)}
+/* Initials sit on the blue gradient — must stay white. Without this the
+   .user-chip span rule above (higher specificity than .avatar) paints
+   them muted grey-blue and they vanish against the gradient. */
+.user-chip .avatar{color:#fff;font-size:12.5px}
 .content{padding:28px 30px 52px;max-width:1440px;width:100%;margin:0 auto;animation:pageIn .24s var(--ease) both}
 @keyframes pageIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .page-head{display:flex;align-items:flex-end;gap:18px;margin-bottom:22px;flex-wrap:wrap}
@@ -346,3 +350,105 @@ textarea.input{resize:vertical;min-height:76px}
 .check-cell input,.row-check{width:17px;height:17px;accent-color:var(--primary);cursor:pointer;vertical-align:middle}
 .toggle-row{display:flex;align-items:center;gap:10px;font-size:13.5px;font-weight:600;color:var(--ink)}
 .toggle-row .hint{display:block;font-size:12px;color:var(--muted);font-weight:500}
+
+/* Overflow guard: grid/flex children must be allowed to shrink below their
+   content's min-content width, otherwise wide tables (nowrap headers, pills,
+   action buttons) force the whole page wider than the viewport — seen on
+   Quality Intelligence at 1316px. Tables scroll inside .table-wrap instead. */
+.grid-main>*,.grid-2>*,.grid-3>*,.stack,.card,.content{min-width:0}
+.table-wrap{max-width:100%}
+.row-actions{flex-wrap:wrap}
+@media(max-width:1400px){.grid-main{grid-template-columns:1fr}}
+
+/* shop-floor TV display (full-screen 16:9, read-only) */
+.tv{min-height:100dvh;background:#0B1220;color:#E8EEF7;padding:16px 28px;
+  display:flex;flex-direction:column;gap:10px;font-family:inherit}
+.tv h1,.tv h2,.tv h3{color:#E8EEF7}
+.tv-head{display:flex;justify-content:space-between;align-items:flex-start;gap:20px}
+.tv-head h1{font-size:clamp(26px,2.8vw,44px);margin:0;letter-spacing:-.02em}
+.tv-sub{margin:4px 0 0;color:#9FB2CC;font-size:clamp(15px,1.4vw,22px)}
+.tv-head-right{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.tv-conn{font-size:clamp(16px,1.6vw,26px);font-weight:800}
+.tv-conn-live{color:#34D399}.tv-conn-connecting{color:#FBBF24}
+.tv-conn-reconnecting{color:#FBBF24}.tv-conn-stale{color:#F87171}
+.tv-updated{color:#9FB2CC;font-size:clamp(13px,1.1vw,18px)}
+.tv-stale-banner{background:#7F1D1D;color:#FEE2E2;border:2px solid #F87171;
+  border-radius:14px;padding:14px 20px;font-size:clamp(18px,2vw,30px);font-weight:800}
+.tv-counts{display:grid;grid-template-columns:repeat(6,1fr);gap:12px}
+.tv-count{border-radius:16px;padding:10px 18px;background:#16213A;
+  border:1px solid #26365C;display:flex;flex-direction:column}
+.tv-count b{font-size:clamp(30px,3.2vw,50px);line-height:1}
+.tv-count span{color:#C7D5EA;font-size:clamp(13px,1.2vw,19px);font-weight:650}
+.tv-count.ok b{color:#34D399}.tv-count.ng b{color:#F87171}
+.tv-count.warn b{color:#FBBF24}.tv-count.muted b{color:#94A3B8}
+.tv-controls{display:flex;gap:10px;flex-wrap:wrap}
+.tv-chip{background:#16213A;color:#C7D5EA;border:1px solid #26365C;border-radius:999px;
+  padding:8px 18px;font-size:clamp(14px,1.2vw,19px);font-weight:700;cursor:pointer}
+.tv-chip.active{background:#2563EB;color:#fff;border-color:#2563EB}
+.tv-areas{display:flex;flex-direction:column;gap:10px;flex:1}
+.tv-area h2{font-size:clamp(20px,2vw,30px);margin:0 0 6px;display:flex;
+  gap:18px;align-items:baseline;flex-wrap:wrap}
+.tv-area h2 span{color:#9FB2CC;font-size:clamp(14px,1.3vw,20px);font-weight:600}
+.tv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.tv-machine{border-radius:14px;padding:8px 14px;display:flex;flex-direction:column;
+  gap:2px;border:2px solid #334155;background:#16213A;min-height:52px}
+.tv-machine b{font-size:clamp(20px,1.9vw,30px);letter-spacing:.01em}
+.tv-machine span{font-size:clamp(13px,1.15vw,18px);font-weight:700}
+.tv-machine em{font-style:normal;color:#FCA5A5;font-size:13px;font-weight:700}
+.tv-machine.tone-ok{border-color:#059669;background:rgba(5,150,105,.18)}
+.tv-machine.tone-ok span{color:#34D399}
+.tv-machine.tone-ng{border-color:#DC2626;background:rgba(220,38,38,.20)}
+.tv-machine.tone-ng span{color:#F87171}
+.tv-machine.tone-warn{border-color:#D97706;background:rgba(217,119,6,.18)}
+.tv-machine.tone-warn span{color:#FBBF24}
+.tv-machine.tone-muted{opacity:.75}
+.tv-machine.tone-muted span{color:#94A3B8}
+.tv-foot{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;
+  border-top:1px solid #26365C;padding-top:8px}
+.tv-foot h3{margin:0 0 8px;font-size:clamp(16px,1.5vw,23px)}
+.tv-foot ul{margin:0;padding-left:20px;color:#C7D5EA;
+  font-size:clamp(14px,1.2vw,19px);line-height:1.55}
+.tv-none{color:#94A3B8;font-size:clamp(14px,1.2vw,19px);margin:0}
+@media(max-width:900px){.tv-counts{grid-template-columns:repeat(3,1fr)}
+  .tv-foot{grid-template-columns:1fr}}
+
+/* ============ web improvements: menus, sticky review, KPI links ============ */
+/* Row overflow (⋯) menu — machines table actions */
+.menu-wrap{position:relative;display:inline-flex}
+/* position:fixed + inline top/right from the button rect, so the menu is
+   never clipped by .table-wrap's overflow */
+.menu{position:fixed;z-index:80;min-width:190px;padding:6px;
+  background:var(--surface);border:1px solid var(--border);border-radius:13px;box-shadow:var(--shadow-md);
+  display:flex;flex-direction:column;gap:2px;animation:modalIn .16s var(--ease)}
+.menu-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:none;background:none;
+  padding:8px 11px;border-radius:9px;font-size:13.5px;font-weight:600;color:var(--ink);white-space:nowrap}
+.menu-item:hover{background:var(--surface2);color:var(--primary)}
+.menu-item:disabled{opacity:.55;cursor:not-allowed}
+.menu-item.danger{color:#B4232A}
+.menu-item.danger:hover{background:var(--ng-bg);color:#B4232A}
+/* Review decision panel stays visible while evidence scrolls.
+   Top offset clears the sticky topbar (~66px). */
+.sticky-panel{position:sticky;top:84px;align-self:start;max-height:calc(100vh - 104px);overflow-y:auto;scrollbar-width:thin}
+@media(max-width:1180px){.sticky-panel{position:static}}
+/* KPI cards that navigate to the filtered inspections list */
+button.kpi{font:inherit;text-align:left;width:100%;cursor:pointer}
+button.kpi:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(11,92,230,.35)}
+.kpi-link-hint{display:inline-flex;align-items:center;gap:4px;margin-top:9px;font-size:12px;
+  font-weight:700;color:var(--primary)}
+/* Toolbar filter selects (review queue) */
+.filter-select{width:auto;min-width:180px;max-width:260px;padding:8px 12px}
+/* Sidebar sections (Operations / Setup / Admin): contents so items keep
+   flowing in the .nav flex column (and the mobile horizontal scroller) */
+.nav-group{display:contents}
+
+/* web UI pass: status-coloured why-status, compact reports, disclaimer */
+.banner-ok{background:var(--ok-bg,#E4F4EC);color:#05603A;border:1px solid rgba(7,148,85,.35)}
+.banner-ng{background:var(--ng-bg,#FCEBEC);color:#8F1D22;border:1px solid rgba(229,72,77,.35)}
+.banner-muted{background:var(--surface2);color:var(--muted);border:1px solid var(--border)}
+.report-card{padding:16px 18px}
+.report-card h2{font-size:15px;min-height:0;margin:0}
+details.disclaimer{margin-bottom:18px}
+details.disclaimer summary{cursor:pointer;font-weight:700;font-size:13.5px}
+details.disclaimer .banner{margin:10px 0 0}
+.date-filter{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:650;color:var(--muted)}
+.date-filter input{width:auto;padding:8px 10px}

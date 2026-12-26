@@ -33,6 +33,7 @@ const PATHS: Record<string, ReactNode> = {
   eye: <><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
   zap: <path d="M13 2L4 14h6l-1 8 9-12h-6z" />,
   award: <><circle cx="12" cy="9" r="6" /><path d="M8.5 14L7 22l5-3 5 3-1.5-8" /></>,
+  dots: <><circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" /><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none" /></>,
 };
 export function Icon({ name, size = 18, className }: { name: string; size?: number; className?: string }) {
   return (
@@ -173,10 +174,22 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
 }
 
 /* ---------- formatting ---------- */
-export const fmtDate = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
-export const fmtDay = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—';
+// All dates render in Asia/Kolkata, DD/MM/YYYY (HH:mm where time is shown),
+// via the central formatter in ./dates — never viewer-local time.
+export { fmtDateIST as fmtDay, fmtDateTimeIST as fmtDate, fmtTimeIST as fmtTime } from './dates';
+/**
+ * Human reference for an inspection row. Drafts have no inspection number
+ * yet — show machine + part instead of ever exposing the raw UUID.
+ */
+export function inspectionRefLabel(r: {
+  inspection_number?: string | null; machine_code?: string | null;
+  part_number?: string | null; status?: string | null;
+}): string {
+  if (r.inspection_number) return r.inspection_number;
+  const bits = [r.machine_code, r.part_number].filter(Boolean);
+  if (bits.length > 0) return bits.join(' · ');
+  return r.status === 'DRAFT' ? 'Draft inspection' : 'Inspection';
+}
 export const pct = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${(v * 100).toFixed(1)}%`);
 export function timeAgo(iso: string | null | undefined): string {
   if (!iso) return '—';

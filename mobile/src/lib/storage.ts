@@ -29,7 +29,8 @@ export const tokens = {
 export const KEYS = {
   serverUrl: 'fpa_server_url', lang: 'fpa_lang', drafts: 'fpa_drafts_v1',
   outbox: 'fpa_outbox_v1', refCache: 'fpa_refcache_v1', userCache: 'fpa_user_v1',
-  deviceId: 'fpa_device_id',
+  deviceId: 'fpa_device_id', voiceQueue: 'fpa_voice_queue_v1',
+  cpTranslations: 'fpa_cp_translations_v1',
 };
 export async function getJSON<T>(key: string, fallback: T): Promise<T> {
   try { const raw = await AsyncStorage.getItem(key); return raw ? (JSON.parse(raw) as T) : fallback; }
@@ -40,5 +41,5 @@ export async function setJSON(key: string, value: unknown) {
 }
 export async function wipeLocalData() {
   await tokens.clear();
-  await AsyncStorage.multiRemove([KEYS.drafts, KEYS.outbox, KEYS.refCache, KEYS.userCache]);
+  await AsyncStorage.multiRemove([KEYS.drafts, KEYS.outbox, KEYS.refCache, KEYS.userCache, KEYS.voiceQueue, KEYS.cpTranslations]);
 }

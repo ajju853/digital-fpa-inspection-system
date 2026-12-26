@@ -82,7 +82,7 @@ export default function Users() {
           ? <EmptyState icon="users" title="No users" hint="Seeded demo users appear here after backend startup." />
           : (
             <div className="table-wrap"><table>
-              <thead><tr><th>User</th><th>Employee ID</th><th>Roles</th><th>Status</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+              <thead><tr><th>User</th><th>Employee ID</th><th>Roles</th><th>Status</th>{manage && <th style={{ textAlign: 'right' }}>Actions</th>}</tr></thead>
               <tbody>
                 {(users.data?.data ?? []).map((u) => (
                   <tr key={u.id} style={u.is_active ? undefined : { opacity: 0.55 }}>
@@ -96,13 +96,13 @@ export default function Users() {
                     <td className="mono">{u.employee_id ?? '—'}</td>
                     <td>{u.roles.map((r) => <span key={r} className="tag">{ROLE_LABELS[r] ?? r}</span>)}</td>
                     <td><span className={`pill ${u.is_active ? 'pill-ok' : 'pill-ng'}`}><><i className="pill-dot" />{u.is_active ? 'Active' : 'Deactivated'}</></span></td>
-                    <td><div className="row-actions">
+                    {manage && <td><div className="row-actions">
                       {manage && <button type="button" className="btn btn-sm" onClick={() => { setRolesFor(u); setPickedRoles([...u.roles]); }}>Roles</button>}
                       {manage && u.is_active && u.id !== me?.id && (
                         <button type="button" className="btn btn-sm" disabled={deactivate.isPending}
                           onClick={() => { if (window.confirm(`Deactivate ${u.username}? Their sessions are revoked immediately.`)) deactivate.mutate(u); }}>Deactivate</button>
                       )}
-                    </div></td>
+                    </div></td>}
                   </tr>
                 ))}
               </tbody>
@@ -113,8 +113,7 @@ export default function Users() {
         <div className="grid-2" style={{ marginTop: 20 }}>
           {(roles.data ?? []).map((r) => (
             <div className="card" key={r.id}>
-              <div className="card-head"><div><h2>{r.name}</h2><div className="sub mono">{r.code} · {r.permissions.length} permissions</div></div></div>
-              <div>{r.permissions.map((p) => <span key={p} className="tag mono">{p}</span>)}</div>
+              <div className="card-head"><div><h2>{r.name}</h2><div className="sub mono">{r.code}</div></div></div>
             </div>
           ))}
         </div>

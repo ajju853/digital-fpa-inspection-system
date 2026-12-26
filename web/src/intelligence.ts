@@ -1,4 +1,5 @@
 import { api, apiBlob, downloadBlob, qs } from './api';
+import { fmtDateIST } from './dates';
 
 // Advanced Quality Intelligence API (backend: /api/v1/intelligence/*).
 // Thresholds, health bands/weights and shift timings are backend-configured
@@ -24,7 +25,7 @@ export interface IntelligenceDashboard {
   most_frequent_ng_checkpoints: { checkpoint_code: string; ng_count: number }[];
   unresolved_patterns: {
     id: string; scope: string; machine_code: string | null; area_code: string | null;
-    checkpoint_code: string | null; total_ng_count: number; last_seen_at: string | null;
+    area_name?: string | null; checkpoint_code: string | null; total_ng_count: number; last_seen_at: string | null;
   }[];
   historical_trends: { date: string; inspections_with_ng: number; alerts_raised: number }[];
   window_days: number;
@@ -42,7 +43,7 @@ export interface QualityAlert {
 
 export interface MachineHealth {
   machine_id: string; machine_code: string | null; machine_name: string | null;
-  area_code: string | null; period_type: HealthPeriod;
+  area_code: string | null; area_name?: string | null; period_type: HealthPeriod;
   score: number | null; category: string; data_sufficiency: 'SUFFICIENT' | 'INSUFFICIENT';
   inspection_count: number; components: Record<string, unknown>; explanation: string[];
   computed_at: string | null; disclaimer: string;
@@ -219,7 +220,7 @@ export function trendPoints(history: HealthHistoryPoint[]): { label: string; sco
     .filter((p) => p.score !== null && p.recorded_at)
     .reverse()
     .map((p) => ({
-      label: new Date(p.recorded_at as string).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
+      label: fmtDateIST(p.recorded_at as string),
       score: p.score as number,
     }));
 }

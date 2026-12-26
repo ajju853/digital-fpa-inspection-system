@@ -10,6 +10,7 @@ import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 
 import { missingItems } from '../src/lib/completeness';
+import { barcodePhotoStatus } from '../src/lib/barcodePhotos';
 export default function Summary() {
   const { draft } = useApp(); const router = useRouter();
   const [server, setServer] = useState<Inspection | null>(null);
@@ -32,6 +33,7 @@ export default function Summary() {
       <Card style={{ marginTop: S.md }}>
         {row('Machine', draft.machine?.name)}{row('Part', draft.part ? `${draft.part.part_number} · Rev ${draft.revision?.revision_code}` : undefined)}
         {row('Batch / lot', draft.batchLot)}{row('Barcodes', `${draft.barcodes.length}/3 captured`)}
+        {row('Barcode photos', `${barcodePhotoStatus(draft.photoUris).filter((s) => s.uploaded).length}/3 uploaded (${barcodePhotoStatus(draft.photoUris).filter((s) => s.present).length}/3 captured)`)}
         {row('Checkpoints', `${ok} OK · ${ng} NG · ${draft.checkpoints.length - ok - ng} pending`)}
         {row('Photos', `${draft.photoUris.length} attached (${draft.photoUris.filter((p) => p.serverPhotoId).length} uploaded)`)}
         {row('Inspection no.', server?.inspection_number)}
@@ -45,6 +47,7 @@ export default function Summary() {
       <View style={{ gap: S.sm, marginTop: S.lg }}>
         <PrimaryButton title="Review & submit" icon="send" onPress={() => router.push('/submit')} />
         <GhostButton title="Back to checklist" icon="list" onPress={() => router.push('/checklist')} />
+        {barcodePhotoStatus(draft.photoUris).some((s) => !s.present) ? <GhostButton title="Capture missing barcode photos" icon="barcode" onPress={() => router.push('/barcode-photos')} /> : null}
         <GhostButton title="Capture more photos" icon="camera" onPress={() => router.push('/camera')} />
       </View>
     </ScrollView></Screen>

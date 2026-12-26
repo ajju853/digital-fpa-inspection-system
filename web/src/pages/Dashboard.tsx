@@ -10,21 +10,28 @@ import { can } from '../permissions';
 import { useAuth } from '../auth';
 import {
   EmptyState, ErrorState, Icon, PageHead, SkeletonCards, SkeletonRows, StatusPill,
-  ageLabel, fmtDay, pct, timeAgo,
+  ageLabel, fmtDate, fmtDay, inspectionRefLabel, pct,
 } from '../ui';
+import { fillTrendDays, istWindowStartISO } from '../dates';
+import { inspectionsPath } from '../listFilters';
 import type { AgingRow, DashboardSummary, ParetoRow } from '../types';
 
 const C = { ok: '#079455', ng: '#E5484D', warn: '#DC8A03', primary: '#0B5CE6', teal: '#00A88F', slate: '#8496AD' };
 const tooltipStyle = { borderRadius: 12, border: '1px solid #D9E2EE', boxShadow: '0 14px 30px -14px rgba(10,27,51,.22)', fontSize: 13, color: '#0A1B33' };
 
-function Kpi({ icon, label, value, sub, tint, color, delay }: { icon: string; label: string; value: string; sub: React.ReactNode; tint: string; color: string; delay: number }) {
+function Kpi({ icon, label, value, sub, tint, color, delay, onClick }: {
+  icon: string; label: string; value: string; sub: React.ReactNode; tint: string; color: string; delay: number;
+  onClick: () => void;
+}) {
   return (
-    <div className="kpi" style={{ ['--kpi-tint' as string]: tint, ['--kpi-color' as string]: color, animationDelay: `${delay}ms` }}>
+    <button type="button" className="kpi" onClick={onClick} aria-label={`${label}: ${value}. View filtered inspections`}
+      style={{ ['--kpi-tint' as string]: tint, ['--kpi-color' as string]: color, animationDelay: `${delay}ms` }}>
       <div className="kpi-icon"><Icon name={icon} size={21} /></div>
       <div className="kpi-label">{label}</div>
       <div className="kpi-value">{value}</div>
       <div className="kpi-sub">{sub}</div>
-    </div>
+      <span className="kpi-link-hint">View inspections <Icon name="chevR" size={13} /></span>
+    </button>
   );
 }
 
@@ -35,8 +42,9 @@ export default function Dashboard() {
 
   const params = useMemo(() => {
     if (range === 'all') return '';
-    const from = new Date(Date.now() - Number(range) * 86400_000).toISOString();
-    return `?date_from=${encodeURIComponent(from)}`;
+    // Window = last N Asia/Kolkata calendar days including today, so the
+    // trend axis and the KPI totals cover exactly the labelled range.
+    return `?date_from=${encodeURIComponent(istWindowStartISO(Number(range)))}`;
   }, [range]);
 
   const summary = useQuery({ queryKey: ['dashboard', range], queryFn: () => api<DashboardSummary>(`/dashboard/summary${params}`) });
@@ -48,7 +56,9 @@ export default function Dashboard() {
   const d = summary.data!;
   const s = d.by_status;
   const pending = (s.UNDER_REVIEW ?? 0) + (s.PENDING ?? 0) + (s.SUBMITTED ?? 0);
-  const trend = d.trend.map((t) => ({
+  // Zero-fill days with no inspections so the axis spans the full window
+  // through today instead of ending at the last day that has data.
+  const trend = fillTrendDays(d.trend, range === 'all' ? null : Number(range)).map((t) => ({
     date: fmtDay(t.date), Approved: t.by_status.APPROVED ?? 0, Rejected: t.by_status.REJECTED ?? 0,
     'Under Review': t.by_status.UNDER_REVIEW ?? 0, Total: t.total,
   }));
@@ -81,16 +91,16 @@ export default function Dashboard() {
 
       <div className="kpi-grid">
         <Kpi icon="clipboard" label="Total Inspections" value={String(d.total)} delay={0}
-          tint="#E4EEFD" color="#0B5CE6"
+          tint="#E4EEFD" color="#0B5CE6" onClick={() => navigate(inspectionsPath())}
           sub={<>{d.by_area.reduce((a, x) => a + x.total, 0)} across {d.by_area.length} production areas</>} />
         <Kpi icon="check" label="Approved" value={String(s.APPROVED ?? 0)} delay={70}
-          tint="#E4F4EC" color="#079455"
+          tint="#E4F4EC" color="#079455" onClick={() => navigate(inspectionsPath('APPROVED'))}
           sub={<>Approval rate <b>{pct(d.approval_rate)}</b> of decided</>} />
         <Kpi icon="x" label="Rejected" value={String(s.REJECTED ?? 0)} delay={140}
-          tint="#FCEBEC" color="#E5484D"
+          tint="#FCEBEC" color="#E5484D" onClick={() => navigate(inspectionsPath('REJECTED'))}
           sub={<>{d.ok_vs_ng.NG} NG checkpoint verdicts recorded</>} />
         <Kpi icon="clock" label="Pending / In Review" value={String(pending)} delay={210}
-          tint="#FBF0DA" color="#DC8A03"
+          tint="#FBF0DA" color="#DC8A03" onClick={() => navigate(inspectionsPath('UNDER_REVIEW,PENDING,SUBMITTED'))}
           sub={<>{s.UNDER_REVIEW ?? 0} under review · {s.DRAFT ?? 0} drafts open</>} />
       </div>
 
@@ -113,7 +123,7 @@ export default function Dashboard() {
                       <linearGradient id="gNg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={C.ng} stopOpacity={0.3} /><stop offset="1" stopColor={C.ng} stopOpacity={0.02} /></linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 6" stroke="#E1EAF4" vertical={false} />
-                    <XAxis dataKey="date" tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
+                    <XAxis dataKey="date" tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} minTickGap={28} />
                     <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
                     <Tooltip contentStyle={tooltipStyle} />
                     <Area type="monotone" dataKey="Approved" stroke={C.ok} strokeWidth={2.6} fill="url(#gOk)" />
@@ -191,6 +201,7 @@ export default function Dashboard() {
                     <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
                       <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: '-.03em' }}>{pct(d.approval_rate)}</div>
                       <div className="small muted" style={{ fontWeight: 650 }}>APPROVED</div>
+                      <div className="small muted">of decided</div>
                     </div>
                   </div>
                   {donut.map((x) => (
@@ -228,10 +239,10 @@ export default function Dashboard() {
                 ? <EmptyState icon="check" title="Queue clear" hint="Nothing is waiting on a quality decision right now." />
                 : (aging.data ?? []).slice(0, 6).map((a) => (
                   <button type="button" className="feed-item feed-btn" key={a.id} onClick={() => navigate(`/inspections/${a.id}`)}
-                    aria-label={`Open inspection ${a.inspection_number ?? a.id.slice(0, 8)}`}>
+                    aria-label={`Open inspection ${inspectionRefLabel(a)}`}>
                     <span className={`feed-dot ${a.status === 'REJECTED' ? 'ng' : 'warn'}`}><Icon name="clock" size={17} /></span>
                     <span style={{ minWidth: 0, textAlign: 'left' }}>
-                      <span style={{ fontWeight: 650, display: 'block' }} className="mono">{a.inspection_number ?? a.id.slice(0, 8)}</span>
+                      <span style={{ fontWeight: 650, display: 'block' }} className="mono">{inspectionRefLabel(a)}</span>
                       <span className="small muted">{a.machine_code ?? '—'} · waiting {ageLabel(a.age_hours)}</span>
                     </span>
                     <span style={{ marginLeft: 'auto' }}><StatusPill status={a.status} /></span>
@@ -248,13 +259,13 @@ export default function Dashboard() {
               ? <EmptyState icon="clipboard" title="No activity yet" hint="New FPA submissions will appear here in real time." />
               : d.recent.slice(0, 7).map((r) => (
                 <button type="button" className="feed-item feed-btn" key={r.id} onClick={() => navigate(`/inspections/${r.id}`)}
-                  aria-label={`Open inspection ${r.inspection_number ?? r.id.slice(0, 8)}`}>
+                  aria-label={`Open inspection ${inspectionRefLabel(r)}`}>
                   <span className={`feed-dot ${r.status === 'APPROVED' ? 'ok' : r.status === 'REJECTED' ? 'ng' : r.status === 'UNDER_REVIEW' ? 'warn' : 'info'}`}>
                     <Icon name={r.status === 'APPROVED' ? 'check' : r.status === 'REJECTED' ? 'x' : 'eye'} size={17} />
                   </span>
                   <span style={{ minWidth: 0, textAlign: 'left' }}>
-                    <span style={{ fontWeight: 650, display: 'block' }} className="mono">{r.inspection_number ?? '—'}</span>
-                    <span className="small muted">{r.machine_code ?? '—'} · {r.inspector ?? '—'} · {timeAgo(r.created_at)}</span>
+                    <span style={{ fontWeight: 650, display: 'block' }} className="mono">{inspectionRefLabel(r)}</span>
+                    <span className="small muted">{r.machine_code ?? '—'} · {r.inspector ?? '—'} · {fmtDate(r.created_at)}</span>
                   </span>
                   <span style={{ marginLeft: 'auto' }}><StatusPill status={r.status} /></span>
                 </button>

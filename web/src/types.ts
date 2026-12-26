@@ -40,13 +40,13 @@ export interface DashboardSummary {
   by_machine: { machine_code: string; total: number; by_status: Record<string, number> }[];
   by_inspector: { inspector: string; total: number; by_status: Record<string, number> }[];
   trend: { date: string; total: number; by_status: Record<string, number> }[];
-  recent: { id: string; inspection_number: string | null; status: string; machine_code: string | null; inspector: string | null; created_at: string }[];
+  recent: { id: string; inspection_number: string | null; status: string; machine_code: string | null; part_number?: string | null; inspector: string | null; created_at: string }[];
 }
 export interface ParetoRow { checkpoint_code: string; ng_count: number; share: number; cumulative_share: number; }
-export interface AgingRow { id: string; inspection_number: string | null; status: string; machine_code: string | null; submitted_at: string | null; age_hours: number | null; }
+export interface AgingRow { id: string; inspection_number: string | null; status: string; machine_code: string | null; part_number?: string | null; submitted_at: string | null; age_hours: number | null; }
 export interface ReportCatalogItem { code: string; name: string; params: string[]; }
 export interface ReportExport { id: string; report_code: string; format: string; parameters: Record<string, unknown>; status: string; size_bytes: number | null; row_count: number | null; error_message: string | null; created_at: string; }
 export interface Role { id: string; code: string; name: string; permissions: string[]; }
-export interface AuditLog { id: string; actor_id: string | null; actor_role: string | null; action: string; entity_type: string; entity_id: string | null; before: unknown; after: unknown; created_at: string; }
+export interface AuditLog { id: string; actor_id: string | null; actor_role: string | null; actor_name?: string | null; actor_username?: string | null; action: string; entity_type: string; entity_id: string | null; before: unknown; after: unknown; created_at: string; }
 export interface Setting { key: string; value: unknown; value_type: string; description: string | null; }
 export interface NotificationItem { id: string; type: string; title: string; body: string; entity_type: string | null; entity_id: string | null; is_read: boolean; created_at: string; }

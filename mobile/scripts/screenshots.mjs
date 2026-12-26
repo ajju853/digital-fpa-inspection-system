@@ -21,9 +21,26 @@ function findChrome() {
 }
 const browser = await chromium.launch({ executablePath: findChrome(), args: ['--no-sandbox'] });
 const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+// Optional: point the app at a backend other than the one baked at export
+// time, via its own persisted server-URL setting (AsyncStorage on web).
+if (process.env.FPA_API_URL) {
+  await page.addInitScript((url) => { try { localStorage.setItem('fpa_server_url', url); } catch {} }, process.env.FPA_API_URL);
+}
 const errors = [];
 page.on('pageerror', e => errors.push(String(e)));
-const shot = async (name) => { await page.waitForTimeout(1100); await page.screenshot({ path: join(OUT, name) }); console.log('saved', name); };
+const shot = async (name) => {
+  await page.waitForTimeout(1100);
+  // Guard against capturing a static-server 404 page instead of the app.
+  for (let i = 0; i < 3; i++) {
+    const text = await page.locator('body').innerText().catch(() => '');
+    if (!text.includes('Error response')) break;
+    console.log('retrying', name, 'after 404 page at', page.url());
+    await page.reload({ waitUntil: 'networkidle' }).catch(() => {});
+    await page.waitForTimeout(1500);
+  }
+  await page.screenshot({ path: join(OUT, name) });
+  console.log('saved', name, page.url());
+};
 const tapText = async (text, opts = {}) => {
   const loc = page.getByText(text, { exact: typeof text === 'string' }).filter({ visible: true }).first();
   await loc.scrollIntoViewIfNeeded().catch(() => {});
@@ -31,16 +48,40 @@ const tapText = async (text, opts = {}) => {
   await page.waitForTimeout(900);
 };
 
-// Login
+// Login (demo user; first login on a fresh seed forces a password change,
+// handled below by rotating to ChangeMe@124 on the demo backend only)
+const PASSWORDS = [process.env.FPA_PASSWORD || 'ChangeMe@123', 'ChangeMe@124'];
 await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
 await shot('01-login.png');
-await page.getByPlaceholder(/inspector01/).fill('inspector01');
-await page.getByPlaceholder(/••••/).fill('ChangeMe@123');
-await tapText('Sign in');
+let signedIn = false;
+for (const pw of PASSWORDS) {
+  await page.getByPlaceholder(/inspector01/).fill('inspector01');
+  await page.getByPlaceholder(/••••/).fill(pw);
+  await tapText('Sign in');
+  await page.waitForFunction(
+    () => !location.pathname.includes('/login') || document.body.innerText.includes('Change your password') || document.body.innerText.includes('Cannot reach server'),
+    { timeout: 12000 }).catch(() => {});
+  await page.waitForTimeout(1200);
+  const body = await page.locator('body').innerText().catch(() => '');
+  if (body.includes('Change your password')) {
+    const fields = page.locator('input[type="password"]');
+    await fields.nth(0).fill(pw);
+    await fields.nth(1).fill('ChangeMe@124');
+    await fields.nth(2).fill('ChangeMe@124');
+    await page.getByRole('button', { name: 'Change password' }).click({ timeout: 8000 })
+      .catch(async () => { await page.getByText('Change password', { exact: true }).last().click(); });
+    await page.waitForTimeout(2500);
+    signedIn = true;
+    break;
+  }
+  if (!body.includes('Cannot reach server') && !page.url().includes('/login')) { signedIn = true; break; }
+  if (body.includes('Cannot reach server')) throw new Error('Cannot reach backend from mobile app');
+}
+if (!signedIn) throw new Error('Login did not succeed');
 for (let attempt = 0; attempt < 4; attempt++) {
   await page.waitForTimeout(2500);
   await page.goto(`${BASE}/`, { waitUntil: 'networkidle' }).catch(() => {});
-  const ok = await page.getByText('Browse areas', { exact: true }).waitFor({ timeout: 8000 }).then(() => true).catch(() => false);
+  const ok = await page.getByText('Production areas', { exact: true }).waitFor({ timeout: 8000 }).then(() => true).catch(() => false);
   if (ok) break;
   if (attempt === 3) throw new Error('Home did not load after login');
 }
@@ -48,23 +89,23 @@ await page.waitForTimeout(1200);
 await shot('02-home.png');
 
 // Areas -> Machines -> Part info (creates a real draft inspection on the demo backend)
-await tapText('Browse areas').catch(async () => { await page.goto(`${BASE}/areas`); await page.waitForTimeout(900); });
+await page.goto(`${BASE}/areas`); await page.waitForTimeout(900);
 await shot('03-areas.png');
 await tapText('Moulding');
 await shot('04-machines.png');
 // QR scanner screen (camera fallback on web)
 await page.goto(`${BASE}/scan-qr`); await page.waitForTimeout(1400);
 await shot('05-scan-qr.png');
-await page.goBack(); await page.waitForTimeout(900);
-// First machine row -> part info
-const machineRow = page.locator('text=/Machine 01/').filter({ visible: true }).first();
-await machineRow.click({ timeout: 8000 }).catch(async () => {
-  await page.mouse.click(195, 320); await page.waitForTimeout(900);
-});
-await page.waitForTimeout(1400);
+// Full-page goto above loses SPA history; re-enter via Areas -> Moulding.
+await page.goto(`${BASE}/areas`); await page.waitForTimeout(1400);
+await tapText('Moulding');
+await page.waitForTimeout(900);
+// First machine row -> part info (accessibility label on the machine card)
+await page.getByRole('button', { name: /Select machine/ }).first().click({ timeout: 10000 });
+await page.waitForTimeout(1600);
 await shot('06-part-info.png');
 // Pick first part, lot, continue
-await page.mouse.click(120, 262);
+await page.getByRole('button', { name: /Select part/ }).first().click({ timeout: 10000 });
 await page.waitForTimeout(700);
 const lot = page.getByPlaceholder(/LOT-/);
 if (await lot.count()) await lot.fill('LOT-DEMO-UI-001');

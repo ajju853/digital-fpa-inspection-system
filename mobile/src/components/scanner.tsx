@@ -5,8 +5,9 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Card, Field, IconTile, PrimaryButton } from './ui';
 import { Icon } from './icons';
 import { C, S } from '../theme';
+import { shouldShowManualReason } from '../lib/barcodes';
 
-export function Scanner({ title, hint, onCode, manualLabel }: { title: string; hint: string; onCode: (code: string, source: 'SCAN' | 'MANUAL') => void; manualLabel: string }) {
+export function Scanner({ title, hint, onCode, manualLabel, belowHeading }: { title?: string; hint: string; onCode: (code: string, source: 'SCAN' | 'MANUAL') => void; manualLabel: string; belowHeading?: React.ReactNode }) {
   const [perm, requestPerm] = useCameraPermissions();
   const [manual, setManual] = useState(''); const [showManual, setShowManual] = useState(Platform.OS === 'web');
   const lock = useRef(false);
@@ -14,8 +15,9 @@ export function Scanner({ title, hint, onCode, manualLabel }: { title: string; h
   const cameraLive = !showManual && perm?.granted;
   return (
     <View style={{ flex: 1, padding: S.md }}>
-      <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4 }}>{title}</Text>
+      {title ? <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4 }}>{title}</Text> : null}
       <Text style={{ color: C.muted, marginTop: 4, marginBottom: S.md, lineHeight: 20 }}>{hint}</Text>
+      {shouldShowManualReason(showManual) && belowHeading ? <View style={{ marginBottom: S.sm }}>{belowHeading}</View> : null}
       {cameraLive ? (
         <View style={{ borderRadius: 24, overflow: 'hidden', height: 340, backgroundColor: '#07182E', borderWidth: 1, borderColor: C.border }}>
           <CameraView style={{ flex: 1 }} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr', 'code128', 'code39', 'ean13', 'ean8', 'upc_a', 'datamatrix', 'pdf417'] }}

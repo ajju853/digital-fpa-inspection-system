@@ -10,6 +10,7 @@
  * API — never invent names or limits client-side.
  */
 import { api } from './api';
+import { formatDateTimeIST } from './dates';
 import { C } from '../theme';
 
 /* ---------------- types (mirror backend serializers) ---------------- */
@@ -287,12 +288,7 @@ export function handoverAckState(
 }
 
 export function formatDateTime(iso?: string | null): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString(undefined, {
-    day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
-  });
+  return formatDateTimeIST(iso);
 }
 
 export function formatPeriod(start?: string | null, end?: string | null): string {

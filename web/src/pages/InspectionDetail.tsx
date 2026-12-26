@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiBlob } from '../api';
 import { useAuth } from '../auth';
 import { can } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, SkeletonRows, StatusPill, VerdictPill,
-  errText, fmtDate, useToast,
+  errText, fmtDate, inspectionRefLabel, useToast,
 } from '../ui';
-import type { Inspection, InspectionPhoto } from '../types';
+import type { CursorPage, Inspection, InspectionPhoto } from '../types';
+import { nextPendingReviewId, statusBannerClass, statusExplanation } from '../webUi';
 import { allowedReviewActions, ngRemarkMissing, reviewCommentError } from '../validation';
 
 function PhotoCard({ photo }: { photo: InspectionPhoto }) {
@@ -37,6 +38,7 @@ function PhotoCard({ photo }: { photo: InspectionPhoto }) {
 
 export default function InspectionDetail() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
@@ -53,13 +55,29 @@ export default function InspectionDetail() {
 
   const review = useMutation({
     mutationFn: (action: string) => api(`/inspections/${id}/reviews`, { method: 'POST', body: { action, comment: comment.trim() || null } }),
-    onSuccess: (_d, action) => {
+    onSuccess: async (_d, action) => {
       toast('success', `Review recorded: ${action.replace(/_/g, ' ')}`);
       setComment(''); setPendingAction(null);
       qc.invalidateQueries({ queryKey: ['inspection', id] });
       qc.invalidateQueries({ queryKey: ['review-queue'] });
       qc.invalidateQueries({ queryKey: ['review-queue-count'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
+      // Auto-open the next pending review so a reviewer can work the
+      // queue without going back to the list. Own inspections are
+      // skipped (four-eyes). Comment-only actions stay on this record.
+      if (['APPROVE', 'REJECT_CONFIRM', 'CLOSE'].includes(action)) {
+        try {
+          const queue = await api<CursorPage<Inspection>>('/reviews/queue?limit=100');
+          const nextId = nextPendingReviewId(queue.data, id, user?.id);
+          if (nextId) {
+            toast('success', 'Opening next pending review…');
+            navigate(`/inspections/${nextId}`);
+          } else {
+            toast('success', 'Queue clear — no more pending reviews');
+            navigate('/reviews');
+          }
+        } catch { /* stay on this record if the queue fetch fails */ }
+      }
     },
     onError: (e) => { toast('error', errText(e)); setPendingAction(null); },
   });
@@ -86,17 +104,20 @@ export default function InspectionDetail() {
       <div className="page-head">
         <div>
           <Link to="/inspections" className="small" style={{ fontWeight: 700 }}>← Inspections</Link>
-          <h1 className="mono" style={{ marginTop: 6 }}>{r.inspection_number ?? 'Inspection'}</h1>
+          <h1 className="mono" style={{ marginTop: 6 }}>{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</h1>
           <p>{r.machine?.code} · {r.part?.part_number} Rev {r.part?.revision_code} · by {r.inspector?.full_name}</p>
         </div>
         <div className="page-head-actions"><StatusPill status={r.status} /></div>
       </div>
 
-      {reasons.length > 0 && (
-        <div className="banner banner-warn"><Icon name="alert" size={18} />
-          <div><b>Why this status?</b>{reasons.join(' · ')}</div>
+      <div className={statusBannerClass(r.status)} role="note">
+        <Icon name={r.status === 'APPROVED' ? 'check' : r.status === 'REJECTED' ? 'x' : 'alert'} size={18} />
+        <div><b>Why this status? — {r.status.replace(/_/g, ' ')}</b>
+          {reasons.length > 0
+            ? reasons.join(' · ')
+            : statusExplanation(r.status, { ok: okCount, ng: ngCount, total: enabledCps.length })}
         </div>
-      )}
+      </div>
 
       <div className="card" style={{ marginBottom: 20 }}>
         <div className="meta-grid">
@@ -181,7 +202,7 @@ export default function InspectionDetail() {
                     {(revisions.data ?? []).map((rev, i) => (
                       <div className="mini-row" key={i}>
                         <span className="tag">#{String(rev.revision_number ?? i + 1)}</span>
-                        <span className="mono small">{String(rev.inspection_number ?? rev.id ?? '')}</span>
+                        <span className="mono small">{String(rev.inspection_number ?? 'Draft')}</span>
                         <span style={{ marginLeft: 'auto' }}><StatusPill status={String(rev.status ?? '')} /></span>
                       </div>
                     ))}
@@ -191,7 +212,9 @@ export default function InspectionDetail() {
           )}
         </div>
 
-        <div className="stack">
+        {/* Sticky: Approve/Reject decision stays in view while the
+            checkpoint evidence column scrolls. */}
+        <div className="stack sticky-panel">
           {canReview ? (
             <div className="card">
               <div className="card-head"><div><h2>Quality Decision</h2><div className="sub">Comment is mandatory for every action except Close</div></div></div>

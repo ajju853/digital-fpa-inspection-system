@@ -4,6 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Defs, LinearGradient as SvgGradient, Stop } from 'react-native-svg';
 import { C, GRAD, GRAD_DANGER, GRAD_HERO, R, S, SHADOW, statusColor, statusLabel, statusTextColor } from '../theme';
 import { Icon, IconName } from './icons';
+import { PasswordRule } from '../lib/password';
 
 export function Screen({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
   return <View style={[styles.screen, style]}>{children}</View>;
@@ -31,9 +32,14 @@ export function IconTile({ name, size = 46, iconSize = 23, bg = '#E7F0FE', color
 export function SectionTitle({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
   return <Text style={[styles.sectionTitle, style as any]}>{children}</Text>;
 }
-export function PrimaryButton({ title, onPress, loading, disabled, danger, icon }: {
-  title: string; onPress: () => void; loading?: boolean; disabled?: boolean; danger?: boolean; icon?: IconName;
+export type ButtonSize = 'default' | 'small';
+/** Touch targets stay >=44px even in the small variant. */
+export const BUTTON_MIN_HEIGHT: Record<ButtonSize, number> = { default: 58, small: 44 };
+
+export function PrimaryButton({ title, onPress, loading, disabled, danger, icon, size = 'default' }: {
+  title: string; onPress: () => void; loading?: boolean; disabled?: boolean; danger?: boolean; icon?: IconName; size?: ButtonSize;
 }) {
+  const small = size === 'small';
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled: !!(disabled || loading) }}
       disabled={disabled || loading} onPress={onPress}
@@ -44,23 +50,24 @@ export function PrimaryButton({ title, onPress, loading, disabled, danger, icon 
         shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: disabled ? 0 : 4,
         borderRadius: R.ctrl,
       })}>
-      <LinearGradient colors={danger ? [...GRAD_DANGER] : [...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.primary}>
+      <LinearGradient colors={danger ? [...GRAD_DANGER] : [...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.primary, small ? styles.primarySmall : null]}>
         {loading ? <ActivityIndicator color="#fff" /> : (
           <>
-            {icon ? <Icon name={icon} size={20} color="#fff" strokeWidth={2} /> : null}
-            <Text style={styles.primaryText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
+            {icon ? <Icon name={icon} size={small ? 17 : 20} color="#fff" strokeWidth={2} /> : null}
+            <Text style={[styles.primaryText, small ? { fontSize: 14 } : null]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
           </>
         )}
       </LinearGradient>
     </Pressable>
   );
 }
-export function GhostButton({ title, onPress, icon, danger }: { title: string; onPress: () => void; icon?: IconName; danger?: boolean }) {
+export function GhostButton({ title, onPress, icon, danger, size = 'default' }: { title: string; onPress: () => void; icon?: IconName; danger?: boolean; size?: ButtonSize }) {
+  const small = size === 'small';
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
-      style={({ pressed }) => [styles.ghost, { opacity: pressed ? 0.75 : 1, backgroundColor: pressed ? C.surfaceMuted : C.card }]}>
-      {icon ? <Icon name={icon} size={19} color={danger ? C.ngDark : C.primary} /> : null}
-      <Text style={[styles.ghostText, danger ? { color: C.ngDark } : null]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
+      style={({ pressed }) => [styles.ghost, small ? styles.ghostSmall : null, { opacity: pressed ? 0.75 : 1, backgroundColor: pressed ? C.surfaceMuted : C.card }]}>
+      {icon ? <Icon name={icon} size={small ? 16 : 19} color={danger ? C.ngDark : C.primary} /> : null}
+      <Text style={[styles.ghostText, small ? { fontSize: 13.5 } : null, danger ? { color: C.ngDark } : null]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
     </Pressable>
   );
 }
@@ -78,6 +85,63 @@ export function Field({ label, error, ...props }: any) {
     </View>
   );
 }
+/**
+ * Password input with the eye toggle INSIDE the field (right side) and
+ * optional visible rules underneath (live met/unmet, icon + text).
+ */
+export function PasswordField({ label, rules, hint, ...props }: { label: string; rules?: PasswordRule[]; hint?: string } & Record<string, any>) {
+  const [show, setShow] = useState(false);
+  const [focused, setFocused] = useState(false);
+  return (
+    <View style={{ marginBottom: S.md }}>
+      <Text style={styles.label}>{label}</Text>
+      <View>
+        <TextInput placeholderTextColor={C.faint} accessibilityLabel={label}
+          secureTextEntry={!show} autoCapitalize="none" autoCorrect={false}
+          onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
+          onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
+          style={[styles.input, focused ? styles.inputFocused : null, { paddingRight: 56 }]} {...props} />
+        <Pressable accessibilityRole="button"
+          accessibilityLabel={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+          accessibilityState={{ selected: show }}
+          onPress={() => setShow(!show)} hitSlop={8}
+          style={({ pressed }) => ({
+            position: 'absolute', right: 6, top: 6, width: 44, height: 44, borderRadius: 12,
+            alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1,
+          })}>
+          <Icon name={show ? 'eyeOff' : 'eye'} size={21} color={show ? C.primary : C.muted} />
+        </Pressable>
+      </View>
+      {hint ? <Text style={{ color: C.muted, fontSize: 12.5, marginTop: 5 }}>{hint}</Text> : null}
+      {rules?.length ? (
+        <View style={{ marginTop: 7, gap: 3 }} accessibilityLabel="Password rules">
+          {rules.map((r) => (
+            <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Icon name={r.met ? 'checkCircle' : 'circle'} size={15} color={r.met ? C.ok : C.faint} strokeWidth={2.2} />
+              <Text style={{ color: r.met ? C.okDark : C.muted, fontSize: 12.5, fontWeight: r.met ? '700' : '600' }}>{r.label}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** Amber badge marking a manually typed barcode (audit-visible). */
+export function ManualBadge() {
+  return (
+    <View accessible accessibilityLabel="Manually entered barcode"
+      style={{
+        flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start',
+        backgroundColor: C.amberBg, borderWidth: 1, borderColor: '#FEDF89',
+        borderRadius: R.pill, paddingHorizontal: 8, paddingVertical: 2,
+      }}>
+      <Icon name="keyboard" size={12} color={C.amberDark} strokeWidth={2.2} />
+      <Text style={{ color: C.amberDark, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.8 }}>MANUAL</Text>
+    </View>
+  );
+}
+
 export function StatusPill({ status }: { status?: string | null }) {
   const col = statusColor(status);
   return (
@@ -142,11 +206,11 @@ export function EmptyState({ icon = 'clipboard', title, hint, actionTitle, onAct
   icon?: IconName; title: string; hint?: string; actionTitle?: string; onAction?: () => void;
 }) {
   return (
-    <View style={{ alignItems: 'center', padding: S.xl }}>
+    <View style={{ alignItems: 'center', padding: S.lg }}>
       <IconTile name={icon} size={68} iconSize={32} radius={22} />
       <Text style={{ color: C.text, fontSize: 17, fontWeight: '800', letterSpacing: -0.2, textAlign: 'center', marginTop: S.md }}>{title}</Text>
       {hint ? <Text style={{ color: C.muted, textAlign: 'center', marginTop: 6, lineHeight: 20 }}>{hint}</Text> : null}
-      {actionTitle && onAction ? <View style={{ marginTop: S.lg, alignSelf: 'stretch' }}><PrimaryButton title={actionTitle} onPress={onAction} /></View> : null}
+      {actionTitle && onAction ? <View style={{ marginTop: S.md, alignSelf: 'center', minWidth: 180 }}><PrimaryButton size="small" title={actionTitle} onPress={onAction} /></View> : null}
     </View>
   );
 }
@@ -203,6 +267,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row', gap: 8,
   },
   ghostText: { color: C.text, fontSize: 15, fontWeight: '700' },
+  primarySmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: 13 },
+  ghostSmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: 13 },
   label: { color: C.muted, fontSize: 12, fontWeight: '800', marginBottom: 6, letterSpacing: 0.8, textTransform: 'uppercase' },
   input: {
     backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.ctrl,
