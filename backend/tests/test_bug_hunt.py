@@ -134,7 +134,8 @@ def test_photo_unknown_checkpoint_and_foreign_id(client, tokens, qa_env):
     other = _draft(client, tokens, qa_env)
     p = client.post(f"/api/v1/inspections/{other['id']}/photos",
                     headers=auth(tokens, "inspector01"),
-                    json={"content_type": "image/png"})
+                    json={"photo_type": "GENERAL",
+                          "content_type": "image/png"})
     assert p.status_code == 201, p.text
     leak = client.post(f"/api/v1/inspections/{insp['id']}/photos",
                        headers=auth(tokens, "qe01"), json={

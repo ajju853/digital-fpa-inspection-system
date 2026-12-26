@@ -17,6 +17,8 @@ from .routers_master import router as master_router
 from .routers_platform import router as platform_router
 from .intelligence import models as _intelligence_models  # noqa: F401 (register tables)
 from .intelligence.router import router as intelligence_router
+from . import bulk_import_models as _bulk_import_models  # noqa: F401 (register tables)
+from .routers_bulk import router as bulk_router
 
 settings = get_settings()
 app = FastAPI(title="Digital FPA Inspection Management System API",
@@ -112,7 +114,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
 
 
 for r in (auth_router, master_router, inspections_router, platform_router,
-          intelligence_router):
+          intelligence_router, bulk_router):
     app.include_router(r, prefix=settings.api_prefix)
 
 

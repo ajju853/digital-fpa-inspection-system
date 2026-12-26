@@ -9,6 +9,8 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
 
+from .schemas import utc_iso
+
 REPORT_CATALOG = [
     {"code": "R1", "name": "Individual FPA Inspection Report", "params": ["inspection_id"]},
     {"code": "R2", "name": "Machine-wise Inspection Report", "params": ["machine_id", "date_from", "date_to"]},
@@ -49,7 +51,7 @@ def inspection_row(insp) -> list:
               if r.verdict == "NG"]
     return [
         insp.inspection_number or str(insp.id), insp.status,
-        insp.submitted_at.isoformat() if insp.submitted_at else "",
+        utc_iso(insp.submitted_at) or "",
         insp.area.name if insp.area else "", insp.machine.code if insp.machine else "",
         insp.part_revision.part.part_number if insp.part_revision and insp.part_revision.part else "",
         insp.part_revision.revision_code if insp.part_revision else "",
@@ -66,7 +68,7 @@ def build_excel(title: str, inspections: list, extra_sheets: dict | None = None)
     ws.title = "Inspections"
     ws.append([_safe(title)])
     ws["A1"].font = Font(bold=True, size=14)
-    ws.append([f"Generated {datetime.now(timezone.utc).isoformat()}"])
+    ws.append([f"Generated {utc_iso(datetime.now(timezone.utc))}"])
     ws.append([])
     ws.append(HEADERS)
     header_fill = PatternFill("solid", fgColor="1F4E79")
@@ -121,7 +123,7 @@ def build_pdf(title: str, inspections: list, company_name: str = "") -> bytes:
             f" Rev {insp.part_revision.revision_code if insp.part_revision else ''}",
             f"Batch/lot: {insp.batch_lot or '-'}",
             f"Inspector: {insp.inspector.full_name if insp.inspector else ''}",
-            f"Submitted: {insp.submitted_at.isoformat() if insp.submitted_at else '-'}",
+            f"Submitted: {utc_iso(insp.submitted_at) or '-'}",
             f"Surface grade: {insp.surface_grade.code if insp.surface_grade else '-'}",
             f"Internal barcode: {barcodes.get('INTERNAL', '-')}",
             f"External barcode: {barcodes.get('EXTERNAL', '-')}",

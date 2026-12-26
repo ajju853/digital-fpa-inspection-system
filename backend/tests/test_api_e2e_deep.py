@@ -161,9 +161,13 @@ def test_deactivated_user_tokens_dead_and_self_deactivate_blocked(client, tokens
                           "password": "Probe@12345", "roles": ["INSPECTOR"]})
     assert r.status_code == 201, r.text
     uid = r.json()["id"]
-    mine = login(client, uname, "Probe@12345")
+    mine = login(client, uname, "Probe@12345",
+                 change_password_if_required=False)
     h = {"Authorization": f"Bearer {mine['access_token']}"}
-    assert client.get("/api/v1/auth/me", headers=h).status_code == 200
+    # must_change_password blocks every data route (incl. /auth/me).
+    blocked = client.get("/api/v1/auth/me", headers=h)
+    assert blocked.status_code == 403
+    assert blocked.json()["error"]["code"] == "PASSWORD_CHANGE_REQUIRED"
     assert client.post(f"/api/v1/users/{uid}/deactivate",
                        headers=auth(tokens, "admin")).status_code == 200
     assert_envelope(client.get("/api/v1/auth/me", headers=h), 401)

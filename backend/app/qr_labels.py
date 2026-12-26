@@ -1,0 +1,225 @@
+"""QR label service: machine QR listing + print-ready A4 label PDFs.
+
+Payloads reuse security.qr_payload (FPA1:<uuid>:<checksum>) — the QR
+contains only the opaque token, no machine/user data. Every payload is
+verified (parses + resolves to an ACTIVE MachineQrCode for that machine)
+before it is rendered into a PDF.
+"""
+import io
+import uuid
+from datetime import datetime, timezone
+
+from reportlab.graphics.barcode.qr import QrCodeWidget
+from reportlab.graphics.shapes import Drawing
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.pdfgen import canvas
+from reportlab.lib.utils import simpleSplit
+from sqlalchemy.orm import Session, joinedload
+
+from . import models
+from .bulk_import_models import QrLabelDownload
+from .deps import ApiError
+from .security import parse_qr_payload, qr_payload
+from .services import audit
+
+LABELS_PER_PAGE = 8  # 2 columns x 4 rows on A4
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _active_qr(db: Session, machine_id):
+    return (db.query(models.MachineQrCode)
+            .filter_by(machine_id=machine_id, status="ACTIVE")
+            .order_by(models.MachineQrCode.issued_at.desc()).first())
+
+
+def _latest_qr_status(db: Session, machine_id):
+    qr = (db.query(models.MachineQrCode)
+          .filter_by(machine_id=machine_id)
+          .order_by(models.MachineQrCode.issued_at.desc(),
+                    models.MachineQrCode.created_at.desc()).first())
+    return qr.status if qr else "NONE"
+
+
+def list_machines_for_labels(db: Session) -> list[dict]:
+    machines = (db.query(models.Machine)
+                .options(joinedload(models.Machine.area))
+                .filter(models.Machine.is_active.is_(True),
+                        models.Machine.deleted_at.is_(None))
+                .order_by(models.Machine.code).all())
+    out = []
+    for m in machines:
+        qr = _active_qr(db, m.id)
+        out.append({
+            "id": str(m.id), "code": m.code, "name": m.name,
+            "is_active": m.is_active,
+            "area": ({"id": str(m.area.id), "code": m.area.code,
+                      "name": m.area.name} if m.area else None),
+            "area_name": m.area.name if m.area else None,
+            "qr_status": qr.status if qr else _latest_qr_status(db, m.id),
+            "has_active_qr": qr is not None,
+            "qr_payload": qr_payload(qr.payload_token) if qr else None,
+        })
+    return out
+
+
+def _ensure_active_qr(db: Session, machine, user, regenerate: bool):
+    qr = _active_qr(db, machine.id)
+    if qr is not None and regenerate:
+        qr.status = "REPLACED"
+        qr.revoked_at = _now()
+        qr.revoke_reason = "replaced via QR label regeneration"
+        db.flush()
+        qr = None
+    if qr is None:
+        qr = models.MachineQrCode(machine_id=machine.id,
+                                  payload_token=uuid.uuid4(),
+                                  status="ACTIVE", issued_by=user.id)
+        db.add(qr)
+        db.flush()
+    return qr
+
+
+def _verify_payload(db: Session, machine, qr) -> str:
+    payload = qr_payload(qr.payload_token)
+    token = parse_qr_payload(payload)
+    if token != qr.payload_token:
+        raise ApiError(500, "QR_VERIFICATION_FAILED",
+                       f"QR payload for {machine.code} does not parse")
+    resolved = (db.query(models.MachineQrCode)
+                .filter_by(payload_token=token, status="ACTIVE").first())
+    if resolved is None or resolved.machine_id != machine.id:
+        raise ApiError(500, "QR_VERIFICATION_FAILED",
+                       f"QR payload for {machine.code} does not resolve "
+                       "to that machine")
+    return payload
+
+
+def _draw_label(c, x, y, width, height, machine, payload):
+    """One label cell with (x, y) as its bottom-left corner."""
+    c.saveState()
+    c.setStrokeColorRGB(0.75, 0.78, 0.82)
+    c.setLineWidth(0.7)
+    c.roundRect(x, y, width, height, 6, stroke=1, fill=0)
+
+    pad = 10
+    qr_size = min(height - 2 * pad, 118)
+    widget = QrCodeWidget(payload, barWidth=qr_size, barHeight=qr_size,
+                          barBorder=4)
+    drawing = Drawing(qr_size, qr_size)
+    drawing.add(widget)
+    from reportlab.graphics import renderPDF
+    renderPDF.draw(drawing, c, x + pad, y + (height - qr_size) / 2)
+
+    text_x = x + pad + qr_size + 10
+    text_w = width - (text_x - x) - pad
+    cursor = y + height - pad - 6
+
+    def write(text, font, size, leading=None, color=(0.08, 0.1, 0.14)):
+        nonlocal cursor
+        c.setFont(font, size)
+        c.setFillColorRGB(*color)
+        for line in simpleSplit(text or "", font, size, text_w):
+            cursor -= (leading or size + 3)
+            c.drawString(text_x, cursor, line)
+        cursor -= 3
+
+    write(machine.name, "Helvetica-Bold", 11.5, 14)
+    write(machine.code, "Helvetica-Bold", 15, 18, color=(0.05, 0.25, 0.5))
+    write(machine.area.name if machine.area else "", "Helvetica", 10, 13)
+    # Payload + footer pinned to the label bottom, full label width, so
+    # the 46-char payload never overflows the label edge or crops.
+    c.setFont("Courier", 6.5)
+    c.setFillColorRGB(0.35, 0.38, 0.42)
+    c.drawString(x + pad, y + pad + 14, payload)
+    c.setFont("Helvetica-Bold", 9)
+    c.setFillColorRGB(0.05, 0.35, 0.2)
+    c.drawString(x + pad, y + pad + 2, "Scan to Open FPA Inspection")
+    c.restoreState()
+
+
+def render_labels_pdf(labels: list[tuple]) -> bytes:
+    """labels: [(machine, payload)] -> A4 PDF bytes, 2x4 labels/page."""
+    buf = io.BytesIO()
+    # pageCompression=0 keeps text (machine codes/payloads) extractable
+    # for verification; file size stays small for vector QR labels.
+    c = canvas.Canvas(buf, pagesize=A4, pageCompression=0)
+    c.setTitle("FPA Machine QR Labels")
+    page_w, page_h = A4
+    margin = 12 * mm
+    gutter = 6 * mm
+    cell_w = (page_w - 2 * margin - gutter) / 2
+    cell_h = (page_h - 2 * margin - 3 * gutter) / 4
+    for index, (machine, payload) in enumerate(labels):
+        slot = index % LABELS_PER_PAGE
+        if index and slot == 0:
+            c.showPage()
+        col, row = slot % 2, slot // 2
+        x = margin + col * (cell_w + gutter)
+        y = page_h - margin - (row + 1) * cell_h - row * gutter
+        _draw_label(c, x, y, cell_w, cell_h, machine, payload)
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def _select_machines(db, machine_ids, include_inactive):
+    query = (db.query(models.Machine)
+             .options(joinedload(models.Machine.area))
+             .filter(models.Machine.deleted_at.is_(None)))
+    if machine_ids:
+        wanted = []
+        seen = set()
+        for raw in machine_ids:
+            mid = raw if isinstance(raw, uuid.UUID) else uuid.UUID(str(raw))
+            if mid not in seen:
+                seen.add(mid)
+                wanted.append(mid)
+        found = {m.id: m for m in query.filter(
+            models.Machine.id.in_(wanted)).all()}
+        missing = [str(mid) for mid in wanted if mid not in found]
+        if missing:
+            raise ApiError(422, "VALIDATION_ERROR", "Unknown machine ids",
+                           {"fields": {"machine_ids": missing}})
+        machines = [found[mid] for mid in wanted]
+        inactive = [m.code for m in machines if not m.is_active]
+        if inactive and not include_inactive:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "Inactive machines requested; pass include_inactive=true "
+                f"to print their labels: {', '.join(inactive)}",
+                {"fields": {"machine_ids": inactive}})
+        return machines
+    if not include_inactive:
+        query = query.filter(models.Machine.is_active.is_(True))
+    machines = query.order_by(models.Machine.code).all()
+    if not machines:
+        raise ApiError(422, "VALIDATION_ERROR", "No machines to label",
+                       {"fields": {"machine_ids": ["empty"]}})
+    return machines
+
+
+def generate_labels_pdf(db: Session, user, machine_ids=None,
+                        include_inactive=False, regenerate=False):
+    """Returns (pdf_bytes, machines). Creates/replaces QR rows as needed,
+    verifies every payload, records download history + audit, commits."""
+    machines = _select_machines(db, machine_ids, include_inactive)
+    labels = []
+    for machine in machines:
+        qr = _ensure_active_qr(db, machine, user, regenerate)
+        labels.append((machine, _verify_payload(db, machine, qr)))
+    pdf = render_labels_pdf(labels)
+    download = QrLabelDownload(
+        generated_by=user.id,
+        machine_ids=[str(m.id) for m in machines],
+        count=len(machines), regenerated=bool(regenerate))
+    db.add(download)
+    db.flush()
+    audit(db, user, "QR_LABELS_GENERATED", "qr_label_download", download.id,
+          after={"count": len(machines), "regenerated": bool(regenerate),
+                 "machine_codes": [m.code for m in machines]})
+    db.commit()
+    return pdf, machines

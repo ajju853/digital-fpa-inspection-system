@@ -102,9 +102,10 @@ export async function api<T>(path: string, opts: RequestOpts = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** Authenticated binary download (QR label PDF, report export, photo content). */
-export async function apiBlob(path: string): Promise<{ blob: Blob; filename: string | null }> {
-  const res = await rawRequest(path, {});
+/** Authenticated binary download (QR label PDF, report export, photo content).
+ * Pass opts for POST-generated files (e.g. bulk QR-label PDF). */
+export async function apiBlob(path: string, opts: RequestOpts = {}): Promise<{ blob: Blob; filename: string | null }> {
+  const res = await rawRequest(path, opts);
   if (!res.ok) throw await parseError(res);
   const disp = res.headers.get('content-disposition') || '';
   const match = /filename="?([^";]+)"?/.exec(disp);

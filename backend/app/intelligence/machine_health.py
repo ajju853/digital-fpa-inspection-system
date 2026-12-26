@@ -154,7 +154,9 @@ def compute_machine_health(db: Session, machine: models.Machine, period_type: st
                            cfg: im.HealthScoreConfig | None = None,
                            stats: dict | None = None,
                            existing: im.MachineHealthScore | None = None,
-                           _existing_checked: bool = False) -> im.MachineHealthScore:
+                           _existing_checked: bool = False,
+                           _audit_prev_hash: str | None = None,
+                           _batch: bool = False) -> im.MachineHealthScore:
     now = aware(now) or datetime.now(timezone.utc)
     cfg = cfg or active_health_config(db)
     start, end = period_bounds(period_type, now)
@@ -187,22 +189,27 @@ def compute_machine_health(db: Session, machine: models.Machine, period_type: st
         row.computed_at = now
     else:
         row = im.MachineHealthScore(
+            id=uuid.uuid4(),
             machine_id=machine.id, area_id=machine.area_id, period_type=period_type,
             period_start=start, period_end=end, score=score, category=category,
             data_sufficiency=sufficiency, inspection_count=stats["total"],
             components=components, explanation=explanation,
             config_version=cfg.version, computed_at=now)
         db.add(row)
-    db.flush()
+    if not _batch:
+        db.flush()
     db.add(im.MachineHealthScoreHistory(
         score_id=row.id, machine_id=machine.id, period_type=period_type,
         period_start=start, score=score, category=category,
         components=components, config_version=cfg.version, recorded_at=now))
-    audit(db, actor, "MACHINE_HEALTH_COMPUTED", "machine_health_score", row.id,
-          after={"machine": machine.code, "period_type": period_type,
-                 "score": score, "category": category,
-                 "config_version": cfg.version})
-    db.flush()
+    row._audit_entry_hash = audit(
+        db, actor, "MACHINE_HEALTH_COMPUTED", "machine_health_score", row.id,
+        after={"machine": machine.code, "period_type": period_type,
+               "score": score, "category": category,
+               "config_version": cfg.version},
+        prev_hash=_audit_prev_hash)
+    if not _batch:
+        db.flush()
     return row
 
 
@@ -225,9 +232,16 @@ def compute_all_health(db: Session, period_type: str = "WEEKLY",
             im.MachineHealthScore.period_type == period_type,
             im.MachineHealthScore.period_start == start,
             im.MachineHealthScore.config_version == cfg.version).all()}
-    return [compute_machine_health(
-                db, m, period_type, now=now, actor=actor, cfg=cfg,
-                stats=stats_by_machine[m.id],
-                existing=existing_by_machine.get(m.id),
-                _existing_checked=True)
-            for m in machines]
+    rows = []
+    audit_prev_hash = None
+    for m in machines:
+        row = compute_machine_health(
+            db, m, period_type, now=now, actor=actor, cfg=cfg,
+            stats=stats_by_machine[m.id],
+            existing=existing_by_machine.get(m.id),
+            _existing_checked=True, _audit_prev_hash=audit_prev_hash,
+            _batch=True)
+        audit_prev_hash = row._audit_entry_hash
+        rows.append(row)
+    db.flush()
+    return rows

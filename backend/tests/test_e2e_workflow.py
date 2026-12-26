@@ -3,7 +3,7 @@
 manager dashboard -> PDF/Excel -> history/audit. One continuous story."""
 import io
 
-from tests.conftest import auth
+from tests.conftest import attach_barcode_photos, auth
 from tests.test_api import PNG_1PX, _machine, _setup_part
 
 
@@ -65,6 +65,8 @@ def test_full_fpa_journey(client, tokens):
                      files={"file": ("surface.png", io.BytesIO(PNG_1PX), "image/png")})
     assert up.json()["upload_status"] == "READY"
 
+    attach_barcode_photos(client, auth(tokens, "inspector01"), insp["id"])
+
     # 6. Submit -> backend calculates status
     submitted = client.post(f"/api/v1/inspections/{insp['id']}/submit",
                             headers={**auth(tokens, "inspector01"),
@@ -108,7 +110,7 @@ def test_full_fpa_journey(client, tokens):
                         headers=auth(tokens, "qm01")).json()
     assert detail["status"] == "APPROVED"
     assert len(detail["barcodes"]) == 3
-    assert len(detail["photos"]) == 1
+    assert len(detail["photos"]) == 4  # surface + 3 barcode photos
     audit = client.get(
         f"/api/v1/audit-logs?entity_type=inspection&entity_id={insp['id']}&limit=50",
         headers=auth(tokens, "qm01")).json()

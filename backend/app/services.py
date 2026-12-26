@@ -78,7 +78,11 @@ def calculate_status(checkpoints: list[dict], barcodes: list[dict],
     verdicts: dict[str, str] = {}
 
     enabled = [c for c in checkpoints if c["snapshot"].get("is_enabled")]
-    for c in enabled:
+    for c in checkpoints:
+        # A required checkpoint is mandatory even if a legacy snapshot has
+        # it disabled: missing/UNSET must block submit, never be skipped.
+        if not (c["snapshot"].get("is_enabled") or c["snapshot"].get("is_required")):
+            continue
         verdict = evaluate_checkpoint(c["snapshot"], c.get("result_value"), c.get("numeric_value"))
         verdicts[c["code"]] = verdict
         if c["snapshot"].get("is_required") and verdict == "UNSET":
@@ -111,8 +115,19 @@ def calculate_status(checkpoints: list[dict], barcodes: list[dict],
         return value if value in allowed else "REVIEW"
     ng_codes = [code for code, v in verdicts.items() if v == "NG"]
     if ng_codes:
-        decision = _max_severity(decision, _policy(rule_set.get("ng_policy", "REVIEW")))
+        required_codes = {c["code"] for c in checkpoints
+                          if c["snapshot"].get("is_required")}
+        mandatory_ng = [c for c in ng_codes if c in required_codes]
+        optional_ng = [c for c in ng_codes if c not in required_codes]
+        if mandatory_ng:
+            # Mandatory NG always rejects (backend rule, not configurable
+            # away): remark is enforced at submit, QE is notified and the
+            # record enters the review queue as REJECTED.
+            decision = _max_severity(decision, "REJECT")
+        if optional_ng:
+            decision = _max_severity(decision, _policy(rule_set.get("ng_policy", "REVIEW")))
         reasons += [{"code": "NG_CHECKPOINT", "checkpoint": c,
+                     "mandatory": c in required_codes,
                      "message": f"Checkpoint {c} result is NG"} for c in ng_codes]
 
     grade_outcome = _policy((rule_set.get("grade_policy") or {}).get(grade_code, "REVIEW"),
@@ -177,13 +192,19 @@ def validate_barcode_format(value: str, pattern: str | None) -> bool:
 
 # ---------------- Audit & notifications ----------------
 def audit(db: Session, actor, action: str, entity_type: str, entity_id=None,
-          before=None, after=None, correlation_id=None, ip=None):
+          before=None, after=None, correlation_id=None, ip=None,
+          prev_hash: str | None = None) -> str:
     # Tamper-evident hash chain: each entry hashes the previous entry hash
     # plus its own canonical content; altering history breaks verification.
-    last = (db.query(models.AuditLog)
-            .order_by(models.AuditLog.created_at.desc(), models.AuditLog.id.desc())
-            .first())
-    prev_hash = last.entry_hash if last and last.entry_hash else "GENESIS"
+    # Batch callers may pass prev_hash (the entry_hash returned by the
+    # previous audit() call) to chain in memory without a SELECT + flush
+    # per entry; the chain content is identical either way.
+    if prev_hash is None:
+        last = (db.query(models.AuditLog)
+                .order_by(models.AuditLog.created_at.desc(),
+                          models.AuditLog.id.desc())
+                .first())
+        prev_hash = last.entry_hash if last and last.entry_hash else "GENESIS"
     canonical = json.dumps({
         "prev": prev_hash, "actor": str(actor.id) if actor else None,
         "action": action, "entity_type": entity_type,
@@ -197,6 +218,7 @@ def audit(db: Session, actor, action: str, entity_type: str, entity_id=None,
         action=action, entity_type=entity_type, entity_id=entity_id,
         before=before, after=after, correlation_id=correlation_id, ip_address=ip,
         prev_hash=prev_hash, entry_hash=entry_hash))
+    return entry_hash
 
 
 def notify(db: Session, user_id: uuid.UUID, type_: str, title: str, body: str,

@@ -3,7 +3,7 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
 import { api } from './api';
-import { NAV, can, canViewGrades, canViewIntelligence, homePath, isInspectorOnly, primaryRoleLabel } from './permissions';
+import { NAV, can, canBulkImport, canQrLabels, canViewGrades, canViewIntelligence, homePath, isInspectorOnly, primaryRoleLabel } from './permissions';
 import { Icon, Logo, initials } from './ui';
 import type { CursorPage, Inspection, User } from './types';
 
@@ -22,6 +22,8 @@ const Users = lazy(() => import('./pages/Users'));
 const Audit = lazy(() => import('./pages/Audit'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Notifications = lazy(() => import('./pages/Notifications'));
+const BulkImport = lazy(() => import('./pages/BulkImport'));
+const QrLabels = lazy(() => import('./pages/QrLabels'));
 
 function Guard({ allow, children }: { allow: (u: User) => boolean; children: ReactNode }) {
   const { user } = useAuth();
@@ -52,6 +54,8 @@ const TITLES: [string, string, string][] = [
   ['/users', 'Users', 'Accounts & roles'],
   ['/audit', 'Audit Logs', 'Tamper-evident history'],
   ['/settings', 'Settings', 'System & quality policy'],
+  ['/bulk-import', 'Bulk Import', 'Machines · Parts · Checkpoints from Excel'],
+  ['/qr-labels', 'QR Labels', 'Print-ready machine QR labels'],
   ['/notifications', 'Notifications', 'Your quality inbox'],
 ];
 
@@ -153,6 +157,8 @@ export default function App() {
         <Route path="/users" element={<Shell><Guard allow={(u) => can(u, 'users:read')}><Users /></Guard></Shell>} />
         <Route path="/audit" element={<Shell><Guard allow={(u) => can(u, 'audit:read')}><Audit /></Guard></Shell>} />
         <Route path="/settings" element={<Shell><Guard allow={(u) => can(u, 'settings:read') || can(u, 'settings:manage')}><Settings /></Guard></Shell>} />
+        <Route path="/bulk-import" element={<Shell><Guard allow={(u) => canBulkImport(u)}><BulkImport /></Guard></Shell>} />
+        <Route path="/qr-labels" element={<Shell><Guard allow={(u) => canQrLabels(u)}><QrLabels /></Guard></Shell>} />
         <Route path="/notifications" element={<Shell><Notifications /></Shell>} />
         <Route path="*" element={<Navigate to={user ? homePath(user) : '/login'} replace />} />
       </Routes>

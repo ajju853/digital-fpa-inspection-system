@@ -45,10 +45,21 @@ def test_ng_with_reject_policy_rejects():
 
 
 def test_ng_with_review_policy_reviews():
+    # Optional checkpoint NG follows the configured REVIEW policy.
     result = calculate_status(
-        [cp("CP-01", label="Surface finish", result="NG")], BARCODES, "A",
-        configured_rules(ng_policy="REVIEW"))
+        [cp("CP-01", label="Surface finish", result="NG", required=False)],
+        BARCODES, "A", configured_rules(ng_policy="REVIEW"))
     assert result["status"] == "UNDER_REVIEW"
+
+
+def test_mandatory_ng_always_rejects_regardless_of_policy():
+    for rules in (configured_rules(ng_policy="REVIEW"), dict(DEFAULT_RULE_SET)):
+        result = calculate_status(
+            [cp("CP-01", label="Surface finish", result="NG")],
+            BARCODES, "A", rules)
+        assert result["status"] == "REJECTED"
+        assert any(r["code"] == "NG_CHECKPOINT" and r["mandatory"]
+                   for r in result["reasons"])
 
 
 def test_grade_b_review_grade_c_reject():
@@ -66,13 +77,22 @@ def test_missing_items_block_submit():
     assert "surface_grade" in result["missing"]
 
 
-def test_disabled_placeholder_checkpoints_excluded():
+def test_disabled_optional_checkpoints_excluded():
     result = calculate_status(
         [cp("CP-01", label="Surface finish"),
-         cp("CP-02", enabled=False, result=None)],
+         cp("CP-02", enabled=False, required=False, result=None)],
         BARCODES, "A", configured_rules())
     assert result["status"] == "APPROVED"
     assert "CP-02" not in result["verdicts"]
+
+
+def test_required_unset_blocks_even_if_disabled():
+    result = calculate_status(
+        [cp("CP-01", label="Surface finish"),
+         cp("CP-02", enabled=False, required=True, result=None)],
+        BARCODES, "A", configured_rules())
+    assert result["status"] is None
+    assert "checkpoint:CP-02" in result["missing"]
 
 
 def test_numeric_limits():

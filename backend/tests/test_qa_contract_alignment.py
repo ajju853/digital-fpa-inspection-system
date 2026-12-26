@@ -92,7 +92,18 @@ def test_every_frontend_api_call_matches_a_backend_route(client):
     for method, path, source in calls:
         full = f"/api/v1{path}"
         concrete = full.replace("{param}", "00000000-0000-0000-0000-000000000001")
-        if not any(m == method and rx.match(concrete) for m, rx, _ in routes):
+        # A frontend {param} may also be a dynamic action segment
+        # (e.g. /intelligence/alerts/{id}/${action} -> .../acknowledge),
+        # so fall back to segment-wise matching where {param} matches
+        # any single backend segment, literal or parameterised.
+        def segment_match(route_path):
+            front = full.split("/")
+            back = route_path.split("/")
+            return len(front) == len(back) and all(
+                f == "{param}" or f == b or b.startswith("{")
+                for f, b in zip(front, back))
+        if not any(m == method and (rx.match(concrete) or segment_match(rp))
+                   for m, rx, rp in routes):
             unmatched.append(f"{method} {full}  <- {source}")
     assert unmatched == [], "Frontend calls with no backend route:\n" + \
         "\n".join(sorted(set(unmatched)))

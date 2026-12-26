@@ -4,7 +4,8 @@ idempotency, barcode rules."""
 import io
 import uuid
 
-from tests.conftest import auth, login
+from tests.conftest import (attach_barcode_photos, auth,
+                            fill_unset_checkpoints, login)
 
 PNG_1PX = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
@@ -118,6 +119,9 @@ def _complete_and_submit(client, tokens, insp, grade="A", barcode_suffix=None):
                        "expected_version": version})
     assert r.status_code == 200, r.text
     version = r.json()["version"]
+    headers = auth(tokens, "inspector01")
+    version = fill_unset_checkpoints(client, headers, insp["id"], version)
+    attach_barcode_photos(client, headers, insp["id"])
     r = client.post(f"/api/v1/inspections/{insp['id']}/submit",
                     headers=auth(tokens, "inspector01"),
                     json={"expected_version": version})
@@ -128,7 +132,8 @@ def test_inspection_lifecycle_unconfigured_goes_to_review(client, tokens):
     insp = _create_draft(client, tokens)
     assert insp["status"] == "DRAFT"
     assert len(insp["checkpoints"]) == 20
-    assert all(c["is_enabled"] is False for c in insp["checkpoints"])  # placeholders
+    assert all(c["is_enabled"] is True and c["is_required"] is True
+               for c in insp["checkpoints"])  # seeded enabled, labels QE TO CONFIGURE
     r = _complete_and_submit(client, tokens, insp)
     assert r.status_code == 200, r.text
     body = r.json()
@@ -267,10 +272,10 @@ def test_template_configuration_enables_auto_decision(client, tokens):
     draft = draft.json()
     checkpoints = draft["checkpoints"]
     for cp in checkpoints:
+        cp.update({"is_enabled": True, "is_required": True, "ng_values": ["NG"]})
         if cp["code"] == "CP-01":
-            cp.update({"label": "Surface finish visual", "is_enabled": True,
-                       "acceptance_criteria": "No visible scratches",
-                       "ng_values": ["NG"]})
+            cp.update({"label": "Surface finish visual",
+                       "acceptance_criteria": "No visible scratches"})
     bulk = client.put(f"/api/v1/template-versions/{draft['id']}/checkpoints",
                       headers=auth(tokens, "qe01"),
                       json={"checkpoints": [{k: cp[k] for k in (
@@ -296,7 +301,7 @@ def test_template_configuration_enables_auto_decision(client, tokens):
     # Now: all OK + grade A => APPROVED automatically
     insp = _create_draft(client, tokens, "MLD-04")
     enabled = [c for c in insp["checkpoints"] if c["is_enabled"]]
-    assert len(enabled) == 1 and enabled[0]["code"] == "CP-01"
+    assert len(enabled) == 20  # publish gate: all 20 required enabled
     r = client.put(f"/api/v1/inspections/{insp['id']}/checkpoints",
                    headers=auth(tokens, "inspector01"),
                    json={"results": [{"checkpoint_id": enabled[0]["checkpoint_id"],

@@ -32,8 +32,11 @@ def storage_path(object_key: str) -> str:
 @router.get("/production-areas", response_model=list[schemas.AreaOut])
 def list_areas(user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
     areas = db.query(models.ProductionArea).order_by(models.ProductionArea.sort_order).all()
+    # E2E-BUG-1: machine_count must count ACTIVE machines only — deactivated
+    # machines inflated the area counts shown in mobile/web (29 became 30).
     counts = dict(db.query(models.Machine.area_id, func.count(models.Machine.id))
-                  .filter(models.Machine.deleted_at.is_(None))
+                  .filter(models.Machine.deleted_at.is_(None),
+                          models.Machine.is_active.is_(True))
                   .group_by(models.Machine.area_id).all())
     return [area_out(a, counts.get(a.id, 0)) for a in areas]
 
@@ -496,10 +499,22 @@ def publish_template_version(version_id: uuid.UUID,
         raise ApiError(404, "NOT_FOUND", "Template version not found")
     if tv.status != "DRAFT":
         raise ApiError(409, "INVALID_STATE_TRANSITION", "Only DRAFT versions can be published")
-    if not tv.checkpoint_versions:
+    # All 20 required checkpoints must be present and enabled before a
+    # template version may be published (labels may still be marked
+    # QE TO CONFIGURE; enablement is what the gate enforces).
+    required = [cv for cv in tv.checkpoint_versions if cv.is_required]
+    enabled_required = [cv for cv in required if cv.is_enabled]
+    if len(enabled_required) < 20 or len(enabled_required) != len(required):
+        disabled = sorted(cv.checkpoint.code for cv in required
+                          if not cv.is_enabled and cv.checkpoint)
         raise ApiError(422, "VALIDATION_ERROR",
-                       "Cannot publish a template with no checkpoints",
-                       {"fields": {"checkpoints": ["at least one checkpoint required"]}})
+                       "Cannot publish: all 20 required checkpoints must be enabled "
+                       f"({len(enabled_required)}/20 enabled)",
+                       {"fields": {"checkpoints": [
+                           "all 20 required checkpoints must be enabled"]},
+                        "enabled_required": len(enabled_required),
+                        "required_total": len(required),
+                        "disabled_required": disabled})
     db.query(models.InspectionTemplateVersion).filter_by(
         template_id=tv.template_id, status="PUBLISHED").update({"status": "RETIRED"})
     tv.status = "PUBLISHED"

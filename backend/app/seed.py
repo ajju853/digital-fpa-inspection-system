@@ -1,5 +1,5 @@
 """Idempotent seed: roles/permissions, 3 areas, 41 machines (29/7/5) with QR,
-20 checkpoint placeholders (QE TO CONFIGURE, disabled), grades A/B/C,
+20 checkpoint placeholders (QE TO CONFIGURE labels, enabled+required), grades A/B/C,
 global template v1 published with manual-review rule set, settings, and —
 only when SEED_DEMO_USERS=1 or in tests — demo users per role."""
 import os
@@ -113,8 +113,20 @@ def seed(db: Session, demo_users: bool | None = None) -> dict:
                 checkpoint_id=cp.id, template_version_id=tv.id,
                 label=f"Checkpoint {cp.code} [QE TO CONFIGURE]",
                 instruction=None, acceptance_criteria=None,
-                result_type="PASS_FAIL", is_required=True, is_enabled=False,
+                result_type="PASS_FAIL", is_required=True, is_enabled=True,
                 sort_order=i, ng_values=["NG"], config={}))
+
+    else:
+        # Re-seed repair: GLOBAL-FPA must carry all 20 required checkpoints
+        # enabled (labels stay marked QE TO CONFIGURE). Only the seeded
+        # global template is touched; Quality templates are never altered.
+        published = (db.query(models.InspectionTemplateVersion)
+                     .filter_by(template_id=template.id, status="PUBLISHED").first())
+        if published:
+            for cv in published.checkpoint_versions:
+                if "QE TO CONFIGURE" in (cv.label or ""):
+                    cv.is_required = True
+                    cv.is_enabled = True
 
     for key, (value, vtype, desc) in SETTINGS.items():
         if not db.query(models.ApplicationSetting).filter_by(key=key).first():

@@ -41,6 +41,8 @@ export const NAV: NavItem[] = [
   { to: '/templates', label: 'Templates & Checkpoints', icon: 'list', visible: (u) => can(u, 'templates:read') },
   { to: '/grades', label: 'Surface Grades', icon: 'layers', visible: (u) => canViewGrades(u) },
   { to: '/reports', label: 'Reports', icon: 'chart', visible: (u) => can(u, 'reports:generate') },
+  { to: '/bulk-import', label: 'Bulk Import', icon: 'upload', visible: (u) => canBulkImport(u) },
+  { to: '/qr-labels', label: 'QR Labels', icon: 'qr', visible: (u) => canQrLabels(u) },
   { to: '/intelligence', label: 'Quality Intelligence', icon: 'zap', visible: (u) => canViewIntelligence(u) },
   { to: '/users', label: 'Users', icon: 'users', visible: (u) => can(u, 'users:read') },
   { to: '/audit', label: 'Audit Logs', icon: 'scroll', visible: (u) => can(u, 'audit:read') },
@@ -58,6 +60,17 @@ export function homePath(user: User | null): string {
 export function canViewGrades(user: User | null): boolean {
   return can(user, 'grades:manage')
     || hasRole(user, 'QUALITY_ENGINEER', 'QUALITY_MANAGER', 'ADMINISTRATOR');
+}
+
+/** Bulk Import visibility — any per-entity manage permission; the page then
+ * only offers the entities that permission covers. Same rule nav + guard. */
+export function canBulkImport(user: User | null): boolean {
+  return canAny(user, ['machines:manage', 'parts:manage', 'templates:manage']);
+}
+
+/** QR Labels visibility — printing/regenerating machine QR labels. */
+export function canQrLabels(user: User | null): boolean {
+  return can(user, 'machines:manage');
 }
 
 /** Quality Intelligence visibility — same rule for nav and route guard.

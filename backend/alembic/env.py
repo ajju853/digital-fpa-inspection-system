@@ -7,6 +7,7 @@ from sqlalchemy import engine_from_config, pool
 from app.database import Base
 from app import models  # noqa: F401  (register all tables)
 from app.intelligence import models as intelligence_models  # noqa: F401
+from app import bulk_import_models  # noqa: F401  (bulk import + QR label tables)
 
 config = context.config
 if config.config_file_name is not None:

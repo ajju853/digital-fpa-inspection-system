@@ -61,8 +61,24 @@ def get_current_user(request: Request,
             .filter(models.User.id == uuid.UUID(payload["sub"])).first())
     if not user or not user.is_active:
         raise ApiError(401, "UNAUTHENTICATED", "User not found or inactive")
+    if user.must_change_password and not _password_change_allowlisted(request):
+        raise ApiError(403, "PASSWORD_CHANGE_REQUIRED",
+                       "Password change required before using the system; "
+                       "call POST /api/v1/auth/change-password")
     request.state.current_user = user
     return user
+
+
+# Only the routes needed to change the password or end the session are
+# reachable while must_change_password is set. POST /auth/refresh does not
+# use this dependency (refresh-token body auth) and stays available so an
+# expired access token can be renewed in order to change the password;
+# every data route remains blocked until the password is changed.
+_PASSWORD_CHANGE_ALLOWLIST = ("/auth/change-password", "/auth/logout")
+
+
+def _password_change_allowlisted(request: Request) -> bool:
+    return request.url.path.endswith(_PASSWORD_CHANGE_ALLOWLIST)
 
 
 def require_permission(permission: str):

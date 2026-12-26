@@ -24,6 +24,9 @@ from .services import (audit, calculate_status, evaluate_checkpoint, inputs_hash
 router = APIRouter(tags=["inspections"])
 settings = get_settings()
 BARCODE_TYPES = ("INTERNAL", "EXTERNAL", "BIN_CARD")
+# Barcode evidence photos: one READY photo per barcode type at submit.
+BARCODE_PHOTO_TYPES = {t: f"BARCODE_{t}" for t in BARCODE_TYPES}
+PHOTO_TYPES = ("CHECKPOINT", "SURFACE", "GENERAL", *BARCODE_PHOTO_TYPES.values())
 
 
 def _load_inspection(db: Session, inspection_id: uuid.UUID) -> models.Inspection | None:
@@ -394,9 +397,24 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
     # blocks submit. Draft checkpoint saves stay permissive (offline
     # drafts may be half-filled); the submit gate is where it is enforced.
     missing = list(result["missing"])
+    # Every required checkpoint of the template version must have a result
+    # row (a missing row is as blocking as an UNSET verdict).
+    if tv:
+        present_cp = {r.checkpoint_id for r in insp.checkpoint_results}
+        for cv in tv.checkpoint_versions:
+            if cv.is_required and cv.checkpoint_id not in present_cp:
+                code = cv.checkpoint.code if cv.checkpoint else str(cv.checkpoint_id)
+                if f"checkpoint:{code}" not in missing:
+                    missing.append(f"checkpoint:{code}")
+    # INTERNAL / EXTERNAL / BIN_CARD barcode photos are mandatory evidence.
+    ready_photo_types = {p.photo_type for p in insp.photos
+                         if p.upload_status == "READY"}
+    for btype, ptype in BARCODE_PHOTO_TYPES.items():
+        if ptype not in ready_photo_types:
+            missing.append(f"barcode_photo:{btype}")
     for r in insp.checkpoint_results:
         snapshot = r.snapshot or {}
-        if not snapshot.get("is_enabled"):
+        if not (snapshot.get("is_enabled") or snapshot.get("is_required")):
             continue
         verdict = evaluate_checkpoint(
             snapshot, r.result_value,
@@ -514,7 +532,12 @@ def barcode_lookup(value: str = Query(...),
              .join(models.InspectionBarcode)
              .filter(models.InspectionBarcode.normalized_value == normalized)
              .distinct()
-             .options(*_list_load_options()))
+             .options(*_list_load_options(),
+                      joinedload(models.Inspection.checkpoint_results)
+                      .joinedload(models.InspectionCheckpoint.checkpoint),
+                      joinedload(models.Inspection.barcodes),
+                      joinedload(models.Inspection.photos),
+                      joinedload(models.Inspection.surface_grade)))
     if cursor:
         cursor_created, cursor_id = decode_created_id_cursor(cursor)
         query = query.filter(or_(models.Inspection.created_at < cursor_created,
@@ -525,7 +548,9 @@ def barcode_lookup(value: str = Query(...),
             .limit(limit + 1).all())
     page = cursor_page(rows, limit,
                        lambda r: created_id_cursor(r.created_at, r.id))
-    page["data"] = [inspection_out(db, r, detail=False) for r in page["data"]]
+    # Traceability lookup returns the full record: barcodes, checkpoints
+    # and photos included (detail=True), not the list summary shape.
+    page["data"] = [inspection_out(db, r, detail=True) for r in page["data"]]
     return page
 
 
@@ -537,6 +562,14 @@ def create_photo(inspection_id: uuid.UUID, body: schemas.PhotoCreateRequest,
                  user: models.User = Depends(require_permission("photos:upload")),
                  db: Session = Depends(get_db)):
     insp = _get_editable_draft(db, user, inspection_id)
+    if body.photo_type not in PHOTO_TYPES:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"Unknown photo_type {body.photo_type}",
+                       {"fields": {"photo_type": [f"must be one of {list(PHOTO_TYPES)}"]}})
+    if body.photo_type == "CHECKPOINT" and not body.checkpoint_id:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Checkpoint photos must be linked to a checkpoint_id",
+                       {"fields": {"checkpoint_id": ["required for CHECKPOINT photos"]}})
     if body.checkpoint_id and body.checkpoint_id not in {
             r.checkpoint_id for r in insp.checkpoint_results}:
         raise ApiError(422, "VALIDATION_ERROR",

@@ -31,6 +31,12 @@ export function nextEligible(queue: OutboxOp[], now = Date.now()): OutboxOp | nu
   const sorted = [...queue].sort((a, b) => a.createdAt - b.createdAt);
   return sorted.find((q) => q.state === 'queued' && q.nextAttemptAt <= now && q.attempts < MAX_ATTEMPTS) ?? null;
 }
+/** Crash/kill recovery: an op persisted as 'sending' was never confirmed.
+ * Reset to 'queued' on load or it would be stuck forever (nextEligible only
+ * picks 'queued'). Idempotency key makes the retry safe. */
+export function recoverStuckSending(queue: OutboxOp[], now = Date.now()): OutboxOp[] {
+  return queue.map((q) => (q.state === 'sending' ? { ...q, state: 'queued' as OpState, nextAttemptAt: Math.min(q.nextAttemptAt, now) } : q));
+}
 export function markSending(queue: OutboxOp[], id: string): OutboxOp[] {
   return queue.map((q) => (q.id === id ? { ...q, state: 'sending' as OpState } : q));
 }

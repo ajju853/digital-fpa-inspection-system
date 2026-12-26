@@ -30,7 +30,7 @@ import pytest
 from openpyxl import load_workbook
 from sqlalchemy import func
 
-from tests.conftest import auth, login
+from tests.conftest import attach_barcode_photos, auth, login
 from tests.test_api import PNG_1PX, _machine
 
 QA_RULES = {"ng_policy": "REJECT",
@@ -70,18 +70,16 @@ def qa_env(client, tokens):
     assert len(checkpoints) == 20
     items = []
     for i, cp in enumerate(sorted(checkpoints, key=lambda c: c["code"])):
-        enabled = cp["code"] in ("CP-01", "CP-02", "CP-03")
+        # Publish gate: all 20 required checkpoints enabled.
         items.append({
             "checkpoint_id": cp["id"],
-            "label": (f"QA DEMO checkpoint {cp['code']} (test fixture)"
-                      if enabled else
-                      f"Checkpoint {cp['code']} [QE TO CONFIGURE]"),
+            "label": f"QA DEMO checkpoint {cp['code']} (test fixture)",
             "instruction": None, "acceptance_criteria": None,
             "result_type": "PASS_FAIL",
-            "is_required": cp["code"] in ("CP-01", "CP-02"),
-            "is_enabled": enabled, "sort_order": i + 1,
+            "is_required": True,
+            "is_enabled": True, "sort_order": i + 1,
             "numeric_min": None, "numeric_max": None, "unit": None,
-            "select_options": None, "ng_values": ["NG"] if enabled else None,
+            "select_options": None, "ng_values": ["NG"],
             "photo_required": cp["code"] == "CP-01", "config": {}})
     bulk = client.put(f"/api/v1/template-versions/{version['id']}/checkpoints",
                       headers=auth(tokens, "qe01"), json={"checkpoints": items})
@@ -106,7 +104,7 @@ def _draft(client, tokens, qa_env, machine_code="MLD-01", who="inspector01"):
     assert r.status_code == 201, r.text
     insp = r.json()
     enabled = [c["code"] for c in insp["checkpoints"] if c["is_enabled"]]
-    assert enabled == ["CP-01", "CP-02", "CP-03"], enabled
+    assert len(enabled) == 20, enabled
     return insp
 
 
@@ -119,11 +117,13 @@ def _fill(client, tokens, insp, results=None, grade="A", photo=True,
     """results: {code: (value, remark)}. Returns latest version."""
     version = insp["version"]
     if results:
+        merged = {c["code"]: ("OK", None) for c in insp["checkpoints"]}
+        merged.update(results)
         r = client.put(f"/api/v1/inspections/{insp['id']}/checkpoints",
                        headers=auth(tokens, who), json={
                            "results": [{"checkpoint_id": _cp(insp, code)["checkpoint_id"],
                                         "result_value": value, "remark": remark}
-                                       for code, (value, remark) in results.items()],
+                                       for code, (value, remark) in merged.items()],
                            "expected_version": version})
         assert r.status_code == 200, r.text
         version = r.json()["version"]
@@ -163,6 +163,7 @@ def _fill(client, tokens, insp, results=None, grade="A", photo=True,
         assert up.status_code == 200, up.text
         assert up.json()["upload_status"] == "READY"
         insp["_photo_id"] = p.json()["id"]
+        attach_barcode_photos(client, auth(tokens, who), insp["id"])
     return version
 
 
@@ -198,7 +199,7 @@ def test_scenario_a_all_ok_approved(client, tokens, qa_env):
     assert detail["status"] == "APPROVED"
     verdicts = {c["code"]: c["verdict"] for c in detail["checkpoints"]
                 if c["is_enabled"]}
-    assert verdicts == {"CP-01": "PASS", "CP-02": "PASS", "CP-03": "PASS"}
+    assert len(verdicts) == 20 and set(verdicts.values()) == {"PASS"}
 
 
 def test_scenario_a2_global_template_status_matches_published_rules(
@@ -290,17 +291,28 @@ def test_scenario_e_incomplete_submit_lists_missing(client, tokens, qa_env):
                      "barcode:INTERNAL", "barcode:EXTERNAL",
                      "barcode:BIN_CARD", "surface_grade", "photo:required"):
         assert expected in missing, missing
-    assert "checkpoint:CP-03" not in missing  # optional
+    assert "checkpoint:CP-03" in missing  # all 20 required now
+    assert "barcode_photo:INTERNAL" in missing
 
 
-def test_scenario_f_optional_checkpoint_skipped(client, tokens, qa_env):
-    results = {"CP-01": ("OK", None), "CP-02": ("OK", None)}  # CP-03 skipped
-    insp, body = _submitted(client, tokens, qa_env, results=results,
-                            machine_code="ASM-02")
-    assert body["status"] == "APPROVED"
-    detail = client.get(f"/api/v1/inspections/{insp['id']}",
-                        headers=auth(tokens, "qe01")).json()
-    assert _cp(detail, "CP-03")["verdict"] == "UNSET"
+def test_scenario_f_required_checkpoint_skipped_blocks(client, tokens, qa_env):
+    # Answer only CP-01/CP-02 directly (no auto-fill): the other required
+    # checkpoints are UNSET, so submit must be blocked listing them.
+    insp = _draft(client, tokens, qa_env, "ASM-02")
+    version = _fill(client, tokens, insp, results=None, grade="A")
+    r = client.put(f"/api/v1/inspections/{insp['id']}/checkpoints",
+                   headers=auth(tokens, "inspector01"), json={
+                       "results": [
+                           {"checkpoint_id": _cp(insp, "CP-01")["checkpoint_id"],
+                            "result_value": "OK"},
+                           {"checkpoint_id": _cp(insp, "CP-02")["checkpoint_id"],
+                            "result_value": "OK"}],
+                       "expected_version": version})
+    assert r.status_code == 200, r.text
+    resp = _submit(client, tokens, insp, r.json()["version"])
+    assert resp.status_code == 422, resp.text
+    missing = resp.json()["error"]["details"]["missing"]
+    assert "checkpoint:CP-03" in missing and "checkpoint:CP-20" in missing
 
 
 def test_scenario_g_review_required_grade_policy(client, tokens, qa_env):
@@ -840,7 +852,7 @@ def test_report_r1_pdf_content(client, tokens, qa_env):
     for expected in (body["inspection_number"], "REJECTED", "MLD-24",
                      qa_env["part"]["part_number"], f"QA-INT-{s}",
                      f"QA-EXT-{s}", f"QA-BIN-{s}", "CP-01", "CP-02", "CP-03",
-                     "NG", "Photographs attached: 1"):
+                     "NG", "Photographs attached: 4"):
         assert expected in text, expected
 
 
