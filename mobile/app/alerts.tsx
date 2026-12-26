@@ -66,21 +66,21 @@ export default function Alerts() {
     <Screen>
       <Stack.Screen options={{ title: 'Repeat-defect alerts' }} />
       <FlatList data={alerts} keyExtractor={(a) => a.id}
-        contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
+        contentContainerStyle={{ padding: S.md, paddingBottom: S.lg }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(filter, true)} tintColor={C.primary} />}
         ListHeaderComponent={<>
-          <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4 }}>Repeat-defect alerts</Text>
-          <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
+          {/* Header already titles this screen — no duplicate heading. */}
+          <Text style={{ color: C.muted, marginBottom: S.sm, lineHeight: 20 }}>
             Raised automatically when the same checkpoint keeps failing NG. Tap an alert for its defect history.
           </Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginBottom: S.md }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginBottom: S.sm }}>
             {FILTERS.map((f) => {
               const selected = f.key === filter.key;
               return (
                 <Pressable key={f.key} accessibilityRole="button" accessibilityState={{ selected }}
                   accessibilityLabel={`Show ${f.label} alerts`} onPress={() => pickFilter(f)}
                   style={({ pressed }) => ({
-                    borderRadius: R.pill, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 8,
+                    borderRadius: R.pill, borderWidth: 1, paddingHorizontal: 14, minHeight: 48, justifyContent: 'center',
                     backgroundColor: selected ? C.primary : C.card,
                     borderColor: selected ? C.primary : C.border, opacity: pressed ? 0.8 : 1,
                   })}>
@@ -148,7 +148,7 @@ export default function Alerts() {
               </Pressable>
 
               {canAck && !ackOpen ? (
-                <View style={{ marginTop: S.sm, alignSelf: 'flex-start', minWidth: 190 }}>
+                <View style={{ marginTop: S.sm, alignSelf: 'flex-start' }}>
                   <PrimaryButton size="small" title="Acknowledge alert" icon="check"
                     onPress={() => { setAckFor(item.id); setRemarks(''); setAckError(''); }} />
                 </View>
@@ -159,7 +159,7 @@ export default function Alerts() {
                     placeholder="What action is being taken?" multiline />
                   {ackError ? <ErrorBox message={ackError} /> : null}
                   <View style={{ flexDirection: 'row', gap: S.sm, alignItems: 'center' }}>
-                    <View style={{ minWidth: 210 }}>
+                    <View>
                       <PrimaryButton size="small" title="Confirm acknowledgement" icon="check" loading={acking} onPress={() => doAck(item)} />
                     </View>
                     <GhostButton size="small" title="Cancel" onPress={() => { setAckFor(null); setAckError(''); }} />

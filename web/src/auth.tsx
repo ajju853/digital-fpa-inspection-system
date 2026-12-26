@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, setSessionExpiredHandler, tokenStore } from './api';
+import { api, logoutSession, setSessionExpiredHandler, tokenStore } from './api';
 import type { TokenResponse, User } from './types';
 
 interface AuthCtx {
@@ -7,8 +7,15 @@ interface AuthCtx {
   login: (username: string, password: string) => Promise<User>;
   logout: () => Promise<void>;
   refreshMe: () => Promise<void>;
+  changePassword: (current: string, next: string) => Promise<void>;
+  forgotPassword: (email: string) => Promise<void>;
+  resetPassword: (token: string, next: string) => Promise<void>;
 }
-const Ctx = createContext<AuthCtx>({ user: null, login: async () => { throw new Error('no provider'); }, logout: async () => {}, refreshMe: async () => {} });
+const Ctx = createContext<AuthCtx>({
+  user: null, login: async () => { throw new Error('no provider'); }, logout: async () => {},
+  refreshMe: async () => {}, changePassword: async () => {}, forgotPassword: async () => {},
+  resetPassword: async () => {},
+});
 export const useAuth = () => useContext(Ctx);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -33,10 +40,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    try { await api('/auth/logout', { method: 'POST', body: {}, retry: false }); } catch { /* local logout regardless */ }
-    tokenStore.clear(); setUser(null);
+    await logoutSession(); // revokes refresh family server-side, always clears local tokens
+    setUser(null);
   }, []);
 
-  const value = useMemo(() => ({ user, login, logout, refreshMe }), [user, login, logout, refreshMe]);
+  const changePassword = useCallback(async (current: string, next: string) => {
+    await api('/auth/change-password', { method: 'POST', body: { current_password: current, new_password: next }, retry: false });
+    // Server revokes every session on password change — sign in afresh.
+    await logoutSession().catch(() => {});
+    setUser(null);
+  }, []);
+
+  const forgotPassword = useCallback(async (email: string) => {
+    await api('/auth/forgot-password', { method: 'POST', body: { email }, retry: false });
+  }, []);
+
+  const resetPassword = useCallback(async (token: string, next: string) => {
+    await api('/auth/reset-password', { method: 'POST', body: { token, new_password: next }, retry: false });
+  }, []);
+
+  const value = useMemo(() => ({ user, login, logout, refreshMe, changePassword, forgotPassword, resetPassword }),
+    [user, login, logout, refreshMe, changePassword, forgotPassword, resetPassword]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

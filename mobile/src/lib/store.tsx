@@ -1,11 +1,20 @@
 /** App state: auth (role-aware), active draft, outbox, sync engine. */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
-import { api, isNetworkError } from './api';
-import { KEYS, getJSON, setJSON, tokens, wipeLocalData } from './storage';
+import { api, isNetworkError, logoutSession, uploadPhoto } from './api';
+import { KEYS, getJSON, setJSON, tokens } from './storage';
 import { Draft, Inspection, User } from './types';
-import { OutboxOp, drain, enqueue, newId, newIdempotencyKey, pendingCount, recoverStuckSending, retryOp } from './outbox';
-import { draftsForUser, isDifferentUser } from './session';
+import { OutboxOp, drain, enqueue, newId, newIdempotencyKey, pendingCount, recoverStuckSending, retryOp, applySyncedSubmitCleanup } from './outbox';
+import {
+  SyncResult, ensureClientIds, submitIdempotencyKey, syncDraftInspection,
+} from './offlineSync';
+import {
+  PendingSyncSummary, draftNeedsSync, guardedLogout, pendingSyncSummary,
+} from './pendingSync';
+import {
+  QuarantinedWork, isDifferentUser, quarantinedWork, switchUserWork,
+} from './session';
+import { deleteVaultPhoto, migrateDraftPhotos } from './photoVault';
 import { canInspect as canInspectFn, canReview } from './roles';
 import {
   CheckpointTranslation, CheckpointTranslationMap, Locale, Translator,
@@ -27,10 +36,27 @@ interface Ctx {
   t: Translator; checkpointTranslations: CheckpointTranslationMap;
   voiceQueue: QueuedVoiceRemark[];
   saveVoiceRemark: (a: SaveVoiceRemarkArgs) => Promise<'saved' | 'queued'>;
-  login: (u: string, p: string) => Promise<User>; logout: () => Promise<void>; refreshUser: () => Promise<void>;
+  /** Different-user login quarantines the previous user's local work
+   * per-owner (never silently wipes it, FPA-QA-007) and returns a
+   * userSwitchWarning with counts for the UI to surface. */
+  login: (u: string, p: string) => Promise<User & { userSwitchWarning?: string | null }>;
+  /** Throws PendingSyncError (with counts) when unsynced drafts/outbox/
+   * voice items exist, unless opts.force is an explicit user-confirmed
+   * discard. Server refresh-family revocation always runs first. */
+  logout: (opts?: { force?: boolean }) => Promise<void>;
+  refreshUser: () => Promise<void>;
   draft: Draft | null; setDraft: (d: Draft | null) => void; drafts: Draft[];
-  outbox: OutboxOp[]; syncNow: () => Promise<{ sent: number; message: string }>;
+  outbox: OutboxOp[];
+  syncNow: () => Promise<{ sent: number; message: string; conflicts: number }>;
   queueSubmit: (d: Draft) => void; retryOutboxOp: (id: string) => void;
+  /** Online submit through the same complete sync sequence as offline
+   * (create → checkpoints → barcodes → grade → photos → submit). */
+  submitDraft: (d: Draft) => Promise<SyncResult>;
+  discardDraft: (localId: string) => void;
+  /** Last local-persistence failure, surfaced for UI banners. Storage
+   * errors are never silently swallowed (see storage.setJSON). */
+  storageError: string | null; clearStorageError: () => void;
+  pendingSync: PendingSyncSummary;
   isReviewer: boolean; canInspect: boolean; online: boolean; setOnline: (b: boolean) => void;
 }
 const AppCtx = createContext<Ctx>(null as any);
@@ -46,45 +72,166 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [outbox, setOutbox] = useState<OutboxOp[]>([]);
   const [online, setOnline] = useState(true);
+  const [storageError, setStorageError] = useState<string | null>(null);
   const outboxRef = useRef<OutboxOp[]>([]); outboxRef.current = outbox;
   const userRef = useRef<User | null>(null); userRef.current = user;
-
-  useEffect(() => { (async () => {
-    const [savedDrafts, savedOutbox, savedLang, savedUser, savedVoiceQueue] = await Promise.all([
-      getJSON<Draft[]>(KEYS.drafts, []), getJSON<OutboxOp[]>(KEYS.outbox, []),
-      getJSON<Locale>(KEYS.lang, 'en'), getJSON<User | null>(KEYS.userCache, null),
-      getJSON<QueuedVoiceRemark[]>(KEYS.voiceQueue, [])]);
-    setDrafts(savedDrafts); setOutbox(recoverStuckSending(savedOutbox));
-    setLangState(normalizeLocale(savedLang)); setVoiceQueue(savedVoiceQueue);
-    const t = await tokens.getAccess();
-    if (t) {
-      try { const me = await api<User>('/auth/me'); setUser(me); setJSON(KEYS.userCache, me); const mine = draftsForUser(savedDrafts, me.id); if (mine.length !== savedDrafts.length) { setDrafts(mine); setJSON(KEYS.drafts, mine); } }
-      catch (e: any) { if (isNetworkError(e) && savedUser) setUser(savedUser); else await tokens.clear(); }
-    }
-    setReady(true);
-  })(); }, []);
-
-  const persistOutbox = useCallback((q: OutboxOp[]) => { setOutbox(q); setJSON(KEYS.outbox, q); }, []);
   const draftRef = useRef<Draft | null>(null); draftRef.current = draft;
   const draftsRef = useRef<Draft[]>([]); draftsRef.current = drafts;
+  const voiceQueueRef = useRef<QueuedVoiceRemark[]>([]);
+  voiceQueueRef.current = voiceQueue;
+  const syncingRef = useRef<Promise<{ sent: number; message: string; conflicts: number }> | null>(null);
+
+  /** Persist with error surfacing: a failed write sets storageError for
+   * the UI banner instead of pretending the data was saved. */
+  const persist = useCallback(async (key: string, value: unknown): Promise<boolean> => {
+    try { await setJSON(key, value); setStorageError(null); return true; }
+    catch (e: any) { setStorageError(String(e?.message ?? 'Could not save data on this device.')); return false; }
+  }, []);
+  const clearStorageError = useCallback(() => setStorageError(null), []);
+
+  // FPA-QA-007 quarantine: another user's drafts/outbox/voice work is
+  // preserved per-owner in encrypted storage (KEYS.quarantine), hidden
+  // from this session and excluded from its sync, and restored when
+  // that user logs in again. It is counted by the logout guard and
+  // only deleted on an explicit force-confirmed logout wipe.
+  type Quarantine = QuarantinedWork<Draft, OutboxOp, QueuedVoiceRemark>[];
+  const quarantineRef = useRef<Quarantine>([]);
+  const [quarantine, setQuarantine] = useState<Quarantine>([]);
+  // apply* return the persist promise (never rejects; false = write
+  // failed and storageError is set) so sync progress can await real
+  // on-device persistence instead of assuming it landed.
+  const applyDrafts = useCallback((next: Draft[]): Promise<boolean> => {
+    draftsRef.current = next; setDrafts(next);
+    return persist(KEYS.drafts, next);
+  }, [persist]);
+  const applyOutbox = useCallback((q: OutboxOp[]): Promise<boolean> => {
+    outboxRef.current = q; setOutbox(q); return persist(KEYS.outbox, q);
+  }, [persist]);
+  const applyVoiceQueue = useCallback((q: QueuedVoiceRemark[]): Promise<boolean> => {
+    voiceQueueRef.current = q; setVoiceQueue(q); return persist(KEYS.voiceQueue, q);
+  }, [persist]);
+
+  useEffect(() => { (async () => {
+    const [savedDrafts, savedOutbox, savedLang, savedUser, savedVoiceQueue,
+      savedQuarantine] = await Promise.all([
+      getJSON<Draft[]>(KEYS.drafts, []), getJSON<OutboxOp[]>(KEYS.outbox, []),
+      getJSON<Locale>(KEYS.lang, 'en'), getJSON<User | null>(KEYS.userCache, null),
+      getJSON<QueuedVoiceRemark[]>(KEYS.voiceQueue, []),
+      getJSON<Quarantine>(KEYS.quarantine, [])]);
+    setLangState(normalizeLocale(savedLang));
+    let current = {
+      drafts: savedDrafts, outbox: recoverStuckSending(savedOutbox),
+      voiceQueue: savedVoiceQueue,
+    };
+    let nextQuarantine = savedQuarantine;
+    let me: User | null = null;
+    const t = await tokens.getAccess();
+    if (t) {
+      try { me = await api<User>('/auth/me'); }
+      catch (e: any) {
+        if (isNetworkError(e) && savedUser) me = savedUser;
+        else await tokens.clear();
+      }
+    }
+    if (me) {
+      // Session isolation (FPA-QA-007): foreign work quarantines,
+      // this user's quarantined work restores — nothing is wiped.
+      const switched = switchUserWork({
+        previousUserId: savedUser?.id, nextUserId: me.id,
+        current, quarantine: nextQuarantine,
+      });
+      current = switched.active; nextQuarantine = switched.quarantine;
+      if (switched.warning) setStorageError(switched.warning);
+      setUser(me); void persist(KEYS.userCache, me);
+    }
+    // Legacy plaintext cache photos -> encrypted vault (FPA-QA-018).
+    try {
+      const migratedActive = await migrateDraftPhotos(current.drafts);
+      current = { ...current, drafts: migratedActive.drafts };
+      const migratedQuarantine: Quarantine = [];
+      let missing = migratedActive.missing.length;
+      for (const entry of nextQuarantine) {
+        const m = await migrateDraftPhotos(entry.drafts);
+        missing += m.missing.length;
+        migratedQuarantine.push({ ...entry, drafts: m.drafts });
+      }
+      nextQuarantine = migratedQuarantine;
+      if (missing) {
+        setStorageError(`${missing} captured photo file(s) are missing `
+          + 'from this device (purged before they could be secured). '
+          + 'Open the draft and retake them.');
+      }
+    } catch (e: any) {
+      setStorageError(`Photo migration failed: ${e?.message ?? e}`);
+    }
+    draftsRef.current = current.drafts; setDrafts(current.drafts);
+    outboxRef.current = current.outbox; setOutbox(current.outbox);
+    voiceQueueRef.current = current.voiceQueue; setVoiceQueue(current.voiceQueue);
+    quarantineRef.current = nextQuarantine; setQuarantine(nextQuarantine);
+    void persist(KEYS.drafts, current.drafts);
+    void persist(KEYS.outbox, current.outbox);
+    void persist(KEYS.voiceQueue, current.voiceQueue);
+    void persist(KEYS.quarantine, nextQuarantine);
+    setReady(true);
+  })(); }, [persist]);
+
   const setDraft = useCallback((d: Draft | null) => {
     // Clearing the active draft (after submit success/rejection) also removes
     // it from the resumable drafts list — a submitted inspection must not be
     // resumable/re-submittable from Offline drafts.
     const clearedId = d ? null : draftRef.current?.localId;
     const stamped: Draft | null = d && !d.ownerId && userRef.current ? { ...d, ownerId: userRef.current.id } : d;
-    setDraftState(stamped);
-    setDrafts((prev) => {
-      const next = stamped ? [stamped, ...prev.filter((x) => x.localId !== stamped.localId)]
-        : prev.filter((x) => x.localId !== clearedId);
-      setJSON(KEYS.drafts, next); return next;
-    });
-  }, []);
+    draftRef.current = stamped; setDraftState(stamped);
+    const next = stamped
+      ? [stamped, ...draftsRef.current.filter((x) => x.localId !== stamped.localId)]
+      : draftsRef.current.filter((x) => x.localId !== clearedId);
+    applyDrafts(next);
+  }, [applyDrafts]);
+
+  /** Replace one draft in the list (sync progress) without touching
+   * others. Resolves false when the on-device write failed. */
+  const updateDraft = useCallback(async (d: Draft): Promise<boolean> => {
+    const stamped = !d.ownerId && userRef.current ? { ...d, ownerId: userRef.current.id } : d;
+    if (draftRef.current?.localId === stamped.localId) {
+      draftRef.current = stamped; setDraftState(stamped);
+    }
+    let ok = await applyDrafts(
+      [stamped, ...draftsRef.current.filter((x) => x.localId !== stamped.localId)]);
+    // Stamp the server id onto voice remarks queued while this inspection
+    // was offline-created, so they still sync after the submitted draft
+    // leaves the drafts list.
+    if (stamped.serverId && voiceQueueRef.current.some(
+      (v) => v.inspectionLocalId === stamped.localId && !v.inspectionServerId)) {
+      ok = await applyVoiceQueue(voiceQueueRef.current.map((v) => (
+        v.inspectionLocalId === stamped.localId && !v.inspectionServerId
+          ? { ...v, inspectionServerId: stamped.serverId as string } : v))) && ok;
+    }
+    return ok;
+  }, [applyDrafts, applyVoiceQueue]);
+  /** onProgress for syncDraftInspection: progress (client UUIDs, server
+   * id, photo ids, fingerprint) must be PERSISTED before the next
+   * network step, or an app kill mid-sync duplicates the inspection /
+   * loses the submitted fingerprint. A failed write aborts the sync
+   * before it can create server state this device cannot resume. */
+  const syncProgress = useCallback(async (d: Draft): Promise<void> => {
+    if (!await updateDraft(d)) {
+      throw new Error('Could not save sync progress on this device — '
+        + 'sync stopped before creating server state that could not be '
+        + 'resumed. Free up storage and sync again.');
+    }
+  }, [updateDraft]);
+  const removeDrafts = useCallback((localIds: string[]) => {
+    if (draftRef.current && localIds.includes(draftRef.current.localId)) {
+      draftRef.current = null; setDraftState(null);
+    }
+    applyDrafts(draftsRef.current.filter((d) => !localIds.includes(d.localId)));
+  }, [applyDrafts]);
+
   // Display-only switch: draft/results are never touched, so changing
   // language mid-inspection cannot lose progress or alter results.
   const setLang = useCallback((l: Locale) => {
-    const next = normalizeLocale(l); setLangState(next); setJSON(KEYS.lang, next);
-  }, []);
+    const next = normalizeLocale(l); setLangState(next); void persist(KEYS.lang, next);
+  }, [persist]);
   const t = useMemo<Translator>(() => makeTranslator(lang), [lang]);
 
   // Quality-managed checkpoint translations for the UI language.
@@ -105,18 +252,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         if (!cancelled) {
           setCheckpointTranslations(map);
-          setJSON(KEYS.cpTranslations, { ...cache, [lang]: map });
+          void persist(KEYS.cpTranslations, { ...cache, [lang]: map });
         }
       } catch { /* offline: keep cached translations / English fallback */ }
     })();
     return () => { cancelled = true; };
-  }, [user, lang]);
-
-  const persistVoiceQueue = useCallback((q: QueuedVoiceRemark[]) => {
-    setVoiceQueue(q); setJSON(KEYS.voiceQueue, q);
-  }, []);
-  const voiceQueueRef = useRef<QueuedVoiceRemark[]>([]);
-  voiceQueueRef.current = voiceQueue;
+  }, [user, lang, persist]);
 
   /** Save a reviewed voice/manual remark transcript. Online + server
    * inspection -> POST now; offline / no server id yet -> queued for
@@ -151,79 +292,303 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!(isNetworkError(e) || (e?.status ?? 0) >= 500)) throw e;
       }
     }
-    persistVoiceQueue(enqueueVoiceRemark(voiceQueueRef.current, item));
+    applyVoiceQueue(enqueueVoiceRemark(voiceQueueRef.current, item));
     return 'queued';
-  }, [persistVoiceQueue]);
+  }, [applyVoiceQueue]);
 
   const login = useCallback(async (username: string, password: string) => {
     const d = await api<any>('/auth/login', { method: 'POST', auth: false, body: { username: username.trim(), password } });
     await tokens.save(d.access_token, d.refresh_token);
-    const u: User = d.user ?? (await api<User>('/auth/me'));
+    let me: User;
+    try {
+      me = d.user ?? (await api<User>('/auth/me'));
+    } catch (e) {
+      await tokens.clear();
+      throw e;
+    }
     const prev = await getJSON<User | null>(KEYS.userCache, null);
-    if (isDifferentUser(prev?.id, u.id)) { setDraftState(null); setDrafts([]); setOutbox([]); setVoiceQueue([]); await Promise.all([setJSON(KEYS.drafts, []), setJSON(KEYS.outbox, []), setJSON(KEYS.voiceQueue, [])]); }
-    setUser(u); setJSON(KEYS.userCache, u); setOnline(true);
-    return u;
+    // FPA-QA-007: a different user must never inherit the previous
+    // user's work, and that work must never be silently wiped either.
+    // Quarantine it per-owner (restored on their next login), restore
+    // this user's quarantined work, and surface a warning with counts.
+    // Same-user login also restores any quarantine left for them.
+    const switched = switchUserWork({
+      previousUserId: prev?.id, nextUserId: me.id,
+      current: {
+        drafts: draftsRef.current, outbox: outboxRef.current,
+        voiceQueue: voiceQueueRef.current,
+      },
+      quarantine: quarantineRef.current,
+    });
+    try {
+      await Promise.all([
+        setJSON(KEYS.drafts, switched.active.drafts),
+        setJSON(KEYS.outbox, switched.active.outbox),
+        setJSON(KEYS.voiceQueue, switched.active.voiceQueue),
+        setJSON(KEYS.quarantine, switched.quarantine),
+      ]);
+    } catch (e) {
+      // Fail loudly rather than leak previous work into this session
+      // or lose it: new tokens are dropped, local work untouched.
+      await tokens.clear();
+      throw e;
+    }
+    if (isDifferentUser(prev?.id, me.id)) {
+      draftRef.current = null; setDraftState(null);
+    }
+    draftsRef.current = switched.active.drafts; setDrafts(switched.active.drafts);
+    outboxRef.current = switched.active.outbox; setOutbox(switched.active.outbox);
+    voiceQueueRef.current = switched.active.voiceQueue;
+    setVoiceQueue(switched.active.voiceQueue);
+    quarantineRef.current = switched.quarantine; setQuarantine(switched.quarantine);
+    if (switched.warning) setStorageError(switched.warning);
+    setUser(me); void persist(KEYS.userCache, me); setOnline(true);
+    return { ...me, userSwitchWarning: switched.warning };
+  }, [persist]);
+  const refreshUser = useCallback(async () => { const me = await api<User>('/auth/me'); setUser(me); void persist(KEYS.userCache, me); }, [persist]);
+
+  const pendingSync = useMemo(() => {
+    const q = quarantinedWork(quarantine);
+    return pendingSyncSummary({
+      drafts: [...drafts, ...q.drafts],
+      outbox: [...outbox, ...q.outbox],
+      voiceQueue: [...voiceQueue, ...q.voiceQueue],
+    });
+  }, [drafts, outbox, voiceQueue, quarantine]);
+
+  // Logout guard: wipeLocalData deletes unsynced drafts/outbox/voice queue
+  // and the encryption key, so pending sync blocks logout until the user
+  // syncs or explicitly confirms discarding (opts.force from a dialog
+  // that showed the counts). logoutSession still revokes the refresh
+  // family server-side first, then wipes, even if the server is unreachable.
+  const logout = useCallback(async (opts?: { force?: boolean }) => {
+    const q = quarantinedWork(quarantineRef.current);
+    const summary = pendingSyncSummary({
+      drafts: [...draftsRef.current, ...q.drafts],
+      outbox: [...outboxRef.current, ...q.outbox],
+      voiceQueue: [...voiceQueueRef.current, ...q.voiceQueue],
+    });
+    let wipeError: unknown = null;
+    // Throws PendingSyncError before touching the session when unsynced
+    // work exists and discard was not explicitly confirmed.
+    await guardedLogout(summary, !!opts?.force, async () => {
+      try { await logoutSession(); } catch (e) { wipeError = e; }
+    });
+    quarantineRef.current = []; setQuarantine([]);
+    setUser(null); draftRef.current = null; setDraftState(null);
+    draftsRef.current = []; setDrafts([]);
+    outboxRef.current = []; setOutbox([]);
+    voiceQueueRef.current = []; setVoiceQueue([]);
+    setCheckpointTranslations({}); setStorageError(null);
+    if (wipeError) throw wipeError;
   }, []);
-  const refreshUser = useCallback(async () => { const me = await api<User>('/auth/me'); setUser(me); setJSON(KEYS.userCache, me); }, []);
-  const logout = useCallback(async () => { await wipeLocalData(); setUser(null); setDraftState(null); setDrafts([]); setOutbox([]); setVoiceQueue([]); setCheckpointTranslations({}); }, []);
 
-  const queueSubmit = useCallback((d: Draft) => {
-    const op = { id: newId(), kind: 'submit_inspection' as const, inspectionLocalId: d.localId, idempotencyKey: d.idempotencyKey, payload: { serverId: d.serverId ?? null, version: d.version ?? null } };
-    persistOutbox(enqueue(outboxRef.current, op));
-    setDraft({ ...d, queuedSubmit: true, updatedAt: Date.now() });
-  }, [persistOutbox, setDraft]);
-  const retryOutboxOp = useCallback((id: string) => persistOutbox(retryOp(outboxRef.current, id)), [persistOutbox]);
-
-  const syncNow = useCallback(async () => {
-    // Voice remarks sync independently of the submit outbox.
-    let voiceSent = 0;
-    if (voiceQueueRef.current.length) {
-      const draftsByLocal = new Map(
-        [draftRef.current, ...draftsRef.current].filter(Boolean)
-          .map((d: any) => [d.localId, d.serverId ?? null]));
-      const drained = await drainVoiceQueue(
-        retryVoiceQueue(voiceQueueRef.current),
-        async (item) => {
-          await api(`/inspections/${item.inspectionServerId}/voice-remarks`, {
-            method: 'POST',
-            body: {
-              checkpoint_id: item.checkpointId, transcript: item.transcript,
-              language_code: item.language, source: item.source,
-              client_mutation_id: item.clientMutationId,
-              client_created_at: new Date(item.createdAt).toISOString(),
-            },
-          });
-        },
-        (item) => draftsByLocal.get(item.inspectionLocalId) ?? null);
-      persistVoiceQueue(drained.queue); voiceSent = drained.sent;
-    }
-    if (pendingCount(outboxRef.current) === 0) {
-      return voiceSent
-        ? { sent: voiceSent, message: `Synced ${voiceSent} voice remark(s).` }
-        : { sent: 0, message: 'Nothing to sync.' };
-    }
-    // Backend requires device_id (QA-04): stable per-install id, persisted.
-    let deviceId = await getJSON<string | null>(KEYS.deviceId, null);
-    if (!deviceId) { deviceId = newId(); await setJSON(KEYS.deviceId, deviceId); }
-    try { await api('/sync/sessions', { method: 'POST', body: { device_id: deviceId, platform: Platform.OS, operations_applied: 0 } }); } catch { /* session record best-effort */ }
-    const exec = async (op: OutboxOp) => {
-      const serverId = op.payload.serverId as string | null;
-      if (!serverId) throw Object.assign(new Error('Draft not created on server yet — open draft and retry online.'), { status: 409 });
-      if (op.kind !== 'submit_inspection') throw Object.assign(new Error(`Unsupported sync operation: ${op.kind}`), { status: 409 });
-      if (op.kind === 'submit_inspection') {
-        const cur = await api<Inspection>(`/inspections/${serverId}`);
-        await api(`/inspections/${serverId}/submit`, { method: 'POST', idempotencyKey: op.idempotencyKey, body: { expected_version: cur.version } });
+  const queueSubmit = useCallback((input: Draft) => {
+    // Prefer the latest stored draft: sync progress (server id, uploaded
+    // photo ids) may be newer than the caller's closure copy, and queuing
+    // must never roll that progress back.
+    const d = draftsRef.current.find((x) => x.localId === input.localId) ?? input;
+    // Stable client UUIDs first, so the eventual create/photo-create
+    // retries are idempotent; distinct submit key (backend rejects
+    // reusing the create key on the submit endpoint).
+    const prepared = { ...ensureClientIds(d), queuedSubmit: true, syncConflict: undefined, updatedAt: Date.now() };
+    const key = submitIdempotencyKey(prepared);
+    const existing = outboxRef.current.find((q) => q.idempotencyKey === key);
+    if (existing) {
+      // Re-tap after a conflict/failure re-queues the same op (dedupe).
+      if (existing.state === 'conflict' || existing.state === 'failed') {
+        applyOutbox(retryOp(outboxRef.current, existing.id));
       }
-    };
-    const { queue, sent } = await drain(outboxRef.current, exec);
-    persistOutbox(queue); setOnline(true);
-    return { sent: sent + voiceSent, message: (sent + voiceSent) ? `Synced ${sent + voiceSent} item(s).` : 'Sync could not complete — items stay queued.' };
-  }, [persistOutbox, persistVoiceQueue]);
+    } else {
+      applyOutbox(enqueue(outboxRef.current, {
+        id: newId(), kind: 'submit_inspection' as const,
+        inspectionLocalId: prepared.localId, idempotencyKey: key,
+        payload: {
+          serverId: prepared.serverId ?? null, version: prepared.version ?? null,
+          clientInspectionId: prepared.clientInspectionId,
+        },
+      }));
+    }
+    void updateDraft(prepared);
+  }, [applyOutbox, updateDraft]);
+  const retryOutboxOp = useCallback((id: string) => applyOutbox(retryOp(outboxRef.current, id)), [applyOutbox]);
+
+  const discardDraft = useCallback((localId: string) => {
+    // Explicit user discard (conflict resolution): draft + its queued ops
+    // + its voice remarks go together, nothing half-deleted. Vault
+    // photo files are deleted too (FPA-QA-018).
+    const discarded = draftsRef.current.find((d) => d.localId === localId);
+    for (const photo of discarded?.photoUris ?? []) {
+      void deleteVaultPhoto(photo.uri).catch(() => {});
+    }
+    applyOutbox(outboxRef.current.filter((q) => q.inspectionLocalId !== localId));
+    applyVoiceQueue(voiceQueueRef.current.filter((v) => v.inspectionLocalId !== localId));
+    removeDrafts([localId]);
+  }, [applyOutbox, applyVoiceQueue, removeDrafts]);
+
+  const submitDraft = useCallback(async (input: Draft): Promise<SyncResult> => {
+    const d = draftsRef.current.find((x) => x.localId === input.localId) ?? input;
+    let result: SyncResult;
+    try {
+      result = await syncDraftInspection(d, {
+        api, uploadPhoto, onProgress: syncProgress,
+      }, { submit: true });
+    } catch (e: any) {
+      if (e?.status === 409) {
+        // Surface the conflict on the retained draft, never drop it.
+        const local = draftsRef.current.find((x) => x.localId === d.localId);
+        if (local) void updateDraft({ ...local, syncConflict: String(e?.message ?? 'Sync conflict — review this draft.') });
+      }
+      throw e;
+    }
+    setOnline(true);
+    // Server confirmed: the draft leaves the resumable list immediately.
+    removeDrafts([result.draft.localId]);
+    return result;
+  }, [syncProgress, updateDraft, removeDrafts]);
+
+  const syncNow = useCallback(() => {
+    if (syncingRef.current) return syncingRef.current;
+    const run = (async (): Promise<{ sent: number; message: string; conflicts: number }> => {
+      let sent = 0; let conflicts = 0; let sawNetworkError = false;
+
+      // Recovery: a queuedSubmit draft whose op was lost (e.g. outbox
+      // persistence failed) gets its op back before draining.
+      for (const d of draftsRef.current) {
+        if (d.queuedSubmit
+          && !outboxRef.current.some((q) => q.inspectionLocalId === d.localId
+            && q.kind === 'submit_inspection')) {
+          queueSubmit(d);
+        }
+      }
+
+      if (pendingCount(outboxRef.current) > 0) {
+        // Backend requires device_id (QA-04): stable per-install id, persisted.
+        let deviceId = await getJSON<string | null>(KEYS.deviceId, null);
+        if (!deviceId) { deviceId = newId(); await persist(KEYS.deviceId, deviceId); }
+        try { await api('/sync/sessions', { method: 'POST', body: { device_id: deviceId, platform: Platform.OS, operations_applied: 0 } }); } catch { /* session record best-effort */ }
+        const exec = async (op: OutboxOp) => {
+          const local = draftsRef.current.find((x) => x.localId === op.inspectionLocalId)
+            ?? (draftRef.current?.localId === op.inspectionLocalId ? draftRef.current : null);
+          if (!local) {
+            // Legacy op without a local draft: submit-only if it carries a
+            // server id; otherwise a surfaced conflict, never a silent drop.
+            const serverId = op.payload.serverId as string | null;
+            if (!serverId) {
+              throw Object.assign(new Error('Queued submission has no local draft and no server inspection — it cannot be synced and needs manual review.'), { status: 409 });
+            }
+            const cur = await api<Inspection>(`/inspections/${serverId}`);
+            const key = op.idempotencyKey.endsWith(':submit')
+              ? op.idempotencyKey : `${op.idempotencyKey}:submit`;
+            await api(`/inspections/${serverId}/submit`, { method: 'POST', idempotencyKey: key, body: { expected_version: cur.version } });
+            return;
+          }
+          // Complete flow: create (if needed) → checkpoints → barcodes →
+          // grade → photos → submit. A 409 propagates and drain() marks
+          // the op conflict; the draft stays on device.
+          await syncDraftInspection(local, {
+            api, uploadPhoto, onProgress: syncProgress,
+          }, { submit: op.kind === 'submit_inspection' });
+        };
+        const before = outboxRef.current;
+        const { queue, sent: drainSent } = await drain(before, exec);
+        applyOutbox(queue); sent += drainSent;
+        if (drainSent) setOnline(true);
+        // Surface conflict/failed ops on their drafts (kept, not lost).
+        for (const op of queue) {
+          if (op.state === 'conflict' || op.state === 'failed') {
+            conflicts += 1;
+            const local = draftsRef.current.find((x) => x.localId === op.inspectionLocalId);
+            if (local && local.syncConflict !== op.lastError) {
+              void updateDraft({ ...local, syncConflict: op.lastError ?? 'Sync conflict — review this draft.' });
+            }
+          }
+          if (op.lastError && /Cannot reach server|no connection/i.test(op.lastError)) sawNetworkError = true;
+        }
+        // Server-confirmed submits leave the resumable list.
+        const cleaned = applySyncedSubmitCleanup(
+          draftsRef.current, draftRef.current?.localId ?? null, before, queue);
+        if (cleaned.removedLocalIds.length) {
+          if (!cleaned.activeLocalId && draftRef.current) {
+            draftRef.current = null; setDraftState(null);
+          }
+          applyDrafts(cleaned.drafts);
+        }
+      }
+
+      // Drafts that were never queued for submit but hold unsynced content
+      // (offline-created, local-only photos, edits since last push) are
+      // pushed now WITHOUT submitting — Sync now means the server gets
+      // everything the device has.
+      for (const d of [...draftsRef.current]) {
+        if (d.queuedSubmit || !draftNeedsSync(d)) continue;
+        if (!d.machine?.id || !d.revision?.id) continue; // not started enough to create
+        if (outboxRef.current.some((q) => q.inspectionLocalId === d.localId)) continue;
+        try {
+          await syncDraftInspection(d, {
+            api, uploadPhoto, onProgress: syncProgress,
+          }, { submit: false });
+          sent += 1; setOnline(true);
+        } catch (e: any) {
+          if (isNetworkError(e)) { sawNetworkError = true; break; }
+          if (e?.status === 409) {
+            conflicts += 1;
+            const local = draftsRef.current.find((x) => x.localId === d.localId);
+            if (local) void updateDraft({ ...local, syncConflict: String(e?.message ?? 'Sync conflict — review this draft.') });
+            continue;
+          }
+          // Other server rejections (422 etc.) stay visible on the draft.
+          const local = draftsRef.current.find((x) => x.localId === d.localId);
+          if (local) void updateDraft({ ...local, syncConflict: String(e?.message ?? 'Sync failed — review this draft.') });
+        }
+      }
+
+      // Voice remarks last, so inspections created by this sync resolve
+      // their server id for remarks queued while offline-created.
+      if (voiceQueueRef.current.length) {
+        const draftsByLocal = new Map(
+          draftsRef.current.map((d) => [d.localId, d.serverId ?? null]));
+        const drainedVoice = await drainVoiceQueue(
+          retryVoiceQueue(voiceQueueRef.current),
+          async (item) => {
+            await api(`/inspections/${item.inspectionServerId}/voice-remarks`, {
+              method: 'POST',
+              body: {
+                checkpoint_id: item.checkpointId, transcript: item.transcript,
+                language_code: item.language, source: item.source,
+                client_mutation_id: item.clientMutationId,
+                client_created_at: new Date(item.createdAt).toISOString(),
+              },
+            });
+          },
+          (item) => draftsByLocal.get(item.inspectionLocalId) ?? null);
+        applyVoiceQueue(drainedVoice.queue); sent += drainedVoice.sent;
+      }
+
+      if (sawNetworkError) setOnline(false);
+      const remaining = pendingSyncSummary({
+        drafts: draftsRef.current, outbox: outboxRef.current,
+        voiceQueue: voiceQueueRef.current,
+      });
+      const message = conflicts
+        ? `Sync finished with ${conflicts} conflict(s) — affected drafts are kept on this device for review.`
+        : sent
+          ? `Synced ${sent} item(s).${remaining.hasPending ? ` ${remaining.total} item(s) still pending.` : ''}`
+          : remaining.hasPending
+            ? 'Sync could not complete — items stay queued on this device.'
+            : 'Nothing to sync.';
+      return { sent, message, conflicts };
+    })();
+    syncingRef.current = run;
+    run.finally(() => { if (syncingRef.current === run) syncingRef.current = null; }).catch(() => {});
+    return run;
+  }, [applyDrafts, applyOutbox, applyVoiceQueue, persist, queueSubmit, syncProgress, updateDraft]);
 
   // Separation of duties (QA-01): ADMINISTRATOR cannot review inspections.
   const isReviewer = useMemo(() => canReview(user), [user]);
   const canInspect = useMemo(() => canInspectFn(user), [user]);
-  const value: Ctx = { user, ready, lang, setLang, t, checkpointTranslations, voiceQueue, saveVoiceRemark, login, logout, refreshUser, draft, setDraft, drafts, outbox, syncNow, queueSubmit, retryOutboxOp, isReviewer, canInspect, online, setOnline };
+  const value: Ctx = { user, ready, lang, setLang, t, checkpointTranslations, voiceQueue, saveVoiceRemark, login, logout, refreshUser, draft, setDraft, drafts, outbox, syncNow, queueSubmit, retryOutboxOp, submitDraft, discardDraft, storageError, clearStorageError, pendingSync, isReviewer, canInspect, online, setOnline };
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }
 export { newId, newIdempotencyKey };
+export { PendingSyncError } from './pendingSync';

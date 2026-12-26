@@ -24,6 +24,9 @@ export interface QrHistoryItem {
   count: number;
   created_at: string;
   generated_by: string | { full_name?: string; username?: string } | null;
+  /** Backend sends generated_by as a user UUID plus this username. */
+  generated_by_username?: string | null;
+  regenerated?: boolean;
 }
 export interface QrPdfRequest {
   machine_ids?: string[];
@@ -74,7 +77,8 @@ export function setRowsSelected(
 
 export function qrStatusMeta(m: QrMachine): { label: string; cls: string } {
   const status = (m.qr_status || '').toUpperCase();
-  if (!m.is_active) return { label: 'Machine inactive', cls: 'muted' };
+  // Machine active/inactive is shown as its own pill in the table; this
+  // meta is QR state only, so an inactive machine still reports its QR.
   if (m.has_active_qr || status === 'ACTIVE' || status === 'ISSUED') return { label: 'QR active', cls: 'ok' };
   if (status === 'REVOKED' || status === 'REPLACED') return { label: `QR ${status.toLowerCase()}`, cls: 'warn' };
   if (status && status !== 'NONE' && status !== 'MISSING') {
@@ -107,9 +111,15 @@ export function buildPdfRequest(opts: {
   };
 }
 
-export function generatedByLabel(by: QrHistoryItem['generated_by']): string {
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function generatedByLabel(
+  by: QrHistoryItem['generated_by'], username?: string | null,
+): string {
+  if (username) return username;
   if (!by) return '—';
-  if (typeof by === 'string') return by;
+  // A bare user UUID is not a display name.
+  if (typeof by === 'string') return UUID_RE.test(by) ? '—' : by;
   return by.full_name ?? by.username ?? '—';
 }
 
@@ -123,8 +133,10 @@ export function generateQrPdf(body: QrPdfRequest) {
   return apiBlob('/qr-labels/pdf', { method: 'POST', body });
 }
 
-export function downloadMachineLabel(machineId: string) {
-  return apiBlob(`/qr-labels/machines/${machineId}/label.pdf`);
+export function downloadMachineLabel(machineId: string, regenerate = false) {
+  // Backend single-label endpoint accepts ?regenerate=true; without it the
+  // page's Regenerate toggle silently did nothing for single labels.
+  return apiBlob(`/qr-labels/machines/${machineId}/label.pdf${regenerate ? '?regenerate=true' : ''}`);
 }
 
 export function fetchQrHistory() {

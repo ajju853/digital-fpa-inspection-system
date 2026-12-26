@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiBlob } from '../api';
 import { useAuth } from '../auth';
@@ -9,28 +9,45 @@ import {
   errText, fmtDate, inspectionRefLabel, useToast,
 } from '../ui';
 import type { CursorPage, Inspection, InspectionPhoto } from '../types';
-import { nextPendingReviewId, statusBannerClass, statusExplanation } from '../webUi';
+import { nextReviewOutcome, shouldAutoNextReview, statusBannerClass, statusExplanation } from '../webUi';
 import { allowedReviewActions, ngRemarkMissing, reviewCommentError } from '../validation';
+
+// Long unbroken values (barcode payloads, part numbers, remarks, backend
+// reason codes) must wrap inside their card instead of widening the page.
+const wrapAnywhere: CSSProperties = { overflowWrap: 'anywhere', minWidth: 0 };
 
 function PhotoCard({ photo }: { photo: InspectionPhoto }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    let cancelled = false;
     let revoke: string | null = null;
+    setUrl(null); setFailed(false);
     apiBlob(`/photos/${photo.id}/content`)
-      .then(({ blob }) => { revoke = URL.createObjectURL(blob); setUrl(revoke); })
-      .catch(() => setFailed(true));
-    return () => { if (revoke) URL.revokeObjectURL(revoke); };
+      .then(({ blob }) => {
+        // Unmounted (or photo changed) before the blob arrived: revoke
+        // immediately instead of leaking the object URL / setting state.
+        const objectUrl = URL.createObjectURL(blob);
+        if (cancelled) { URL.revokeObjectURL(objectUrl); return; }
+        revoke = objectUrl; setUrl(objectUrl);
+      })
+      .catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; if (revoke) URL.revokeObjectURL(revoke); };
   }, [photo.id]);
+  const label = photo.photo_type.replace(/_/g, ' ');
+  const size = photo.size_bytes < 1024 ? `${photo.size_bytes} B` : `${Math.round(photo.size_bytes / 1024)} KB`;
   return (
     <div className="photo-card">
-      {url ? <img src={url} alt={photo.caption ?? `${photo.photo_type} evidence photo`} loading="lazy" />
+      {url && !failed
+        ? <a href={url} target="_blank" rel="noreferrer" aria-label={`Open full-size ${label} evidence photo`} title="Open full-size photo">
+            <img src={url} alt={photo.caption ?? `${label} evidence photo`} loading="lazy" onError={() => setFailed(true)} />
+          </a>
         : <div style={{ height: 150, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--faint)' }}>
             {failed ? <span className="small">Photo unavailable</span> : <span className="spinner" />}
           </div>}
-      <div className="cap">
-        <b>{photo.photo_type.replace(/_/g, ' ')}</b>
-        <div className="muted">{photo.caption ?? 'No caption'} · {Math.round(photo.size_bytes / 1024)} KB · {photo.upload_status}</div>
+      <div className="cap" style={wrapAnywhere}>
+        <b>{label}</b>
+        <div className="muted">{photo.caption?.trim() || 'No caption'} · {size} · {photo.upload_status.replace(/_/g, ' ')}</div>
       </div>
     </div>
   );
@@ -39,12 +56,24 @@ function PhotoCard({ photo }: { photo: InspectionPhoto }) {
 export default function InspectionDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  // Reviewers arriving from the queue go back to the queue, not the
+  // register. Only the exact queue path is honoured from nav state.
+  const fromReviews = (location.state as { from?: string } | null)?.from === '/reviews';
   const { user } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const [tab, setTab] = useState<'checkpoints' | 'barcodes' | 'photos' | 'history'>('checkpoints');
   const [comment, setComment] = useState('');
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+
+  // Auto-next reuses this component for the next record: reset the
+  // evidence tab/comment and scroll to the top so the reviewer does
+  // not land mid-page on the previous record's History tab.
+  useEffect(() => {
+    setTab('checkpoints'); setComment(''); setPendingAction(null);
+    window.scrollTo({ top: 0 });
+  }, [id]);
 
   const q = useQuery({ queryKey: ['inspection', id], queryFn: () => api<Inspection>(`/inspections/${id}`) });
   const revisions = useQuery({
@@ -65,15 +94,35 @@ export default function InspectionDetail() {
       // Auto-open the next pending review so a reviewer can work the
       // queue without going back to the list. Own inspections are
       // skipped (four-eyes). Comment-only actions stay on this record.
-      if (['APPROVE', 'REJECT_CONFIRM', 'CLOSE'].includes(action)) {
+      // Scan past the first page: 100 own/just-decided rows must not
+      // hide a reviewable record (or fake a "queue clear") beyond it.
+      if (shouldAutoNextReview(action)) {
         try {
-          const queue = await api<CursorPage<Inspection>>('/reviews/queue?limit=100');
-          const nextId = nextPendingReviewId(queue.data, id, user?.id);
+          let cursor: string | null = null;
+          let nextId: string | null = null;
+          let currentStillQueued = false;
+          let moreBeyondScan = false;
+          for (let page = 0; page < 20; page++) {
+            const queue: CursorPage<Inspection> = await api<CursorPage<Inspection>>(
+              `/reviews/queue?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+            const outcome = nextReviewOutcome(queue.data, id, user?.id);
+            currentStillQueued ||= outcome.currentStillQueued;
+            if (outcome.nextId) { nextId = outcome.nextId; break; }
+            moreBeyondScan = queue.has_more;
+            if (!queue.has_more || !queue.next_cursor) break;
+            cursor = queue.next_cursor;
+          }
           if (nextId) {
             toast('success', 'Opening next pending review…');
-            navigate(`/inspections/${nextId}`);
+            navigate(`/inspections/${nextId}`, { state: { from: '/reviews' } });
           } else {
-            toast('success', 'Queue clear — no more pending reviews');
+            // REJECT_CONFIRM / REQUEST_REVISION / ESCALATE keep this
+            // record queued — never claim the queue is clear then.
+            toast('success', currentStillQueued
+              ? 'No other pending reviews — this record stays in the queue'
+              : moreBeyondScan
+                ? 'More reviews are waiting in the queue'
+                : 'Queue clear — no more pending reviews');
             navigate('/reviews');
           }
         } catch { /* stay on this record if the queue fetch fails */ }
@@ -87,10 +136,18 @@ export default function InspectionDetail() {
   const r = q.data!;
   const canReview = can(user, 'inspections:review');
   const isOwn = user?.id === r.inspector_id;
-  const enabledCps = r.checkpoints.filter((c) => c.is_enabled !== false);
+  // Template order, not payload order: sort_order decides the numbering
+  // shown to reviewers (nulls last, stable for equal orders).
+  const enabledCps = r.checkpoints
+    .filter((c) => c.is_enabled !== false)
+    .slice()
+    .sort((a, b) => (a.sort_order ?? Number.MAX_SAFE_INTEGER) - (b.sort_order ?? Number.MAX_SAFE_INTEGER));
   const okCount = enabledCps.filter((c) => c.verdict === 'PASS' || c.verdict === 'OK').length;
   const ngCount = enabledCps.filter((c) => c.verdict === 'NG' || c.verdict === 'FAIL').length;
-  const reasons = (r.status_reasons ?? []).map((x: any) => (typeof x === 'string' ? x : x?.message || x?.code || JSON.stringify(x)));
+  const reasons = [...new Set((r.status_reasons ?? [])
+    .map((x: any) => (typeof x === 'string' ? x : x?.message || x?.code || JSON.stringify(x)))
+    .map((x: string) => x.trim())
+    .filter(Boolean))];
 
   function act(action: string) {
     const commentError = reviewCommentError(action, comment);
@@ -102,17 +159,19 @@ export default function InspectionDetail() {
   return (
     <>
       <div className="page-head">
-        <div>
-          <Link to="/inspections" className="small" style={{ fontWeight: 700 }}>← Inspections</Link>
-          <h1 className="mono" style={{ marginTop: 6 }}>{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</h1>
-          <p>{r.machine?.code} · {r.part?.part_number} Rev {r.part?.revision_code} · by {r.inspector?.full_name}</p>
+        <div style={wrapAnywhere}>
+          <Link to={fromReviews ? '/reviews' : '/inspections'} className="back-link">← {fromReviews ? 'Review Queue' : 'Inspections'}</Link>
+          <h1 className="mono" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</h1>
+          <p style={wrapAnywhere}>{r.machine?.code} · {r.part?.part_number} Rev {r.part?.revision_code} · by {r.inspector?.full_name}</p>
         </div>
         <div className="page-head-actions"><StatusPill status={r.status} /></div>
       </div>
 
       <div className={statusBannerClass(r.status)} role="note">
-        <Icon name={r.status === 'APPROVED' ? 'check' : r.status === 'REJECTED' ? 'x' : 'alert'} size={18} />
-        <div><b>Why this status? — {r.status.replace(/_/g, ' ')}</b>
+        <span style={{ flex: '0 0 auto', display: 'inline-flex' }}>
+          <Icon name={r.status === 'APPROVED' ? 'check' : r.status === 'REJECTED' ? 'x' : 'alert'} size={18} />
+        </span>
+        <div style={wrapAnywhere}><b>Why this status? — {r.status.replace(/_/g, ' ')}</b>
           {reasons.length > 0
             ? reasons.join(' · ')
             : statusExplanation(r.status, { ok: okCount, ng: ngCount, total: enabledCps.length })}
@@ -121,14 +180,14 @@ export default function InspectionDetail() {
 
       <div className="card" style={{ marginBottom: 20 }}>
         <div className="meta-grid">
-          <div><div className="k">Machine</div><div className="v mono">{r.machine?.code ?? '—'}</div><div className="small muted">{r.machine?.name}</div></div>
-          <div><div className="k">Part / Revision</div><div className="v mono">{r.part?.part_number ?? '—'} · Rev {r.part?.revision_code ?? '—'}</div><div className="small muted">{r.part?.name}</div></div>
-          <div><div className="k">Inspector</div><div className="v">{r.inspector?.full_name ?? '—'}</div><div className="small muted">@{r.inspector?.username}</div></div>
+          <div><div className="k">Machine</div><div className="v mono">{r.machine?.code ?? '—'}</div><div className="small muted" style={wrapAnywhere}>{r.machine?.name}</div></div>
+          <div><div className="k">Part / Revision</div><div className="v mono">{r.part?.part_number ?? '—'} · Rev {r.part?.revision_code ?? '—'}</div><div className="small muted" style={wrapAnywhere}>{r.part?.name}</div></div>
+          <div><div className="k">Inspector</div><div className="v">{r.inspector?.full_name ?? '—'}</div><div className="small muted" style={wrapAnywhere}>@{r.inspector?.username}</div></div>
           <div><div className="k">Batch / Lot</div><div className="v mono">{r.batch_lot ?? '—'}</div></div>
           <div><div className="k">Checkpoints</div><div className="v num"><span style={{ color: 'var(--ok)' }}>{okCount} OK</span> · <span style={{ color: 'var(--ng)' }}>{ngCount} NG</span> <span className="muted">/ {enabledCps.length}</span></div></div>
           <div><div className="k">Submitted</div><div className="v">{fmtDate(r.submitted_at)}</div><div className="small muted">Created {fmtDate(r.created_at)} · Revision {r.revision_number}</div></div>
         </div>
-        {r.grade_note && <p className="small muted" style={{ margin: '14px 0 0' }}>Grade note: {r.grade_note}</p>}
+        {r.grade_note && <p className="small muted" style={{ margin: '14px 0 0', overflowWrap: 'anywhere' }}>Grade note: {r.grade_note}</p>}
       </div>
 
       <div className="grid-main">
@@ -145,17 +204,17 @@ export default function InspectionDetail() {
             : enabledCps.map((c, i) => (
               <div className="mini-row" key={c.id}>
                 <span className="feed-dot muted" style={{ width: 34, height: 34, fontWeight: 800, fontSize: 12.5 }}>{i + 1}</span>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 650 }}>{c.label ?? c.code} <span className="tag mono">{c.code}</span>
+                <div style={{ ...wrapAnywhere, flex: 1 }}>
+                  <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{c.label ?? c.code} <span className="tag mono" style={wrapAnywhere}>{c.code}</span>
                     {c.is_required && <span className="tag">Required</span>}
                     {c.photo_required && <span className="tag">Photo</span>}</div>
-                  <div className="small muted">
-                    {c.result_value ?? (c.numeric_value !== null ? String(c.numeric_value) : 'No value')}
-                    {c.remark ? ` · “${c.remark}”` : ''}
+                  <div className="small muted" style={wrapAnywhere}>
+                    {c.result_value?.trim() || (c.numeric_value != null ? String(c.numeric_value) : 'No value')}
+                    {c.remark?.trim() ? ` · “${c.remark.trim()}”` : ''}
                     {ngRemarkMissing(c.verdict, c.remark) && <span className="pill pill-ng" style={{ marginLeft: 8 }}>NG remark missing</span>}
                   </div>
                 </div>
-                <span style={{ marginLeft: 'auto' }}><VerdictPill verdict={c.verdict} /></span>
+                <span style={{ marginLeft: 'auto', flex: '0 0 auto' }}><VerdictPill verdict={c.verdict} /></span>
               </div>
             )))}
 
@@ -164,13 +223,14 @@ export default function InspectionDetail() {
             : r.barcodes.map((b) => (
               <div className="mini-row" key={b.id}>
                 <span className="feed-dot info"><Icon name="qr" size={17} /></span>
-                <div>
-                  <div style={{ fontWeight: 650 }}>{b.barcode_type.replace(/_/g, ' ')} <span className="tag">{b.scan_source}</span></div>
-                  <div className="mono small">{b.value}</div>
-                  {b.manual_reason && <div className="small muted">Manual entry reason: {b.manual_reason}</div>}
+                <div style={{ ...wrapAnywhere, flex: 1 }}>
+                  <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{b.barcode_type.replace(/_/g, ' ')} <span className="tag">{b.scan_source.replace(/_/g, ' ')}</span></div>
+                  <div className="mono small" style={{ overflowWrap: 'anywhere' }}>{b.value}</div>
+                  {b.manual_reason && <div className="small muted" style={wrapAnywhere}>Manual entry reason: {b.manual_reason}</div>}
+                  {b.scanned_at && <div className="small muted">Scanned {fmtDate(b.scanned_at)}</div>}
                 </div>
-                <span style={{ marginLeft: 'auto' }}>
-                  <span className={`pill ${b.validation_status === 'VALID' ? 'pill-ok' : b.validation_status === 'INVALID' ? 'pill-ng' : 'pill-warn'}`}>{b.validation_status}</span>
+                <span style={{ marginLeft: 'auto', flex: '0 0 auto' }}>
+                  <span className={`pill ${b.validation_status === 'VALID' ? 'pill-ok' : b.validation_status === 'INVALID' ? 'pill-ng' : 'pill-warn'}`}>{b.validation_status.replace(/_/g, ' ')}</span>
                 </span>
               </div>
             )))}
@@ -187,9 +247,9 @@ export default function InspectionDetail() {
                   <span className={`feed-dot ${rv.action === 'APPROVE' ? 'ok' : rv.action === 'REJECT_CONFIRM' ? 'ng' : 'info'}`}>
                     <Icon name={rv.action === 'APPROVE' ? 'check' : rv.action === 'REJECT_CONFIRM' ? 'x' : 'eye'} size={16} />
                   </span>
-                  <div>
-                    <div style={{ fontWeight: 650 }}>{rv.action.replace(/_/g, ' ')} <span className="muted small">{rv.from_status} → {rv.to_status}</span></div>
-                    {rv.comment && <div className="small">“{rv.comment}”</div>}
+                  <div style={{ ...wrapAnywhere, flex: 1 }}>
+                    <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{rv.action.replace(/_/g, ' ')} <span className="muted small">{rv.from_status} → {rv.to_status}</span></div>
+                    {rv.comment && <div className="small" style={wrapAnywhere}>“{rv.comment}”</div>}
                     <div className="small muted">{fmtDate(rv.created_at)}{rv.reason_code ? ` · ${rv.reason_code}` : ''}</div>
                   </div>
                 </div>
@@ -202,8 +262,8 @@ export default function InspectionDetail() {
                     {(revisions.data ?? []).map((rev, i) => (
                       <div className="mini-row" key={i}>
                         <span className="tag">#{String(rev.revision_number ?? i + 1)}</span>
-                        <span className="mono small">{String(rev.inspection_number ?? 'Draft')}</span>
-                        <span style={{ marginLeft: 'auto' }}><StatusPill status={String(rev.status ?? '')} /></span>
+                        <span className="mono small" style={wrapAnywhere}>{String(rev.inspection_number ?? 'Draft')}</span>
+                        <span style={{ marginLeft: 'auto', flex: '0 0 auto' }}><StatusPill status={String(rev.status ?? '')} /></span>
                       </div>
                     ))}
                   </>
@@ -248,7 +308,7 @@ export default function InspectionDetail() {
             <div className="card-head"><div><h2>Evidence Summary</h2></div></div>
             <div className="mini-row"><span>Checkpoints OK</span><b className="num" style={{ marginLeft: 'auto', color: 'var(--ok)' }}>{okCount}</b></div>
             <div className="mini-row"><span>Checkpoints NG</span><b className="num" style={{ marginLeft: 'auto', color: 'var(--ng)' }}>{ngCount}</b></div>
-            <div className="mini-row"><span>Barcodes</span><b className="num" style={{ marginLeft: 'auto' }}>{r.barcodes.length} / 3</b></div>
+            <div className="mini-row"><span>Barcodes</span><b className="num" style={{ marginLeft: 'auto' }}>{r.barcodes.length}{r.barcodes.length <= 3 ? ' / 3' : ''}</b></div>
             <div className="mini-row"><span>Photos</span><b className="num" style={{ marginLeft: 'auto' }}>{r.photos.length}</b></div>
             <div className="mini-row"><span>Review actions</span><b className="num" style={{ marginLeft: 'auto' }}>{r.reviews.length}</b></div>
           </div>

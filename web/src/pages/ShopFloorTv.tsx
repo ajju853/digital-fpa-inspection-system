@@ -7,6 +7,7 @@ import {
   parseRefreshSeconds, parseRotateSeconds, statusLabel, statusTone,
   visibleAreas, type ShopFloorPayload,
 } from '../shopFloor';
+import './shopFloorTv.css';
 
 // Read-only full-screen shop-floor TV view (16:9). No navigation, no
 // edit controls — only display controls (area filter / rotation).
@@ -102,7 +103,10 @@ export default function ShopFloorTv() {
       {stale && (
         <div className="tv-stale-banner" role="alert">
           ⚠ STALE DATA — last successful update{' '}
-          {lastSuccessMs ? `${fmtTimeIST(lastSuccessMs)} IST` : 'never'}.
+          {lastSuccessMs ? `${fmtTimeIST(lastSuccessMs)} IST` : 'never'}
+          {lastSuccessMs
+            ? ` (${Math.max(0, Math.round((nowMs - lastSuccessMs) / 1000))}s ago)`
+            : ''}.
           Retrying automatically…
         </div>
       )}
@@ -142,6 +146,9 @@ export default function ShopFloorTv() {
           <main className="tv-areas">
             {visibleAreas(data, view).map((area) => (
               <section key={area.area_code} className="tv-area"
+                // Share screen height by grid rows (~10 cards/row):
+                // Moulding 29 -> 3 rows, Assembly 7 / Firewall 5 -> 1.
+                style={{ flexGrow: Math.max(1, Math.ceil(area.machine_total / 10)) }}
                 aria-label={area.area_name}>
                 <h2>
                   {area.area_name}
@@ -153,14 +160,15 @@ export default function ShopFloorTv() {
                     {area.machine_total} machines
                   </span>
                 </h2>
-                <div className="tv-grid">
+                <div className={visibleAreas(data, view).length === 1
+                    ? 'tv-grid tv-grid-single' : 'tv-grid'}>
                   {area.machines.map((m) => (
                     <div key={m.machine_code}
                       className={`tv-machine tone-${statusTone(m.display_status)}`}>
                       <b>{m.machine_code}</b>
                       <span>{statusLabel(m.display_status)}</span>
                       {m.open_repeat_defect_alerts > 0 && (
-                        <em>↻ repeat defect ×{m.open_repeat_defect_alerts}</em>
+                        <em>↻ repeat ×{m.open_repeat_defect_alerts}</em>
                       )}
                     </div>
                   ))}
@@ -176,7 +184,7 @@ export default function ShopFloorTv() {
                 ? <p className="tv-none">None recorded</p>
                 : (
                   <ul>
-                    {data.recent_ng_checkpoints.slice(0, 6).map((r, i) => (
+                    {data.recent_ng_checkpoints.slice(0, 4).map((r, i) => (
                       <li key={`${r.machine_code}-${r.checkpoint_code}-${i}`}>
                         <b>{r.checkpoint_code}</b> · {r.machine_code} · {r.area_code}
                         {r.submitted_at
@@ -192,7 +200,7 @@ export default function ShopFloorTv() {
                 ? <p className="tv-none">No open repeat-defect alerts</p>
                 : (
                   <ul>
-                    {data.repeat_defect_machines.slice(0, 6).map((r) => (
+                    {data.repeat_defect_machines.slice(0, 4).map((r) => (
                       <li key={r.machine_code}>
                         <b>{r.machine_code}</b> · {r.open_alerts} open alert(s)
                         · {r.repeat_ng_count} repeat NG

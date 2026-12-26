@@ -18,7 +18,10 @@ offline mobile drafts with sync.
 ```bash
 # Backend
 cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+PYTHONPATH=. .venv/bin/alembic upgrade head   # PYTHONPATH=. required (alembic/env.py imports app.*); schema is Alembic-only, API refuses to boot on an unmigrated/behind DB
 SEED_DEMO_USERS=1 .venv/bin/uvicorn app.main:app --port 8000
+# (throwaway local DB only: AUTO_CREATE_SCHEMA=1 skips Alembic; forbidden when APP_ENV=production,
+#  which also requires a strong JWT_SECRET >= 32 chars or startup fails)
 # demo users: admin / inspector01 / qe01 / qm01  (password ChangeMe@123, change on first login)
 
 # Tests
@@ -44,6 +47,10 @@ docker compose up --build
 - [Security Audit](docs/SECURITY-AUDIT.md) · [Checkpoint](docs/CHECKPOINT.md)
 
 Quality note: the 20 checkpoint definitions and Grade B/C rules are
-configurable placeholders (`[QE TO CONFIGURE]`) — Quality configures real
-names/limits in the template editor. Until rules are configured the system
-never auto-approves; complete inspections route to Quality Engineer review.
+unapproved placeholders (`[QE TO CONFIGURE]`), never approved quality
+criteria — Quality configures real names/limits in the template editor. In
+production they are seeded disabled+not required and cannot be published or
+approved on; only demo mode (`SEED_DEMO_USERS=1`, non-production) enables
+them, labelled `DEMO … [UNAPPROVED] [QE TO CONFIGURE]`. Until rules are
+configured the system never auto-approves; complete inspections route to
+Quality Engineer review.

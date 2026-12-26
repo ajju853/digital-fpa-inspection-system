@@ -1,3 +1,8 @@
+import hashlib
+import logging
+import os
+import secrets
+import threading
 import uuid
 from datetime import timedelta, timezone
 
@@ -7,9 +12,12 @@ from sqlalchemy.orm import Session, joinedload
 from . import models, schemas
 from .config import get_settings
 from .database import get_db
-from .deps import ApiError, get_current_user, require_permission
+from .deps import (ApiError, get_current_user, get_current_user_optional,
+                   require_permission)
 from .security import (create_access_token, hash_password, hash_token,
                        new_refresh_token, verify_password)
+from .email_delivery import send_password_reset_email
+from .rate_limit import client_ip
 from .serializers import user_out
 from .services import audit, utcnow
 
@@ -17,6 +25,64 @@ router = APIRouter(tags=["auth"])
 settings = get_settings()
 _DUMMY_HASH = hash_password("timing-equalization-dummy")
 _login_attempts: dict[str, list] = {}
+_login_attempts_lock = threading.Lock()
+_LOGIN_WINDOW_SECONDS = 60
+# Bound login-limiter memory (FPA-QA-009): keys are ip:username, so
+# credential stuffing with rotating usernames/IPs grew this dict
+# forever. Expired keys are swept once it passes this size, and the
+# stalest keys are evicted if a flood still exceeds it.
+_MAX_LOGIN_ATTEMPT_KEYS = 10_000
+
+
+def _login_rate_limited(key: str, now) -> bool:
+    """Record one login attempt; True when the per-key limit is hit."""
+    with _login_attempts_lock:
+        attempts = [t for t in _login_attempts.get(key, [])
+                    if (now - t).total_seconds() < _LOGIN_WINDOW_SECONDS]
+        if len(attempts) >= settings.login_rate_limit:
+            _login_attempts[key] = attempts
+            return True
+        attempts.append(now)
+        _login_attempts[key] = attempts
+        if len(_login_attempts) > _MAX_LOGIN_ATTEMPT_KEYS:
+            expired = [k for k, ts in _login_attempts.items()
+                       if not ts or (now - ts[-1]).total_seconds()
+                       >= _LOGIN_WINDOW_SECONDS]
+            for k in expired:
+                del _login_attempts[k]
+            if len(_login_attempts) > _MAX_LOGIN_ATTEMPT_KEYS:
+                stalest = sorted(_login_attempts,
+                                 key=lambda k: _login_attempts[k][-1])
+                for k in stalest[:len(_login_attempts)
+                                 - _MAX_LOGIN_ATTEMPT_KEYS]:
+                    del _login_attempts[k]
+        return False
+
+
+def _revoke_access_tokens(db: Session, *, family_id=None, user_id=None,
+                          jti=None) -> None:
+    """Denylist live access-token jtis (FPA-QA-005).
+
+    Exactly one selector: a refresh-token family (logout / reuse),
+    a whole user (password change/reset), or a single jti.
+    """
+    now = utcnow()
+    query = db.query(models.IssuedAccessToken).filter(
+        models.IssuedAccessToken.revoked_at.is_(None))
+    if family_id is not None:
+        query = query.filter_by(family_id=family_id)
+    elif user_id is not None:
+        query = query.filter_by(user_id=user_id)
+    elif jti is not None:
+        query = query.filter_by(jti=str(jti))
+    else:  # pragma: no cover - programming error guard
+        raise ValueError("one selector is required")
+    query.update({"revoked_at": now}, synchronize_session=False)
+    # Expiry cleanup: expired rows can never authenticate again, so
+    # the registry only holds live/recently-revoked jtis.
+    db.query(models.IssuedAccessToken).filter(
+        models.IssuedAccessToken.expires_at < now).delete(
+        synchronize_session=False)
 
 
 def _issue_tokens(db: Session, user: models.User, family_id=None, device_info=None, ip=None):
@@ -27,7 +93,18 @@ def _issue_tokens(db: Session, user: models.User, family_id=None, device_info=No
         device_info=device_info, ip_address=ip)
     db.add(rt)
     db.flush()
-    access = create_access_token(user.id, [r.code for r in user.roles])
+    # Register the access jti (FPA-QA-005) so logout/password change
+    # can denylist it; deps.get_current_user checks revoked_at.
+    jti = uuid.uuid4()
+    db.add(models.IssuedAccessToken(
+        jti=str(jti), user_id=user.id, family_id=rt.family_id,
+        expires_at=utcnow() + timedelta(
+            minutes=settings.access_token_minutes)))
+    db.query(models.IssuedAccessToken).filter(
+        models.IssuedAccessToken.expires_at < utcnow()).delete(
+        synchronize_session=False)
+    access = create_access_token(user.id, [r.code for r in user.roles],
+                                 token_version=user.token_version, jti=jti)
     return {"access_token": access, "token_type": "bearer",
             "expires_in": settings.access_token_minutes * 60,
             "refresh_token": raw, "user": user_out(user)}, rt
@@ -35,14 +112,13 @@ def _issue_tokens(db: Session, user: models.User, family_id=None, device_info=No
 
 @router.post("/auth/login", response_model=schemas.TokenResponse)
 def login(body: schemas.LoginRequest, request: Request, db: Session = Depends(get_db)):
-    ip = request.client.host if request.client else "unknown"
+    # Real client IP behind a configured trusted proxy (FPA-QA-009);
+    # forwarded headers from untrusted peers are ignored.
+    ip = client_ip(request, settings)
     key = f"{ip}:{body.username.lower()}"
     now = utcnow()
-    attempts = [t for t in _login_attempts.get(key, []) if (now - t).total_seconds() < 60]
-    if len(attempts) >= settings.login_rate_limit:
+    if _login_rate_limited(key, now):
         raise ApiError(429, "RATE_LIMITED", "Too many login attempts; retry later")
-    attempts.append(now)
-    _login_attempts[key] = attempts
 
     user = (db.query(models.User)
             .options(joinedload(models.User.roles).joinedload(models.Role.permissions))
@@ -82,6 +158,7 @@ def refresh(body: schemas.RefreshRequest, request: Request, db: Session = Depend
         # Reuse of a rotated/revoked token: revoke whole family (LLD §4.1)
         db.query(models.RefreshToken).filter_by(family_id=rt.family_id).update(
             {"revoked_at": utcnow()})
+        _revoke_access_tokens(db, family_id=rt.family_id)
         audit(db, None, "AUTH_TOKEN_REUSE", "user", rt.user_id)
         db.commit()
         raise ApiError(401, "TOKEN_REUSE_DETECTED", "Refresh token reuse detected; session revoked")
@@ -101,13 +178,30 @@ def refresh(body: schemas.RefreshRequest, request: Request, db: Session = Depend
 
 
 @router.post("/auth/logout", response_model=schemas.MessageOut)
-def logout(body: schemas.RefreshRequest, user: models.User = Depends(get_current_user),
+def logout(body: schemas.RefreshRequest,
+           user: models.User | None = Depends(get_current_user_optional),
            db: Session = Depends(get_db)):
+    """Revoke the refresh-token family (FPA-QA-004).
+
+    A valid access token scopes revocation to that user's own family
+    (presenting another user's refresh token revokes nobody). With no
+    valid access token — e.g. it expired while the web tab sat open —
+    possession of the refresh token itself authorizes revoking its
+    family, exactly as it would authorize /auth/refresh; revocation is
+    the safe direction. Previously the expired-access 401 was swallowed
+    by clients and the family stayed alive after apparent logout."""
     rt = db.query(models.RefreshToken).filter_by(token_hash=hash_token(body.refresh_token)).first()
-    if rt and rt.user_id == user.id:
+    actor = user
+    if rt and (user is None or rt.user_id == user.id):
         db.query(models.RefreshToken).filter_by(family_id=rt.family_id).update(
             {"revoked_at": utcnow()})
-    audit(db, user, "AUTH_LOGOUT", "user", user.id)
+        # The family's live access tokens die now too (FPA-QA-005),
+        # not at their 15-minute expiry; other sessions unaffected.
+        _revoke_access_tokens(db, family_id=rt.family_id)
+        if actor is None:
+            actor = db.query(models.User).filter_by(id=rt.user_id).first()
+    if actor is not None:
+        audit(db, actor, "AUTH_LOGOUT", "user", actor.id)
     db.commit()
     return {"message": "Logged out"}
 
@@ -127,9 +221,129 @@ def change_password(body: schemas.ChangePasswordRequest,
     user.password_hash = hash_password(body.new_password)
     user.must_change_password = False
     db.query(models.RefreshToken).filter_by(user_id=user.id).update({"revoked_at": utcnow()})
+    _revoke_access_tokens(db, user_id=user.id)
+    user.token_version = int(user.token_version or 0) + 1
     audit(db, user, "AUTH_PASSWORD_CHANGED", "user", user.id)
     db.commit()
     return {"message": "Password changed; please log in again"}
+
+
+# ---------------- Password reset (FPA-QA-016) ----------------
+# No user enumeration: /auth/forgot-password returns the identical
+# generic response whether or not the email belongs to an active
+# account, whether mail delivery is configured, and whether sending
+# fails. Tokens are single-use, expiring, stored only as SHA-256
+# hashes. Rate limited per IP + per email-hash (env-tunable, in-memory
+# per process like the login limiter; global middleware also applies).
+logger = logging.getLogger("fpa.auth")
+_reset_attempts: dict[str, list] = {}
+_GENERIC_RESET_RESPONSE = {
+    "message": "If an account exists for that email, a password reset "
+               "token has been sent."}
+
+
+def _reset_rate_limited(key: str, limit: int) -> bool:
+    now = utcnow()
+    attempts = [t for t in _reset_attempts.get(key, [])
+                if (now - t).total_seconds() < 3600]
+    if len(attempts) >= limit:
+        _reset_attempts[key] = attempts
+        return True
+    attempts.append(now)
+    _reset_attempts[key] = attempts
+    if len(_reset_attempts) > _MAX_LOGIN_ATTEMPT_KEYS:
+        # Same bounded-memory sweep as the login limiter (FPA-QA-009).
+        for k in [k for k, ts in _reset_attempts.items()
+                  if not ts or (now - ts[-1]).total_seconds() >= 3600]:
+            del _reset_attempts[k]
+    return False
+
+
+@router.post("/auth/forgot-password", response_model=schemas.MessageOut)
+def forgot_password(body: schemas.ForgotPasswordRequest, request: Request,
+                    db: Session = Depends(get_db)):
+    ip = client_ip(request, settings)
+    email = body.email.strip().lower()
+    email_key = hashlib.sha256(email.encode()).hexdigest()[:16]
+    per_ip = int(os.environ.get("PASSWORD_RESET_RATE_LIMIT_PER_IP", "10"))
+    per_email = int(os.environ.get("PASSWORD_RESET_RATE_LIMIT_PER_EMAIL", "5"))
+    if (_reset_rate_limited(f"ip:{ip}", per_ip)
+            or _reset_rate_limited(f"email:{email_key}", per_email)):
+        raise ApiError(429, "RATE_LIMITED",
+                       "Too many password reset requests; retry later")
+    # Exact case-insensitive match (ilike would treat %/_ in the
+    # supplied address as wildcards and could match another account).
+    from sqlalchemy import func as _func
+    user = (db.query(models.User)
+            .filter(_func.lower(models.User.email) == email,
+                    models.User.is_active.is_(True)).first())
+    if user:
+        # A fresh request invalidates every earlier unused token.
+        db.query(models.PasswordResetToken).filter_by(
+            user_id=user.id, used_at=None).update({"used_at": utcnow()})
+        raw = secrets.token_urlsafe(32)
+        ttl = int(os.environ.get("PASSWORD_RESET_TOKEN_TTL_MINUTES", "30"))
+        db.add(models.PasswordResetToken(
+            user_id=user.id, token_hash=hash_token(raw),
+            expires_at=utcnow() + timedelta(minutes=ttl), requested_ip=ip))
+        audit(db, user, "AUTH_PASSWORD_RESET_REQUESTED", "user", user.id, ip=ip)
+        db.commit()
+        try:
+            mode = send_password_reset_email(user.email, raw)
+            if mode == "not_configured":
+                logger.error("Password reset email not sent for user %s: "
+                             "SMTP not configured in production", user.id)
+        except Exception:
+            # Delivery failure must not change the response (enumeration
+            # / oracle); token stays valid if the user retries.
+            logger.exception("Password reset email delivery failed")
+    return dict(_GENERIC_RESET_RESPONSE)
+
+
+@router.post("/auth/reset-password", response_model=schemas.MessageOut)
+def reset_password(body: schemas.ResetPasswordRequest, request: Request,
+                   db: Session = Depends(get_db)):
+    ip = client_ip(request, settings)
+    per_ip = int(os.environ.get("PASSWORD_RESET_RATE_LIMIT_PER_IP", "10"))
+    if _reset_rate_limited(f"reset-ip:{ip}", per_ip * 3):
+        raise ApiError(429, "RATE_LIMITED",
+                       "Too many password reset attempts; retry later")
+    row = (db.query(models.PasswordResetToken)
+           .filter_by(token_hash=hash_token(body.token.strip())).first())
+    expires_at = None
+    if row:
+        expires_at = (row.expires_at.replace(tzinfo=timezone.utc)
+                      if row.expires_at.tzinfo is None else row.expires_at)
+    if not row or row.used_at is not None or expires_at < utcnow():
+        # One generic error for unknown / used / expired: no oracle.
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Reset token is invalid or has expired; "
+                       "request a new one",
+                       {"fields": {"token": ["invalid or expired"]}})
+    user = db.query(models.User).filter(models.User.id == row.user_id).first()
+    if not user or not user.is_active:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Reset token is invalid or has expired; "
+                       "request a new one",
+                       {"fields": {"token": ["invalid or expired"]}})
+    now = utcnow()
+    row.used_at = now
+    # Any other outstanding tokens for this user die with this reset.
+    db.query(models.PasswordResetToken).filter_by(
+        user_id=user.id, used_at=None).update({"used_at": now})
+    user.password_hash = hash_password(body.new_password)
+    user.must_change_password = False
+    user.failed_login_count = 0
+    user.locked_until = None
+    # Revoke every session: all refresh-token families + all access
+    # tokens (token_version bump, checked in deps.get_current_user).
+    db.query(models.RefreshToken).filter_by(user_id=user.id).update(
+        {"revoked_at": now})
+    _revoke_access_tokens(db, user_id=user.id)
+    user.token_version = int(user.token_version or 0) + 1
+    audit(db, user, "AUTH_PASSWORD_RESET_COMPLETED", "user", user.id, ip=ip)
+    db.commit()
+    return {"message": "Password reset complete; please log in again"}
 
 
 # ---------------- Users / roles ----------------

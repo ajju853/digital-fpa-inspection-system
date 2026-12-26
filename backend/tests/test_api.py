@@ -264,7 +264,10 @@ def test_template_configuration_enables_auto_decision(client, tokens):
     templates = client.get("/api/v1/inspection-templates",
                            headers=auth(tokens, "qe01")).json()
     global_template = next(t for t in templates if t["code"] == "GLOBAL-FPA")
-    # QE creates draft version, configures CP-01 properly, QM publishes
+    # QE creates draft version, configures all 20 checkpoints with real
+    # (non-placeholder) labels, QM publishes. Configuring only some would
+    # leave unapproved placeholders enabled, which must never auto-approve
+    # (audit finding 3; see test_placeholder_checkpoints.py).
     draft = client.post(
         f"/api/v1/inspection-templates/{global_template['id']}/versions",
         headers=auth(tokens, "qe01"))
@@ -272,7 +275,10 @@ def test_template_configuration_enables_auto_decision(client, tokens):
     draft = draft.json()
     checkpoints = draft["checkpoints"]
     for cp in checkpoints:
-        cp.update({"is_enabled": True, "is_required": True, "ng_values": ["NG"]})
+        cp.update({"is_enabled": True, "is_required": True, "ng_values": ["NG"],
+                   "label": f"Configured checkpoint {cp['code']}",
+                   "acceptance_criteria": "QE-supplied criterion (test fixture)",
+                   "config": {}})
         if cp["code"] == "CP-01":
             cp.update({"label": "Surface finish visual",
                        "acceptance_criteria": "No visible scratches"})

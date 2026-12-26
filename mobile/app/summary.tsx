@@ -19,18 +19,30 @@ export default function Summary() {
   const ok = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'OK').length;
   const ng = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'NG').length;
   const missing = missingItems(draft);
+  // Only items that actually block submit disable the button. Sync itself
+  // resolves server creation / photo uploads (same filter as submit.tsx),
+  // so a complete-but-offline draft can still reach Review & submit and
+  // queue. Everything else missing => button greyed/disabled.
+  const submitBlockers = missing.filter((m) =>
+    !m.includes('Not created on server') && !m.includes('not uploaded yet')
+    && !m.includes('(capture + upload)'));
+  const submitBlocked = submitBlockers.length > 0;
   const row = (k: string, v?: string) => (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: S.md, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.surfaceMuted }}>
-      <Text style={{ color: C.muted, fontWeight: '600' }}>{k}</Text><Text style={{ color: C.text, fontWeight: '700', flexShrink: 1, textAlign: 'right', fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{v || '—'}</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.md, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: C.surfaceMuted }}>
+      <Text style={{ color: C.muted, fontWeight: '600', fontSize: 14, flexShrink: 0 }}>{k}</Text>
+      {/* Smaller value font + flex:1 so long machine names wrap cleanly
+          onto their own lines instead of squeezing/ellipsising. */}
+      <Text style={{ color: C.text, fontWeight: '700', fontSize: 14, lineHeight: 19, flex: 1, minWidth: 0, textAlign: 'right', fontVariant: ['tabular-nums'] }}>{v || '—'}</Text>
     </View>);
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text style={{ color: C.text, fontSize: 23, fontWeight: '900', letterSpacing: -0.4 }}>Summary</Text>
+      {/* No in-page heading: the nav header already says
+          "Inspection summary". Only the status chip row stays. */}
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' }}>
         <StatusPill status={draft.queuedSubmit ? 'QUEUED' : server?.status || 'DRAFT'} />
       </View>
       {draft.queuedSubmit ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 8 }}><Icon name="clock" size={17} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '800', flex: 1 }}>Queued for sync — NOT approved until server confirms.</Text></View> : null}
-      <Card style={{ marginTop: S.md }}>
+      <Card style={{ marginTop: 12 }}>
         {row('Machine', draft.machine?.name)}{row('Part', draft.part ? `${draft.part.part_number} · Rev ${draft.revision?.revision_code}` : undefined)}
         {row('Batch / lot', draft.batchLot)}{row('Barcodes', `${draft.barcodes.length}/3 captured`)}
         {row('Barcode photos', `${barcodePhotoStatus(draft.photoUris).filter((s) => s.uploaded).length}/3 uploaded (${barcodePhotoStatus(draft.photoUris).filter((s) => s.present).length}/3 captured)`)}
@@ -45,7 +57,10 @@ export default function Summary() {
         </Card>
       ) : <Card style={{ marginTop: S.md, borderColor: '#A6F4C5', backgroundColor: C.okBg, flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="checkCircle" size={20} color={C.ok} /><Text style={{ color: C.okDark, fontWeight: '900', flex: 1 }}>Everything complete — ready to submit</Text></Card>}
       <View style={{ gap: S.sm, marginTop: S.lg }}>
-        <PrimaryButton title="Review & submit" icon="send" onPress={() => router.push('/submit')} />
+        {/* Greyed + disabled while missing items block submit; enabled
+            only when complete (sync-resolvable items aside). */}
+        <PrimaryButton title="Review & submit" icon="send" disabled={submitBlocked} onPress={() => router.push('/submit')} />
+        {submitBlocked ? <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontWeight: '700', fontSize: 13, textAlign: 'center' }}>Complete the missing items above to submit.</Text> : null}
         <GhostButton title="Back to checklist" icon="list" onPress={() => router.push('/checklist')} />
         {barcodePhotoStatus(draft.photoUris).some((s) => !s.present) ? <GhostButton title="Capture missing barcode photos" icon="barcode" onPress={() => router.push('/barcode-photos')} /> : null}
         <GhostButton title="Capture more photos" icon="camera" onPress={() => router.push('/camera')} />

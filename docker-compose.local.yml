@@ -1,0 +1,21 @@
+# LOCAL DEBUGGING ONLY — never use on a production/shared host.
+#
+# The production docker-compose.yml deliberately publishes no API port:
+# only the web nginx is public and it reverse-proxies /api/ to api:8000
+# internally. This override additionally binds the API to the host LOOPBACK
+# interface (127.0.0.1) so a developer on the same machine can hit
+# http://127.0.0.1:8000/api/v1/health or /docs directly. Loopback binding
+# means it is still not reachable from any other machine on the network.
+#
+# The filename is intentionally NOT docker-compose.override.yml, so Compose
+# never auto-loads it. Opt in explicitly:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
+#
+# WARNING: do not change 127.0.0.1 to 0.0.0.0 and do not copy this file to a
+# production server — that would re-expose the API publicly, bypassing the
+# nginx entry point (security headers, body-size cap, TLS termination).
+services:
+  api:
+    ports:
+      - "127.0.0.1:8000:8000"

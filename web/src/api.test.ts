@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, qs, tokenStore } from './api';
+import { ApiError, api, logoutSession, qs, tokenStore } from './api';
 
 const jsonRes = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -79,5 +79,64 @@ describe('api client', () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
     const err: ApiError = await api<never>('/machines').catch((e) => e as ApiError);
     expect(err.code).toBe('NETWORK_ERROR');
+  });
+});
+
+describe('logoutSession (item 1: server-side revocation)', () => {
+  beforeEach(() => { tokenStore.clear(); });
+  afterEach(() => { vi.unstubAllGlobals(); tokenStore.clear(); });
+
+  it('POSTs {refresh_token} to /auth/logout and clears local tokens', async () => {
+    tokenStore.save(tokens('a1', 'r1') as never);
+    const calls: { url: string; body: unknown }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(init.body as string) });
+      return jsonRes(200, { message: 'logged out' });
+    }));
+    await logoutSession();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toContain('/auth/logout');
+    expect(calls[0].body).toEqual({ refresh_token: 'r1' }); // regression: was {} → 422, never revoked
+    expect(tokenStore.access).toBeNull();
+    expect(tokenStore.refresh).toBeNull();
+    expect(tokenStore.user).toBeNull();
+  });
+
+  it('clears local tokens even when the server call fails', async () => {
+    tokenStore.save(tokens('a1', 'r1') as never);
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
+    await expect(logoutSession()).resolves.toBeUndefined();
+    expect(tokenStore.access).toBeNull();
+    expect(tokenStore.refresh).toBeNull();
+  });
+
+  it('FPA-QA-004: logout 401 (expired access) refreshes then retries logout', async () => {
+    tokenStore.save(tokens('expired-access', 'r1') as never);
+    const calls: { url: string; body: unknown }[] = [];
+    let logoutAttempts = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(init.body as string) });
+      if (url.endsWith('/auth/refresh')) return jsonRes(200, tokens('new-access', 'r2'));
+      logoutAttempts += 1;
+      return logoutAttempts === 1
+        ? jsonRes(401, { error: { code: 'TOKEN_EXPIRED', message: 'expired' } })
+        : jsonRes(200, { message: 'logged out' });
+    }));
+    await logoutSession();
+    expect(calls.map((c) => c.url.split('/').slice(-2).join('/'))).toEqual([
+      'auth/logout', 'auth/refresh', 'auth/logout',
+    ]);
+    // Retry revokes the ROTATED refresh token, not the stale one.
+    expect(calls[2].body).toEqual({ refresh_token: 'r2' });
+    expect(tokenStore.access).toBeNull();
+    expect(tokenStore.refresh).toBeNull();
+  });
+
+  it('skips the server call when there is no refresh token', async () => {
+    const fetchMock = vi.fn(async () => jsonRes(200, {}));
+    vi.stubGlobal('fetch', fetchMock);
+    await logoutSession();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(tokenStore.access).toBeNull();
   });
 });

@@ -1,10 +1,41 @@
 # QA / Integration Report — Digital FPA Inspection System
 
+## Current evidence — reconciled 2026-12-27 (FPA-QA-017)
+
+> This section is the **single current evidence summary**. Everything
+> below it in this document is dated 2026-12-26 (or earlier) and is
+> **historical**: its counts (81 routes / 312 tests / 32 tables /
+> 23 permissions / 28 screens) describe the code as it was then and
+> must not be quoted as current. Counts below were taken personally
+> on 2026-12-27 (branch `feat/complete-system`, base commit
+> `93bdad8`; file counts are from that committed tree via
+> `git ls-tree`, so uncommitted in-flight workstreams are excluded —
+> recount at release). No result below is claimed
+> without the stated method; anything not re-run is labelled
+> unverified.
+
+| Item | Current count | How counted |
+|---|---:|---|
+| Backend API operations | **169** (140 OpenAPI paths, all under `/api/v1`) | `app.openapi()`: sum of get/post/put/patch/delete per path |
+| Database tables | **59** | `len(Base.metadata.tables)` after importing `app.main` (all model modules registered) |
+| Permissions / roles | **32 permissions, 4 roles** | `len(app.permissions.PERMISSIONS)`, `len(ROLES)` |
+| Mobile route screens | **37** route files (39 `.tsx` under `mobile/app/` incl. 2 `_layout.tsx`) | `git ls-tree -r --name-only 93bdad8 mobile/app` |
+| Machines / checkpoints (seed) | **41 machines (Moulding 29, Assembly Online 7, Firewall 5); 20 checkpoint placeholders** | `backend/app/seed.py`: `AREAS` counts 29+7+5; checkpoint loop `range(1, 21)` |
+| Backend tests | **528 test functions in 39 files**; collected count **not re-verified** in this recount (collect-only timed out under concurrent load; the earlier 814-collected figure was for the smaller 485-function suite and is stale) | AST count of `test_*` functions in `backend/tests/test_*.py` |
+| Backend tests re-run for QA-016 | **36 passed** | `pytest tests/test_password_reset_push.py tests/test_auth_logout_revocation.py tests/test_security_attacks.py tests/test_gauges.py -q` (2026-12-27) |
+| Full backend suite | **Unverified in this reconciliation** — not re-run end-to-end here; historical 312-passed claim below is dated 2026-12-26 | — |
+| Mobile / web suites | **Unverified in this reconciliation** — historical 13/16-test claims below are dated 2026-12-26 and the suites have grown since (23 mobile test files, 16 web test files at base commit) | `git ls-tree -r --name-only 93bdad8 mobile/__tests__ web/src` |
+| Postgres/Docker performance | **Blocked/unverified** — no Docker/Postgres on this machine; see `docs/PERFORMANCE.md` staging procedure | — |
+| Push notifications | **Sandbox only** — dispatch recorded, no real FCM/APNs delivery; see `docs/PUSH-AND-PASSWORD-RESET.md` | — |
+| Password reset | Implemented end-to-end 2026-12-27 (FPA-QA-016); production email needs company SMTP config | `docs/PUSH-AND-PASSWORD-RESET.md` |
+
+---
+
 Date: 2026-12-26 · Branch: `feat/complete-system` · Workstream: QA/Integration
 Scope of this workstream: new tests in `backend/tests/` + this report only.
 No mobile/web/backend application code was modified; no commit/push (coordinator).
 
-## Evidence (exact commands, real output)
+## Evidence (exact commands, real output, 2026-12-26) — historical, see current-evidence section above
 
 Baseline before this workstream:
 
@@ -116,7 +147,7 @@ Static extraction of every `api()` / `apiBlob()` / `fetch()` call site in
 matched against the backend route table (OpenAPI paths — see QA-10):
 
 - **82 call sites** (mobile 37, web 45), **58 unique (method, path)** pairs,
-  **81 backend routes**. **Every frontend call matches a backend route**
+  **81 backend routes (2026-12-26; 169 operations / 140 paths at 2026-12-27 count)**. **Every frontend call matches a backend route**
   (method + path). ✅
 - Payload/response-shape mismatches below are pinned as xfail tests or
   listed as observations. Mobile/web code was not changed (out of scope).

@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
 import { BARCODE_STEPS } from '../src/lib/barcodes';
+import { buildBarcodesPayload } from '../src/lib/offlineSync';
 import { Card, EmptyState, IconTile, ManualBadge, PrimaryButton, Screen, StatusPill } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
@@ -15,10 +16,17 @@ export default function BarcodeVerify() {
   if (!draft) return <Screen><EmptyState icon="clipboard" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
   const allDone = BARCODE_STEPS.every((s) => draft.barcodes.some((b) => b.barcode_type === s.type));
   const proceed = async () => {
-    if (!draft.serverId) { Alert.alert('Not created on server', 'Go back to Part information while online to create the inspection first.'); return; }
+    if (!draft.serverId) {
+      // Offline-created draft: barcodes stay local and are pushed by sync
+      // after the server inspection is created. Never approved offline.
+      Alert.alert('Offline — barcodes saved locally',
+        'This inspection is not on the server yet. Barcodes will be sent when you sync; it is not approved offline.',
+        [{ text: 'Continue', onPress: () => router.push('/barcode-photos') }]);
+      return;
+    }
     setBusy(true);
     try {
-      const d = await api<any>(`/inspections/${draft.serverId}/barcodes`, { method: 'PUT', body: { barcodes: draft.barcodes, expected_version: draft.version } });
+      const d = await api<any>(`/inspections/${draft.serverId}/barcodes`, { method: 'PUT', body: { barcodes: buildBarcodesPayload(draft), expected_version: draft.version } });
       const merged = draft.barcodes.map((b) => ({ ...b, validation_status: (d.barcodes ?? []).find((x: any) => x.barcode_type === b.barcode_type)?.validation_status }));
       setDraft({ ...draft, barcodes: merged, version: d.version ?? draft.version, updatedAt: Date.now() });
       const bad = merged.filter((b) => b.validation_status && /INVALID|MISMATCH|DUPLICATE/i.test(b.validation_status));
@@ -33,8 +41,9 @@ export default function BarcodeVerify() {
   };
   return (
     <Screen><View style={{ padding: S.md }}>
-      <Text style={{ color: C.text, fontSize: 23, fontWeight: '900', letterSpacing: -0.4 }}>Verify barcodes</Text>
-      <Text style={{ color: C.muted, marginVertical: 6 }}>All 3 labels must be captured, then photographed, before the checklist.</Text>
+      {/* No in-page heading: the nav header already says
+          "Barcode verification". */}
+      <Text style={{ color: C.muted, marginTop: 2, marginBottom: 6, lineHeight: 19 }}>All 3 labels must be captured, then photographed, before the checklist.</Text>
       {BARCODE_STEPS.map((s, i) => {
         const b = draft.barcodes.find((x) => x.barcode_type === s.type);
         return (

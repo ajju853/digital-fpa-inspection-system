@@ -125,8 +125,10 @@ every rule below is also enforced by API permissions (backend/app/permissions.py
   local function se juda ho.
 - Offline inspection kabhi "server approved" nahi dikhegi — status sirf
   backend response se.
-- Checkpoint placeholders (CP-01…20, disabled) inspector ko required nahi
-  dikhenge; QE configuration screen par "[QE TO CONFIGURE]" saaf dikhega.
+- Checkpoint placeholders production me disabled+not required — inspector ko
+  required nahi dikhenge; demo mode me enabled lekin "DEMO [UNAPPROVED]
+  [QE TO CONFIGURE]" label ke saath; QE configuration screen par
+  "[QE TO CONFIGURE]" saaf dikhega.
 - Har list: loading skeleton + empty + error+retry; har form: inline
   validation; har mutation: success/error toast.
 

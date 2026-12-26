@@ -21,10 +21,10 @@ export default function Notifications() {
   const markAll = async () => { setItems((p) => p.map((n) => ({ ...n, is_read: true }))); try { await api('/notifications/read-all', { method: 'POST' }); } catch { load(); } };
   return (
     <Screen>
-      <FlatList data={items} keyExtractor={(n) => n.id} contentContainerStyle={{ padding: S.md }}
+      <FlatList data={items} keyExtractor={(n) => n.id} contentContainerStyle={{ padding: S.md, paddingBottom: 104 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
         ListHeaderComponent={<>{error ? <ErrorBox message={error} onRetry={load} /> : null}
-          {items.some((n) => !n.is_read) ? <View style={{ marginBottom: S.md }}><GhostButton title="Mark all read" icon="check" onPress={markAll} /></View> : null}</>}
+          {items.some((n) => !n.is_read) ? <View style={{ marginBottom: S.sm, alignSelf: 'flex-start' }}><GhostButton size="small" title="Mark all read" icon="check" onPress={markAll} /></View> : null}</>}
         ListEmptyComponent={loading ? <><Skeleton /><Skeleton /></> : <EmptyState icon="bell" title="No notifications" hint="Approvals, rejections and review requests will appear here." />}
         renderItem={({ item }) => (
           <Pressable accessibilityRole="button" accessibilityLabel={`${item.is_read ? '' : 'Unread: '}${item.title}`} onPress={() => markRead(item.id, item.is_read)}>

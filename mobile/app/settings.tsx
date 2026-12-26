@@ -9,9 +9,11 @@ import { passwordRules } from '../src/lib/password';
 import { C, S } from '../src/theme';
 import { safeErrorMessage, validateServerUrl } from '../src/lib/validate';
 import { LanguageSelector } from '../src/components/LanguageSelector';
+import { useLogoutFlow } from '../src/components/useLogoutFlow';
+import { pendingSyncMessage } from '../src/lib/pendingSync';
 
 export default function Settings() {
-  const { user, t, logout } = useApp(); const router = useRouter();
+  const { user, t, logout, pendingSync } = useApp(); const router = useRouter(); const confirmLogout = useLogoutFlow();
   const [url, setUrl] = useState(''); const [urlError, setUrlError] = useState('');
   const [cur, setCur] = useState(''); const [next, setNext] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => { getBase().then(setUrl); }, []);
@@ -20,6 +22,12 @@ export default function Settings() {
     if (!v.ok) return setUrlError(v.error!);
     setUrlError('');
     const previous = await getBase();
+    if (user && previous !== v.value && pendingSync.hasPending) {
+      // Changing server forces a logout that wipes local data — never
+      // destroy unsynced work as a side effect of a settings edit.
+      return Alert.alert('Unsynced work on this device',
+        `${pendingSyncMessage(pendingSync)}\n\nSync or discard it (Profile → Log out) before changing the server.`);
+    }
     await setBase(v.value);
     // Never send the old server's tokens to a different server: force re-login.
     if (user && previous !== v.value) {
@@ -72,8 +80,8 @@ export default function Settings() {
         </View>
         <Text style={{ color: C.muted, lineHeight: 20 }}>Tokens are stored only in the device secure enclave (Keychain/Keystore). Logout clears tokens, drafts and sync queue from this device.</Text>
       </Card>
-      {user ? <View style={{ marginTop: S.md }}><PrimaryButton title="Log out & clear local data" icon="logout" danger onPress={async () => { await logout(); router.replace('/login'); }} /></View>
-        : <View style={{ marginTop: S.md }}><GhostButton title="Back to sign in" icon="arrowLeft" onPress={() => router.back()} /></View>}
+      {user ? <View style={{ marginTop: S.md }}><PrimaryButton size="small" title="Log out & clear local data" icon="logout" danger onPress={confirmLogout} /></View>
+        : <View style={{ marginTop: S.md }}><View style={{ alignSelf: 'flex-start' }}><GhostButton size="small" title="Back to sign in" icon="arrowLeft" onPress={() => router.back()} /></View></View>}
     </ScrollView></Screen>
   );
 }

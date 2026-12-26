@@ -112,6 +112,40 @@ export async function apiBlob(path: string, opts: RequestOpts = {}): Promise<{ b
   return { blob: await res.blob(), filename: match ? match[1] : null };
 }
 
+/**
+ * Logout: revoke the refresh-token family server-side (backend
+ * POST /auth/logout requires {refresh_token} — sending {} 422s and leaves
+ * the session alive), then always clear local state even if the call fails.
+ * Skips the server call entirely when there is no refresh token.
+ * FPA-QA-004: backend authenticates logout by refresh-token possession,
+ * so an expired access token in the Authorization header no longer
+ * blocks revocation. Belt-and-braces: if logout still 401s (e.g. an
+ * older backend requiring a live access token — /auth/* is excluded
+ * from rawRequest's refresh-retry), refresh explicitly and retry
+ * logout once with the rotated pair.
+ */
+export async function logoutSession(): Promise<void> {
+  const refresh = tokenStore.refresh;
+  try {
+    if (refresh) {
+      try {
+        await api('/auth/logout', { method: 'POST', body: { refresh_token: refresh }, retry: false });
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401 && await refreshTokens()) {
+          await api('/auth/logout', {
+            method: 'POST',
+            body: { refresh_token: tokenStore.refresh },
+            retry: false,
+          });
+        } else {
+          throw err;
+        }
+      }
+    }
+  } catch { /* local logout regardless */ }
+  tokenStore.clear();
+}
+
 export function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

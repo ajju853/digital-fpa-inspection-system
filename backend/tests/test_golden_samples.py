@@ -11,7 +11,16 @@ import uuid
 
 from tests.conftest import PNG_1PX, auth
 
-JPEG_MIN = b"\xff\xd8\xff\xe0" + b"\x00" * 32 + b"\xff\xd9"
+def _real_jpeg():
+    # FPA-QA-011: uploads are decode-verified, so the fixture must be a
+    # genuinely decodable JPEG, not just JPEG magic bytes.
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (2, 2), "red").save(buf, "JPEG")
+    return buf.getvalue()
+
+
+JPEG_MIN = _real_jpeg()
 
 
 def _part(client, tokens, revision_code="A"):
@@ -328,3 +337,34 @@ def test_audit_trail_recorded(client, tokens):
     actions = {row.get("action") for row in rows
                if str(row.get("entity_id")) == approved["id"]}
     assert {"GOLDEN_SAMPLE_CREATED", "GOLDEN_SAMPLE_APPROVED"} <= actions
+
+
+def test_evidence_overlay_settings_must_be_numeric_in_bounds(client, tokens):
+    """Regression (E2E agent 6): non-numeric overlay values reached
+    float() unguarded -> HTTP 500, and a string "50" was stored as
+    traceability garbage. Known overlay fields must be finite numbers
+    within the mobile control bounds, else 422."""
+    part = _part(client, tokens)
+    approved = _approved(client, tokens, part)
+    insp, _machine_row = _draft_inspection(client, tokens, part)
+    url = f"/api/v1/inspections/{insp['id']}/golden-comparison-evidence"
+    for bad in ('{"opacity_percent": "abc"}', '{"opacity_percent": [50]}',
+                '{"opacity_percent": "50"}', '{"opacity_percent": true}',
+                '{"opacity_percent": NaN}', '{"zoom": "wide"}',
+                '{"zoom": 99}', '{"rotation_deg": 999}',
+                '{"offset_x": "left"}'):
+        r = client.post(url, headers=auth(tokens, "inspector01"),
+                        data={"golden_sample_id": approved["id"],
+                              "overlay_settings": bad},
+                        files={"file": ("c.jpg", io.BytesIO(JPEG_MIN),
+                                        "image/jpeg")})
+        assert r.status_code == 422, (bad, r.status_code, r.text)
+    ok = client.post(url, headers=auth(tokens, "inspector01"),
+                     data={"golden_sample_id": approved["id"],
+                           "overlay_settings":
+                           '{"opacity_percent": 50, "zoom": 1.2,'
+                           ' "rotation_deg": -10, "offset_x": 5,'
+                           ' "offset_y": -5}'},
+                     files={"file": ("c.jpg", io.BytesIO(JPEG_MIN),
+                                     "image/jpeg")})
+    assert ok.status_code == 201, ok.text

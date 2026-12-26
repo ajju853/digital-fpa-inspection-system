@@ -1,5 +1,7 @@
 """Integrity validation for the DEMO dataset + dashboard cross-check.
 Returns a report dict; raises nothing — caller decides pass/fail."""
+from datetime import datetime, timedelta, timezone
+
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -16,6 +18,16 @@ def validate(db: Session) -> dict:
     counts = {code: db.query(models.Machine).filter_by(area_id=a.id).count()
               for code, a in areas.items()}
     check("machines_total_41", sum(counts.values()) == 41, str(counts))
+    e2e = [m.code for m in db.query(models.Machine).all()
+           if m.code.upper().startswith("E2E") or "E2E" in (m.name or "").upper()]
+    check("no_e2e_machines", not e2e, f"e2e={e2e}")
+    latest = db.query(func.max(models.Inspection.created_at)).scalar()
+    if latest is not None and latest.tzinfo is None:
+        latest = latest.replace(tzinfo=timezone.utc)
+    check("latest_inspection_recent",
+          latest is not None
+          and latest >= datetime.now(timezone.utc) - timedelta(days=2),
+          f"latest={latest}")
     check("area_counts_29_7_5",
           counts.get("MOULDING") == 29 and counts.get("ASSEMBLY_ONLINE") == 7
           and counts.get("FIREWALL") == 5, str(counts))
@@ -59,6 +71,21 @@ def validate(db: Session) -> dict:
         if types != {"INTERNAL", "EXTERNAL", "BIN_CARD"}:
             incomplete += 1
     check("submitted_have_3_barcodes", incomplete == 0, f"incomplete={incomplete}")
+    missing_photos = 0
+    unset_required = 0
+    for insp in submitted:
+        ready = {p.photo_type for p in insp.photos if p.upload_status == "READY"}
+        if not {"BARCODE_INTERNAL", "BARCODE_EXTERNAL",
+                "BARCODE_BIN_CARD"}.issubset(ready):
+            missing_photos += 1
+        if any((r.snapshot or {}).get("is_required")
+               and (not r.verdict or r.verdict == "UNSET")
+               for r in insp.checkpoint_results):
+            unset_required += 1
+    check("submitted_have_barcode_photos", missing_photos == 0,
+          f"incomplete={missing_photos}")
+    check("submitted_required_verdicts_set", unset_required == 0,
+          f"unset={unset_required}")
 
     # Dashboard cross-check: SQL totals vs status distribution
     total = db.query(models.Inspection).count()

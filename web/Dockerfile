@@ -1,12 +1,16 @@
 # Web portal: Vite build -> nginx static + /api reverse proxy to backend.
-FROM node:22-alpine AS build
+# FPA-QA-012: exact version tags (digests unavailable offline; see
+# docs/DEPENDENCY-AUDIT.md for the digest-pinning procedure).
+FROM node:22.14.0-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci || npm install
+# Fail loudly on lockfile drift: never fall back to npm install,
+# which silently resolves different versions than tested.
+RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM nginx:1.27-alpine
+FROM nginx:1.27.3-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, qs } from '../api';
 import { useAuth } from '../auth';
 import { isInspectorOnly } from '../permissions';
-import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, StatusPill, fmtDate, inspectionRefLabel } from '../ui';
+import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, StatusPill, fmtDate, fmtDay, inspectionRefLabel } from '../ui';
 import type { CursorPage, Inspection } from '../types';
 import { INSPECTION_STATUSES, statusFromSearchParams } from '../listFilters';
 
@@ -25,7 +25,12 @@ export function InspectionTable({ rows }: { rows: Inspection[] }) {
               <td>{r.part ? <><span className="mono" style={{ fontWeight: 650 }}>{r.part.part_number}</span> <span className="tag">Rev {r.part.revision_code}</span></> : '—'}</td>
               <td>{r.inspector?.full_name ?? '—'}</td>
               <td><StatusPill status={r.status} /></td>
-              <td className="muted">{fmtDate(r.submitted_at ?? r.created_at)}</td>
+              {/* Drafts have no submitted_at: never present created_at as a
+                  submission time (the Submitted date filter excludes them). */}
+              <td className="muted" style={{ whiteSpace: 'nowrap' }}>
+                {r.submitted_at ? fmtDate(r.submitted_at)
+                  : <><span>Not submitted</span><div className="td-sub">Created {fmtDate(r.created_at)}</div></>}
+              </td>
               <td><button type="button" className="btn btn-sm"
                 aria-label={`View inspection ${inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}`}
                 onClick={(e) => { e.stopPropagation(); navigate(`/inspections/${r.id}`); }}>
@@ -46,6 +51,8 @@ export default function Inspections() {
   // and the filter survives back/forward navigation.
   const [searchParams, setSearchParams] = useSearchParams();
   const status = statusFromSearchParams(searchParams);
+  // Dashboard KPI deep-link window (created_at, matching the KPI count).
+  const createdFrom = searchParams.get('created_from') ?? '';
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [dateFrom, setDateFrom] = useState('');
@@ -58,23 +65,34 @@ export default function Inspections() {
   }, [search]);
   const setStatus = (s: string) => {
     setCursors([null]);
-    setSearchParams(s === 'ALL' ? {} : { status: s }, { replace: true });
+    const next: Record<string, string> = {};
+    if (s !== 'ALL') next.status = s;
+    if (createdFrom) next.created_from = createdFrom;
+    setSearchParams(next, { replace: true });
+  };
+  const clearCreatedFrom = () => {
+    setCursors([null]);
+    setSearchParams(status === 'ALL' ? {} : { status }, { replace: true });
   };
   const cursor = cursors[cursors.length - 1];
 
   const q = useQuery({
-    queryKey: ['inspections', status, cursor, debouncedSearch, dateFrom, dateTo],
+    queryKey: ['inspections', status, cursor, debouncedSearch, dateFrom, dateTo, createdFrom],
     queryFn: () => api<CursorPage<Inspection>>(`/inspections${qs({
       status: status === 'ALL' ? undefined : status, limit: PAGE,
       cursor: cursor ?? undefined,
       search: debouncedSearch || undefined,
       // Date inputs are IST calendar days; send full-day UTC bounds.
       date_from: dateFrom ? `${dateFrom}T00:00:00+05:30` : undefined,
-      date_to: dateTo ? `${dateTo}T23:59:59+05:30` : undefined,
+      // End of the IST day to microsecond precision (backend compares
+      // submitted_at <= date_to; plain 23:59:59 dropped the last second).
+      date_to: dateTo ? `${dateTo}T23:59:59.999999+05:30` : undefined,
+      created_from: createdFrom || undefined,
     })}`),
   });
   const rows = q.data?.data ?? [];
-  const filtering = !!debouncedSearch || !!dateFrom || !!dateTo;
+  const hasSearchOrDates = !!debouncedSearch || !!dateFrom || !!dateTo;
+  const filtering = hasSearchOrDates || !!createdFrom;
 
   return (
     <>
@@ -95,21 +113,32 @@ export default function Inspections() {
         </div>
         <div className="search-box grow" style={{ maxWidth: 340, marginLeft: 'auto' }}>
           <Icon name="search" size={16} />
-          <input className="input" placeholder="Search all: ref, machine, part, inspector, lot…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search inspections" />
+          {/* maxLength mirrors the API's search limit (120) — longer input
+              would 422 and blank the whole register. */}
+          <input className="input" placeholder="Search all: ref, machine, part, inspector, lot…" value={search} maxLength={120} onChange={(e) => setSearch(e.target.value)} aria-label="Search inspections" />
         </div>
       </div>
       <div className="toolbar">
         <label className="date-filter" htmlFor="insp-date-from">Submitted from
-          <input id="insp-date-from" type="date" className="input" value={dateFrom} max={dateTo || undefined}
+          <input id="insp-date-from" type="date" lang="en-GB" className="input" value={dateFrom} max={dateTo || undefined}
             onChange={(e) => { setDateFrom(e.target.value); setCursors([null]); }} aria-label="Submitted from date" />
         </label>
         <label className="date-filter" htmlFor="insp-date-to">to
-          <input id="insp-date-to" type="date" className="input" value={dateTo} min={dateFrom || undefined}
+          <input id="insp-date-to" type="date" lang="en-GB" className="input" value={dateTo} min={dateFrom || undefined}
             onChange={(e) => { setDateTo(e.target.value); setCursors([null]); }} aria-label="Submitted to date" />
         </label>
-        {filtering && (
+        {createdFrom && (
+          <button type="button" className="chip active" onClick={clearCreatedFrom}
+            title="Clear the dashboard window filter">
+            Created since {fmtDay(createdFrom)} (dashboard window) <Icon name="x" size={13} />
+          </button>
+        )}
+        {hasSearchOrDates && (
           <button type="button" className="btn btn-sm"
-            onClick={() => { setSearch(''); setDateFrom(''); setDateTo(''); setCursors([null]); }}>
+            // Clear the debounced term too (else the filtered query lingers
+            // for the debounce window); the dashboard created_from window
+            // has its own chip above and is left untouched here.
+            onClick={() => { setSearch(''); setDebouncedSearch(''); setDateFrom(''); setDateTo(''); setCursors([null]); }}>
             <Icon name="x" size={14} /> Clear search &amp; dates
           </button>
         )}
@@ -122,14 +151,19 @@ export default function Inspections() {
               hint={own ? 'Submit your first FPA from the mobile app — it will appear here instantly.' : 'Try a different status filter, or wait for the next submission from the floor.'} />
           : <InspectionTable rows={rows} />}
 
-      <div className="pager">
+      <div className="pager" style={{ flexWrap: 'wrap' }}>
         <span>Page {cursors.length}{q.data ? ` · ${rows.length} shown` : ''}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
+          {/* Disabled while fetching: a double-click on Next used to push
+              the same cursor twice, landing on a duplicate page. */}
+          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1 || q.isFetching} onClick={() => setCursors((c) => c.slice(0, -1))}>
             <Icon name="chevL" size={14} /> Previous
           </button>
-          <button type="button" className="btn btn-sm" disabled={!q.data?.has_more}
-            onClick={() => q.data?.next_cursor && setCursors((c) => [...c, q.data!.next_cursor])}>
+          <button type="button" className="btn btn-sm" disabled={!q.data?.has_more || q.isFetching}
+            onClick={() => {
+              const next = q.data?.next_cursor;
+              if (next) setCursors((c) => (c[c.length - 1] === next ? c : [...c, next]));
+            }}>
             Next <Icon name="chevR" size={14} />
           </button>
         </span>

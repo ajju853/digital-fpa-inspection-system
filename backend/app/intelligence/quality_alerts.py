@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .. import models
 from ..deps import ApiError
-from ..services import audit, notify_role
+from ..services import audit, notify, notify_role
 from . import models as im
 from .common import aware
 
@@ -35,7 +35,22 @@ def transition_alert(db: Session, alert: im.RepeatDefectAlert, action: str,
             if not target or not target.is_active:
                 raise ApiError(422, "VALIDATION_ERROR", "Responsible user not found/active",
                                {"fields": {"responsible_user_id": ["invalid"]}})
+        before_responsible = alert.responsible_user_id
         alert.responsible_user_id = responsible_user_id
+        audit(db, user, "REPEAT_DEFECT_ALERT_ASSIGN", "repeat_defect_alert",
+              alert.id,
+              before={"responsible_user_id": str(before_responsible)
+                      if before_responsible else None},
+              after={"responsible_user_id": str(responsible_user_id)
+                     if responsible_user_id else None})
+        if responsible_user_id:
+            notify(db, responsible_user_id, "REPEAT_DEFECT_ASSIGNED",
+                   "Repeat-defect alert assigned to you",
+                   f"Alert {alert.id} ({alert.severity}) was assigned to "
+                   f"you by {user.full_name}.",
+                   entity_type="repeat_defect_alert", entity_id=alert.id,
+                   dedupe_key=f"alert-assigned:{alert.id}:{alert.version}:"
+                              f"{responsible_user_id}")
     else:
         allowed_from, to_status = TRANSITIONS[action]
         if alert.status not in allowed_from:
@@ -64,7 +79,10 @@ def transition_alert(db: Session, alert: im.RepeatDefectAlert, action: str,
             if alert.pattern:
                 alert.pattern.status = "RESOLVED"
         elif action == "CLOSE":
-            alert.resolution_remarks = remarks
+            # Preserve why the defect was resolved; close remarks stay on
+            # the acknowledgement record instead of overwriting them.
+            if not alert.resolution_remarks:
+                alert.resolution_remarks = remarks
             alert.closed_at = now
             alert.open_pattern_key = None
         audit(db, user, f"REPEAT_DEFECT_ALERT_{action}", "repeat_defect_alert",

@@ -28,9 +28,9 @@ function DemoPill() {
 
 function Stat({ label, value, color }: { label: string; value: number; color?: string }) {
   return (
-    <View style={{ width: '31%', backgroundColor: C.surfaceMuted, borderRadius: R.ctrl, paddingVertical: 10, paddingHorizontal: 8, alignItems: 'center' }}>
+    <View style={{ width: '31%', minHeight: 80, justifyContent: 'center', backgroundColor: C.surfaceMuted, borderRadius: R.ctrl, paddingVertical: 10, paddingHorizontal: 8, alignItems: 'center' }}>
       <Text style={{ color: color ?? C.text, fontSize: 20, fontWeight: '900' }}>{value}</Text>
-      <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700', textAlign: 'center' }}>{label}</Text>
+      <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700', textAlign: 'center', lineHeight: 14, marginTop: 2 }}>{label}</Text>
     </View>
   );
 }
@@ -116,7 +116,7 @@ export default function ShiftHandoverScreen() {
         <Stack.Screen options={{ title: 'Shift handover detail' }} />
         <ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
           refreshControl={<RefreshControl refreshing={detailLoading} onRefresh={() => openDetail(selected)} tintColor={C.primary} />}>
-          <GhostButton title="Back to handovers" icon="arrowLeft" onPress={() => setSelected(null)} />
+          <View style={{ alignSelf: 'flex-start' }}><GhostButton size="small" title="Back to handovers" icon="arrowLeft" onPress={() => setSelected(null)} /></View>
           <View style={{ height: S.md }} />
           {detailError ? <ErrorBox message={detailError} onRetry={() => openDetail(selected)} /> : null}
 
@@ -216,7 +216,7 @@ export default function ShiftHandoverScreen() {
         contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={C.primary} />}
         ListHeaderComponent={<>
-          <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4 }}>Shift handover</Text>
+          {/* Header already carries the title — no in-page duplicate. */}
           <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
             Server-calculated summary per shift and area. Tap a handover to review pending issues and acknowledge.
           </Text>
@@ -233,18 +233,17 @@ export default function ShiftHandoverScreen() {
             <Card accessibilityLabel={`${item.shift_name ?? 'Shift'} handover, ${item.area_name ?? ''}, status ${prettyEnum(item.status)}${item.shift_is_demo ? ', demo shift' : ''}. Open detail.`}
               onPress={() => openDetail(item)} style={{ marginBottom: S.sm }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
-                <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>
+                <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', flex: 1, lineHeight: 21 }} numberOfLines={2}>
                   {item.shift_name ?? 'Shift'}
                 </Text>
                 {item.shift_is_demo ? <DemoPill /> : null}
                 <StatusPill status={item.status} />
-                <View style={{ flex: 1 }} />
-                <Icon name="chevronRight" size={20} color={C.faint} />
+                <Icon name="chevronRight" size={20} color={C.muted} />
               </View>
               <Text style={{ color: C.muted, fontSize: 13, marginTop: 4, lineHeight: 19 }}>
                 {item.area_name || item.area_code || ''} · {formatPeriod(item.period_start, item.period_end)}
               </Text>
-              <Text style={{ color: C.muted, fontSize: 13, marginTop: 2 }}>
+              <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 19 }}>
                 {sum.total_inspections ?? 0} inspections · {sum.rejected ?? 0} rejected ·{' '}
                 {sum.repeat_defect_alerts_open ?? 0} open alert(s) · {sum.pending_quality_reviews ?? 0} pending review(s)
               </Text>

@@ -31,6 +31,9 @@ const ShopFloorTv = lazy(() => import('./pages/ShopFloorTv'));
 function Guard({ allow, children }: { allow: (u: User) => boolean; children: ReactNode }) {
   const { user } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
+  // Forced password change: every API call would 403 — send the user to
+  // the change-password form instead of a portal full of error states.
+  if (user.must_change_password) return <Navigate to="/login" replace />;
   if (!allow(user)) {
     return (
       <div className="empty" role="alert">
@@ -129,7 +132,7 @@ function Shell({ children }: { children: ReactNode }) {
               <Icon name="bell" size={19} />{unread > 0 && <span className="dot" />}
             </button>
             <div className="user-chip">
-              <span className="avatar">{initials(user.full_name)}</span>
+              <span className="avatar" aria-hidden="true">{initials(user.full_name)}</span>
               <span><b>{user.full_name}</b><span>{primaryRoleLabel(user)} · {user.username}</span></span>
             </div>
             <button type="button" className="icon-btn" aria-label="Sign out" title="Sign out"

@@ -152,7 +152,7 @@ export default function ProductionChange() {
   };
 
   const chip = (selected: boolean) => ({
-    borderRadius: R.pill, borderWidth: 1, paddingHorizontal: 14,
+    borderRadius: R.pill, borderWidth: 1, paddingHorizontal: 14, maxWidth: '100%' as const,
     paddingVertical: 10, minHeight: 48, justifyContent: 'center' as const,
     backgroundColor: selected ? C.primary : C.card,
     borderColor: selected ? C.primary : C.border,
@@ -161,12 +161,10 @@ export default function ProductionChange() {
   return (
     <Screen>
       <Stack.Screen options={{ title: 'Production change' }} />
-      <ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
+      <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
         refreshControl={<RefreshControl refreshing={refreshing}
           onRefresh={() => load(true)} tintColor={C.primary} />}>
-        <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4 }}>
-          Production change
-        </Text>
+        {/* Header already carries the title — no in-page duplicate. */}
         <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
           Record a mould, material, operator or shift change. If the configured
           trigger rules require it, a pending FPA requirement is created and
@@ -280,11 +278,11 @@ export default function ProductionChange() {
                                       borderLeftColor: C.amber }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
               <Icon name="clipboard" size={20} color={C.amberDark} />
-              <Text style={{ color: C.text, fontWeight: '800', fontSize: 15, flexShrink: 1 }}>
+              <Text style={{ color: C.text, fontWeight: '800', fontSize: 15, flex: 1, lineHeight: 20 }} numberOfLines={2}>
                 {req.machine_code ?? 'Machine'}
                 {req.part_number ? ` · ${req.part_number}` : ''}
               </Text>
-              <Text style={{ color: C.amberDark, fontWeight: '800', fontSize: 12 }}>
+              <Text style={{ color: C.amberDark, fontWeight: '800', fontSize: 12, flexShrink: 1, textAlign: 'right' }} numberOfLines={2}>
                 {requirementStatusLabel(req.status).toUpperCase()}
               </Text>
             </View>

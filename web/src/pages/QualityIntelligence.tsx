@@ -14,10 +14,10 @@ import {
   ALERT_STATUSES, HEALTH_DISCLAIMER, SEVERITIES, alertActions, alertStatusPill,
   formatScore, handoverStatusPill, healthCategoryLabel, healthCategoryPill,
   intelligenceApi, isInsufficient, remarksRequired, scoreBarWidth, scoreColor,
-  severityPill, summaryNumber, trendPoints,
+  canAckHandover, severityPill, summaryNumber, trendPoints,
   type AlertAction, type Handover, type HealthPeriod, type MachineHealth, type QualityAlert,
 } from '../intelligence';
-import { areaLabel, splitAlertActions } from '../webUi';
+import { areaLabel, menuTop, splitAlertActions } from '../webUi';
 
 const tooltipStyle = { borderRadius: 12, border: '1px solid #D9E2EE', boxShadow: '0 14px 30px -14px rgba(10,27,51,.22)', fontSize: 13, color: '#0A1B33' };
 type Tab = 'alerts' | 'health' | 'handover' | 'change-fpa';
@@ -26,7 +26,7 @@ function Kpi({ icon, label, value, sub, tint, color, delay }: {
   icon: string; label: string; value: string; sub: React.ReactNode; tint: string; color: string; delay: number;
 }) {
   return (
-    <div className="kpi" style={{ ['--kpi-tint' as string]: tint, ['--kpi-color' as string]: color, animationDelay: `${delay}ms` }}>
+    <div className="kpi" style={{ ['--kpi-tint' as string]: tint, ['--kpi-color' as string]: color, animationDelay: `${delay}ms`, minWidth: 0 }}>
       <div className="kpi-icon"><Icon name={icon} size={21} /></div>
       <div className="kpi-label">{label}</div>
       <div className="kpi-value">{value}</div>
@@ -51,17 +51,14 @@ export default function QualityIntelligence() {
         title="Quality Intelligence"
         sub="Repeat-defect monitoring, machine quality-health ranking and shift handover — calculated by the backend from inspection records."
       />
-      <details className="disclaimer">
-        <summary>Proposed configuration — not official standards (tap to expand)</summary>
-        <div className="banner banner-warn" role="note">
-          <Icon name="alert" size={18} />
-          <div>
-            <b>Proposed configuration — not official standards</b>
-            Alert thresholds, health bands/weights and shift timings are DEMO/proposed values for Quality to
-            configure. {HEALTH_DISCLAIMER}
-          </div>
+      <div className="banner banner-warn" role="note">
+        <Icon name="alert" size={18} />
+        <div>
+          <b>Proposed configuration — not official standards</b>
+          Alert thresholds, health bands/weights and shift timings are DEMO/proposed values for Quality to
+          configure. {HEALTH_DISCLAIMER}
         </div>
-      </details>
+      </div>
       <div className="tabs" role="tablist" aria-label="Quality intelligence sections" style={{ marginBottom: 20 }}>
         {([['alerts', 'Repeat-Defect Monitoring', 'alert'],
            ['health', 'Machine Health Ranking', 'factory'],
@@ -75,7 +72,7 @@ export default function QualityIntelligence() {
       </div>
       {tab === 'alerts' && <AlertsTab canManage={canManageAlerts} />}
       {tab === 'health' && <HealthTab />}
-      {tab === 'handover' && <HandoverTab canManage={canManageHandover} />}
+      {tab === 'handover' && <HandoverTab canManage={canManageHandover} meId={user?.id} />}
       {tab === 'change-fpa' && <FpaTriggersTab />}
     </>
   );
@@ -117,7 +114,8 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
   function toggleMenu(e: MouseEvent<HTMLButtonElement>, a: QualityAlert) {
     if (menu?.alert.id === a.id) { setMenu(null); return; }
     const r = e.currentTarget.getBoundingClientRect();
-    setMenu({ alert: a, top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) });
+    const items = splitAlertActions(alertActions(a.status)).overflow.length;
+    setMenu({ alert: a, top: menuTop(r.top, r.bottom, 16 + items * 38, window.innerHeight), right: Math.max(8, window.innerWidth - r.right) });
   }
 
   const dash = useQuery({ queryKey: ['qi-dashboard', days], queryFn: () => intelligenceApi.dashboard(days) });
@@ -193,16 +191,16 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
           <div className="card">
             <div className="card-head">
               <div><h2>Open Alerts &amp; Escalations</h2>
-                <div className="sub">Repeat NG patterns from the backend detector — acknowledge, escalate, resolve or close with remarks</div></div>
+                <div className="sub">Repeat NG patterns from the backend detector — acknowledge or escalate, resolve with remarks, then close</div></div>
             </div>
             <div className="toolbar">
               <select className="input" style={{ width: 180 }} aria-label="Filter by status"
-                value={status} onChange={(e) => setStatus(e.target.value)}>
+                value={status} onChange={(e) => { setStatus(e.target.value); setMenu(null); }}>
                 <option value="">All statuses</option>
                 {ALERT_STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
               </select>
               <select className="input" style={{ width: 170 }} aria-label="Filter by severity"
-                value={severity} onChange={(e) => setSeverity(e.target.value)}>
+                value={severity} onChange={(e) => { setSeverity(e.target.value); setMenu(null); }}>
                 <option value="">All severities</option>
                 {SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
@@ -225,15 +223,17 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
                             <td><Pill cls={severityPill(a.severity)}>{a.severity}</Pill></td>
                             <td>
                               <div className="td-main mono">{a.machine_code ?? 'Area-wide'}</div>
-                              <div className="td-sub">{areaLabel(a.area_name, a.area_code)} · {a.scope}</div>
+                              <div className="td-sub">{areaLabel(a.area_name, a.area_code)} · {a.scope.toLowerCase()}-scope</div>
                             </td>
                             <td><span className="tag mono">{a.checkpoint_code ?? '—'}</span>
                               <div className="td-sub">{a.trigger.replace(/_/g, ' ').toLowerCase()}</div></td>
                             <td className="num"><b>{a.repeat_count}</b> NG / {a.window_hours}h
                               <div className="td-sub">threshold {a.threshold_count}</div></td>
                             <td><Pill cls={alertStatusPill(a.status)}>{a.status.replace(/_/g, ' ')}</Pill>
-                              {a.escalation_deadline && a.status !== 'RESOLVED' && a.status !== 'CLOSED' && (
-                                <div className="td-sub">escalates {fmtDate(a.escalation_deadline)}</div>)}
+                              {a.status === 'OPEN' && a.escalation_deadline && (
+                                <div className="td-sub">auto-escalates {fmtDate(a.escalation_deadline)} if unacknowledged</div>)}
+                              {a.status === 'ESCALATED' && a.escalated_at && (
+                                <div className="td-sub">escalated {fmtDate(a.escalated_at)}</div>)}
                               {a.resolution_remarks && <div className="td-sub">“{a.resolution_remarks}”</div>}</td>
                             <td>{timeAgo(a.created_at)}<div className="td-sub">{fmtDate(a.created_at)}</div></td>
                             {canManage && (() => {
@@ -328,7 +328,7 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
               : d.unresolved_patterns.slice(0, 10).map((p) => (
                 <div key={p.id} className="mini-row">
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="td-main mono">{p.machine_code ?? areaLabel(p.area_name, p.area_code)} · {p.checkpoint_code ?? '—'}</div>
+                    <div className="td-main mono" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{p.machine_code ?? areaLabel(p.area_name, p.area_code)} · {p.checkpoint_code ?? '—'}</div>
                     <div className="td-sub">{p.scope} · last seen {p.last_seen_at ? timeAgo(p.last_seen_at) : '—'}</div>
                   </div>
                   <b className="num">{p.total_ng_count} NG</b>
@@ -351,7 +351,7 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
         </div>
       )}
       {acting && (
-        <Modal title={`${ACTION_LABEL[acting.action]} alert — ${acting.alert.machine_code ?? acting.alert.area_name ?? ''} · ${acting.alert.checkpoint_code ?? ''}`}
+        <Modal title={`${ACTION_LABEL[acting.action]} alert — ${acting.alert.machine_code ?? areaLabel(acting.alert.area_name, acting.alert.area_code)} · ${acting.alert.checkpoint_code ?? ''}`}
           onClose={() => setActing(null)}>
           <p className="muted" style={{ marginTop: 0 }}>
             {acting.alert.severity} severity · {acting.alert.repeat_count} repeat NG in {acting.alert.window_hours}h ·
@@ -408,7 +408,7 @@ function HealthTab() {
         <div className="chip-row" role="group" aria-label="Health period">
           {(['DAILY', 'WEEKLY', 'MONTHLY'] as HealthPeriod[]).map((p) => (
             <button type="button" key={p} aria-pressed={period === p}
-              className={`chip ${period === p ? 'active' : ''}`} onClick={() => setPeriod(p)}>
+              className={`chip ${period === p ? 'active' : ''}`} onClick={() => { setPeriod(p); setSelected(null); }}>
               {p.charAt(0) + p.slice(1).toLowerCase()}
             </button>
           ))}
@@ -485,7 +485,6 @@ function HealthTab() {
               ? <EmptyState icon="chart" title="No scored history yet"
                   hint="History points are recorded when scores are computed; insufficient-data periods have no score to plot." />
               : (
-                <>
                   <ResponsiveContainer width="100%" height={220}>
                     <LineChart data={points} margin={{ top: 8, right: 12, left: -14, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 6" stroke="#E1EAF4" vertical={false} />
@@ -496,13 +495,12 @@ function HealthTab() {
                         strokeWidth={2.6} dot={{ r: 3.5 }} />
                     </LineChart>
                   </ResponsiveContainer>
-                  {selected.explanation.length > 0 && (
-                    <ul className="muted" style={{ fontSize: 13, margin: '10px 0 0', paddingLeft: 18 }}>
-                      {selected.explanation.map((x) => <li key={x}>{x}</li>)}
-                    </ul>
-                  )}
-                </>
               )}
+          {selected && !history.isLoading && !history.isError && selected.explanation.length > 0 && (
+            <ul className="muted" style={{ fontSize: 13, margin: '10px 0 0', paddingLeft: 18 }}>
+              {selected.explanation.map((x) => <li key={x}>{x}</li>)}
+            </ul>
+          )}
         </div>
 
         <div className="card">
@@ -534,7 +532,7 @@ function HealthTab() {
 
 /* ================= Shift handover management ================= */
 
-function HandoverTab({ canManage }: { canManage: boolean }) {
+function HandoverTab({ canManage, meId }: { canManage: boolean; meId?: string }) {
   const toast = useToast();
   const qc = useQueryClient();
   const [shiftId, setShiftId] = useState('');
@@ -677,6 +675,9 @@ function HandoverTab({ canManage }: { canManage: boolean }) {
                                 Outgoing ack</button>)}
                             {roles.has('OUTGOING') && !roles.has('INCOMING') && (
                               <button type="button" className="btn btn-sm btn-ok"
+                                disabled={!canAckHandover(h, 'INCOMING', meId)}
+                                title={canAckHandover(h, 'INCOMING', meId) ? undefined
+                                  : 'You recorded the outgoing acknowledgement — a different user must acknowledge incoming'}
                                 onClick={() => { setAck({ handover: h, role: 'INCOMING' }); setRemarks(''); }}>
                                 Incoming ack</button>)}
                             <button type="button" className="btn btn-sm" disabled={pdfBusy === h.id}

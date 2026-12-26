@@ -1,4 +1,5 @@
 import { Inspection, Machine } from './types';
+import { formatDateIST } from './dates';
 /**
  * Area filter regression guard: backend machine_out has NO area_id field,
  * only area:{id,name}. Filtering on m.area_id alone showed every machine
@@ -34,7 +35,7 @@ export function latestInspectionByMachine(
 export interface MachineFpaStatus {
   kind: 'today' | 'latest' | 'none';
   status: string | null;
-  /** e.g. "Today", "Latest · 24 Dec", "No recent FPA" */
+  /** e.g. "Today", "Latest · 24/12/2026" (IST), "No recent FPA" */
   caption: string;
 }
 
@@ -45,9 +46,8 @@ export function machineFpaStatus(
 ): MachineFpaStatus {
   const insp = latestByMachine[machineId];
   if (!insp || !insp.created_at) return { kind: 'none', status: null, caption: 'No recent FPA' };
-  const created = new Date(insp.created_at);
-  if (created.toDateString() === now.toDateString())
+  // IST calendar day (never device timezone) + DD/MM/YYYY caption.
+  if (formatDateIST(insp.created_at) === formatDateIST(now))
     return { kind: 'today', status: insp.status, caption: 'Today' };
-  const day = created.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-  return { kind: 'latest', status: insp.status, caption: `Latest · ${day}` };
+  return { kind: 'latest', status: insp.status, caption: `Latest · ${formatDateIST(insp.created_at)}` };
 }

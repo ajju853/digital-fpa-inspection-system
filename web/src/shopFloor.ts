@@ -159,3 +159,26 @@ export function visibleAreas(payload: ShopFloorPayload,
   const filtered = payload.areas.filter((a) => a.area_code === view);
   return filtered.length ? filtered : payload.areas;
 }
+
+/** View actually shown: an unknown ?area= code falls back to ALL (and the
+ *  chip highlight must agree with what is on screen). */
+export function effectiveView(payload: ShopFloorPayload, view: string): string {
+  return view === 'ALL' || payload.areas.some((a) => a.area_code === view)
+    ? view : 'ALL';
+}
+
+/**
+ * Per-area header counts. Every bucket is named so the figures reconcile
+ * with the area machine total (approved+rejected+pending/under-review+
+ * under-inspection+no/closed/inactive = total), same buckets as the
+ * top count cards.
+ */
+export function areaCountSummary(counts: Record<string, number>,
+                                 total: number): string {
+  const n = (k: string) => counts[k] ?? 0;
+  return `${n('APPROVED')} approved · ${n('REJECTED')} rejected · `
+    + `${n('PENDING') + n('UNDER_REVIEW')} pending · `
+    + `${n('UNDER_INSPECTION')} under inspection · `
+    + `${n('NONE') + n('CLOSED') + n('INACTIVE')} no/closed/inactive · `
+    + `${total} machines`;
+}

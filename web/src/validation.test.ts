@@ -50,12 +50,11 @@ describe('review actions by status and four-eyes', () => {
     expect(names('UNDER_REVIEW', true)).toEqual(['COMMENT']);
     expect(names('REJECTED', true)).toEqual(['COMMENT']);
   });
-  it('comment mandatory for every action except Close, whitespace does not count', () => {
-    for (const a of ['APPROVE', 'REJECT_CONFIRM', 'REQUEST_REVISION', 'ESCALATE', 'COMMENT']) {
+  it('comment mandatory for every action incl. Close (backend 422s Close without one), whitespace does not count', () => {
+    for (const a of ['APPROVE', 'REJECT_CONFIRM', 'REQUEST_REVISION', 'ESCALATE', 'CLOSE', 'COMMENT']) {
       expect(reviewCommentError(a, '   ')).toContain('mandatory');
       expect(reviewCommentError(a, 'evidence checked')).toBeNull();
     }
-    expect(reviewCommentError('CLOSE', '')).toBeNull();
   });
 });
 

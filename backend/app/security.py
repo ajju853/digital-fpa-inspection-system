@@ -24,15 +24,23 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: uuid.UUID, roles: list[str]) -> str:
+def create_access_token(user_id: uuid.UUID, roles: list[str],
+                        token_version: int = 0,
+                        jti: uuid.UUID | str | None = None) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user_id),
         "roles": roles,
         "iat": now,
         "exp": now + timedelta(minutes=settings.access_token_minutes),
-        "jti": str(uuid.uuid4()),
+        # Caller may supply the jti so it can be registered in the
+        # issued-token denylist table before the token is returned
+        # (FPA-QA-005); deps rejects revoked jtis.
+        "jti": str(jti or uuid.uuid4()),
         "type": "access",
+        # Revocation counter (FPA-QA-016): deps rejects tokens whose
+        # tv != user.token_version (bumped on password reset/change).
+        "tv": int(token_version or 0),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 

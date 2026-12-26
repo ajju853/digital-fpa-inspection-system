@@ -36,3 +36,40 @@ CI must run `npm audit` for both; staging/release checklist keeps this gate.
 
 - [ ] Pillow CVE-2026-137940: upgrade when fix ships, re-run pip-audit
 - [ ] npm audit clean (or triaged) in CI for web + mobile before production
+
+## Reproducibility hardening (FPA-QA-012, 2026-12-27)
+
+Done:
+
+- `npm ci || npm install` fallback removed from `web/Dockerfile` and
+  both CI jobs (`.github/workflows/ci.yml`): lockfile drift now fails
+  the build/CI loudly instead of silently resolving untested versions.
+- Base images pinned to exact version tags instead of mutable
+  major/minor tags: `python:3.12.7-slim` (backend), `node:22.14.0-alpine`
+  + `nginx:1.27.3-alpine` (web), `postgres:16.6-alpine` (compose).
+  Bump these deliberately in a reviewed change, not implicitly.
+- Python installs already use exact-version lockfiles
+  (`requirements.lock.txt` in CI, `requirements.runtime.lock.txt` in
+  the image); loose `requirements.txt` is never installed by either.
+
+Honest limitations (not done, and why):
+
+- **No image digest pinning yet.** This machine has no Docker and no
+  registry access, so real `sha256:` digests cannot be obtained or
+  verified here — inventing them would break builds. Exact tags are
+  the interim pin. On a networked machine, pin digests with:
+  `docker buildx imagetools inspect python:3.12.7-slim` (likewise
+  node/nginx/postgres), then change each `FROM`/`image:` to
+  `name:tag@sha256:<digest>` and rebuild to verify.
+- **No pip hash checking yet.** `--require-hashes` needs a hash for
+  every distribution file pip may fetch per platform; generating a
+  complete set requires network access to PyPI (e.g.
+  `pip-compile --generate-hashes` from pip-tools, or `uv pip compile
+  --generate-hashes`) and re-testing installs on each target
+  platform. Hashes from this machine's local cache would cover only
+  this platform and break others, so they were not added. Until then,
+  exact-version pins + pip-audit in CI are the control; a compromised
+  index could still serve a same-version artifact.
+- **GitHub Actions are tag-pinned** (`actions/checkout@v4`, etc.), not
+  commit-SHA-pinned, for the same offline reason. Pin SHAs when
+  networked (resolve each tag, append `# vX.Y.Z` comment).

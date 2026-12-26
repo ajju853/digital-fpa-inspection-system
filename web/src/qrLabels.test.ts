@@ -60,7 +60,10 @@ describe('qr status + pdf request shaping', () => {
   it('labels status from backend fields, inactive wins', () => {
     expect(qrStatusMeta(m({}))).toEqual({ label: 'QR active', cls: 'ok' });
     expect(qrStatusMeta(m({ has_active_qr: false, qr_status: 'NONE' }))).toEqual({ label: 'No QR yet', cls: 'warn' });
-    expect(qrStatusMeta(m({ is_active: false }))).toEqual({ label: 'Machine inactive', cls: 'muted' });
+    // inactive is its own pill in the table; QR meta still reports QR state
+    expect(qrStatusMeta(m({ is_active: false }))).toEqual({ label: 'QR active', cls: 'ok' });
+    expect(qrStatusMeta(m({ is_active: false, has_active_qr: false, qr_status: 'NONE' })))
+      .toEqual({ label: 'No QR yet', cls: 'warn' });
     expect(qrStatusMeta(m({ has_active_qr: false, qr_status: 'REVOKED' })).label).toBe('QR revoked');
   });
   it('generate-all omits machine_ids and never includes inactive', () => {
@@ -75,6 +78,8 @@ describe('qr status + pdf request shaping', () => {
   });
   it('generated-by tolerates string/object/null', () => {
     expect(generatedByLabel('qm01')).toBe('qm01');
+    expect(generatedByLabel('123e4567-e89b-12d3-a456-426614174000', 'qm01')).toBe('qm01');
+    expect(generatedByLabel('123e4567-e89b-12d3-a456-426614174000')).toBe('—');
     expect(generatedByLabel({ username: 'qm01' })).toBe('qm01');
     expect(generatedByLabel(null)).toBe('—');
   });
@@ -94,12 +99,14 @@ describe('qr labels API contract', () => {
     await fetchQrMachines();
     const pdf = await generateQrPdf(buildPdfRequest({ selectedIds: ['1', '2'], includeInactive: false, regenerate: false }));
     const single = await downloadMachineLabel('m-42');
+    await downloadMachineLabel('m-42', true);
     await fetchQrHistory();
     expect(seen[0][0]).toBe('/api/v1/qr-labels/machines');
     expect(seen[1]).toEqual(['/api/v1/qr-labels/pdf', 'POST',
       JSON.stringify({ machine_ids: ['1', '2'], include_inactive: false, regenerate: false })]);
     expect(seen[2][0]).toBe('/api/v1/qr-labels/machines/m-42/label.pdf');
-    expect(seen[3][0]).toBe('/api/v1/qr-labels/history');
+    expect(seen[3][0]).toBe('/api/v1/qr-labels/machines/m-42/label.pdf?regenerate=true');
+    expect(seen[4][0]).toBe('/api/v1/qr-labels/history');
     expect(pdf.filename).toBe('labels.pdf');
     expect(single.blob.size).toBeGreaterThan(0);
   });

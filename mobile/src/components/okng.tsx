@@ -12,9 +12,10 @@ import { Icon } from './icons';
  * Variants:
  * - default: extra-large (76px) side-by-side, checkpoint detail.
  * - compact: 64px side-by-side.
- * - row: compact right-hand pair for checklist rows (56px tall, bare
- *   OK/NG tokens so 5–6 checkpoints fit per screen; localized wording
- *   stays in the accessibility label).
+ * - row: compact right-hand pair for checklist rows (52px tall × 60px
+ *   wide — still above the 44px touch-target minimum — bare OK/NG
+ *   tokens so 5–6 checkpoints fit per screen; localized wording stays
+ *   in the accessibility label).
  */
 export function OkNg({ value, onChange, compact, row, labels }: {
   value: ResultValue; onChange: (v: 'OK' | 'NG') => void; compact?: boolean; row?: boolean;
@@ -22,15 +23,15 @@ export function OkNg({ value, onChange, compact, row, labels }: {
    * language (e.g. "OK — ठीक है"). Defaults to the bare tokens. */
   labels?: { ok: string; ng: string; markOk?: string; markNg?: string };
 }) {
-  const h = row ? 56 : compact ? 64 : 76;
+  const h = row ? 52 : compact ? 64 : 76;
   const btn = (v: 'OK' | 'NG') => {
     const s = okNgSelectionStyle(value, v);
     return (
       <Pressable key={v} accessibilityRole="button" accessibilityLabel={v === 'OK' ? (labels?.markOk ?? 'Mark OK') : (labels?.markNg ?? 'Mark NG')}
         accessibilityState={{ selected: s.selected }} onPress={() => onChange(v)}
         style={({ pressed }) => ({
-          flex: row ? undefined : 1, width: row ? 64 : undefined, height: h,
-          borderRadius: row ? 14 : 18, alignItems: 'center', justifyContent: 'center',
+          flex: row ? undefined : 1, width: row ? 60 : undefined, height: h,
+          borderRadius: row ? 13 : 18, alignItems: 'center', justifyContent: 'center',
           flexDirection: row ? 'column' : 'row', gap: row ? 1 : 8,
           backgroundColor: s.backgroundColor,
           borderWidth: s.selected ? 2 : 1.5, borderColor: s.borderColor,
@@ -38,15 +39,15 @@ export function OkNg({ value, onChange, compact, row, labels }: {
           shadowColor: s.backgroundColor, shadowOpacity: s.selected ? 0.3 : 0, shadowRadius: 12,
           shadowOffset: { width: 0, height: 5 }, elevation: s.selected ? 4 : 0,
         })}>
-        <Icon name={v === 'OK' ? 'check' : 'x'} size={row ? 18 : compact ? 22 : 26} color={s.textColor} strokeWidth={2.4} />
-        <Text style={{ color: s.textColor, fontSize: row ? 15 : compact ? 19 : 23, fontWeight: '900', letterSpacing: 0.4 }}>
+        <Icon name={v === 'OK' ? 'check' : 'x'} size={row ? 17 : compact ? 22 : 26} color={s.textColor} strokeWidth={2.4} />
+        <Text style={{ color: s.textColor, fontSize: row ? 14 : compact ? 19 : 23, fontWeight: '900', letterSpacing: 0.4 }}>
           {row ? v : v === 'OK' ? (labels?.ok ?? v) : (labels?.ng ?? v)}
         </Text>
       </Pressable>
     );
   };
   return (
-    <View style={{ flexDirection: 'row', gap: row ? 8 : 12 }}>
+    <View style={{ flexDirection: 'row', gap: row ? 6 : 12 }}>
       {btn('OK')}
       {btn('NG')}
     </View>

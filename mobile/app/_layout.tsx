@@ -1,11 +1,17 @@
+// FPA-QA-001: register the native CSPRNG (expo-crypto) before any
+// store/storage module can generate encryption keys — RN/Hermes has no
+// global WebCrypto, so without this offline persistence fails closed.
+import '../src/lib/csprng';
 import React from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from '../src/lib/store';
 import { C } from '../src/theme';
 import { passwordChangeRedirect } from '../src/lib/session';
+import { StorageErrorBanner } from '../src/components/StorageErrorBanner';
 
 const PUBLIC_SEGMENTS = ['', 'index', 'login', 'forgot-password', 'settings'];
 /** Deep-link guard: every non-public stack screen requires a session.
@@ -25,9 +31,11 @@ function AuthGuard() {
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: C.bg }}>
+     <SafeAreaProvider>
       <AppProvider>
         <StatusBar style="dark" />
         <AuthGuard />
+        <StorageErrorBanner />
         <Stack screenOptions={{ headerStyle: { backgroundColor: C.card }, headerTintColor: C.text, headerTitleStyle: { fontWeight: '800', color: C.text, letterSpacing: -0.2 }, headerShadowVisible: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="login" options={{ headerShown: false }} />
@@ -48,14 +56,22 @@ export default function RootLayout() {
           <Stack.Screen name="image-preview" options={{ title: 'Photo preview' }} />
           <Stack.Screen name="summary" options={{ title: 'Inspection summary' }} />
           <Stack.Screen name="submit" options={{ title: 'Submit inspection' }} />
-          <Stack.Screen name="success" options={{ headerShown: false }} />
-          <Stack.Screen name="rejection" options={{ headerShown: false }} />
+          <Stack.Screen name="success" options={{ headerShown: false, gestureEnabled: false }} />
+          <Stack.Screen name="rejection" options={{ headerShown: false, gestureEnabled: false }} />
           <Stack.Screen name="detail/[id]" options={{ title: 'Inspection detail' }} />
           <Stack.Screen name="offline-drafts" options={{ title: 'Offline drafts & sync' }} />
           <Stack.Screen name="profile" options={{ title: 'Profile' }} />
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+          <Stack.Screen name="alerts" options={{ title: 'Repeat-defect alerts' }} />
+          <Stack.Screen name="intelligence" options={{ title: 'Quality intelligence' }} />
+          <Stack.Screen name="machine-health" options={{ title: 'Machine health' }} />
+          <Stack.Screen name="shift-handover" options={{ title: 'Shift handover' }} />
+          <Stack.Screen name="defect-history" options={{ title: 'Defect history' }} />
+          <Stack.Screen name="golden-compare" options={{ title: 'Golden sample compare' }} />
+          <Stack.Screen name="production-change" options={{ title: 'Production change' }} />
         </Stack>
       </AppProvider>
+     </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }

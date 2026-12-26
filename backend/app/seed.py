@@ -1,15 +1,38 @@
 """Idempotent seed: roles/permissions, 3 areas, 41 machines (29/7/5) with QR,
-20 checkpoint placeholders (QE TO CONFIGURE labels, enabled+required), grades A/B/C,
-global template v1 published with manual-review rule set, settings, and —
-only when SEED_DEMO_USERS=1 or in tests — demo users per role."""
+20 checkpoint placeholders, grades A/B/C, global template v1 published with
+manual-review rule set, settings, and — only when SEED_DEMO_USERS=1 or in
+tests — demo users per role.
+
+Placeholder rule (audit finding 3): the 20 seeded checkpoints are
+unapproved placeholders, never approved quality criteria.
+
+- Production (APP_ENV/ENVIRONMENT=production|prod): placeholders are seeded
+  DISABLED and NOT required, labelled ``[QE TO CONFIGURE]``, and stay that
+  way until the Quality Engineer configures real names/limits and the
+  Quality Manager publishes them. ``SEED_DEMO_USERS``/explicit demo flags
+  cannot enable them in production.
+- Demo (non-production with demo users, or explicit
+  ``demo_placeholders=True``): placeholders are enabled+required so the demo
+  flow works, labelled ``DEMO … [UNAPPROVED] [QE TO CONFIGURE]``.
+- Re-seed/startup NEVER re-enables or re-requires a checkpoint version that
+  QE/admin disabled. The only mutation of an existing GLOBAL-FPA published
+  version is the production safety ratchet: placeholder-labelled rows left
+  enabled by a pre-fix seed are disabled+un-required in production.
+  QE-configured (non-placeholder) rows are never touched.
+"""
+import logging
 import os
 import uuid
 
 from sqlalchemy.orm import Session
 
 from . import models
+from .config import Settings
 from .permissions import PERMISSIONS, ROLES
 from .security import hash_password
+from .services import is_placeholder_label
+
+logger = logging.getLogger(__name__)
 
 AREAS = [("MOULDING", "Moulding", 29, "MLD"), ("ASSEMBLY_ONLINE", "Assembly – Online Inspection", 7, "ASM"),
          ("FIREWALL", "Firewall Inspection", 5, "FWL")]
@@ -40,7 +63,30 @@ DEMO_USERS = [
 ]
 
 
-def seed(db: Session, demo_users: bool | None = None) -> dict:
+def seed(db: Session, demo_users: bool | None = None,
+         demo_placeholders: bool | None = None) -> dict:
+    settings = Settings()
+    production = settings.is_production
+    if demo_users is None:
+        demo_users = settings.seed_demo_users
+    if production and demo_users:
+        # FPA-QA-002: known-password demo accounts (incl. Administrator)
+        # must never be created in production, however requested — env
+        # flag or explicit argument. Startup validator refuses boot too;
+        # this is defence in depth for direct seed() callers.
+        raise RuntimeError(
+            "Refusing to seed demo users in production "
+            f"(APP_ENV={settings.app_env}): demo accounts have a known "
+            "default password. Unset SEED_DEMO_USERS.")
+    if demo_placeholders is None:
+        # Demo placeholders follow the demo-user signal outside production.
+        demo_placeholders = bool(demo_users) and not production
+    if production and demo_placeholders:
+        logger.warning(
+            "Ignoring demo placeholder enablement in production: seeded "
+            "placeholder checkpoints stay disabled until QE configures "
+            "real names/limits.")
+        demo_placeholders = False
     created = {"machines": 0, "checkpoints": 0, "users": 0}
     perms = {}
     for code in PERMISSIONS:
@@ -106,41 +152,61 @@ def seed(db: Session, demo_users: bool | None = None) -> dict:
     if not template:
         template = models.InspectionTemplate(
             code="GLOBAL-FPA", name="Global FPA Template",
-            description="Default template; Quality configures checkpoints and rules")
+            description=(
+                "DEMO template: placeholder checkpoints are UNAPPROVED "
+                "synthetic content [QE TO CONFIGURE], not quality criteria"
+                if demo_placeholders else
+                "Default template; placeholder checkpoints are disabled "
+                "until Quality configures real names/limits and rules"))
         db.add(template)
         db.flush()
         tv = models.InspectionTemplateVersion(
             template_id=template.id, version_number=1, status="PUBLISHED",
             rule_set=dict(models.DEFAULT_RULE_SET), rule_set_version=1,
-            change_note="Seeded: manual-review rules until Quality configures")
+            change_note=(
+                "Seeded DEMO/UNAPPROVED placeholders; manual-review rules "
+                "until Quality configures"
+                if demo_placeholders else
+                "Seeded: placeholder checkpoints disabled; manual-review "
+                "rules until Quality configures"))
         db.add(tv)
         db.flush()
         for i, cp in enumerate(checkpoints, start=1):
+            if demo_placeholders:
+                label = f"DEMO Checkpoint {cp.code} [UNAPPROVED] [QE TO CONFIGURE]"
+            else:
+                label = f"Checkpoint {cp.code} [QE TO CONFIGURE]"
             db.add(models.CheckpointVersion(
                 checkpoint_id=cp.id, template_version_id=tv.id,
-                label=f"Checkpoint {cp.code} [QE TO CONFIGURE]",
+                label=label,
                 instruction=None, acceptance_criteria=None,
-                result_type="PASS_FAIL", is_required=True, is_enabled=True,
-                sort_order=i, ng_values=["NG"], config={}))
+                result_type="PASS_FAIL",
+                is_required=bool(demo_placeholders),
+                is_enabled=bool(demo_placeholders),
+                sort_order=i, ng_values=["NG"],
+                config={"placeholder": True, "approved": False,
+                        "demo": bool(demo_placeholders)}))
 
-    else:
-        # Re-seed repair: GLOBAL-FPA must carry all 20 required checkpoints
-        # enabled (labels stay marked QE TO CONFIGURE). Only the seeded
-        # global template is touched; Quality templates are never altered.
+    elif production:
+        # Production safety ratchet ONLY: placeholder-labelled rows on the
+        # published GLOBAL-FPA version that a pre-fix seed (or a demo DB
+        # promoted to production) left enabled are disabled+un-required.
+        # Startup never re-enables/re-requires anything, and
+        # QE-configured (non-placeholder) rows are never touched.
         published = (db.query(models.InspectionTemplateVersion)
                      .filter_by(template_id=template.id, status="PUBLISHED").first())
         if published:
             for cv in published.checkpoint_versions:
-                if "QE TO CONFIGURE" in (cv.label or ""):
-                    cv.is_required = True
-                    cv.is_enabled = True
+                if is_placeholder_label(cv.label) and (cv.is_enabled or cv.is_required):
+                    cv.is_enabled = False
+                    cv.is_required = False
+    # Non-production re-seed: existing GLOBAL-FPA checkpoint versions are
+    # left exactly as QE/admin left them (disabled stays disabled).
 
     for key, (value, vtype, desc) in SETTINGS.items():
         if not db.query(models.ApplicationSetting).filter_by(key=key).first():
             db.add(models.ApplicationSetting(key=key, value=value, value_type=vtype, description=desc))
 
-    if demo_users is None:
-        demo_users = os.getenv("SEED_DEMO_USERS") == "1"
     if demo_users:
         password = os.getenv("DEMO_USER_PASSWORD", "ChangeMe@123")
         for username, full_name, role_code in DEMO_USERS:

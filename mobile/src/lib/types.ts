@@ -8,7 +8,7 @@ export interface Checkpoint { checkpoint_id: string; code: string; label: string
 /** Backend status_reasons shape: [{code, message, ...}] — never plain strings (QA-06). */
 export interface StatusReason { code: string; message: string; checkpoint?: string; grade?: string; }
 export type ResultValue = 'OK' | 'NG' | null;
-export interface CheckpointResult { checkpoint_id: string; result_value: ResultValue; numeric_value?: number | null; remark?: string; gauge_id?: string | null; gauge_code?: string | null; measurement_unit?: string | null; }
+export interface CheckpointResult { checkpoint_id: string; result_value: ResultValue; numeric_value?: number | null; remark?: string | null; gauge_id?: string | null; gauge_code?: string | null; measurement_unit?: string | null; }
 export interface BarcodeEntry { barcode_type: string; value: string; scan_source: 'SCAN' | 'MANUAL'; manual_reason?: string; validation_status?: string; }
 export interface Inspection {
   id: string; inspection_number?: string; status: string; version: number;
@@ -17,16 +17,31 @@ export interface Inspection {
   inspector?: { id: string; full_name?: string; username?: string } | null;
   area_name?: string;
   surface_grade_id?: string; checkpoints?: Checkpoint[]; results?: CheckpointResult[];
-  barcodes?: BarcodeEntry[]; photos?: { id: string; photo_type: string; url?: string; checkpoint_id?: string | null }[];
+  barcodes?: BarcodeEntry[]; photos?: { id: string; photo_type: string; url?: string; checkpoint_id?: string | null; upload_status?: string }[];
   status_reasons?: StatusReason[]; created_at?: string; submitted_at?: string; inspector_name?: string;
   reviews?: { id: string; action: string; comment?: string; reviewer_name?: string; created_at?: string }[];
 }
+export interface DraftPhoto { uri: string; photo_type: string; checkpoint_id?: string; serverPhotoId?: string; clientPhotoId?: string }
 /** Local draft — minimum data, no secrets, wiped on logout. */
 export interface Draft {
   localId: string; ownerId?: string; serverId?: string; version?: number; machine?: Machine;
   part?: Part; revision?: PartRevision; batchLot: string;
   barcodes: BarcodeEntry[]; checkpoints: Checkpoint[]; results: Record<string, CheckpointResult>;
-  gradeId?: string; photoUris: { uri: string; photo_type: string; checkpoint_id?: string; serverPhotoId?: string }[];
+  gradeId?: string;
+  photoUris: DraftPhoto[];
+  /** Tombstones (FPA-QA-006): server photo ids deleted locally while
+   * offline. Sync DELETEs them (DRAFT only) and clears this list, so a
+   * removed photo does not silently survive on the server. */
+  deletedServerPhotoIds?: string[];
   idempotencyKey: string; updatedAt: number; queuedSubmit?: boolean;
+  /** Stable client UUID sent as body.id on create — makes offline-create
+   * retries idempotent (backend returns the existing inspection). */
+  clientInspectionId?: string;
+  /** Fingerprint of the content last confirmed pushed to the server
+   * (set by offlineSync before submit); detects edits since sync and
+   * already-submitted retries. */
+  lastSyncedFingerprint?: string;
+  /** Surfaced sync conflict (409) — draft is kept until resolved/discarded. */
+  syncConflict?: string;
 }
 export interface AppNotification { id: string; title: string; body?: string; is_read: boolean; created_at?: string; }

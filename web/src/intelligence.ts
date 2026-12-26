@@ -83,7 +83,7 @@ export interface Handover {
   period_start: string; period_end: string; status: string;
   summary: Record<string, unknown>; generation: string; generated_at: string;
   acknowledgements: {
-    id: string; user_name: string | null; ack_role: 'OUTGOING' | 'INCOMING';
+    id: string; user_id?: string; user_name: string | null; ack_role: 'OUTGOING' | 'INCOMING';
     remarks: string | null; acknowledged_at: string;
   }[];
   items?: HandoverItem[];
@@ -156,12 +156,16 @@ export function alertStatusPill(status: string): string {
   }
 }
 
-/** Actions the backend lifecycle allows from a given status (UI mirror only). */
+/**
+ * Actions the backend lifecycle allows from a given status (UI mirror of
+ * quality_alerts.TRANSITIONS — CLOSE is only allowed from RESOLVED, so
+ * offering it earlier would just 409 on submit).
+ */
 export function alertActions(status: string): AlertAction[] {
   switch (status) {
-    case 'OPEN': return ['acknowledge', 'escalate', 'resolve', 'close'];
-    case 'ACKNOWLEDGED': return ['escalate', 'resolve', 'close'];
-    case 'ESCALATED': return ['acknowledge', 'resolve', 'close'];
+    case 'OPEN': return ['acknowledge', 'escalate', 'resolve'];
+    case 'ACKNOWLEDGED': return ['escalate', 'resolve'];
+    case 'ESCALATED': return ['acknowledge', 'resolve'];
     case 'RESOLVED': return ['close'];
     default: return [];
   }
@@ -238,4 +242,23 @@ export function handoverStatusPill(status: string): string {
 export function summaryNumber(summary: Record<string, unknown>, key: string): number {
   const v = summary?.[key];
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+/**
+ * Whether the signed-in user may record this handover acknowledgement.
+ * Order is outgoing → incoming, and the backend rejects an incoming ack
+ * from the same user who acked outgoing (four-eyes) — mirror that here
+ * so the button is disabled with a reason instead of erroring on submit.
+ * Unknown current user id → allow; the backend still enforces.
+ */
+export function canAckHandover(
+  h: Pick<Handover, 'acknowledgements'>,
+  role: 'OUTGOING' | 'INCOMING',
+  meId: string | undefined,
+): boolean {
+  const outgoing = h.acknowledgements.find((a) => a.ack_role === 'OUTGOING');
+  const incoming = h.acknowledgements.find((a) => a.ack_role === 'INCOMING');
+  if (role === 'OUTGOING') return !outgoing;
+  if (!outgoing || incoming) return false;
+  return !(meId && outgoing.user_id && outgoing.user_id === meId);
 }

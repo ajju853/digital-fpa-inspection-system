@@ -8,11 +8,19 @@ import { areaOptions, filterReviewRows, queueMachineOptions } from '../listFilte
 
 export default function ReviewQueue() {
   const navigate = useNavigate();
-  const [filter, setFilter] = useState<'ALL' | 'REJECTED' | 'UNDER_REVIEW'>('ALL');
-  const [areaId, setAreaId] = useState('');
-  const [machineId, setMachineId] = useState('');
-  const [search, setSearch] = useState('');
+  const [filter, setFilterRaw] = useState<'ALL' | 'REJECTED' | 'UNDER_REVIEW'>('ALL');
+  const [areaId, setAreaIdRaw] = useState('');
+  const [machineId, setMachineIdRaw] = useState('');
+  const [search, setSearchRaw] = useState('');
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  // Filters apply to the loaded page only, so any filter change returns
+  // to the first (oldest) page — otherwise a filter set on page 2+
+  // silently searches just that page and can report "no matches" while
+  // matching records wait on page 1.
+  const setFilter = (v: 'ALL' | 'REJECTED' | 'UNDER_REVIEW') => { setFilterRaw(v); setCursors([null]); };
+  const setAreaId = (v: string) => { setAreaIdRaw(v); setCursors([null]); };
+  const setMachineId = (v: string) => { setMachineIdRaw(v); setCursors([null]); };
+  const setSearch = (v: string) => { setSearchRaw(v); setCursors([null]); };
   const cursor = cursors[cursors.length - 1];
   const q = useQuery({
     queryKey: ['review-queue', cursor],
@@ -39,20 +47,29 @@ export default function ReviewQueue() {
       <div className="toolbar">
         <div className="chip-row">
           <button type="button" aria-pressed={filter === 'ALL'} className={`chip ${filter === 'ALL' ? 'active' : ''}`} onClick={() => setFilter('ALL')}>All open · {counts.all}{q.data?.has_more ? '+' : ''}</button>
-          <button type="button" aria-pressed={filter === 'REJECTED'} className={`chip ${filter === 'REJECTED' ? 'active' : ''}`} onClick={() => setFilter('REJECTED')}>Rejected · {counts.rejected}</button>
-          <button type="button" aria-pressed={filter === 'UNDER_REVIEW'} className={`chip ${filter === 'UNDER_REVIEW' ? 'active' : ''}`} onClick={() => setFilter('UNDER_REVIEW')}>Under Review · {counts.review}</button>
+          <button type="button" aria-pressed={filter === 'REJECTED'} className={`chip ${filter === 'REJECTED' ? 'active' : ''}`} onClick={() => setFilter('REJECTED')}>Rejected · {counts.rejected}{q.data?.has_more ? '+' : ''}</button>
+          <button type="button" aria-pressed={filter === 'UNDER_REVIEW'} className={`chip ${filter === 'UNDER_REVIEW' ? 'active' : ''}`} onClick={() => setFilter('UNDER_REVIEW')}>Under Review · {counts.review}{q.data?.has_more ? '+' : ''}</button>
         </div>
         <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => q.refetch()}><Icon name="refresh" size={15} /> Refresh</button>
       </div>
       <div className="toolbar">
         <label className="small muted" htmlFor="review-area-filter" style={{ fontWeight: 650 }}>Area</label>
-        <select id="review-area-filter" className="input filter-select" value={areaId} onChange={(e) => setAreaId(e.target.value)}>
+        <select id="review-area-filter" className="input filter-select" value={areaId} onChange={(e) => setAreaId(e.target.value)}
+          title={areaOptions(areasQ.data ?? []).find((o) => o.value === areaId)?.label ?? 'All areas'}>
           <option value="">All areas</option>
           {areaOptions(areasQ.data ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
         <label className="small muted" htmlFor="review-machine-filter" style={{ fontWeight: 650 }}>Machine</label>
-        <select id="review-machine-filter" className="input filter-select" value={machineId} onChange={(e) => setMachineId(e.target.value)}>
+        <select id="review-machine-filter" className="input filter-select" value={machineId} onChange={(e) => setMachineId(e.target.value)}
+          title={machineOpts.find((o) => o.value === machineId)?.label ?? 'All machines'}>
           <option value="">All machines</option>
+          {/* Options come from the loaded page only; keep a selected machine
+              visible (honestly labelled) after paging/refetch drops it from
+              the options, instead of the select silently reading
+              "All machines" while the filter is still applied. */}
+          {machineId && !machineOpts.some((o) => o.value === machineId) && (
+            <option value={machineId}>Selected machine (not on this page)</option>
+          )}
           {machineOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
         <div className="search-box grow" style={{ maxWidth: 340, marginLeft: 'auto' }}>
@@ -72,33 +89,34 @@ export default function ReviewQueue() {
         : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
         : rows.length === 0
           ? <EmptyState icon="shield" title={filtering ? 'No matches on this page' : 'Queue clear — excellent'}
-              hint={filtering ? 'No queued inspection matches these filters. Clear them or check the next page.' : 'No inspection is waiting on a quality decision. New rejections and review requests land here automatically.'} />
+              hint={filtering ? 'No queued inspection matches these filters. Clear them or check the next page.' : 'No inspection is waiting on a quality decision. New rejections and review requests land here automatically.'}
+              action={filtering ? <button type="button" className="btn" onClick={() => { setFilter('ALL'); setAreaId(''); setMachineId(''); setSearch(''); }}><Icon name="x" size={14} /> Clear filters</button> : undefined} />
           : (
             <div className="table-wrap"><table>
-              <thead><tr><th>Reference</th><th>Machine</th><th>Part</th><th>Inspector</th><th>Status</th><th>Waiting</th><th>Submitted</th><th /></tr></thead>
+              <thead><tr><th>Reference</th><th>Machine</th><th>Part</th><th>Inspector</th><th>Status</th><th>Waiting</th><th>Submitted</th><th aria-label="Action" /></tr></thead>
               <tbody>
                 {rows.map((r) => {
                   const ageH = r.submitted_at ? (Date.now() - new Date(r.submitted_at).getTime()) / 3600_000 : null;
                   return (
-                    <tr key={r.id} className="clickable" onClick={() => navigate(`/inspections/${r.id}`)}>
+                    <tr key={r.id} className="clickable" onClick={() => navigate(`/inspections/${r.id}`, { state: { from: '/reviews' } })}>
                       <td className="td-main mono">{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</td>
                       <td className="mono" style={{ fontWeight: 650 }}>{r.machine?.code ?? '—'}</td>
                       <td className="mono">{r.part?.part_number ?? '—'}{r.part ? <span className="tag">Rev {r.part.revision_code}</span> : null}</td>
-                      <td>{r.inspector?.full_name ?? '—'}</td>
+                      <td title={r.inspector?.full_name ?? undefined}>{r.inspector?.full_name ?? '—'}</td>
                       <td><StatusPill status={r.status} /></td>
                       <td><span className={`pill ${ageH !== null && ageH > 24 ? 'pill-ng' : ageH !== null && ageH > 8 ? 'pill-warn' : 'pill-muted'}`}>
                         <Icon name="clock" size={12} />{ageLabel(ageH)}</span></td>
                       <td className="muted">{fmtDate(r.submitted_at ?? r.created_at)}</td>
                       <td><button type="button" className="btn btn-sm btn-primary"
                         aria-label={`Review inspection ${inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}`}
-                        onClick={(e) => { e.stopPropagation(); navigate(`/inspections/${r.id}`); }}>Review</button></td>
+                        onClick={(e) => { e.stopPropagation(); navigate(`/inspections/${r.id}`, { state: { from: '/reviews' } }); }}>Review</button></td>
                     </tr>
                   );
                 })}
               </tbody>
             </table></div>
           )}
-      <div className="pager">
+      {(cursors.length > 1 || q.data?.has_more) && <div className="pager">
         <span>Page {cursors.length}{q.data?.has_more ? ' · more waiting beyond this page' : ''}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
           <button type="button" className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
@@ -109,7 +127,7 @@ export default function ReviewQueue() {
             Next <Icon name="chevR" size={14} />
           </button>
         </span>
-      </div>
+      </div>}
     </>
   );
 }

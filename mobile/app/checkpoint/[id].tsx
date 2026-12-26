@@ -37,10 +37,10 @@ export default function CheckpointDetail() {
       .then((d) => { setGauges(d.data ?? []); setGaugeError(''); })
       .catch((e) => setGaugeError(safeErrorMessage(e, 'Could not load gauges. Check connection and retry.')));
   }, [showGauge, id]);
-  if (!draft) return <Screen><EmptyState icon="clipboard" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="clipboard" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
   const idx = draft.checkpoints.findIndex((c) => c.checkpoint_id === id);
   const cp = draft.checkpoints[idx];
-  if (!cp) return <Screen><EmptyState icon="file" title={t('checkpoint.notFound')} actionTitle={t('checkpoint.backToChecklist')} onAction={() => router.replace('/checklist')} /></Screen>;
+  if (!cp) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="file" title={t('checkpoint.notFound')} actionTitle={t('checkpoint.backToChecklist')} onAction={() => router.replace('/checklist')} /></Screen>;
   const result = draft.results[cp.checkpoint_id] ?? { checkpoint_id: cp.checkpoint_id, result_value: null };
   const patch = (p: Partial<typeof result>) => setDraft({ ...draft, results: { ...draft.results, [cp.checkpoint_id]: { ...result, ...p } }, updatedAt: Date.now() });
   const needsGauge = checkpointNeedsGauge(cp);
@@ -68,9 +68,9 @@ export default function CheckpointDetail() {
     else router.replace('/checklist');
   };
   return (
-    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={{ color: C.primary, fontWeight: '900', fontSize: 12, letterSpacing: 1.3 }}>{cp.code}</Text>
+    <Screen><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: S.sm }}>
+        <Text style={{ color: C.primary, fontWeight: '900', fontSize: 12, letterSpacing: 1.3, flexShrink: 1 }} numberOfLines={1}>{cp.code}</Text>
         <Text style={{ color: C.muted, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{idx + 1} / {draft.checkpoints.length}</Text>
       </View>
       <View style={{ marginVertical: 8 }}><ProgressBar done={idx + 1} total={draft.checkpoints.length} /></View>
@@ -91,8 +91,8 @@ export default function CheckpointDetail() {
               <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: GRADE_COLORS[code] + '2A', alignItems: 'center', justifyContent: 'center' }}>
                 <Text style={{ color: GRADE_COLORS[code], fontSize: 24, fontWeight: '900' }}>{code}</Text>
               </View>
-              <Text style={{ color: C.muted, fontSize: 12, marginTop: 6, textAlign: 'center' }} numberOfLines={2} ellipsizeMode="tail">{g ? (g.name || `Grade ${code}`) : t('checkpoint.gradeNotConfigured')}</Text>
-              {selected ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}><Icon name="check" size={13} color={GRADE_COLORS[code]} strokeWidth={2.6} /><Text style={{ color: GRADE_COLORS[code], fontWeight: '900', fontSize: 11, letterSpacing: 0.5 }}>{t('checkpoint.selected')}</Text></View> : null}
+              <Text style={{ color: C.muted, fontSize: 12, marginTop: 6, textAlign: 'center', lineHeight: 16 }} numberOfLines={2} ellipsizeMode="tail">{g ? (g.name || `Grade ${code}`) : t('checkpoint.gradeNotConfigured')}</Text>
+              {selected ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 4, marginTop: 4 }}><Icon name="check" size={13} color={GRADE_COLORS[code]} strokeWidth={2.6} /><Text style={{ color: GRADE_COLORS[code], fontWeight: '900', fontSize: 11, letterSpacing: 0.5 }}>{t('checkpoint.selected')}</Text></View> : null}
             </Card>);
         })}
       </View>
@@ -159,10 +159,10 @@ export default function CheckpointDetail() {
                 accessibilityState={{ selected, disabled: !usable }}
                 style={{ marginTop: S.sm, opacity: usable ? 1 : 0.6,
                          borderColor: selected ? C.okDark : C.border }}>
-                <Text style={{ color: C.text, fontWeight: '800', fontSize: 15 }}>
+                <Text style={{ color: C.text, fontWeight: '800', fontSize: 15, lineHeight: 20 }}>
                   {g.code} · {g.name}{selected ? ' · SELECTED' : ''}
                 </Text>
-                <Text style={{ color: C.muted, marginTop: 2 }}>{gaugeRangeLabel(g)}</Text>
+                <Text style={{ color: C.muted, marginTop: 2, lineHeight: 19 }}>{gaugeRangeLabel(g)}</Text>
                 <Text style={{ color: usable ? C.okDark : C.ngDark, fontWeight: '800', marginTop: 4 }}>
                   {gaugeStatusLabel(g)}
                   {!gaugeTypeApproved(g, cp) ? ' · type not approved for this checkpoint' : ''}

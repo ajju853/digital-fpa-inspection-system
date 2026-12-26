@@ -7,6 +7,17 @@ import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, useToast
 import type { Setting } from '../types';
 import { parseSettingValue } from '../validation';
 
+function humanizeKey(key: string): string {
+  return key.split(/[._]/).filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+
+// Enum-like STRING settings get a select — a typo here (e.g. "WARM")
+// would otherwise save silently and change policy behaviour.
+const STRING_OPTIONS: Record<string, string[]> = {
+  'barcode.duplicate_policy': ['WARN', 'REVIEW', 'BLOCK'],
+};
+
 function SettingRow({ setting, editable }: { setting: Setting; editable: boolean }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -30,36 +41,73 @@ function SettingRow({ setting, editable }: { setting: Setting; editable: boolean
 
   function submit() {
     const { value, error } = parseSettingValue(isJson && setting.value_type !== 'JSON' ? 'JSON' : setting.value_type, text);
-    if (error) { toast('error', `${setting.key} ${error}.`); return; }
+    if (error) { toast('error', `${humanizeKey(setting.key)} ${error}.`); return; }
+    // Backend contract: INT settings reject negatives; JSON settings
+    // accept only an object/array (a bare number/null 422s server-side).
+    if (setting.value_type === 'INT' && typeof value === 'number' && value < 0) {
+      toast('error', `${humanizeKey(setting.key)} cannot be negative.`); return;
+    }
+    if (isJson && (value === null || typeof value !== 'object')) {
+      toast('error', `${humanizeKey(setting.key)} must be a JSON object or array.`); return;
+    }
     save.mutate(value);
   }
+  function reset() {
+    dirtyRef.current = false; setDirty(false);
+    setText(isJson ? JSON.stringify(setting.value, null, 2) : String(setting.value ?? ''));
+  }
+  const label = humanizeKey(setting.key);
+  const options = STRING_OPTIONS[setting.key];
+  const selectOptions = options
+    ? (options.includes(text) ? options : [text, ...options]) : null;
 
   return (
-    <div style={{ border: '1px solid var(--border)', borderRadius: 15, padding: 17, marginBottom: 12, background: 'var(--surface)' }}>
+    <form
+      onSubmit={(e) => { e.preventDefault(); if (editable && dirty && !save.isPending) submit(); }}
+      style={{ border: '1px solid var(--border)', borderRadius: 15, padding: 17, marginBottom: 12, background: 'var(--surface)' }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <span className="mono" style={{ fontWeight: 700 }}>{setting.key}</span>
+        <span style={{ fontWeight: 700 }}>{label}</span>
+        <span className="setting-key">{setting.key}</span>
         <span className="tag">{setting.value_type}</span>
         {editable && dirty && (
-          <button type="button" className="btn btn-sm btn-primary" style={{ marginLeft: 'auto' }} disabled={save.isPending} onClick={submit}>
-            {save.isPending ? 'Saving…' : 'Save'}
-          </button>
+          <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn-sm" disabled={save.isPending} onClick={reset}>Discard</button>
+            <button type="submit" className="btn btn-sm btn-primary" disabled={save.isPending}>
+              {save.isPending ? 'Saving…' : 'Save'}
+            </button>
+          </span>
         )}
       </div>
       {setting.description && <p className="small muted" style={{ margin: '6px 0 11px' }}>{setting.description}</p>}
       {setting.value_type === 'BOOL' ? (
-        <span className="switch">
-          <input type="checkbox" disabled={!editable} checked={text === 'true'} aria-label={setting.key}
-            onChange={(e) => { setText(String(e.target.checked)); markDirty(); }} /><i />
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+          <span className="switch">
+            <input type="checkbox" disabled={!editable} checked={text === 'true'}
+              aria-label={`${label} (${setting.key})`}
+              onChange={(e) => { setText(String(e.target.checked)); markDirty(); }} /><i />
+          </span>
+          <b>{text === 'true' ? 'On' : 'Off'}</b>
         </span>
       ) : isJson ? (
         <textarea className="input mono" style={{ minHeight: 92, fontSize: 12.5 }} disabled={!editable} value={text}
-          onChange={(e) => { setText(e.target.value); markDirty(); }} aria-label={setting.key} spellCheck={false} />
+          onChange={(e) => { setText(e.target.value); markDirty(); }}
+          aria-label={`${label} (${setting.key})`} spellCheck={false} />
+      ) : selectOptions ? (
+        <select className="input" style={{ maxWidth: 420 }} disabled={!editable} value={text}
+          aria-label={`${label} (${setting.key})`}
+          onChange={(e) => { setText(e.target.value); markDirty(); }}>
+          {selectOptions.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
       ) : (
         <input className="input" style={{ maxWidth: 420 }} disabled={!editable} value={text}
           type={setting.value_type === 'INT' || setting.value_type === 'FLOAT' ? 'number' : 'text'}
-          onChange={(e) => { setText(e.target.value); markDirty(); }} aria-label={setting.key} />
+          min={setting.value_type === 'INT' ? 0 : undefined}
+          step={setting.value_type === 'INT' ? 1 : undefined}
+          inputMode={setting.value_type === 'INT' ? 'numeric' : undefined}
+          onChange={(e) => { setText(e.target.value); markDirty(); }}
+          aria-label={`${label} (${setting.key})`} />
       )}
-    </div>
+    </form>
   );
 }
 

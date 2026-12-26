@@ -56,17 +56,68 @@ def get_current_user(request: Request,
         raise ApiError(401, "TOKEN_EXPIRED", "Access token expired")
     except pyjwt.PyJWTError:
         raise ApiError(401, "UNAUTHENTICATED", "Invalid access token")
+    # Token-type confusion / malformed claims: only a JWT minted as an
+    # access token with a UUID subject authenticates. Anything else is a
+    # clean 401, never a 500 (KeyError/ValueError on payload["sub"]).
+    if payload.get("type") != "access":
+        raise ApiError(401, "UNAUTHENTICATED", "Invalid access token")
+    try:
+        user_id = uuid.UUID(str(payload.get("sub")))
+    except (ValueError, TypeError, AttributeError):
+        raise ApiError(401, "UNAUTHENTICATED", "Invalid access token")
     user = (db.query(models.User)
             .options(joinedload(models.User.roles).joinedload(models.Role.permissions))
-            .filter(models.User.id == uuid.UUID(payload["sub"])).first())
+            .filter(models.User.id == user_id).first())
     if not user or not user.is_active:
         raise ApiError(401, "UNAUTHENTICATED", "User not found or inactive")
+    # Access-token denylist equivalent (FPA-QA-016): password reset /
+    # change bumps user.token_version; any access token minted before
+    # that carries a stale `tv` and is rejected immediately instead of
+    # living out its expiry. Tokens minted before this claim existed
+    # have no `tv` (= 0) and die on the first bump like the rest.
+    try:
+        token_tv = int(payload.get("tv") or 0)
+    except (TypeError, ValueError):
+        raise ApiError(401, "UNAUTHENTICATED", "Invalid access token")
+    if token_tv != int(user.token_version or 0):
+        raise ApiError(401, "UNAUTHENTICATED",
+                       "Session revoked; please log in again")
+    # jti denylist (FPA-QA-005): logout revokes the session family's
+    # access-token jtis (password change/reset revokes all of the
+    # user's), so a live access token dies immediately instead of
+    # surviving to expiry. A jti absent from the registry (minted
+    # before it existed) is not denylisted; it expires in <=15 min.
+    jti = payload.get("jti")
+    if jti:
+        issued = (db.query(models.IssuedAccessToken)
+                  .filter_by(jti=str(jti)).first())
+        if issued is not None and issued.revoked_at is not None:
+            raise ApiError(401, "UNAUTHENTICATED",
+                           "Session revoked; please log in again")
+        request.state.access_jti = str(jti)
     if user.must_change_password and not _password_change_allowlisted(request):
         raise ApiError(403, "PASSWORD_CHANGE_REQUIRED",
                        "Password change required before using the system; "
                        "call POST /api/v1/auth/change-password")
     request.state.current_user = user
     return user
+
+
+def get_current_user_optional(
+        request: Request,
+        credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+        db: Session = Depends(get_db)) -> models.User | None:
+    """Current user if a valid access token is present, else None.
+
+    For POST /auth/logout (FPA-QA-004): an expired access token must not
+    prevent revoking the refresh-token family — possession of the refresh
+    token itself is the credential there (same as /auth/refresh)."""
+    if credentials is None:
+        return None
+    try:
+        return get_current_user(request, credentials, db)
+    except ApiError:
+        return None
 
 
 # Only the routes needed to change the password or end the session are

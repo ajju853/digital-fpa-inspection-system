@@ -3,7 +3,7 @@
 | Field | Detail |
 |---|---|
 | Branch | `feat/complete-system` |
-| Backend commit | `63d54e4` — feat(backend): bulk Excel import (machines/parts/checkpoints) + QR label PDFs |
+| Backend commit | `63d54e4` — feat(backend): bulk Excel import (machines/parts/checkpoints) + QR label PDFs; perf/concurrency fix `08b8f45` (batch preload/inserts, concurrent-duplicate 409, migration `b7c4d9a21f03`) |
 | Web commit | `c44bfba` — feat(web): Bulk Import + QR Labels pages |
 | Perf evidence | `docs/evidence/bulk-import-perf.md` (script: `backend/perf/bulk_import_perf.py`) |
 | QR evidence | `docs/evidence/qr-labels-all-41.pdf` (all 41 seeded machines, committed in `63d54e4`) |
@@ -91,12 +91,24 @@ touched; nothing was pushed.
 - `part_details` — 1:1 extension (`part_id` unique, FK cascade):
   `product_category`, `customer_reference`.
 
-> ⚠️ **Two-head merge needed before deploy.** An uncommitted migration
-> `cc30141910fa` (dashboard covering indexes) also revises `85e88a1a1c71`.
-> When both land, Alembic reports two heads; a merge revision is required
-> (`alembic merge`). The two migrations touch disjoint objects, so the merge
-> is trivial — but `alembic upgrade head` will refuse until it exists. The
-> migration file itself documents this.
+> ⚠️ **Head merge needed before deploy.** `cc30141910fa` (dashboard
+> covering indexes) also revises `85e88a1a1c71`; merge revision
+> `e5f6a7b8c9d0` (commit `a8bb962`) merged six feature heads including
+> `7900043d10a1`, but it does **not** include the perf-fix migration
+> `b7c4d9a21f03` below, so Alembic currently reports two heads
+> (`b7c4d9a21f03`, `e5f6a7b8c9d0` — verified with `alembic heads`).
+> One more trivial merge revision is required before
+> `alembic upgrade head`; the migrations touch disjoint objects.
+
+**`b7c4d9a21f03`** (`import_jobs_committed_unique`, fix commit
+`08b8f45`), revises `7900043d10a1`. Adds the partial unique index
+`uq_import_jobs_committed_file` on
+`(uploaded_by, entity_type, file_sha256) WHERE status='COMMITTED'` —
+the atomic guard that makes a concurrent duplicate commit fail with
+`IntegrityError` (mapped to 409 `IMPORT_DUPLICATE`) instead of
+double-applying or returning 500. The same index is declared on the
+`ImportJob` model for `create_all` (SQLite + Postgres partial
+indexes). Upgrade/downgrade verified against a scratch SQLite DB.
 
 ## 4. Endpoints (all under `/api/v1`, auth required)
 
@@ -177,7 +189,10 @@ labels stop validating). Inactive machines are excluded unless
   guard, same pattern as reports).
 - **Idempotency**: SHA-256 of file content; re-previewing/committing an exact
   file already committed for that entity → 409. Committing an already
-  committed job → 409. Concurrent duplicate behaviour measured in §8.
+  committed job → 409. Concurrent duplicate commits are guarded
+  atomically by the partial unique index
+  `uq_import_jobs_committed_file` (migration `b7c4d9a21f03`); the loser
+  gets 409 `IMPORT_DUPLICATE` after rollback, no raw SQL leaked (§8).
 - **Preview/commit integrity**: commit applies the stored `parsed_rows` from
   preview in one transaction — the file is never re-read, invalid/duplicate/
   existing (create_only) rows are skipped, never silently merged.
@@ -192,9 +207,22 @@ labels stop validating). Inactive machines are excluded unless
 ## 8. Performance results (Phase 6, measured)
 
 Full method + raw numbers: `docs/evidence/bulk-import-perf.md`
-(script `backend/perf/bulk_import_perf.py`, clean worktree of `63d54e4`,
-isolated SQLite DB, TestClient, single run on the shared dev VM — indicative,
-not production figures).
+(script `backend/perf/bulk_import_perf.py`, clean worktrees of
+`63d54e4` / `ef612e9` before and `08b8f45` after, isolated SQLite DB,
+TestClient, single runs on the shared dev VM — indicative, not
+production figures).
+
+After the batching fix (`08b8f45`, clean-worktree run):
+
+| Rows | Preview (s) | Commit (s) | Preview+commit (s) | Created |
+|---:|---:|---:|---:|---:|
+| 100 | 0.306 | 0.703 | 1.009 | 100 |
+| 500 | 0.897 | 1.513 | 2.410 | 500 |
+| 1,000 | 1.416 | 1.429 | 2.844 | 1,000 |
+| 5,000 | 4.996 | 7.513 | **12.508** | 5,000 |
+
+Before (original Phase 6 run; a same-session re-run of the unfixed
+code measured 134.483 / 126.692 / 261.175 s at 5,000 rows):
 
 | Rows | Preview (s) | Commit (s) | Preview+commit (s) | Created |
 |---:|---:|---:|---:|---:|
@@ -203,30 +231,45 @@ not production figures).
 | 1,000 | 13.889 | 18.205 | 32.094 | 1,000 |
 | 5,000 | 164.305 | 262.373 | 426.678 | 5,000 |
 
-- QR PDF for the 41 seeded machines: **7.288 s**, 749,249 bytes, HTTP 200.
-- Peak RSS: 141.6 MiB at start → 165.1 MiB after QR, unchanged through all
-  imports (`resource.getrusage` peak).
-- Scaling is super-linear; 5,000 rows took ~7.1 min preview+commit here
-  (sizes ran sequentially in one growing DB; CPU shared with other agents).
-  Suspected, from code reading only: per-row `func.upper(code)` lookup with
-  no functional index + per-row flush at commit. Optimise (batch lookups /
-  bulk insert / async job) before production reliance on 5,000-row imports.
+- 5,000-row preview+commit went **426.678 s → 12.508 s** (~34x vs the
+  original run, ~21x vs the same-session before re-run), well under
+  the 60 s target despite heavy shared-VM contention during all runs.
+  Root cause was per-row `func.upper(code)` table scans + per-row
+  details queries + per-row `flush()` (each flush dirty-checks the
+  whole growing session, so commit was O(rows²)); preview loaded
+  every master-data ORM entity. Fix: preload existing
+  codes/areas/parts/checkpoints/details/revisions into dicts once
+  (column-only at preview), `add_all` + one flush at commit, single
+  `iter_rows` xlsx pass, no `parsed_rows` re-read via refresh/history.
+- QR PDF for the 41 seeded machines: **7.485 s** after (7.288 s
+  original, 8.493 s before re-run), ~745 KB, HTTP 200. QR generation
+  was not changed; the spread is VM contention.
+- Peak RSS after-run: 143.4 MiB at start → 174.4 MiB after QR →
+  185.5 MiB final (`resource.getrusage` peak).
 - **Concurrent duplicate submission** (same 50-row file, 2 threads, both
-  preview then both commit): one commit succeeded (created 50); the other
-  returned **HTTP 500 `IMPORT_FAILED`** (`UNIQUE constraint failed:
-  machines.code`) and rolled back. No double-creation — integrity held — but
-  the file-hash idempotency check is check-then-act with no unique constraint
-  on `(file_sha256, entity_type)`, so concurrent commits race past the clean
-  409. Sequential re-preview of the committed file correctly returned 409.
-  Recommended fix (not in this delivery): unique partial index on committed
-  `(file_sha256, entity_type)` and/or map commit `IntegrityError` → 409, and
-  stop leaking raw SQL in the 500 message.
+  preview then both commit): after the fix one commit succeeded
+  (created 50) and the other returned **HTTP 409 `IMPORT_DUPLICATE`**
+  and rolled back — no double-creation, no raw SQL leaked, wall time
+  1.187 s. Before the fix the loser returned **HTTP 500
+  `IMPORT_FAILED`** (`UNIQUE constraint failed: machines.code`, full
+  SQL in the message) in both unfixed runs. The guard is the partial
+  unique index `uq_import_jobs_committed_file` on
+  `(uploaded_by, entity_type, file_sha256) WHERE status='COMMITTED'`
+  (migration `b7c4d9a21f03`) plus `IntegrityError` → 409 mapping in
+  `commit_import`; the loser job stays `PREVIEWED`, as on the
+  sequential duplicate path. Sequential re-preview of the committed
+  file correctly returns 409 `CONFLICT` in all runs.
 
 
 ## 9. Test results (as reported by implementing agents)
 
-- Backend: **30 passed** for bulk import + QR including contract tests
-  (`backend/tests/test_bulk_import_qr.py`); `test_api` **13 passed**.
+- Backend: **27 passed** in `backend/tests/test_bulk_import_qr.py`
+  after the perf fix (24 before + concurrent-duplicate 409,
+  integrity-error-to-409/index, and 1,000-row correctness tests);
+  `test_api` **13 passed**; `test_contract` 5 passed + 1 pre-existing
+  failure (`GET /api/v1/gauges/.../certificate` declares no response
+  schema, from the gauges commit — unrelated to bulk import, also
+  fails on a clean worktree of `08b8f45`).
   Coverage includes template headers/DEMO rejection, per-entity permissions
   (inspector 403, QE parts-yes/machines-no, unknown entity 404, unauth 401),
   machine preview counts (valid/duplicate/invalid/existing), commit creating
@@ -241,9 +284,10 @@ not production figures).
 
 ## 10. Limitations
 
-- Synchronous preview/commit: a 5,000-row import runs inside the HTTP request
-  and took ~7.1 min preview+commit in the §8 environment. No background job
-  queue; large imports will hold a worker and may hit proxy timeouts.
+- Synchronous preview/commit: a 5,000-row import runs inside the HTTP
+  request and took 12.5 s preview+commit in the §8 after-fix
+  environment (was ~7.1 min before the batching fix). No background
+  job queue; a large import still holds a worker for its duration.
 - `parsed_rows` stored as JSON on the job row — fine at 5,000 rows, not a
   design for 100k-row imports.
 - Parts/checkpoints import performance not separately measured (machines only,
@@ -266,24 +310,28 @@ not production figures).
 | Machine/part/checkpoint templates + preview validation | Implemented and tested |
 | Preview → commit flow, modes, skip rules, audit | Implemented and tested |
 | File-hash idempotency (sequential re-upload → 409) | Implemented and tested |
-| Concurrent duplicate submission | Implemented, not fully tested — integrity held (rollback, no double-create) but loser gets 500 `IMPORT_FAILED`, not 409 (§8) |
+| Concurrent duplicate submission | Implemented and tested — partial unique index `uq_import_jobs_committed_file` + `IntegrityError` → 409 `IMPORT_DUPLICATE`; threaded test, deterministic race-window test and perf-script run all show one 200 / one 409, rows created once (§8) |
 | Error-report download | Implemented and tested |
 | QR machine list, single/selected/all label PDF, regenerate, history | Implemented and tested |
 | Web Bulk Import + QR Labels screens | Implemented and tested (unit + build; no browser E2E for these screens reported) |
-| Performance at 100–5,000 rows, QR 41 | Implemented and tested (measured §8, SQLite/TestClient only) |
+| Performance at 100–5,000 rows, QR 41 | Implemented and tested (measured §8 before/after; 5,000 rows 426.678 s → 12.508 s preview+commit, SQLite/TestClient only) |
 | Parts/checkpoints import at scale | Implemented, not fully tested (no perf measurement) |
 | Postgres/production performance | Not implemented (not measured; no prod deploy) |
 | Background/async import jobs | Not implemented |
 | CSV import, column mapping, import undo | Not implemented |
 | Thermal/ZPL label formats | Not implemented |
 | Barcode traceability timeline (§13) | Not implemented (design only, Phase 3) |
-| Deploying migration `7900043d10a1` | Blocked on two-head merge with `cc30141910fa` (§3) and Ajju's deploy approval |
+| Deploying migrations `7900043d10a1` + `b7c4d9a21f03` | Blocked on head merge (`b7c4d9a21f03` vs merge revision `e5f6a7b8c9d0`, §3) and Ajju's deploy approval |
 
 ## 12. Deployment instructions
 
-1. Merge the Alembic heads first: once `cc30141910fa` is committed, run
-   `alembic merge -m "merge bulk-import and dashboard indexes" 7900043d10a1 cc30141910fa`
+1. Merge the Alembic heads first: merge revision `e5f6a7b8c9d0` already
+   merged six feature heads, but the perf-fix migration `b7c4d9a21f03`
+   is a separate head. Run
+   `alembic merge -m "merge import-jobs unique index" b7c4d9a21f03 e5f6a7b8c9d0`
    in `backend/`, review the (empty) merge revision, commit it.
+   (Verify current heads with `alembic heads` first — other feature
+   migrations may have landed since.)
 2. Backend: the Docker image runs `alembic upgrade head` on start
    (`backend/Dockerfile`), then uvicorn. For a manual deploy:
    `cd backend && PYTHONPATH=. alembic upgrade head`, then restart the API.

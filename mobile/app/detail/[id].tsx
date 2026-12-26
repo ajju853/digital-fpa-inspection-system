@@ -28,11 +28,11 @@ export default function Detail() {
     <Screen><FlatList data={(insp.checkpoints ?? []).filter((c) => c.is_enabled !== false)} keyExtractor={(c) => c.checkpoint_id} contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
       ListHeaderComponent={<>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4, fontVariant: ['tabular-nums'], flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{insp.inspection_number || insp.id.slice(0, 8)}</Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
+          <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4, lineHeight: 27, fontVariant: ['tabular-nums'], flex: 1 }} numberOfLines={2} ellipsizeMode="tail">{insp.inspection_number || insp.id.slice(0, 8)}</Text>
           <StatusPill status={insp.status} />
         </View>
-        <Text style={{ color: C.muted, marginTop: 4 }}>{insp.machine?.name || insp.machine_name || ''}{insp.area_name ? ` · ${insp.area_name}` : ''}{insp.batch_lot ? ` · Lot ${insp.batch_lot}` : ''}{(insp.inspector?.full_name || insp.inspector_name) ? ` · ${insp.inspector?.full_name || insp.inspector_name}` : ''}</Text>
+        <Text style={{ color: C.muted, marginTop: 4, lineHeight: 20 }}>{insp.machine?.name || insp.machine_name || ''}{insp.area_name ? ` · ${insp.area_name}` : ''}{insp.batch_lot ? ` · Lot ${insp.batch_lot}` : ''}{(insp.inspector?.full_name || insp.inspector_name) ? ` · ${insp.inspector?.full_name || insp.inspector_name}` : ''}</Text>
         {(insp.status_reasons ?? []).map((r, i) => (
           <View key={`${r.code}-${i}`} style={{ flexDirection: 'row', gap: 7, marginTop: 6, alignItems: 'flex-start' }}>
             <Icon name="alert" size={16} color={C.amberDark} />
@@ -48,8 +48,8 @@ export default function Detail() {
         {(insp.photos ?? []).length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: S.md }}>
           {(insp.photos ?? []).map((p) => {
             const uri = p.url ? (p.url.startsWith('http') ? p.url : `${base}${p.url}`) : `${base}/photos/${p.id}/content`;
-            return <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={`Open photo, ${p.photo_type}`} style={{ minWidth: 48, minHeight: 48 }} onPress={() => router.push({ pathname: '/image-preview', params: { uri, title: p.photo_type } })}>
-              <Image source={{ uri }} style={{ width: 104, height: 104, borderRadius: 14, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} /></Pressable>;
+            return <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={`Open photo, ${p.photo_type}`} style={{ width: '31.5%', minWidth: 48, minHeight: 48 }} onPress={() => router.push({ pathname: '/image-preview', params: { uri, title: p.photo_type } })}>
+              <Image source={{ uri }} style={{ width: '100%', aspectRatio: 1, borderRadius: 14, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} /></Pressable>;
           })}
         </View> : null}
         <SectionTitle style={{ marginTop: S.lg, marginBottom: S.sm }}>Checkpoints</SectionTitle>
@@ -57,7 +57,7 @@ export default function Detail() {
       ListEmptyComponent={<EmptyState icon="file" title="No checkpoints recorded" />}
       ListFooterComponent={(insp.reviews ?? []).length ? <Card style={{ marginTop: S.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}><Icon name="shieldCheck" size={19} color={C.primary} /><Text style={{ color: C.text, fontWeight: '800' }}>Reviews</Text></View>
-        {(insp.reviews ?? []).map((r) => <Text key={r.id} style={{ color: C.muted, marginTop: 4 }}>{r.action} — {r.reviewer_name || ''}{r.comment ? `: “${r.comment}”` : ''}</Text>)}
+        {(insp.reviews ?? []).map((r) => <Text key={r.id} style={{ color: C.muted, marginTop: 4, lineHeight: 20 }}>{r.action} — {r.reviewer_name || ''}{r.comment ? `: “${r.comment}”` : ''}</Text>)}
       </Card> : null}
       renderItem={({ item }) => {
         const r = resultOf(item.checkpoint_id);
@@ -65,8 +65,8 @@ export default function Detail() {
           <IconTile name={r?.result_value === 'OK' ? 'checkCircle' : r?.result_value === 'NG' ? 'xCircle' : 'circle'} size={42} iconSize={21}
             bg={r?.result_value === 'OK' ? C.okBg : r?.result_value === 'NG' ? C.ngBg : C.surfaceMuted}
             color={r?.result_value === 'OK' ? C.ok : r?.result_value === 'NG' ? C.ng : C.faint} />
-          <View style={{ flex: 1 }}><Text style={{ color: C.text, fontWeight: '700' }} numberOfLines={3} ellipsizeMode="tail">{item.code} — {item.label}</Text>
-            {r?.remark ? <Text style={{ color: C.muted, marginTop: 2 }}>“{r.remark}”</Text> : null}</View>
+          <View style={{ flex: 1 }}><Text style={{ color: C.text, fontWeight: '700', lineHeight: 20 }} numberOfLines={3} ellipsizeMode="tail">{item.code} — {item.label}</Text>
+            {r?.remark ? <Text style={{ color: C.muted, marginTop: 2, lineHeight: 19 }}>“{r.remark}”</Text> : null}</View>
           {r?.result_value ? <StatusPill status={r.result_value} /> : null}
         </Card>;
       }} /></Screen>

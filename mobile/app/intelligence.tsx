@@ -90,8 +90,8 @@ export default function IntelligenceHub() {
                   <Pressable key={row.checkpoint_code} accessibilityRole="button"
                     accessibilityLabel={`Defect history for checkpoint ${row.checkpoint_code}, ${row.ng_count} NG inspections`}
                     onPress={() => router.push({ pathname: '/defect-history', params: { checkpoint_code: row.checkpoint_code } })}
-                    style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', paddingVertical: 8, opacity: pressed ? 0.7 : 1 })}>
-                    <Text style={{ color: C.text, fontWeight: '700', flex: 1 }} numberOfLines={1}>{row.checkpoint_code}</Text>
+                    style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, paddingVertical: 8, opacity: pressed ? 0.7 : 1 })}>
+                    <Text style={{ color: C.text, fontWeight: '700', flex: 1, paddingRight: S.sm }} numberOfLines={2}>{row.checkpoint_code}</Text>
                     <Text style={{ color: C.ngDark, fontWeight: '800' }}>{row.ng_count} NG</Text>
                     <Icon name="chevronRight" size={18} color={C.faint} />
                   </Pressable>
@@ -106,13 +106,13 @@ export default function IntelligenceHub() {
                 <Text style={{ color: C.muted, fontSize: 12, fontWeight: '800', letterSpacing: 0.8, marginBottom: 8 }}>
                   INSPECTIONS WITH NG — DAILY TREND
                 </Text>
-                <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, height: 64 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, height: 72 }}>
                   {data.historical_trends.map((t) => (
                     <View key={t.date} accessible accessibilityLabel={`${t.date}: ${t.inspections_with_ng} inspections with NG, ${t.alerts_raised} alerts raised`}
                       style={{ flex: 1, alignItems: 'center', gap: 4 }}>
-                      <Text style={{ color: C.muted, fontSize: 10, fontWeight: '700' }}>{t.inspections_with_ng}</Text>
+                      <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700' }} numberOfLines={1}>{t.inspections_with_ng}</Text>
                       <View style={{ width: '100%', height: Math.max(4, (t.inspections_with_ng / maxTrend) * 40), borderRadius: 4, backgroundColor: t.inspections_with_ng > 0 ? C.ng : C.card2 }} />
-                      <Text style={{ color: C.faint, fontSize: 9 }}>{formatDateIST(t.date).slice(0, 5)}</Text>
+                      <Text style={{ color: C.muted, fontSize: 10, textAlign: 'center' }} numberOfLines={1}>{formatDateIST(t.date).slice(0, 5)}</Text>
                     </View>
                   ))}
                 </View>
@@ -128,8 +128,8 @@ export default function IntelligenceHub() {
             style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
             <IconTile name={item.icon} size={52} iconSize={26} radius={16} bg={item.bg} color={item.color} />
             <View style={{ flex: 1 }}>
-              <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2 }}>{item.title}</Text>
-              <Text style={{ color: C.muted, fontSize: 13, marginTop: 2 }}>{item.hint}</Text>
+              <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2, lineHeight: 21 }} numberOfLines={2}>{item.title}</Text>
+              <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18 }}>{item.hint}</Text>
             </View>
             <Icon name="chevronRight" size={21} color={C.faint} />
           </Card>

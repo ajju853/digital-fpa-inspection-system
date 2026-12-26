@@ -25,6 +25,12 @@ describe('formatters', () => {
   it('initials and fmtDate null-safety', () => {
     expect(initials('Quality Manager')).toBe('QM');
     expect(initials('admin')).toBe('A');
+    // Avatar edge cases: stray spaces/punctuation must not eat a slot.
+    expect(initials('  Quality   Manager  ')).toBe('QM');
+    expect(initials('(Demo) Inspector')).toBe('DI');
+    expect(initials('Mary-Jane Watson Parker')).toBe('MW');
+    expect(initials('')).toBe('?');
+    expect(initials('   ')).toBe('?');
     expect(fmtDate(null)).toBe('—');
     expect(fmtDate('2026-12-26T10:00:00Z')).toContain('2026');
   });

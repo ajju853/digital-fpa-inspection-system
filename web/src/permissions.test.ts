@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NAV, can, hasRole, homePath, isInspectorOnly, primaryRoleLabel } from './permissions';
+import { NAV, can, hasRole, homePath, isInspectorOnly, navGroupsFor, primaryRoleLabel } from './permissions';
 import type { User } from './types';
 
 const mk = (roles: string[], permissions: string[]): User => ({
@@ -39,5 +39,22 @@ describe('permission helpers', () => {
     expect(visible(admin)).toHaveLength(NAV.length);
     expect(primaryRoleLabel(admin)).toBe('Administrator');
     expect(primaryRoleLabel(mk(['INSPECTOR', 'QUALITY_ENGINEER'], []))).toBe('Quality Engineer');
+  });
+  it('sidebar groups: ordered, empty groups omitted, Admin = users/audit/settings', () => {
+    const adminGroups = navGroupsFor(admin);
+    expect(adminGroups.map((g) => g.label)).toEqual(['Operations', 'Setup', 'Admin']);
+    expect(adminGroups[2].items.map((n) => n.to)).toEqual(['/users', '/audit', '/settings']);
+    // QE has no Admin items — the whole group disappears, no empty heading.
+    expect(navGroupsFor(qe).map((g) => g.label)).toEqual(['Operations', 'Setup']);
+    // Inspector: single Operations group.
+    const insp = navGroupsFor(inspector);
+    expect(insp.map((g) => g.label)).toEqual(['Operations']);
+    expect(insp[0].items.map((n) => n.to)).toEqual(['/inspections', '/notifications']);
+    expect(navGroupsFor(null)).toEqual([]);
+    // Grouping never adds/removes items vs the flat visibility list.
+    for (const u of [inspector, qe, qm, admin]) {
+      expect(navGroupsFor(u).flatMap((g) => g.items.map((n) => n.to)).sort())
+        .toEqual([...visible(u)].sort());
+    }
   });
 });

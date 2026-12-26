@@ -35,8 +35,8 @@ export default function History() {
   return (
     <Screen>
       {/* One horizontal scroll row — filters never wrap to two lines. */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ flexDirection: 'row', gap: 8, padding: S.md, paddingRight: S.lg }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0, height: 80 }}
+        contentContainerStyle={{ flexDirection: 'row', gap: 8, padding: S.md, paddingRight: S.lg, alignItems: 'center' }}>
         {FILTERS.map((f) => (
           <Pressable key={f} accessibilityRole="button" accessibilityLabel={`Filter ${f.replace('_', ' ')}`} accessibilityState={{ selected: filter === f }} onPress={() => setFilter(f)}
             style={{ paddingHorizontal: 16, minHeight: 48, justifyContent: 'center', borderRadius: 999, backgroundColor: filter === f ? C.primary : C.card, borderWidth: 1, borderColor: filter === f ? C.primary : C.border }}>
@@ -44,7 +44,7 @@ export default function History() {
           </Pressable>))}
       </ScrollView>
       {error ? <View style={{ paddingHorizontal: S.md }}><ErrorBox message={error} onRetry={() => load(filter)} /></View> : null}
-      <FlatList data={items} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: S.md, paddingTop: 0 }}
+      <FlatList data={items} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: S.md, paddingTop: 0, paddingBottom: 104 }}
         ListHeaderComponent={drafts.length ? (
           <View style={{ marginBottom: S.md }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: S.sm }}>
@@ -56,7 +56,7 @@ export default function History() {
             </View>
             {drafts.map((d) => (
               <Card key={d.localId} accessibilityLabel={`Resume draft ${draftLabel(d)}`}
-                onPress={() => { setDraft(d); router.push(d.serverId ? '/summary' : '/part-info'); }}
+                onPress={() => { setDraft(d); router.push(d.part && d.revision ? '/summary' : '/part-info'); }}
                 style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, borderColor: '#FEDF89', backgroundColor: C.amberBg }}>
                 <IconTile name="wifiOff" size={42} iconSize={21} bg="#FEF0C7" color={C.amberDark} />
                 <View style={{ flex: 1 }}>
@@ -69,7 +69,7 @@ export default function History() {
                 <Icon name="chevronRight" size={20} color={C.faint} />
               </Card>
             ))}
-            <Text style={{ color: C.text, fontSize: 16, fontWeight: '900', letterSpacing: -0.2, marginTop: S.sm }}>Inspection history</Text>
+            <Text style={{ color: C.text, fontSize: 16, fontWeight: '900', letterSpacing: -0.2, marginTop: S.sm }}>All inspections</Text>
           </View>
         ) : null}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(filter)} tintColor={C.primary} />}

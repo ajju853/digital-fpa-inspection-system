@@ -27,6 +27,8 @@ import { Card, EmptyState, ErrorBox, GhostButton, PrimaryButton, Screen, Skeleto
 import { C, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { formatDateIST } from '../src/lib/dates';
+import { persistCapturedPhoto } from '../src/lib/photoVault';
+import { newUuid } from '../src/lib/offlineSync';
 
 function Stepper({ label, value, onMinus, onPlus, minusLabel, plusLabel }: {
   label: string; value: string;
@@ -40,11 +42,11 @@ function Stepper({ label, value, onMinus, onPlus, minusLabel, plusLabel }: {
   };
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
-      <Text style={{ flex: 1, color: C.text, fontWeight: '700' }}>{label}</Text>
+      <Text style={{ flex: 1, color: C.text, fontWeight: '700', lineHeight: 20, paddingRight: S.xs }} numberOfLines={2}>{label}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel={minusLabel} style={btn} onPress={onMinus}>
         <Text style={{ fontSize: 20, fontWeight: '800', color: C.text }}>−</Text>
       </Pressable>
-      <Text style={{ minWidth: 64, textAlign: 'center', color: C.text, fontWeight: '800' }}>{value}</Text>
+      <Text style={{ minWidth: 56, textAlign: 'center', color: C.text, fontWeight: '800' }} numberOfLines={1}>{value}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel={plusLabel} style={btn} onPress={onPlus}>
         <Text style={{ fontSize: 20, fontWeight: '800', color: C.text }}>+</Text>
       </Pressable>
@@ -100,11 +102,11 @@ export default function GoldenCompare() {
   }, [sample?.id]);
 
   if (!draft) {
-    return <Screen><EmptyState icon="camera" title="No active inspection"
+    return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="camera" title="No active inspection"
       actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
   }
   if (!draft.part || !draft.revision) {
-    return <Screen><EmptyState icon="box" title="Select part and revision first"
+    return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="box" title="Select part and revision first"
       hint="The golden sample is matched to the part number and revision of this inspection."
       actionTitle="Back" onAction={() => router.back()} /></Screen>;
   }
@@ -141,10 +143,18 @@ export default function GoldenCompare() {
     try {
       const result = await acceptGoldenCapture(capturedUri, sample, overlay, uploadEvidence);
       if (result.status === 'captured') {
+        // Store the local copy in the encrypted vault (FPA-QA-018),
+        // not as a purgeable plaintext cache URI.
+        const clientPhotoId = newUuid();
+        const vaultUri = await persistCapturedPhoto(capturedUri, clientPhotoId);
         setDraft({
           ...draft,
           photoUris: [...draft.photoUris, {
-            uri: capturedUri, photo_type: 'GOLDEN_COMPARISON',
+            uri: vaultUri, photo_type: 'GOLDEN_COMPARISON', clientPhotoId,
+            // Evidence already uploaded via the golden-evidence
+            // endpoint; serverPhotoId stops sync re-posting it as a
+            // regular photo (GOLDEN_COMPARISON is not a PHOTO_TYPE).
+            serverPhotoId: result.evidenceId,
           }],
           updatedAt: Date.now(),
         });
@@ -159,9 +169,9 @@ export default function GoldenCompare() {
 
   return (
     <Screen>
-      <ScrollView contentContainerStyle={{ padding: S.md, gap: S.md }}>
-        <Text style={{ color: C.text, fontSize: 20, fontWeight: '900' }}>Golden sample comparison</Text>
-        <Text style={{ color: C.muted }}>
+      <ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl, gap: S.md }}>
+        {/* Header already titles this screen — no in-page duplicate. */}
+        <Text style={{ color: C.muted, lineHeight: 20 }}>
           {draft.part.part_number} · Rev {draft.revision.revision_code}
           {draft.machine ? ` · ${draft.machine.code || draft.machine.name}` : ''}
         </Text>
@@ -189,18 +199,18 @@ export default function GoldenCompare() {
                     accessibilityState={{ selected: s.id === sample.id }}
                     onPress={() => { setSelectedId(s.id); setCapturedUri(null); }}
                     style={{
-                      minHeight: 48, justifyContent: 'center', paddingHorizontal: S.md,
+                      minHeight: 48, justifyContent: 'center', paddingHorizontal: S.md, maxWidth: '100%',
                       borderRadius: 999, borderWidth: 1,
                       borderColor: s.id === sample.id ? C.primary : C.border,
                       backgroundColor: s.id === sample.id ? C.card2 : C.card,
                     }}>
-                    <Text style={{ color: C.text, fontWeight: '800' }}>
+                    <Text style={{ color: C.text, fontWeight: '800', flexShrink: 1, lineHeight: 20 }} numberOfLines={2}>
                       {s.view_label} · GS rev {s.revision_number}
                     </Text>
                   </Pressable>
                 ))}
               </View>
-              <Text style={{ color: C.muted }}>
+              <Text style={{ color: C.muted, lineHeight: 20 }}>
                 Approved by {sample.approved_by_name || 'Quality'}
                 {sample.effective_date ? ` · effective ${formatDateIST(sample.effective_date)}` : ''}
                 {sample.reference_description ? `\n${sample.reference_description}` : ''}
@@ -208,7 +218,7 @@ export default function GoldenCompare() {
 
               {capturedUri ? (
                 <View style={{ gap: S.sm }}>
-                  <Text style={{ color: C.text, fontWeight: '800' }}>Captured photo (original, unmodified)</Text>
+                  <Text style={{ color: C.text, fontWeight: '800', lineHeight: 21 }}>Captured photo (original, unmodified)</Text>
                   <Image source={{ uri: capturedUri }} resizeMode="contain"
                     style={{ height: 340, borderRadius: 20, backgroundColor: '#07182E' }} />
                   {refSource ? (
@@ -255,8 +265,10 @@ export default function GoldenCompare() {
                       minusLabel="Move reference up" plusLabel="Move reference down"
                       onMinus={() => dispatch({ type: 'move', dx: 0, dy: -10 })}
                       onPlus={() => dispatch({ type: 'move', dx: 0, dy: 10 })} />
-                    <GhostButton title="Reset alignment" icon="sync"
-                      onPress={() => dispatch({ type: 'reset' })} />
+                    <View style={{ alignSelf: 'flex-start' }}>
+                      <GhostButton size="small" title="Reset alignment" icon="sync"
+                        onPress={() => dispatch({ type: 'reset' })} />
+                    </View>
                   </Card>
                   <PrimaryButton title="Capture photo" icon="camera" onPress={shoot} />
                 </View>
@@ -278,7 +290,7 @@ export default function GoldenCompare() {
               )}
             </>
           ) : null}
-        <GhostButton title="Back" icon="arrowLeft" onPress={() => router.back()} />
+        <View style={{ alignSelf: 'flex-start' }}><GhostButton size="small" title="Back" icon="arrowLeft" onPress={() => router.back()} /></View>
       </ScrollView>
     </Screen>
   );

@@ -95,7 +95,8 @@ def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) ->
            "machine_name": insp.machine.name if insp.machine else None,
            "inspector_name": insp.inspector.full_name if insp.inspector else None,
            "area_name": insp.area.name if insp.area else None,
-           "checkpoints": [], "barcodes": [], "photos": [], "reviews": []}
+           "checkpoints": [], "barcodes": [], "photos": [], "reviews": [],
+           "gauge_usages": []}
     if insp.part_revision and insp.part_revision.part:
         out["part"] = {"id": str(insp.part_revision.part.id),
                        "part_number": insp.part_revision.part.part_number,

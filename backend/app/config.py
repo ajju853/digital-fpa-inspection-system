@@ -1,19 +1,209 @@
+"""Application settings, read from the environment at construction time.
+
+Production safety (Ajju hardening item 3): constructing ``Settings`` never
+raises by itself (importing this module must stay side-effect free), but
+app startup calls :func:`validate_production_settings`, which refuses to
+boot in production (``APP_ENV``/``ENVIRONMENT`` = ``production``/``prod``)
+when ``JWT_SECRET`` is missing, a known dev default/placeholder, or shorter
+than 32 characters. Outside production a weak/default secret only logs a
+warning so local dev and tests keep working.
+"""
+import logging
 import os
 from functools import lru_cache
+from typing import Mapping, Optional
+
+logger = logging.getLogger(__name__)
+
+# The historical local-dev fallback. It is public knowledge (it shipped in
+# source), so it must never sign production tokens.
+DEV_JWT_SECRET = "dev-only-change-me-in-production-please-32ch"
+
+KNOWN_INSECURE_JWT_SECRETS = frozenset({
+    DEV_JWT_SECRET,
+    "change-me",
+    "changeme",
+    "secret",
+    "jwt-secret",
+    "your-secret-key",
+    "perf-benchmark-only-not-a-real-secret",
+})
+
+# Substrings that mark a value as a placeholder rather than a real secret
+# (covers e.g. the .env.example placeholder whatever its exact text is).
+_PLACEHOLDER_MARKERS = (
+    "change-me", "change_me", "changeme", "dev-only", "replace-me",
+    "replace_me", "placeholder", "your-secret", "your_secret",
+    "example-secret", "not-a-real-secret", "todo",
+)
+
+MIN_JWT_SECRET_LENGTH = 32
+PRODUCTION_ENVIRONMENTS = frozenset({"production", "prod"})
+_TRUTHY = frozenset({"1", "true", "yes", "on"})
+
+
+def _is_truthy(value: Optional[str]) -> bool:
+    return (value or "").strip().lower() in _TRUTHY
+
+
+def jwt_secret_problems(secret: Optional[str], *, explicitly_set: bool) -> list:
+    """Human-readable reasons ``secret`` is unsafe (never echoes the value)."""
+    problems = []
+    if not explicitly_set or secret is None or not str(secret).strip():
+        problems.append("JWT_SECRET is not set")
+        return problems
+    value = str(secret)
+    lowered = value.lower()
+    if value in KNOWN_INSECURE_JWT_SECRETS or any(
+            marker in lowered for marker in _PLACEHOLDER_MARKERS):
+        problems.append(
+            "JWT_SECRET is a known development default/placeholder value")
+    if len(value) < MIN_JWT_SECRET_LENGTH:
+        problems.append(
+            f"JWT_SECRET is shorter than {MIN_JWT_SECRET_LENGTH} characters")
+    return problems
 
 
 class Settings:
-    app_name = "Digital FPA Inspection Management System"
-    api_prefix = "/api/v1"
-    database_url = os.getenv("DATABASE_URL", "sqlite:///./fpa.db")
-    jwt_secret = os.getenv("JWT_SECRET", "dev-only-change-me-in-production-please-32ch")
-    jwt_algorithm = "HS256"
-    access_token_minutes = int(os.getenv("ACCESS_TOKEN_MINUTES", "15"))
-    refresh_token_days = int(os.getenv("REFRESH_TOKEN_DAYS", "7"))
-    storage_dir = os.getenv("STORAGE_DIR", "./storage")
-    cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:8081").split(",")
-    max_photo_bytes = int(os.getenv("MAX_PHOTO_BYTES", str(10 * 1024 * 1024)))
-    login_rate_limit = int(os.getenv("LOGIN_RATE_LIMIT", "20"))  # per minute per IP+username
+    """Environment-backed settings. ``environ`` is injectable for tests."""
+
+    def __init__(self, environ: Optional[Mapping] = None):
+        env = os.environ if environ is None else environ
+        self.app_name = "Digital FPA Inspection Management System"
+        self.api_prefix = "/api/v1"
+        # APP_ENV wins over the ENVIRONMENT alias when both are set.
+        raw_env = env.get("APP_ENV") or env.get("ENVIRONMENT") or "development"
+        self.app_env = str(raw_env).strip().lower()
+        self.database_url = env.get("DATABASE_URL", "sqlite:///./fpa.db")
+        self.jwt_secret_explicitly_set = "JWT_SECRET" in env
+        self.jwt_secret = env.get("JWT_SECRET", DEV_JWT_SECRET)
+        self.jwt_algorithm = "HS256"
+        self.access_token_minutes = int(env.get("ACCESS_TOKEN_MINUTES", "15"))
+        self.refresh_token_days = int(env.get("REFRESH_TOKEN_DAYS", "7"))
+        self.storage_dir = env.get("STORAGE_DIR", "./storage")
+        self.cors_origins = [origin.strip() for origin in env.get(
+            "CORS_ORIGINS",
+            "http://localhost:5173,http://localhost:8081").split(",")
+            if origin.strip()]
+        # Reverse proxies whose X-Forwarded-For / X-Real-IP headers may
+        # be trusted for rate-limit client-IP keying (FPA-QA-009).
+        # Comma-separated IPs/CIDRs, e.g. TRUSTED_PROXIES=172.18.0.0/16
+        # for the Docker nginx hop. Empty (default) = trust nobody:
+        # forwarded headers are ignored and the TCP peer is the key,
+        # so a direct client cannot spoof its rate-limit bucket.
+        self.trusted_proxies = [proxy.strip() for proxy in env.get(
+            "TRUSTED_PROXIES", "").split(",") if proxy.strip()]
+        self.max_photo_bytes = int(
+            env.get("MAX_PHOTO_BYTES", str(10 * 1024 * 1024)))
+        # per minute per IP+username
+        self.login_rate_limit = int(env.get("LOGIN_RATE_LIMIT", "20"))
+        # API rate limiting (audit finding 4): in-memory sliding window,
+        # per process (see app/rate_limit.py — multi-instance deploys
+        # need a shared limiter such as Redis). Defaults are demo/UAT
+        # safe: generous global buckets so plant NAT / shared tablets
+        # and the test suite never trip them, stricter buckets on the
+        # expensive report-export and bulk-import endpoints. A limit
+        # <= 0 disables that bucket.
+        self.rate_limit_window_seconds = int(
+            env.get("RATE_LIMIT_WINDOW_SECONDS", "60"))
+        self.rate_limit_global_per_user = int(
+            env.get("RATE_LIMIT_GLOBAL_PER_USER", "2400"))
+        self.rate_limit_global_per_ip = int(
+            env.get("RATE_LIMIT_GLOBAL_PER_IP", "6000"))
+        self.rate_limit_report_exports_per_user = int(
+            env.get("RATE_LIMIT_REPORT_EXPORTS_PER_USER", "60"))
+        self.rate_limit_report_exports_per_ip = int(
+            env.get("RATE_LIMIT_REPORT_EXPORTS_PER_IP", "120"))
+        self.rate_limit_bulk_import_per_user = int(
+            env.get("RATE_LIMIT_BULK_IMPORT_PER_USER", "60"))
+        self.rate_limit_bulk_import_per_ip = int(
+            env.get("RATE_LIMIT_BULK_IMPORT_PER_IP", "120"))
+        # Report generation caps (audit finding 4): exceeding any cap is
+        # a clear 422, never silent truncation. <= 0 disables a cap.
+        self.report_max_rows = int(env.get("REPORT_MAX_ROWS", "5000"))
+        self.report_max_date_range_days = int(
+            env.get("REPORT_MAX_DATE_RANGE_DAYS", "366"))
+        self.report_max_size_bytes = int(
+            env.get("REPORT_MAX_SIZE_BYTES", str(25 * 1024 * 1024)))
+        # Dev/test-only escape hatch: create tables via SQLAlchemy metadata
+        # instead of Alembic. Forbidden in production (see validator and
+        # app.schema_guard.ensure_schema).
+        self.auto_create_schema = _is_truthy(env.get("AUTO_CREATE_SCHEMA"))
+        # Demo accounts (incl. known-password Administrator) are dev/test
+        # only. Forbidden in production (FPA-QA-002, see validator + seed).
+        self.seed_demo_users = _is_truthy(env.get("SEED_DEMO_USERS"))
+
+    @property
+    def environment(self) -> str:
+        """Alias for ``app_env`` (ENVIRONMENT is the alias env var)."""
+        return self.app_env
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env in PRODUCTION_ENVIRONMENTS
+
+
+def cors_origin_problems(origins) -> list:
+    """Reasons ``origins`` is unsafe with credentialed CORS (FPA-QA-013).
+
+    The API mounts CORSMiddleware with ``allow_credentials=True``; a
+    ``*`` origin there reflects/allows any site to make credentialed
+    cross-origin calls (and browsers reject the combination anyway,
+    so it only ever signals a misconfiguration). Explicit origins
+    are required in production.
+    """
+    problems = []
+    if any(str(origin).strip() == "*" for origin in (origins or [])):
+        problems.append(
+            "CORS_ORIGINS must not contain '*' in production: the API "
+            "allows credentialed CORS, so list the explicit web-portal "
+            "origin(s) instead")
+    if not origins:
+        problems.append(
+            "CORS_ORIGINS must list at least one explicit origin in "
+            "production")
+    return problems
+
+
+def validate_production_settings(settings: Optional[Settings] = None) -> Settings:
+    """Enforce production configuration safety; called from app startup.
+
+    In production: raise ``RuntimeError`` (refusing to boot) if JWT_SECRET
+    is missing/default/placeholder/<32 chars, if AUTO_CREATE_SCHEMA is
+    enabled, or if SEED_DEMO_USERS is enabled (known-password demo
+    accounts incl. Administrator must never exist in production,
+    FPA-QA-002). Outside production: log a warning for a weak/default
+    secret and return normally.
+    """
+    settings = settings if settings is not None else get_settings()
+    problems = jwt_secret_problems(
+        settings.jwt_secret,
+        explicitly_set=settings.jwt_secret_explicitly_set)
+    if settings.is_production:
+        problems.extend(cors_origin_problems(settings.cors_origins))
+        if settings.auto_create_schema:
+            problems.append(
+                "AUTO_CREATE_SCHEMA must not be enabled in production; "
+                "schema is managed by Alembic only")
+        if settings.seed_demo_users:
+            problems.append(
+                "SEED_DEMO_USERS must not be enabled in production; "
+                "demo accounts have a known default password")
+        if problems:
+            raise RuntimeError(
+                "Refusing to start in production (APP_ENV="
+                f"{settings.app_env}): " + "; ".join(problems) + ". "
+                "Set JWT_SECRET to a strong random value of at least "
+                f"{MIN_JWT_SECRET_LENGTH} characters (e.g. "
+                "`python -c \"import secrets; print(secrets.token_urlsafe(48))\"`) "
+                "in the deployment environment/secret store, and unset "
+                "AUTO_CREATE_SCHEMA and SEED_DEMO_USERS.")
+    elif problems:
+        logger.warning(
+            "Insecure JWT configuration for APP_ENV=%s: %s. This is only "
+            "acceptable for local development/tests; production startup "
+            "will refuse to boot.", settings.app_env, "; ".join(problems))
+    return settings
 
 
 @lru_cache

@@ -6,8 +6,9 @@
  * relies on OS trust store — see README security notes (pinning = future ADR).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { KEYS, tokens } from './storage';
+import { KEYS, tokens, wipeLocalData } from './storage';
 import { validateServerUrl } from './validate';
+import { resolvePhotoForUse } from './photoVault';
 
 export const DEFAULT_BASE = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
 let baseCache: string | null = null;
@@ -70,12 +71,38 @@ export async function api<T = any>(path: string, opts: Opts = {}, retried = fals
 export async function uploadPhoto(photoId: string, uri: string): Promise<any> {
   const base = await getBase();
   const t = await tokens.getAccess();
-  const form = new FormData();
-  form.append('file', { uri, name: `photo_${photoId}.jpg`, type: 'image/jpeg' } as any);
-  let res: Response;
-  try { res = await fetch(`${base}/photos/${photoId}/upload`, { method: 'POST', headers: t ? { Authorization: `Bearer ${t}` } : {}, body: form }); }
-  catch { throw new ApiError(0, 'NETWORK', 'Photo upload failed — no connection.'); }
-  if (!res.ok) throw new ApiError(res.status, 'UPLOAD', 'Photo upload failed. Please retry.');
-  return res.json().catch(() => ({}));
+  // Vault photos (FPA-QA-018) decrypt to a short-lived cache temp for
+  // the multipart upload and are deleted right after; legacy cache
+  // URIs upload as-is, and a purged legacy file throws
+  // PhotoMissingError so the user is told to retake.
+  const resolved = await resolvePhotoForUse(uri);
+  try {
+    const form = new FormData();
+    form.append('file', { uri: resolved.uri, name: `photo_${photoId}.jpg`, type: 'image/jpeg' } as any);
+    let res: Response;
+    try { res = await fetch(`${base}/photos/${photoId}/upload`, { method: 'POST', headers: t ? { Authorization: `Bearer ${t}` } : {}, body: form }); }
+    catch { throw new ApiError(0, 'NETWORK', 'Photo upload failed — no connection.'); }
+    if (!res.ok) throw new ApiError(res.status, 'UPLOAD', 'Photo upload failed. Please retry.');
+    return await res.json().catch(() => ({}));
+  } finally {
+    await resolved.cleanup();
+  }
 }
 export const isNetworkError = (e: any) => e instanceof ApiError && e.status === 0;
+
+/**
+ * Logout: revoke the refresh-token family server-side FIRST (backend
+ * POST /auth/logout requires {refresh_token}; without it the session stayed
+ * alive server-side), then always wipe local data (tokens, offline
+ * encryption key, drafts/outbox/caches) even if the server call fails or
+ * the device is offline. If the access token already expired, api()'s
+ * refresh-on-401 rotates it and retries; revoking the family covers the
+ * rotated token too.
+ */
+export async function logoutSession(): Promise<void> {
+  try {
+    const refresh = await tokens.getRefresh();
+    if (refresh) await api('/auth/logout', { method: 'POST', body: { refresh_token: refresh } });
+  } catch { /* offline / already revoked — local wipe below still happens */ }
+  await wipeLocalData();
+}

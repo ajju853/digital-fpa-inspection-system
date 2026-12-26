@@ -201,12 +201,13 @@ def test_preview_idempotency_and_double_commit(client, tokens):
     assert preview(client, tokens, "machines", content).status_code == 409
     # Committing the same job twice -> 409.
     assert commit(client, tokens, "machines", job["job_id"]).status_code == 409
-    # Another user cannot commit someone else's job.
+    # Another user cannot commit someone else's job (owner-scoped 404,
+    # no existence leak — see routers_bulk._get_own_job).
     other = make_xlsx(MACHINE_HEADERS, [[
         f"BI-{s}-I2", "Other", "MOULDING", "", "", "", "INACTIVE"]])
     job2 = preview(client, tokens, "machines", other).json()
     assert commit(client, tokens, "machines", job2["job_id"],
-                  who="qm01").status_code == 403
+                  who="qm01").status_code == 404
 
 
 # ---------------- file validation ----------------
@@ -462,9 +463,9 @@ def test_import_history_and_error_report(client, tokens):
     assert len(error_rows) == 1
     assert error_rows[0][1] == "invalid"
     assert "unknown area" in error_rows[0][-1]
-    # Error report is uploader-only.
+    # Error report is uploader-only (owner-scoped 404, no existence leak).
     assert client.get(f"/api/v1/imports/{job['job_id']}/errors.xlsx",
-                      headers=auth(tokens, "qm01")).status_code == 403
+                      headers=auth(tokens, "qm01")).status_code == 404
 
 
 # ---------------- QR labels ----------------
@@ -626,3 +627,363 @@ def test_qr_pdf_inactive_machine_handling(client, tokens):
     r = client.get(f"/api/v1/qr-labels/machines/{machine_id}/label.pdf",
                    headers=auth(tokens, "admin"))
     assert r.status_code == 200
+
+
+# ---------------- concurrency / idempotency (409, not 500) ----------------
+def _delete_machines_by_prefix(prefix):
+    db = db_session()
+    try:
+        from app import models
+        from app.bulk_import_models import MachineDetails
+        ids = [mid for (mid,) in db.query(models.Machine.id).filter(
+            models.Machine.code.like(f"{prefix}%")).all()]
+        if ids:
+            db.query(models.MachineQrCode).filter(
+                models.MachineQrCode.machine_id.in_(ids)).delete(
+                synchronize_session=False)
+            db.query(MachineDetails).filter(
+                MachineDetails.machine_id.in_(ids)).delete(
+                synchronize_session=False)
+            db.query(models.Machine).filter(
+                models.Machine.id.in_(ids)).delete(
+                synchronize_session=False)
+            db.commit()
+    finally:
+        db.close()
+
+
+def test_concurrent_duplicate_commit_one_wins_other_409(client, tokens):
+    """Same file previewed twice, both jobs committed concurrently:
+    exactly one 200 (created N), the loser a clean 409 -- never a 500
+    IMPORT_FAILED -- and the rows are created exactly once."""
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    s = suffix()
+    prefix = f"BI-{s}-C"
+    rows = [[f"{prefix}{i:02d}", f"Concurrent {i}", "MOULDING", "Injection",
+             "Bay 1", "synthetic", "INACTIVE"] for i in range(20)]
+    content = make_xlsx(MACHINE_HEADERS, rows)
+    job1 = preview(client, tokens, "machines", content).json()
+    job2 = preview(client, tokens, "machines", content).json()
+    assert job1["job_id"] != job2["job_id"]
+
+    results = {}
+    barrier = threading.Barrier(2)
+
+    def worker(idx, http_client, job_id):
+        barrier.wait(timeout=30)
+        r = http_client.post(
+            "/api/v1/imports/machines/commit",
+            headers=auth(tokens, "admin"), json={"job_id": job_id})
+        results[idx] = r
+
+    try:
+        with TestClient(app) as c1, TestClient(app) as c2:
+            threads = [threading.Thread(target=worker,
+                                         args=(0, c1, job1["job_id"])),
+                       threading.Thread(target=worker,
+                                         args=(1, c2, job2["job_id"]))]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=120)
+        assert sorted(r.status_code for r in results.values()) == [200, 409], \
+            [r.text for r in results.values()]
+        winner = next(r for r in results.values() if r.status_code == 200)
+        loser = next(r for r in results.values() if r.status_code == 409)
+        assert winner.json()["summary"]["created"] == 20
+        # Sequential-serialised loser: CONFLICT; true race loser (unique
+        # constraint fired): IMPORT_DUPLICATE. Both are clean 409s.
+        assert loser.json()["error"]["code"] in ("IMPORT_DUPLICATE",
+                                                  "CONFLICT")
+        assert "UNIQUE constraint" not in loser.text
+        assert "IMPORT_FAILED" not in loser.text
+
+        db = db_session()
+        try:
+            from app import models
+            from app.bulk_import_models import ImportJob
+            assert db.query(models.Machine).filter(
+                models.Machine.code.like(f"{prefix}%")).count() == 20
+            assert db.query(ImportJob).filter_by(
+                file_sha256=job1["file_sha256"],
+                status="COMMITTED").count() == 1
+        finally:
+            db.close()
+    finally:
+        _delete_machines_by_prefix(prefix)
+
+
+def test_duplicate_commit_integrity_error_maps_to_409(client, tokens):
+    """Deterministic race-loser simulation: fault-inject the loser's
+    duplicate check to see nothing (exactly what it sees while the
+    winner is still in flight), so the loser proceeds and hits the
+    partial unique index on committed jobs at commit time. It must
+    get 409 IMPORT_DUPLICATE with no raw SQL leaked, stay PREVIEWED
+    (same as the sequential duplicate path), and create nothing.
+    The partial unique index itself is also verified directly."""
+    from unittest.mock import patch
+
+    from sqlalchemy.exc import IntegrityError
+
+    from app import bulk_import as bulk_module
+
+    s = suffix()
+    prefix = f"BI-{s}-D"
+    rows = [[f"{prefix}{i}", f"Dup {i}", "MOULDING", "", "", "",
+             "INACTIVE"] for i in range(3)]
+    content = make_xlsx(MACHINE_HEADERS, rows)
+    job_a = preview(client, tokens, "machines", content).json()
+    job_b = preview(client, tokens, "machines", content).json()
+    try:
+        assert commit(client, tokens, "machines",
+                      job_a["job_id"]).status_code == 200
+
+        real_check = bulk_module._committed_duplicate_id
+        calls = {"n": 0}
+
+        def race_window_check(db, job_id, sha, entity, uploaded_by):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return None  # winner not yet visible: the race window
+            return real_check(db, job_id, sha, entity, uploaded_by)
+
+        with patch.object(bulk_module, "_committed_duplicate_id",
+                          race_window_check):
+            r = commit(client, tokens, "machines", job_b["job_id"])
+        assert r.status_code == 409, r.text
+        assert r.json()["error"]["code"] == "IMPORT_DUPLICATE"
+        assert "UNIQUE constraint" not in r.text
+        assert "uq_import_jobs" not in r.text
+
+        db = db_session()
+        try:
+            from app import models
+            from app.bulk_import_models import ImportJob
+            assert db.query(models.Machine).filter(
+                models.Machine.code.like(f"{prefix}%")).count() == 3
+            loser = db.query(ImportJob).filter_by(
+                id=uuid.UUID(job_b["job_id"])).one()
+            assert loser.status == "PREVIEWED"
+            # Prove the partial unique index itself rejects a second
+            # COMMITTED job for the same (uploader, entity, file).
+            loser.status = "COMMITTED"
+            with pytest.raises(IntegrityError):
+                db.commit()
+            db.rollback()
+        finally:
+            db.close()
+    finally:
+        _delete_machines_by_prefix(prefix)
+
+
+# ---------------- large import correctness ----------------
+def test_large_machine_import_1000_rows(client, tokens):
+    """1,000-row preview+commit: every row created exactly once, with
+    details + active QR, across all three areas. (Timing is measured
+    by backend/perf/bulk_import_perf.py, not asserted here.)"""
+    s = suffix()
+    prefix = f"BI-{s}-L"
+    areas = ["MOULDING", "ASSEMBLY_ONLINE", "FIREWALL"]
+    rows = [[f"{prefix}{i:04d}", f"Large Machine {i}", areas[i % 3],
+             "Injection", f"Bay {i % 20}", "synthetic large row",
+             "INACTIVE"] for i in range(1000)]
+    try:
+        r = preview(client, tokens, "machines",
+                    make_xlsx(MACHINE_HEADERS, rows))
+        assert r.status_code == 200, r.text[:500]
+        body = r.json()
+        assert body["counts"]["total"] == 1000
+        assert body["counts"]["valid"] == 1000
+        assert body["counts"]["will_create"] == 1000
+
+        r = commit(client, tokens, "machines", body["job_id"])
+        assert r.status_code == 200, r.text[:500]
+        summary = r.json()["summary"]
+        assert summary["created"] == 1000
+        assert summary["skipped"] == 0
+        assert r.json()["status"] == "COMMITTED"
+
+        db = db_session()
+        try:
+            from app import models
+            from app.bulk_import_models import MachineDetails
+            machines = db.query(models.Machine).filter(
+                models.Machine.code.like(f"{prefix}%")).all()
+            assert len(machines) == 1000
+            assert len({m.code for m in machines}) == 1000
+            ids = [m.id for m in machines]
+            assert db.query(models.MachineQrCode).filter(
+                models.MachineQrCode.machine_id.in_(ids),
+                models.MachineQrCode.status == "ACTIVE").count() == 1000
+            assert db.query(MachineDetails).filter(
+                MachineDetails.machine_id.in_(ids)).count() == 1000
+            by_code = {m.code: m for m in machines}
+            assert by_code[f"{prefix}0000"].name == "Large Machine 0"
+            assert by_code[f"{prefix}0000"].area.code == "MOULDING"
+            assert by_code[f"{prefix}0999"].name == "Large Machine 999"
+            assert by_code[f"{prefix}0999"].area.code == "MOULDING"
+            assert all(m.is_active is False for m in machines)
+        finally:
+            db.close()
+    finally:
+        _delete_machines_by_prefix(prefix)
+
+
+# ---------------- E2E gap regressions (agent 7/10) ----------------
+def test_qr_pdf_empty_selection_rejected_not_all(client, tokens):
+    """Explicit machine_ids=[] is an empty selection, not 'all machines'
+    (omitting the field is). With regenerate=true the old behaviour
+    replaced every machine's QR, invalidating all printed labels."""
+    before = {m["code"]: m["qr_payload"] for m in qr_machines(client, tokens)}
+    history_before = client.get(
+        "/api/v1/qr-labels/history", headers=auth(tokens, "admin"),
+        params={"limit": 200}).json()["total"]
+    for body in ({"machine_ids": []},
+                 {"machine_ids": [], "regenerate": True},
+                 {"machine_ids": [], "include_inactive": True}):
+        r = client.post("/api/v1/qr-labels/pdf",
+                        headers=auth(tokens, "admin"), json=body)
+        assert r.status_code == 422, (body, r.status_code, r.text[:200])
+    after = {m["code"]: m["qr_payload"] for m in qr_machines(client, tokens)}
+    assert after == before  # no QR was regenerated
+    history_after = client.get(
+        "/api/v1/qr-labels/history", headers=auth(tokens, "admin"),
+        params={"limit": 200}).json()["total"]
+    assert history_after == history_before
+
+
+def test_qr_regenerate_replaces_all_active_qrs(client, tokens):
+    """Duplicate ACTIVE QR rows (reachable via concurrent regeneration)
+    must all be REPLACED on regenerate, leaving exactly one ACTIVE;
+    a plain print heals duplicates by superseding all but the newest."""
+    from app import models
+    from app.security import parse_qr_payload, qr_payload
+
+    data = qr_machines(client, tokens)
+    for code, regenerate in (("MLD-06", True), ("MLD-07", False)):
+        target = next(m for m in data if m["code"] == code)
+        db = db_session()
+        try:
+            extra = models.MachineQrCode(
+                machine_id=uuid.UUID(target["id"]),
+                payload_token=uuid.uuid4(), status="ACTIVE")
+            db.add(extra)
+            db.commit()
+            extra_payload = qr_payload(extra.payload_token)
+            assert db.query(models.MachineQrCode).filter_by(
+                machine_id=uuid.UUID(target["id"]),
+                status="ACTIVE").count() == 2
+        finally:
+            db.close()
+        r = client.post("/api/v1/qr-labels/pdf",
+                        headers=auth(tokens, "admin"),
+                        json={"machine_ids": [target["id"]],
+                              "regenerate": regenerate})
+        assert r.status_code == 200, r.text
+        db = db_session()
+        try:
+            actives = db.query(models.MachineQrCode).filter_by(
+                machine_id=uuid.UUID(target["id"]),
+                status="ACTIVE").all()
+            assert len(actives) == 1
+            statuses = {
+                str(qr.payload_token): qr.status
+                for qr in db.query(models.MachineQrCode).filter_by(
+                    machine_id=uuid.UUID(target["id"])).all()}
+            if regenerate:
+                # Both pre-existing payloads replaced; printed one is new.
+                assert statuses[str(parse_qr_payload(
+                    target["qr_payload"]))] == "REPLACED"
+                assert statuses[str(parse_qr_payload(
+                    extra_payload))] == "REPLACED"
+                assert qr_payload(actives[0].payload_token).encode() \
+                    in r.content
+            else:
+                # Newest (the extra) is kept and printed; original replaced.
+                assert str(actives[0].payload_token) == str(
+                    parse_qr_payload(extra_payload))
+                assert extra_payload.encode() in r.content
+                assert statuses[str(parse_qr_payload(
+                    target["qr_payload"]))] == "REPLACED"
+        finally:
+            db.close()
+
+
+def test_error_report_escapes_literal_formula_text(client, tokens):
+    """Literal text starting with =/+/@/- (stored as a string cell, not a
+    formula) is rejected at preview and escaped with a leading ' in the
+    error report; no exported cell is a formula."""
+    s = suffix()
+    wb = Workbook()
+    ws = wb.active
+    ws.append(MACHINE_HEADERS)
+    rows = [
+        [f"EI-{s}-1", "=HYPERLINK(\"http://example.invalid\")", "MOULDING",
+         "", "", "", "ACTIVE"],
+        [f"EI-{s}-2", "+2+2", "MOULDING", "", "", "", "ACTIVE"],
+        [f"EI-{s}-3", "@SUM(1+1)", "MOULDING", "", "", "", "ACTIVE"],
+        [f"EI-{s}-4", "-2+3", "NOPE-AREA", "", "", "", "ACTIVE"],
+    ]
+    for row in rows:
+        ws.append(row)
+    for row_idx in range(2, 6):  # force literal string, not formula cells
+        ws.cell(row=row_idx, column=2).data_type = "s"
+    buf = io.BytesIO()
+    wb.save(buf)
+    job = preview(client, tokens, "machines", buf.getvalue()).json()
+    assert job["counts"]["invalid"] == 4, job["counts"]
+    r = commit(client, tokens, "machines", job["job_id"])
+    assert r.json()["summary"]["created"] == 0
+    r = client.get(f"/api/v1/imports/{job['job_id']}/errors.xlsx",
+                   headers=auth(tokens, "admin"))
+    assert r.status_code == 200, r.text
+    ws = load_workbook(io.BytesIO(r.content)).active
+    cells = [c for row in ws.iter_rows() for c in row]
+    assert all(c.data_type != "f" for c in cells)
+    values = [str(c.value) for c in cells if c.value is not None]
+    for prefix in ("'=", "'+", "'@", "'-"):
+        assert any(v.startswith(prefix) for v in values), (prefix, values)
+
+
+def test_history_total_is_full_count_not_page_size(client, tokens):
+    """limit truncates data, never total: total is the full matching
+    count (same contract as every other list endpoint). Regression:
+    both history endpoints returned total == len(data)."""
+    s = suffix()
+    for i in range(2):
+        content = make_xlsx(MACHINE_HEADERS, [[
+            f"BI-{s}-T{i}", "Total Probe", "MOULDING", "", "", "",
+            "INACTIVE"]])
+        job = preview(client, tokens, "machines", content).json()
+        assert commit(client, tokens, "machines",
+                      job["job_id"]).status_code == 200
+    page = client.get("/api/v1/imports/history",
+                      headers=auth(tokens, "admin"),
+                      params={"entity": "machines", "limit": 1}).json()
+    assert len(page["data"]) == 1
+    assert page["total"] >= 2
+    full = client.get("/api/v1/imports/history",
+                      headers=auth(tokens, "admin"),
+                      params={"entity": "machines", "limit": 200}).json()
+    assert page["total"] == full["total"] == len(full["data"])
+
+    data = qr_machines(client, tokens)
+    for machine in data[:2]:
+        r = client.get(
+            f"/api/v1/qr-labels/machines/{machine['id']}/label.pdf",
+            headers=auth(tokens, "admin"))
+        assert r.status_code == 200, r.text
+    page = client.get("/api/v1/qr-labels/history",
+                      headers=auth(tokens, "admin"),
+                      params={"limit": 1}).json()
+    assert len(page["data"]) == 1
+    assert page["total"] >= 2
+    full = client.get("/api/v1/qr-labels/history",
+                      headers=auth(tokens, "admin"),
+                      params={"limit": 200}).json()
+    assert page["total"] == full["total"] == len(full["data"])

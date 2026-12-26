@@ -7,12 +7,19 @@
 | Status vocabulary | **Implemented** = present in code · **Partial** = present with stated limits · **Planned** = not yet built |
 | Source of truth | `docs/PRD.md`, `docs/UI-ROLE-MATRIX.md`, backend API. Where this manual and the app differ, the app/backend behaviour prevails and this manual must be corrected. |
 
-> **Important — DEMO configuration:** As seeded, the 20 checkpoints are placeholders
-> (`CP-01` … `CP-20 — [QE TO CONFIGURE]`, disabled) and the decision rules
-> (`ng_policy`, Grade A/B/C `grade_policy`) are **unconfigured**. By design the
-> system never guesses an approval: a submitted inspection routes to
-> **UNDER_REVIEW** until the Quality Engineer configures real checkpoints/rules
-> and the Quality Manager publishes them. This is correct behaviour, not a fault.
+> **Important — placeholder checkpoints:** The 20 seeded checkpoints are
+> unapproved placeholders, never approved quality criteria. In **production**
+> (`APP_ENV=production`) they are seeded **disabled and not required**
+> (`CP-01` … `CP-20 — [QE TO CONFIGURE]`), startup never re-enables a
+> placeholder template QE/admin disabled, a placeholder version cannot be
+> published, and no inspection can be approved (auto or manual) on
+> placeholder/no configured criteria. Only in **demo** mode (non-production
+> with `SEED_DEMO_USERS=1`) are they enabled+required so the demo flow works,
+> labelled `DEMO Checkpoint CP-NN [UNAPPROVED] [QE TO CONFIGURE]`. Decision
+> rules (`ng_policy`, Grade A/B/C `grade_policy`) are likewise
+> **unconfigured**: a submitted inspection routes to **UNDER_REVIEW** until
+> the Quality Engineer configures real checkpoints/rules and the Quality
+> Manager publishes them. This is correct behaviour, not a fault.
 
 ## 1. Administrator responsibilities and limits
 The Administrator owns accounts, master data, system settings and operational
@@ -32,7 +39,9 @@ machine — no production deploy has been performed from this repo yet.
    internal only. Health: `GET /health`, readiness: `GET /ready`.
 3. First start seeds: 3 areas, 41 machines (Moulding 29 `MLD-*`, Assembly–Online
    Inspection 7 `ASM-*`, Firewall Inspection 5 `FWL-*`) each with a QR code,
-   20 disabled checkpoint placeholders `CP-01…CP-20`, Grade A/B/C shells, roles/
+   20 checkpoint placeholders `CP-01…CP-20` (disabled+not required in
+   production; enabled only in demo mode, labelled DEMO/UNAPPROVED), Grade
+   A/B/C shells, roles/
    permissions and default settings. Seed is idempotent.
 4. Demo users exist **only** when `SEED_DEMO_USERS=1` (local/test). In production
    keep it off; if demo users were ever created, deactivate them immediately and

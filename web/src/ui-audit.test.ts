@@ -18,6 +18,8 @@ import reviewQueueSrc from './pages/ReviewQueue.tsx?raw';
 import settingsSrc from './pages/Settings.tsx?raw';
 import templatesSrc from './pages/Templates.tsx?raw';
 import usersSrc from './pages/Users.tsx?raw';
+import authSrc from './auth.tsx?raw';
+import qrLabelsSrc from './pages/QrLabels.tsx?raw';
 
 // Static-source regression assertions for the web UI audit (no DOM available,
 // no new deps). These pin the role guards and a11y properties that are
@@ -29,11 +31,13 @@ const PAGES: Record<string, string> = {
   'Notifications.tsx': notificationsSrc, 'Parts.tsx': partsSrc,
   'Reports.tsx': reportsSrc, 'ReviewQueue.tsx': reviewQueueSrc,
   'Settings.tsx': settingsSrc, 'Templates.tsx': templatesSrc, 'Users.tsx': usersSrc,
+  'QrLabels.tsx': qrLabelsSrc,
 };
 const pageFiles = Object.keys(PAGES);
 const read = (rel: string) => rel === 'App.tsx' ? appSrc
   : rel === 'ui.tsx' ? uiSrc
   : rel === 'styles.css' ? cssSrc
+  : rel === 'auth.tsx' ? authSrc
   : PAGES[rel.replace('pages/', '')];
 const allSources = [
   ...pageFiles.map((f) => [`pages/${f}`, PAGES[f]] as const),
@@ -112,7 +116,7 @@ describe('no fake data / demo credentials', () => {
   it('demo quick-fill is dev-build only', () => {
     const login = read('pages/Login.tsx');
     expect(login).toContain('import.meta.env.DEV');
-    expect(login).toContain('{SHOW_DEMO && (');
+    expect(login).toContain('{SHOW_DEMO && effectiveMode === \'login\' && (');
   });
   it('grades page does not expose storage object keys', () => {
     expect(read('pages/Grades.tsx')).not.toContain('p.object_key');
@@ -184,5 +188,37 @@ describe('states and pagination honesty (static)', () => {
     expect(t).toContain('isPlaceholder(c) && !c.is_enabled');
     expect(t).toContain('checkpointSaveErrors(draftCps)');
     expect(t).toContain('disabled={publishVersion.isPending || dirty || rulesDirty}');
+  });
+});
+
+describe('web UI audit fixes 2026-12-27', () => {
+  it('forced password change has a real web flow (no dead-end portal)', () => {
+    const login = read('pages/Login.tsx');
+    expect(login).toContain('must_change_password');
+    expect(login).toContain('changePassword(currentPw, newPw)');
+    expect(login).toContain('Forgot password?');
+    expect(login).toContain('PasswordField');
+    const app = read('App.tsx');
+    expect(app).toContain('user.must_change_password');
+    const auth = read('auth.tsx');
+    expect(auth).toContain("'/auth/change-password'");
+    expect(auth).toContain("'/auth/forgot-password'");
+    expect(auth).toContain("'/auth/reset-password'");
+  });
+  it('error text never leaks internal API paths', () => {
+    const ui = read('ui.tsx');
+    expect(ui).toContain('password change required');
+    expect(ui).not.toContain('call POST');
+  });
+  it('table codes do not wrap and actions stay on one row', () => {
+    const css = read('styles.css');
+    expect(css).toContain('td .mono,.td-main.mono{white-space:nowrap}');
+    expect(css).toContain('.row-actions{flex-wrap:nowrap');
+    expect(css).toContain('overflow-wrap:break-word');
+  });
+  it('QR payload cell shows a shortened value, full in title', () => {
+    const qr = read('pages/QrLabels.tsx');
+    expect(qr).toContain('qr_payload.slice(0, 14)');
+    expect(qr).toContain('title={m.qr_payload');
   });
 });

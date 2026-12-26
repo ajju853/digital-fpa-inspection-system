@@ -8,7 +8,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
 from . import schemas
-from .config import get_settings
+from .config import get_settings, validate_production_settings
 from .database import Base, SessionLocal, engine
 from .deps import ApiError, error_response
 from .routers_auth import router as auth_router
@@ -35,6 +35,11 @@ app = FastAPI(title="Digital FPA Inspection Management System API",
                           "3-barcode traceability, photo evidence, quality review, reports.")
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+# Rate limiting (audit finding 4). Registered before request_context
+# below so request_context stays outermost: 429s get X-Request-Id and
+# the security headers. In-memory per-process — see app/rate_limit.py.
+from .rate_limit import RateLimitMiddleware  # noqa: E402
+app.add_middleware(RateLimitMiddleware)
 
 
 @app.middleware("http")
@@ -129,7 +134,14 @@ for r in (auth_router, master_router, inspections_router, platform_router,
 
 @app.on_event("startup")
 def startup():
-    Base.metadata.create_all(bind=engine)
+    # Fail fast in production on a missing/default/short JWT_SECRET
+    # (and on AUTO_CREATE_SCHEMA); warn-only outside production.
+    validate_production_settings(settings)
+    # Alembic-only schema: verify the DB is at the migration head and
+    # create nothing implicitly. AUTO_CREATE_SCHEMA=1 (dev/test only,
+    # refused in production) is the explicit escape hatch.
+    from .schema_guard import ensure_schema
+    ensure_schema(engine, settings, Base.metadata)
     from .seed import seed
     db = SessionLocal()
     try:
@@ -159,6 +171,7 @@ _ERROR_DESCRIPTIONS = {
     "404": "Not found",
     "409": "Conflict (invalid state transition or version conflict)",
     "422": "Validation error (details.fields maps field -> messages)",
+    "429": "Rate limited (Retry-After header; details.bucket/limit)",
     "503": "Dependency unavailable",
 }
 
@@ -195,6 +208,8 @@ def custom_openapi() -> dict:
                 codes.add("401")
             if path == "/api/v1/ready":
                 codes.add("503")
+            if path not in ("/api/v1/health", "/api/v1/ready"):
+                codes.add("429")  # rate-limit middleware (finding 4)
             if "{" in path:
                 codes.add("404")
             if method in ("post", "put", "patch"):

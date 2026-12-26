@@ -11,13 +11,15 @@ import hashlib
 import io
 import re
 import uuid
+import zipfile
 from datetime import datetime, timezone
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
-from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.orm import Session, joinedload
 
 from . import models
 from .bulk_import_models import ImportJob, MachineDetails, PartDetails
@@ -27,6 +29,47 @@ from .services import audit
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 5000
 XLSX_MAGIC = b"PK\x03\x04"  # zip container; .xlsx is OOXML zip
+# FPA-QA-011 zip-bomb caps, checked from the central directory BEFORE
+# openpyxl decompresses anything. A real .xlsx has ~10-30 parts; the
+# row cap (5,000) bounds legitimate sheet XML to a few MB, so these
+# limits are generous for real templates and fatal to bombs.
+MAX_ZIP_ENTRIES = 256
+MAX_ZIP_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+MAX_ZIP_COMPRESSION_RATIO = 100  # uncompressed:compressed, large entries
+
+
+def _check_zip_caps(content: bytes) -> None:
+    """Reject zip bombs / absurd containers before parsing (422)."""
+    def reject(reason):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"Workbook rejected: {reason}",
+                       {"fields": {"file": [reason]}})
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            infos = zf.infolist()
+    except zipfile.BadZipFile:
+        reject("not a valid .xlsx (zip) container")
+    if len(infos) > MAX_ZIP_ENTRIES:
+        reject(f"too many zip entries ({len(infos)} > {MAX_ZIP_ENTRIES})")
+    total_uncompressed = 0
+    total_compressed = 0
+    for info in infos:
+        if info.flag_bits & 0x1:
+            reject("encrypted zip entries are not accepted")
+        total_uncompressed += info.file_size
+        total_compressed += info.compress_size
+        # Ratio only for large entries: tiny parts compress noisily.
+        if info.file_size > 1024 * 1024 and info.compress_size > 0 and \
+                info.file_size / info.compress_size > \
+                MAX_ZIP_COMPRESSION_RATIO:
+            reject("suspicious compression ratio (possible zip bomb)")
+    if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
+        reject(f"uncompressed size {total_uncompressed} bytes exceeds "
+               f"{MAX_ZIP_UNCOMPRESSED_BYTES}-byte limit")
+    if total_uncompressed > 1024 * 1024 and total_compressed > 0 and \
+            total_uncompressed / total_compressed > \
+            MAX_ZIP_COMPRESSION_RATIO:
+        reject("suspicious overall compression ratio (possible zip bomb)")
 
 ENTITY_PERMISSION = {
     "machines": "machines:manage",
@@ -160,6 +203,7 @@ def parse_upload(entity: str, file_name: str, content: bytes) -> list[dict]:
         raise ApiError(422, "VALIDATION_ERROR",
                        "File is not a valid .xlsx (zip) container",
                        {"fields": {"file": ["invalid xlsx content"]}})
+    _check_zip_caps(content)
     try:
         # data_only=False so formula cells are visible (data_type 'f') and
         # can be rejected instead of trusting cached values.
@@ -176,9 +220,13 @@ def parse_upload(entity: str, file_name: str, content: bytes) -> list[dict]:
         raise ApiError(422, "VALIDATION_ERROR", "Workbook has no data sheet",
                        {"fields": {"file": ["empty"]}})
 
-    headers = []
-    for cell in ws[1]:
-        headers.append((_cell_text(cell.value) or "").lower())
+    # Single pass over the sheet. ws[row_number] per row re-enters
+    # openpyxl's range machinery 5,000 times; iter_rows walks the
+    # already-parsed cells once.
+    sheet_rows = ws.iter_rows(min_row=1, max_row=ws.max_row,
+                              max_col=ws.max_column)
+    headers = [(_cell_text(cell.value) or "").lower()
+               for cell in next(sheet_rows, ())]
     while headers and not headers[-1]:
         headers.pop()
     expected = [c[0] for c in ENTITY_COLUMNS[entity]]
@@ -193,8 +241,7 @@ def parse_upload(entity: str, file_name: str, content: bytes) -> list[dict]:
     col_index = {name: headers.index(name) for name in expected}
 
     rows = []
-    for row_number in range(2, ws.max_row + 1):
-        cells = ws[row_number]
+    for row_number, cells in enumerate(sheet_rows, start=2):
         data, errors = {}, []
         blank = True
         for name in expected:
@@ -261,8 +308,15 @@ def _validate_common(entity, row):
 
 
 def _area_lookup(db):
+    # Column-only rows (id/code/name/is_active), not ORM entities: preview
+    # must not load thousands of master-data objects into the session
+    # identity map, where every later flush dirty-checks all of them.
     lookup = {}
-    for area in db.query(models.ProductionArea).all():
+    areas = db.execute(select(models.ProductionArea.id,
+                              models.ProductionArea.code,
+                              models.ProductionArea.name,
+                              models.ProductionArea.is_active)).all()
+    for area in areas:
         lookup[area.code.strip().lower()] = area
         lookup[area.name.strip().lower()] = area
     return lookup
@@ -272,6 +326,8 @@ def _draft_or_published_version(db):
     """Latest DRAFT template version (GLOBAL-FPA preferred), else latest
     PUBLISHED, else None. Used for checkpoint sequence/existing checks."""
     drafts = (db.query(models.InspectionTemplateVersion)
+              .options(joinedload(
+                  models.InspectionTemplateVersion.template))
               .join(models.InspectionTemplate,
                     models.InspectionTemplate.id ==
                     models.InspectionTemplateVersion.template_id)
@@ -298,26 +354,52 @@ def validate_rows(db: Session, entity: str, rows: list[dict]) -> list[dict]:
     existing_checkpoints = {}
     used_checkpoint_ids = set()
     seq_owner = {}  # sort_order -> checkpoint code in current draft/published
-    if entity == "machines":
-        existing_machines = {m.code.upper(): m
-                             for m in db.query(models.Machine).all()}
-    elif entity == "parts":
-        existing_parts = {p.part_number.upper(): p
-                          for p in db.query(models.Part).all()}
-    else:
-        existing_checkpoints = {c.code.upper(): c
-                                for c in db.query(models.Checkpoint).all()}
-        used_checkpoint_ids = {
-            cid for (cid,) in db.query(
-                models.InspectionCheckpoint.checkpoint_id).distinct().all()}
-        tv = _draft_or_published_version(db)
-        if tv:
-            for cv in tv.checkpoint_versions:
-                if cv.checkpoint:
-                    seq_owner[cv.sort_order] = cv.checkpoint.code.upper()
-
     file_keys = {((r["data"].get(key_field) or "").upper())
                  for r in rows if r["data"].get(key_field)}
+    # Preload existing records ONCE, column-only, restricted to the codes
+    # in this file (one func.upper(...) IN (...) scan, not one scan per
+    # row, and no ORM entities polluting the session identity map).
+    # Row objects expose .id / .deleted_at exactly as the ORM objects did.
+    if entity == "machines" and file_keys:
+        existing_machines = {
+            m.code.upper(): m for m in db.execute(
+                select(models.Machine.id, models.Machine.code,
+                       models.Machine.deleted_at)
+                .where(func.upper(models.Machine.code).in_(file_keys))).all()}
+    elif entity == "parts" and file_keys:
+        existing_parts = {
+            p.part_number.upper(): p for p in db.execute(
+                select(models.Part.id, models.Part.part_number,
+                       models.Part.deleted_at)
+                .where(func.upper(models.Part.part_number)
+                       .in_(file_keys))).all()}
+    elif entity == "checkpoints":
+        if file_keys:
+            existing_checkpoints = {
+                c.code.upper(): c for c in db.execute(
+                    select(models.Checkpoint.id, models.Checkpoint.code)
+                    .where(func.upper(models.Checkpoint.code)
+                           .in_(file_keys))).all()}
+        if existing_checkpoints:
+            used_checkpoint_ids = {
+                cid for (cid,) in db.execute(
+                    select(models.InspectionCheckpoint.checkpoint_id)
+                    .where(models.InspectionCheckpoint.checkpoint_id.in_(
+                        [c.id for c in existing_checkpoints.values()]))
+                    .distinct()).all()}
+        tv = _draft_or_published_version(db)
+        if tv:
+            # One join query for sequence owners; tv.checkpoint_versions
+            # + cv.checkpoint was an N+1 lazy load per checkpoint version.
+            seq_owner = {
+                sort_order: code.upper() for sort_order, code in db.execute(
+                    select(models.CheckpointVersion.sort_order,
+                           models.Checkpoint.code)
+                    .join(models.Checkpoint,
+                          models.Checkpoint.id ==
+                          models.CheckpointVersion.checkpoint_id)
+                    .where(models.CheckpointVersion.template_version_id
+                           == tv.id)).all()}
     seen_keys, seen_seqs = set(), set()
     for row in rows:
         data = row["data"]
@@ -431,15 +513,20 @@ def preview_import(db: Session, entity: str, mode: str, file_name: str,
         raise ApiError(422, "VALIDATION_ERROR", f"Unknown mode '{mode}'",
                        {"fields": {"mode": ["create_only|create_or_update"]}})
     sha = hashlib.sha256(content).hexdigest()
-    already = (db.query(ImportJob)
-               .filter_by(file_sha256=sha, entity_type=entity,
-                          uploaded_by=user.id, status="COMMITTED").first())
-    if already:
+    # Column-only: loading the whole committed job would drag its
+    # parsed_rows JSON (up to 5,000 rows) into memory just for the id.
+    already_id = db.execute(
+        select(ImportJob.id).where(
+            ImportJob.file_sha256 == sha, ImportJob.entity_type == entity,
+            ImportJob.uploaded_by == user.id,
+            ImportJob.status == "COMMITTED")).scalar()
+    if already_id:
         raise ApiError(409, "CONFLICT",
                        "This exact file was already imported and committed "
-                       f"(job {already.id})")
+                       f"(job {already_id})")
     rows = validate_rows(db, entity, parse_upload(entity, file_name, content))
-    job = ImportJob(entity_type=entity, file_name=(file_name or "")[:255],
+    job = ImportJob(id=uuid.uuid4(), created_at=_now(),
+                    entity_type=entity, file_name=(file_name or "")[:255],
                     file_sha256=sha, uploaded_by=user.id, status="PREVIEWED",
                     mode=mode, counts=_counts(rows, mode),
                     errors=[{"row_number": r["row_number"], "key": r["key"],
@@ -447,117 +534,169 @@ def preview_import(db: Session, entity: str, mode: str, file_name: str,
                             for r in rows if r["errors"]],
                     parsed_rows=rows)
     db.add(job)
-    db.flush()
     audit(db, user, "IMPORT_PREVIEWED", "import_job", job.id,
           after={"entity": entity, "file": job.file_name, "counts": job.counts})
     db.commit()
-    db.refresh(job)
+    # No db.refresh(job): it re-read the parsed_rows JSON from the DB.
+    # expire_on_commit=False and every field was set above, so the
+    # in-memory job is already complete for the response.
     return job
 
 
 # ---------------- commit ----------------
-def _upsert_machine_details(db, machine_id, data):
-    if data.get("machine_type") is None and data.get("location") is None:
+# Commit is batched: existing records / details / revisions are preloaded
+# into dicts with a constant number of queries, new rows are collected
+# and inserted with add_all + ONE flush. The previous per-row version did
+# a func.upper(code) = ? table scan, a details query and a flush() for
+# every row; each flush also dirty-checks every object already in the
+# session, so commit was O(rows^2) (5,000 rows: 262 s measured, see
+# docs/evidence/bulk-import-perf.md). Explicit UUIDs on new rows let QR
+# codes / revisions / details reference them without flushing first.
+
+def _apply_machines(db, rows, mode, user, summary):
+    applicable = [r for r in rows
+                  if r["status"] not in ("invalid", "duplicate")]
+    summary["skipped"] += len(rows) - len(applicable)
+    if not applicable:
         return
-    details = db.query(MachineDetails).filter_by(machine_id=machine_id).first()
-    if details is None:
-        details = MachineDetails(machine_id=machine_id)
-        db.add(details)
-    if data.get("machine_type") is not None:
-        details.machine_type = data["machine_type"]
-    if data.get("location") is not None:
-        details.location = data["location"]
-
-
-def _upsert_part_details(db, part_id, data):
-    if data.get("product_category") is None \
-            and data.get("customer_reference") is None:
-        return
-    details = db.query(PartDetails).filter_by(part_id=part_id).first()
-    if details is None:
-        details = PartDetails(part_id=part_id)
-        db.add(details)
-    if data.get("product_category") is not None:
-        details.product_category = data["product_category"]
-    if data.get("customer_reference") is not None:
-        details.customer_reference = data["customer_reference"]
-
-
-def _apply_machine(db, row, mode, user, summary):
-    data = row["data"]
-    machine = db.query(models.Machine).filter(
-        func.upper(models.Machine.code) == data["machine_code"].upper()).first()
-    if machine is not None and machine.deleted_at is not None:
-        summary["skipped"] += 1
-        return
-    if machine is None:
-        machine = models.Machine(
-            area_id=uuid.UUID(data["area_id"]), code=data["machine_code"],
-            name=data["machine_name"], description=data.get("description"),
-            is_active=bool(data.get("active_status", True)))
-        db.add(machine)
-        db.flush()
-        db.add(models.MachineQrCode(machine_id=machine.id,
-                                    payload_token=uuid.uuid4(),
-                                    status="ACTIVE", issued_by=user.id))
-        summary["created"] += 1
-    elif mode == "create_or_update":
-        machine.area_id = uuid.UUID(data["area_id"])
-        machine.name = data["machine_name"]
-        if data.get("description") is not None:
-            machine.description = data["description"]
-        machine.is_active = bool(data.get("active_status", True))
-        machine.version += 1
-        summary["updated"] += 1
-    else:
-        summary["skipped"] += 1
-        return
-    _upsert_machine_details(db, machine.id, data)
-
-
-def _apply_part(db, row, mode, user, summary):
-    data = row["data"]
-    part = db.query(models.Part).filter(
-        func.upper(models.Part.part_number) ==
-        data["part_number"].upper()).first()
-    if part is not None and part.deleted_at is not None:
-        summary["skipped"] += 1
-        return
-    revision_code = data.get("revision") or "A"
-    if part is None:
-        # part_description is both the display name and description on
-        # create (the template has no separate name column).
-        part = models.Part(part_number=data["part_number"],
-                           name=data["part_description"],
-                           description=data["part_description"],
-                           is_active=bool(data.get("active_status", True)))
-        db.add(part)
-        db.flush()
-        db.add(models.PartRevision(part_id=part.id,
-                                   revision_code=revision_code,
-                                   is_current=True))
-        summary["created"] += 1
-    elif mode == "create_or_update":
-        # Never overwrite the part name silently: description/revision/
-        # active/details only.
-        part.description = data["part_description"]
-        part.is_active = bool(data.get("active_status", True))
-        part.version += 1
-        revision = db.query(models.PartRevision).filter_by(
-            part_id=part.id, revision_code=revision_code).first()
-        db.query(models.PartRevision).filter_by(part_id=part.id).update(
-            {"is_current": False})
-        if revision is None:
-            db.add(models.PartRevision(part_id=part.id,
-                                       revision_code=revision_code,
-                                       is_current=True))
+    codes = {r["data"]["machine_code"].upper() for r in applicable}
+    existing = {m.code.upper(): m for m in db.query(models.Machine).filter(
+        func.upper(models.Machine.code).in_(codes)).all()}
+    details_by_machine = {}
+    if existing:
+        details_by_machine = {
+            d.machine_id: d for d in db.query(MachineDetails).filter(
+                MachineDetails.machine_id.in_(
+                    [m.id for m in existing.values()])).all()}
+    new_objects = []
+    area_ids = {}
+    for row in applicable:
+        data = row["data"]
+        code = data["machine_code"].upper()
+        machine = existing.get(code)
+        if machine is not None and machine.deleted_at is not None:
+            summary["skipped"] += 1
+            continue
+        if data["area_id"] not in area_ids:
+            area_ids[data["area_id"]] = uuid.UUID(data["area_id"])
+        if machine is None:
+            machine = models.Machine(
+                id=uuid.uuid4(), area_id=area_ids[data["area_id"]],
+                code=data["machine_code"], name=data["machine_name"],
+                description=data.get("description"),
+                is_active=bool(data.get("active_status", True)))
+            existing[code] = machine
+            new_objects.append(machine)
+            new_objects.append(models.MachineQrCode(
+                machine_id=machine.id, payload_token=uuid.uuid4(),
+                status="ACTIVE", issued_by=user.id))
+            summary["created"] += 1
+        elif mode == "create_or_update":
+            machine.area_id = area_ids[data["area_id"]]
+            machine.name = data["machine_name"]
+            if data.get("description") is not None:
+                machine.description = data["description"]
+            machine.is_active = bool(data.get("active_status", True))
+            machine.version += 1
+            summary["updated"] += 1
         else:
-            revision.is_current = True
-        summary["updated"] += 1
-    else:
-        summary["skipped"] += 1
+            summary["skipped"] += 1
+            continue
+        if data.get("machine_type") is not None \
+                or data.get("location") is not None:
+            details = details_by_machine.get(machine.id)
+            if details is None:
+                details = MachineDetails(machine_id=machine.id)
+                details_by_machine[machine.id] = details
+                new_objects.append(details)
+            if data.get("machine_type") is not None:
+                details.machine_type = data["machine_type"]
+            if data.get("location") is not None:
+                details.location = data["location"]
+    db.add_all(new_objects)
+    db.flush()
+
+
+def _apply_parts(db, rows, mode, user, summary):
+    applicable = [r for r in rows
+                  if r["status"] not in ("invalid", "duplicate")]
+    summary["skipped"] += len(rows) - len(applicable)
+    if not applicable:
         return
-    _upsert_part_details(db, part.id, data)
+    numbers = {r["data"]["part_number"].upper() for r in applicable}
+    existing = {p.part_number.upper(): p
+                for p in db.query(models.Part).filter(
+                    func.upper(models.Part.part_number).in_(numbers)).all()}
+    details_by_part = {}
+    revisions_by_part = {}
+    if existing:
+        part_ids = [p.id for p in existing.values()]
+        details_by_part = {
+            d.part_id: d for d in db.query(PartDetails).filter(
+                PartDetails.part_id.in_(part_ids)).all()}
+        for revision in db.query(models.PartRevision).filter(
+                models.PartRevision.part_id.in_(part_ids)).all():
+            revisions_by_part.setdefault(revision.part_id, []).append(revision)
+    new_objects = []
+    for row in applicable:
+        data = row["data"]
+        number = data["part_number"].upper()
+        part = existing.get(number)
+        if part is not None and part.deleted_at is not None:
+            summary["skipped"] += 1
+            continue
+        revision_code = data.get("revision") or "A"
+        if part is None:
+            # part_description is both the display name and description on
+            # create (the template has no separate name column).
+            part = models.Part(
+                id=uuid.uuid4(), part_number=data["part_number"],
+                name=data["part_description"],
+                description=data["part_description"],
+                is_active=bool(data.get("active_status", True)))
+            existing[number] = part
+            revision = models.PartRevision(
+                part_id=part.id, revision_code=revision_code,
+                is_current=True)
+            revisions_by_part[part.id] = [revision]
+            new_objects += [part, revision]
+            summary["created"] += 1
+        elif mode == "create_or_update":
+            # Never overwrite the part name silently: description/revision/
+            # active/details only.
+            part.description = data["part_description"]
+            part.is_active = bool(data.get("active_status", True))
+            part.version += 1
+            revisions = revisions_by_part.setdefault(part.id, [])
+            revision = next((r for r in revisions
+                             if r.revision_code == revision_code), None)
+            for other in revisions:
+                other.is_current = False
+            if revision is None:
+                revision = models.PartRevision(
+                    part_id=part.id, revision_code=revision_code,
+                    is_current=True)
+                revisions.append(revision)
+                new_objects.append(revision)
+            else:
+                revision.is_current = True
+            summary["updated"] += 1
+        else:
+            summary["skipped"] += 1
+            continue
+        if data.get("product_category") is not None \
+                or data.get("customer_reference") is not None:
+            details = details_by_part.get(part.id)
+            if details is None:
+                details = PartDetails(part_id=part.id)
+                details_by_part[part.id] = details
+                new_objects.append(details)
+            if data.get("product_category") is not None:
+                details.product_category = data["product_category"]
+            if data.get("customer_reference") is not None:
+                details.customer_reference = data["customer_reference"]
+    db.add_all(new_objects)
+    db.flush()
 
 
 def _ensure_draft_version(db, user):
@@ -574,15 +713,13 @@ def _ensure_draft_version(db, user):
                   .order_by(models.InspectionTemplateVersion
                             .version_number.desc()).first())
         draft = models.InspectionTemplateVersion(
-            template_id=template.id,
+            id=uuid.uuid4(), template_id=template.id,
             version_number=(latest.version_number + 1 if latest else 1),
             status="DRAFT", rule_set=dict(tv.rule_set or {}),
             rule_set_version=(tv.rule_set_version or 1) + 1,
             change_note="Created by checkpoint bulk import")
         db.add(draft)
-        db.flush()
-        for cv in tv.checkpoint_versions:
-            db.add(models.CheckpointVersion(
+        db.add_all(models.CheckpointVersion(
                 checkpoint_id=cv.checkpoint_id, template_version_id=draft.id,
                 label=cv.label, instruction=cv.instruction,
                 acceptance_criteria=cv.acceptance_criteria,
@@ -591,19 +728,19 @@ def _ensure_draft_version(db, user):
                 numeric_min=cv.numeric_min, numeric_max=cv.numeric_max,
                 unit=cv.unit, select_options=cv.select_options,
                 ng_values=cv.ng_values, photo_required=cv.photo_required,
-                config=dict(cv.config or {})))
+                config=dict(cv.config or {}))
+                   for cv in tv.checkpoint_versions)
         db.flush()
         return draft
     template = models.InspectionTemplate(
-        code="GLOBAL-FPA", name="Global FPA Template",
+        id=uuid.uuid4(), code="GLOBAL-FPA", name="Global FPA Template",
         description="Created by checkpoint bulk import")
-    db.add(template)
-    db.flush()
     draft = models.InspectionTemplateVersion(
-        template_id=template.id, version_number=1, status="DRAFT",
-        rule_set=dict(models.DEFAULT_RULE_SET), rule_set_version=1,
+        id=uuid.uuid4(), template_id=template.id, version_number=1,
+        status="DRAFT", rule_set=dict(models.DEFAULT_RULE_SET),
+        rule_set_version=1,
         change_note="Created by checkpoint bulk import")
-    db.add(draft)
+    db.add_all([template, draft])
     db.flush()
     return draft
 
@@ -618,25 +755,42 @@ def _apply_checkpoints(db, rows, mode, user, summary):
     summary["template_version_id"] = str(draft.id)
     summary["template_version_number"] = draft.version_number
     summary["template_status"] = draft.status
-    existing_cv = {cv.checkpoint.code.upper(): cv
-                   for cv in draft.checkpoint_versions if cv.checkpoint}
-    used_ids = {cid for (cid,) in db.query(
-        models.InspectionCheckpoint.checkpoint_id).distinct().all()}
+    # Preload once: checkpoint versions of the draft (one join query, not
+    # draft.checkpoint_versions + cv.checkpoint lazy loads), the
+    # checkpoints named in this file (one func.upper IN scan, not one
+    # scan per row), and which of those are used in inspections.
+    existing_cv = {}
+    for cv, code in db.query(models.CheckpointVersion, models.Checkpoint.code) \
+            .join(models.Checkpoint,
+                  models.Checkpoint.id ==
+                  models.CheckpointVersion.checkpoint_id) \
+            .filter(models.CheckpointVersion.template_version_id
+                    == draft.id).all():
+        existing_cv[code.upper()] = cv
+    codes = {r["data"]["checkpoint_code"].upper() for r in applicable}
+    existing = {c.code.upper(): c for c in db.query(models.Checkpoint).filter(
+        func.upper(models.Checkpoint.code).in_(codes)).all()}
+    used_ids = set()
+    if existing:
+        used_ids = {cid for (cid,) in db.execute(
+            select(models.InspectionCheckpoint.checkpoint_id)
+            .where(models.InspectionCheckpoint.checkpoint_id.in_(
+                [c.id for c in existing.values()])).distinct()).all()}
 
     # Phase 1: move every checkpoint version this import will resequence
     # out of the way so swaps cannot hit uq_cp_version_order mid-import.
     offset = 100000
     for row in applicable:
-        cv = existing_cv.get(row["data"]["checkpoint_code"])
+        cv = existing_cv.get(row["data"]["checkpoint_code"].upper())
         if cv is not None and cv.sort_order < offset:
             cv.sort_order += offset
     db.flush()
 
+    new_objects = []
     for row in applicable:
         data = row["data"]
         code = data["checkpoint_code"]
-        checkpoint = db.query(models.Checkpoint).filter(
-            func.upper(models.Checkpoint.code) == code).first()
+        checkpoint = existing.get(code.upper())
         active = bool(data.get("active_status", True))
         if checkpoint is not None and not active \
                 and checkpoint.id in used_ids:
@@ -644,26 +798,27 @@ def _apply_checkpoints(db, rows, mode, user, summary):
             summary["skipped"] += 1
             summary.setdefault("warnings", []).append(
                 f"{code}: used in inspections; deactivation refused")
-            cv = existing_cv.get(code)
+            cv = existing_cv.get(code.upper())
             if cv is not None and cv.sort_order >= offset:
                 cv.sort_order -= offset  # restore original sequence
             continue
         created = checkpoint is None
         if created:
-            checkpoint = models.Checkpoint(code=code, is_active=active)
-            db.add(checkpoint)
-            db.flush()
+            checkpoint = models.Checkpoint(id=uuid.uuid4(), code=code,
+                                           is_active=active)
+            existing[code.upper()] = checkpoint
+            new_objects.append(checkpoint)
         else:
             checkpoint.is_active = active
-        cv = existing_cv.get(code)
+        cv = existing_cv.get(code.upper())
         if cv is None:
             cv = models.CheckpointVersion(
                 checkpoint_id=checkpoint.id, template_version_id=draft.id,
                 label=data["checkpoint_name"], result_type="PASS_FAIL",
                 ng_values=["NG"], sort_order=data["sequence_number"],
                 config={})
-            db.add(cv)
-            existing_cv[code] = cv
+            new_objects.append(cv)
+            existing_cv[code.upper()] = cv
         cv.label = data["checkpoint_name"]
         if data.get("description") is not None:
             cv.instruction = data["description"]
@@ -676,7 +831,21 @@ def _apply_checkpoints(db, rows, mode, user, summary):
             config["inspection_category"] = data["inspection_category"]
         cv.config = config
         summary["created" if created else "updated"] += 1
+    db.add_all(new_objects)
     db.flush()
+
+
+def _committed_duplicate_id(db, job_id, file_sha256, entity_type,
+                            uploaded_by):
+    """Id of another COMMITTED job for the same exact file, or None.
+    Column-only so parsed_rows JSON is never loaded for this check."""
+    return db.execute(
+        select(ImportJob.id).where(
+            ImportJob.file_sha256 == file_sha256,
+            ImportJob.entity_type == entity_type,
+            ImportJob.uploaded_by == uploaded_by,
+            ImportJob.status == "COMMITTED",
+            ImportJob.id != job_id)).scalar()
 
 
 def commit_import(db: Session, job: ImportJob, user) -> dict:
@@ -685,16 +854,16 @@ def commit_import(db: Session, job: ImportJob, user) -> dict:
     if job.status == "FAILED":
         raise ApiError(409, "CONFLICT",
                        "Import job failed; re-upload the file to retry")
-    duplicate = (db.query(ImportJob)
-                 .filter(ImportJob.file_sha256 == job.file_sha256,
-                         ImportJob.entity_type == job.entity_type,
-                         ImportJob.uploaded_by == job.uploaded_by,
-                         ImportJob.status == "COMMITTED",
-                         ImportJob.id != job.id).first())
-    if duplicate:
+    # Capture primitives now: after a rollback the ORM job is expired and
+    # touching it would reload parsed_rows just to read its id.
+    job_id, file_sha256 = job.id, job.file_sha256
+    entity_type, uploaded_by, mode = job.entity_type, job.uploaded_by, job.mode
+    duplicate_id = _committed_duplicate_id(
+        db, job_id, file_sha256, entity_type, uploaded_by)
+    if duplicate_id:
         raise ApiError(409, "CONFLICT",
                        "This exact file was already imported and committed "
-                       f"(job {duplicate.id})")
+                       f"(job {duplicate_id})")
     rows = job.parsed_rows or []
     summary = {"created": 0, "updated": 0, "skipped": 0,
                "invalid": sum(1 for r in rows if r["status"] == "invalid"),
@@ -702,42 +871,84 @@ def commit_import(db: Session, job: ImportJob, user) -> dict:
                "existing": sum(1 for r in rows if r["status"] == "existing"),
                "total": len(rows)}
     try:
-        if job.entity_type == "checkpoints":
-            _apply_checkpoints(db, rows, job.mode, user, summary)
+        if entity_type == "checkpoints":
+            _apply_checkpoints(db, rows, mode, user, summary)
+        elif entity_type == "machines":
+            _apply_machines(db, rows, mode, user, summary)
         else:
-            apply_fn = _apply_machine if job.entity_type == "machines" \
-                else _apply_part
-            for row in rows:
-                if row["status"] in ("invalid", "duplicate"):
-                    summary["skipped"] += 1
-                    continue
-                apply_fn(db, row, job.mode, user, summary)
+            _apply_parts(db, rows, mode, user, summary)
         job.status = "COMMITTED"
         job.committed_at = _now()
         job.counts = {**(job.counts or {}), **summary}
-        audit(db, user, "IMPORT_COMMITTED", "import_job", job.id,
-              after={"entity": job.entity_type, "mode": job.mode,
+        audit(db, user, "IMPORT_COMMITTED", "import_job", job_id,
+              after={"entity": entity_type, "mode": mode,
                      "summary": {k: v for k, v in summary.items()
                                  if k != "warnings"}})
         db.commit()
     except ApiError:
         db.rollback()
         raise
-    except Exception as exc:  # critical failure: nothing partially applied
+    except IntegrityError:
+        # Concurrent duplicate commit: both jobs passed the check above,
+        # so the loser hits a unique constraint instead -- machines.code /
+        # parts.part_number / checkpoints.code, or the partial unique
+        # index uq_import_jobs_committed_file (the only guard that fires
+        # in create_or_update mode). That is a clean 409, not a 500, and
+        # the whole import has been rolled back (no double-creation).
+        # The job is left PREVIEWED, exactly as on the sequential
+        # duplicate path above, so a retry also returns a clean 409.
         db.rollback()
-        failed = db.query(ImportJob).filter_by(id=job.id).first()
-        if failed is not None:
-            failed.status = "FAILED"
-            db.commit()
+        duplicate_id = _committed_duplicate_id(
+            db, job_id, file_sha256, entity_type, uploaded_by)
+        if duplicate_id:
+            raise ApiError(
+                409, "IMPORT_DUPLICATE",
+                "This exact file was already imported and committed "
+                f"(job {duplicate_id})")
+        raise ApiError(
+            409, "IMPORT_DUPLICATE",
+            "Import conflicts with records created concurrently; "
+            "nothing was applied, re-preview the file to see current state")
+    except OperationalError as exc:
+        # SQLite writer-lock timeout while a concurrent commit of the
+        # same file was in flight: if that commit landed, this is the
+        # same duplicate case as above, not a server error.
+        db.rollback()
+        if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+            duplicate_id = _committed_duplicate_id(
+                db, job_id, file_sha256, entity_type, uploaded_by)
+            if duplicate_id:
+                raise ApiError(
+                    409, "IMPORT_DUPLICATE",
+                    "This exact file was already imported and committed "
+                    f"(job {duplicate_id})")
+        _mark_import_failed(db, job_id)
         raise ApiError(500, "IMPORT_FAILED",
-                       f"Import failed and was rolled back: {exc}")
+                       "Import failed and was rolled back")
+    except Exception:
+        # Critical failure: nothing partially applied. The raw exception
+        # (SQL text, constraint names) is not leaked to the client.
+        db.rollback()
+        _mark_import_failed(db, job_id)
+        raise ApiError(500, "IMPORT_FAILED",
+                       "Import failed and was rolled back")
     return summary
+
+
+def _mark_import_failed(db, job_id):
+    db.execute(update(ImportJob).where(ImportJob.id == job_id)
+               .values(status="FAILED"))
+    db.commit()
 
 
 # ---------------- error report ----------------
 def _safe_cell(value):
     text = "" if value is None else str(value)
-    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+    # Same guard as app.reports._safe: leading whitespace must not smuggle
+    # a formula past the check, and |/% are formula starts in some
+    # spreadsheet apps (Lotus/legacy import modes).
+    if text[:1] in ("\t", "\r") or \
+            text.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@", "|", "%"):
         return "'" + text  # spreadsheet formula-injection guard
     return text
 

@@ -1,5 +1,36 @@
 # Final Audit & Release-Readiness Verdict — Digital FPA Inspection System
 
+## Current evidence — reconciled 2026-12-27 (FPA-QA-017)
+
+> This section is the **single current evidence summary**. Everything
+> below it in this document is dated 2026-12-26 (or earlier) and is
+> **historical**: its counts (81 routes / 312 tests / 32 tables /
+> 23 permissions / 28 screens) describe the code as it was then and
+> must not be quoted as current. Counts below were taken personally
+> on 2026-12-27 (branch `feat/complete-system`, base commit
+> `93bdad8`; file counts are from that committed tree via
+> `git ls-tree`, so uncommitted in-flight workstreams are excluded —
+> recount at release). No result below is claimed
+> without the stated method; anything not re-run is labelled
+> unverified.
+
+| Item | Current count | How counted |
+|---|---:|---|
+| Backend API operations | **169** (140 OpenAPI paths, all under `/api/v1`) | `app.openapi()`: sum of get/post/put/patch/delete per path |
+| Database tables | **59** | `len(Base.metadata.tables)` after importing `app.main` (all model modules registered) |
+| Permissions / roles | **32 permissions, 4 roles** | `len(app.permissions.PERMISSIONS)`, `len(ROLES)` |
+| Mobile route screens | **37** route files (39 `.tsx` under `mobile/app/` incl. 2 `_layout.tsx`) | `git ls-tree -r --name-only 93bdad8 mobile/app` |
+| Machines / checkpoints (seed) | **41 machines (Moulding 29, Assembly Online 7, Firewall 5); 20 checkpoint placeholders** | `backend/app/seed.py`: `AREAS` counts 29+7+5; checkpoint loop `range(1, 21)` |
+| Backend tests | **528 test functions in 39 files**; collected count **not re-verified** in this recount (collect-only timed out under concurrent load; the earlier 814-collected figure was for the smaller 485-function suite and is stale) | AST count of `test_*` functions in `backend/tests/test_*.py` |
+| Backend tests re-run for QA-016 | **36 passed** | `pytest tests/test_password_reset_push.py tests/test_auth_logout_revocation.py tests/test_security_attacks.py tests/test_gauges.py -q` (2026-12-27) |
+| Full backend suite | **Unverified in this reconciliation** — not re-run end-to-end here; historical 312-passed claim below is dated 2026-12-26 | — |
+| Mobile / web suites | **Unverified in this reconciliation** — historical 13/16-test claims below are dated 2026-12-26 and the suites have grown since (23 mobile test files, 16 web test files at base commit) | `git ls-tree -r --name-only 93bdad8 mobile/__tests__ web/src` |
+| Postgres/Docker performance | **Blocked/unverified** — no Docker/Postgres on this machine; see `docs/PERFORMANCE.md` staging procedure | — |
+| Push notifications | **Sandbox only** — dispatch recorded, no real FCM/APNs delivery; see `docs/PUSH-AND-PASSWORD-RESET.md` | — |
+| Password reset | Implemented end-to-end 2026-12-27 (FPA-QA-016); production email needs company SMTP config | `docs/PUSH-AND-PASSWORD-RESET.md` |
+
+---
+
 Date: 2026-12-26 · Branch: `feat/complete-system` · Auditor: coordinator (evidence-based, honest vocabulary)
 
 ## Verdict
@@ -9,7 +40,7 @@ needs Ajju's explicit approval plus the company inputs and environment
 verifications listed under Blocked/Partial below. No critical or high defect is
 open in code: every QA/contract gap found was fixed and is regression-tested.
 
-## Evidence (measured this run, exact commands)
+## Evidence (measured 2026-12-26 run, exact commands) — historical, see current-evidence section above
 
 | Suite | Command | Result |
 |---|---|---|
@@ -28,13 +59,13 @@ open in code: every QA/contract gap found was fixed and is regression-tested.
 | 0 Repo discovery | Verified | docs/CHECKPOINT.md |
 | 1 Research & requirements | Verified | docs/PRD.md FR-001..133, ADR-001..017 |
 | 2 Architecture HLD/LLD | Verified | docs/HLD.md (15 modules, 14 diagrams), docs/LLD.md |
-| 3 Database | Tested | 32 tables, Alembic migrations incl. perf indexes 34b8d2585b61, seed 41 machines 29/7/5 |
-| 4 Backend FastAPI | Tested | 81 routes, status engine, RBAC 4 roles, 312 tests |
-| 5 Mobile Expo | Tested | 28 screens, offline outbox, Jest 13, screenshots; device verification Partial |
-| 6 Web portal | Tested | role-aware portal, 16 tests, build, screenshots |
+| 3 Database | Tested | 59 tables (2026-12-27 count; was 32 on 2026-12-26), Alembic migrations incl. perf indexes 34b8d2585b61, seed 41 machines 29/7/5 |
+| 4 Backend FastAPI | Tested | 169 operations / 140 paths (2026-12-27; was 81 routes), status engine, RBAC 4 roles / 32 permissions, 528 test functions in 39 files, collected not re-verified (was 312 tests) |
+| 5 Mobile Expo | Tested | 37 route screens (2026-12-27; was 28), offline outbox, 23 Jest test files at base commit (suite unverified in this recount), screenshots; device verification Partial |
+| 6 Web portal | Tested | role-aware portal, 16 test files at base commit (suite/build unverified in this recount; historical 16 passed 2026-12-26), screenshots |
 | 7 Barcode & evidence | Tested | 3 barcodes, QR verify/revoke, photo magic-byte/quarantine, checkpoint_id evidence |
 | 8 Workflow & notifications | Tested | review/revision/four-eyes, in-app notifications cursor paging; push sandbox only |
-| 9 Integration & QA | Tested | scenarios A–J, negatives, dashboard=DB, Excel/PDF cell-level, contract 81/81 |
+| 9 Integration & QA | Tested | scenarios A–J, negatives, dashboard=DB, Excel/PDF cell-level, contract 81/81 (2026-12-26 scope) |
 | 10 Security audit | Tested | OWASP API Top 10 + MASVS docs/SECURITY-AUDIT.md, 12 attack tests, extra=forbid, admin separation of duties |
 | 11 Performance | Tested (Partial) | measured 5k–50k, fixes landed; dashboard p95@50k SQLite over budget; Postgres re-run Blocked (no Docker/PG here) |
 | 12 UAT | Implemented | docs/UAT-TEST-CASES.md 45 cases + sign-off; execution by company pending |

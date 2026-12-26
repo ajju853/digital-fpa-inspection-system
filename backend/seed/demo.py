@@ -2,12 +2,23 @@
 
 Safety: synthetic data only, clearly labelled DEMO/UNAPPROVED where it
 touches quality content; refuses production/unidentified databases;
-idempotent (re-running tops up to target, never deletes); deterministic
-fixed random seed; statuses computed by the real backend status engine —
+idempotent (re-running tops up to target, never deletes; a stale demo DB
+whose latest inspection is >2 days old gets a recent-dates top-up so the
+30-day trend never goes stale); deterministic fixed random seed with
+dates relative to the seed moment (~70% stratified over the last 35 days
+ending today, ~30% over the previous ~11 months); only the 41 seeded
+machines (29/7/5) are used — E2E/test machines in a reused DB are never
+seeded onto; statuses computed by the real backend status engine —
 never hand-assigned to make numbers look nice.
 
 Usage:
   DATABASE_URL=sqlite:///./demo.db python -m seed.demo --inspections 5000 --confirm-demo
+
+Schema: the demo database is brought to the Alembic head programmatically
+(real migrations, no metadata.create_all drift). --allow-create-all is an
+explicit escape hatch for a throwaway demo DB only, still behind
+--confirm-demo + assert_safe_database, and refused when APP_ENV is
+production.
 """
 import argparse
 import hashlib
@@ -126,6 +137,13 @@ def ensure_demo_template(db):
     if template:
         tv = (db.query(models.InspectionTemplateVersion)
               .filter_by(template_id=template.id, status="PUBLISHED").first())
+        # Re-seed repair: all 20 demo checkpoints required+enabled, same
+        # mandatory gate as production templates.
+        if tv:
+            for cv in tv.checkpoint_versions:
+                cv.is_required = True
+                cv.is_enabled = True
+            db.flush()
         return tv
     template = models.InspectionTemplate(
         code="DEMO-FPA", name="DEMO Template (UNAPPROVED synthetic)",
@@ -145,7 +163,7 @@ def ensure_demo_template(db):
             label=f"DEMO Checkpoint {cp.code} [UNAPPROVED]",
             instruction="Synthetic demo instruction",
             acceptance_criteria="Synthetic demo criteria — not an official standard",
-            result_type="PASS_FAIL", is_required=(i <= 18), is_enabled=True,
+            result_type="PASS_FAIL", is_required=True, is_enabled=True,
             sort_order=i, ng_values=["NG"], photo_required=False, config={}))
     db.flush()
     return tv
@@ -159,13 +177,27 @@ def snapshot_of(cv):
             "photo_required": cv.photo_required, "config": {}}
 
 
-def generate(db, target_inspections=5000, storage_dir="./storage-demo"):
+SEEDED_MACHINE_CODES = (
+    [f"MLD-{i:02d}" for i in range(1, 30)]
+    + [f"ASM-{i:02d}" for i in range(1, 8)]
+    + [f"FWL-{i:02d}" for i in range(1, 6)])
+RECENT_DAYS = 35
+
+
+def generate(db, target_inspections=5000, storage_dir="./storage-demo", now=None):
     rng = random.Random(RNG_SEED)
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
     base_seed(db, demo_users=False)
     users = ensure_users(db, rng)
     revisions = ensure_parts(db, rng)
     tv = ensure_demo_template(db)
-    machines = db.query(models.Machine).order_by(models.Machine.code).all()
+    # Only the 41 seeded machines (29/7/5): never seed onto E2E/test
+    # machines left in a reused demo DB by e2e journeys.
+    machines = (db.query(models.Machine)
+                .filter(models.Machine.code.in_(SEEDED_MACHINE_CODES))
+                .order_by(models.Machine.code).all())
     grades = {g.code: g for g in db.query(models.SurfaceGrade).all()}
     cp_versions = sorted(tv.checkpoint_versions, key=lambda c: c.sort_order)
     inspectors = users["INSPECTOR"]
@@ -174,19 +206,45 @@ def generate(db, target_inspections=5000, storage_dir="./storage-demo"):
     existing = (db.query(models.Inspection)
                 .filter(models.Inspection.template_version_id == tv.id).count())
     to_create = max(0, target_inspections - existing)
+    freshness_topup = False
+    if to_create == 0 and existing:
+        # A reused demo DB must not go stale: if the latest demo
+        # inspection is older than 2 days, add a recent-dates batch
+        # (never deletes/rewrites history) so the 30-day trend is current.
+        from sqlalchemy import func as _func
+        latest = (db.query(_func.max(models.Inspection.created_at))
+                  .filter(models.Inspection.template_version_id == tv.id)
+                  .scalar())
+        if latest is not None:
+            if latest.tzinfo is None:
+                latest = latest.replace(tzinfo=timezone.utc)
+            if latest < now - timedelta(days=2):
+                to_create = RECENT_DAYS * 10
+                freshness_topup = True
     # Non-uniform machine weights + per-machine NG propensity (realistic skew)
     weights = [rng.uniform(0.4, 2.4) for _ in machines]
     ng_propensity = {m.id: rng.uniform(0.02, 0.30) for m in machines}
-    now = datetime.now(timezone.utc)
     created = 0
+    recent_counter = 0
     status_counts: dict[str, int] = {}
 
     for n in range(existing, existing + to_create):
         machine = rng.choices(machines, weights=weights)[0]
         inspector = rng.choice(inspectors)
         revision = rng.choice(revisions)
-        created_at = now - timedelta(days=rng.uniform(0, 365),
-                                     hours=rng.uniform(0, 23))
+        # Dates relative to seed moment: ~70% stratified day-by-day over
+        # the last RECENT_DAYS days (every recent day covered, newest
+        # today), ~30% spread over the previous ~11 months for history.
+        if freshness_topup or n % 10 < 7:
+            day_offset = recent_counter % RECENT_DAYS
+            recent_counter += 1
+            created_at = now - timedelta(days=day_offset,
+                                         hours=rng.uniform(0, 12))
+            if created == 0:
+                created_at = now - timedelta(hours=1)
+        else:
+            created_at = now - timedelta(days=rng.uniform(RECENT_DAYS, 365),
+                                         hours=rng.uniform(0, 23))
         roll = rng.random()
         # Scenario selection drives INPUTS; status comes from the engine.
         if roll < 0.05:
@@ -216,7 +274,7 @@ def generate(db, target_inspections=5000, storage_dir="./storage-demo"):
         ng_codes = set()
         if scenario == "NG":
             k = 1 if rng.random() < 0.7 else rng.randint(2, 4)
-            ng_codes = set(rng.sample([c.checkpoint.code for c in cp_versions[:18]], k))
+            ng_codes = set(rng.sample([c.checkpoint.code for c in cp_versions], k))
         cp_inputs = []
         for cv in cp_versions:
             code = cv.checkpoint.code
@@ -254,6 +312,39 @@ def generate(db, target_inspections=5000, storage_dir="./storage-demo"):
                                    "normalized_value": value,
                                    "validation_status": "VALID"})
 
+        # Mandatory barcode evidence: submitted scenarios carry READY
+        # INTERNAL/EXTERNAL/BIN_CARD barcode photos (same gate as the
+        # real submit/approve paths), sharing one synthetic demo file.
+        if scenario in ("OK", "NG", "REVIEW"):
+            shared = os.path.join(storage_dir, "demo/barcode-evidence.png")
+            if not os.path.exists(shared):
+                os.makedirs(os.path.dirname(shared), exist_ok=True)
+                with open(shared, "wb") as fh:
+                    fh.write(PNG_1PX)
+            for btype in ("INTERNAL", "EXTERNAL", "BIN_CARD"):
+                # object_key is unique per photo row; hardlink the shared
+                # synthetic file instead of writing thousands of copies.
+                object_key = (f"demo/inspections/{insp.id}/"
+                              f"barcode-{btype.lower()}.png")
+                path = os.path.join(storage_dir, object_key)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                if not os.path.exists(path):
+                    try:
+                        os.link(shared, path)
+                    except OSError:
+                        with open(path, "wb") as fh:
+                            fh.write(PNG_1PX)
+                db.add(models.InspectionPhoto(
+                    inspection_id=insp.id, photo_type=f"BARCODE_{btype}",
+                    object_key=object_key, content_type="image/png",
+                    size_bytes=len(PNG_1PX),
+                    sha256=hashlib.sha256(PNG_1PX).hexdigest(),
+                    upload_status="READY",
+                    caption=f"DEMO synthetic {btype} barcode photo",
+                    captured_at=created_at, finalized_at=created_at,
+                    uploaded_by=inspector.id,
+                    created_at=created_at, updated_at=created_at))
+
         # Photo evidence for a subset (real synthetic file in demo storage)
         if scenario in ("OK", "NG", "REVIEW") and rng.random() < 0.35:
             object_key = f"demo/inspections/{insp.id}/surface.png"
@@ -276,8 +367,13 @@ def generate(db, target_inspections=5000, storage_dir="./storage-demo"):
         elif scenario == "PENDING":
             insp.status = "PENDING"  # incomplete submission awaiting completion
         else:
-            result = calculate_status(cp_inputs, barcode_inputs, grade_code,
-                                      DEMO_RULE_SET, required_photos_ready=True)
+            result = calculate_status(
+                cp_inputs, barcode_inputs, grade_code, DEMO_RULE_SET,
+                required_photos_ready=True,
+                # Synthetic DEMO/UNAPPROVED dataset only (this generator
+                # refuses production databases): demo checkpoints may
+                # drive demo statuses, never production approvals.
+                allow_unapproved_demo=True)
             assert result["status"], f"engine incomplete for {scenario}: {result['missing']}"
             insp.status = result["status"]
             insp.status_reasons = result["reasons"]
@@ -313,7 +409,12 @@ def generate(db, target_inspections=5000, storage_dir="./storage-demo"):
         if created % 500 == 0:
             db.commit()
     db.commit()
+    from sqlalchemy import func as _func
+    latest = (db.query(_func.max(models.Inspection.created_at))
+              .filter(models.Inspection.template_version_id == tv.id).scalar())
     return {"created": created, "existing_before": existing,
+            "freshness_topup": freshness_topup,
+            "latest_inspection_at": latest.isoformat() if latest else None,
             "status_counts_created": status_counts,
             "users": {k: len(v) for k, v in users.items()},
             "parts": len(revisions), "machines": len(machines)}
@@ -324,14 +425,37 @@ def main():
     parser.add_argument("--inspections", type=int, default=5000)
     parser.add_argument("--confirm-demo", action="store_true",
                         help="required: confirms this is a demo/test database")
+    parser.add_argument("--allow-create-all", action="store_true",
+                        help="throwaway demo DB only: create tables from "
+                             "SQLAlchemy metadata instead of running "
+                             "Alembic migrations (still requires "
+                             "--confirm-demo and a safe demo DATABASE_URL)")
     args = parser.parse_args()
     if not args.confirm_demo:
         raise SystemExit("Refusing: pass --confirm-demo for an isolated demo/test DB.")
+    from app.config import Settings
+    if Settings().is_production:
+        raise SystemExit(
+            "ABORT: APP_ENV is production. Demo seed refused regardless "
+            "of DATABASE_URL.")
     url = os.getenv("DATABASE_URL", "sqlite:///./demo.db")
     assert_safe_database(url)
     print(f"Seeding DEMO dataset into {url.split('@')[-1]} ...")
-    engine = create_engine(url)
-    Base.metadata.create_all(bind=engine)
+    if args.allow_create_all:
+        print("WARNING: --allow-create-all: creating schema from metadata, "
+              "bypassing Alembic (demo DB only).")
+        # Register every model module so create_all covers all tables,
+        # not just the core ones generate() touches.
+        from app import bulk_import_models, fpa_trigger_models  # noqa: F401
+        from app import gauge_models, golden_sample_models  # noqa: F401
+        from app import i18n_models  # noqa: F401
+        from app.intelligence import models as _intelligence_models  # noqa: F401
+        engine = create_engine(url)
+        Base.metadata.create_all(bind=engine)
+    else:
+        from app.schema_guard import run_alembic_upgrade
+        run_alembic_upgrade(url)
+        engine = create_engine(url)
     db = sessionmaker(bind=engine)()
     summary = generate(db, target_inspections=args.inspections,
                        storage_dir=os.getenv("STORAGE_DIR", "./storage-demo"))

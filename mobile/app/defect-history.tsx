@@ -51,7 +51,7 @@ export default function DefectHistory() {
         contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load({}, true)} tintColor={C.primary} />}
         ListHeaderComponent={<>
-          <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4 }}>Defect history</Text>
+          {/* Header already carries the title — no in-page duplicate. */}
           <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
             Past NG checkpoint results{params.machine_code && machineId ? ` for machine ${params.machine_code}` : ''}, newest first.
           </Text>
@@ -59,8 +59,8 @@ export default function DefectHistory() {
             placeholder="e.g. checkpoint code from an alert" autoCapitalize="characters" autoCorrect={false}
             returnKeyType="search" onSubmitEditing={applyFilter} />
           <View style={{ flexDirection: 'row', gap: S.sm, marginBottom: S.md }}>
-            <View style={{ flex: 1 }}><GhostButton title="Apply filter" icon="search" onPress={applyFilter} /></View>
-            {hasFilter ? <View style={{ flex: 1 }}><GhostButton title="Clear filters" icon="x" onPress={clearFilters} /></View> : null}
+            <View style={{ flex: 1 }}><GhostButton size="small" title="Apply filter" icon="search" onPress={applyFilter} /></View>
+            {hasFilter ? <View style={{ flex: 1 }}><GhostButton size="small" title="Clear filters" icon="x" onPress={clearFilters} /></View> : null}
           </View>
           {error ? <ErrorBox message={error} onRetry={() => load()} /> : null}
         </>}
@@ -73,7 +73,7 @@ export default function DefectHistory() {
         renderItem={({ item }) => (
           <Card style={{ marginBottom: S.sm, borderLeftWidth: 5, borderLeftColor: C.ng }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
-              <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>
+              <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', flexShrink: 1, lineHeight: 21 }} numberOfLines={2}>
                 Checkpoint {item.checkpoint_code ?? '—'}
               </Text>
               <StatusPill status={item.status} />

@@ -6,7 +6,7 @@ import {
   EmptyState, ErrorState, Icon, PageHead, SkeletonRows, StatusPill, errText, fmtDate, useToast,
 } from '../ui';
 import {
-  IMPORT_MODES, ROW_STATUS_META, allowedEntities, canCommit, commitBlockedReason, commitImport,
+  IMPORT_MODES, MAX_IMPORT_BYTES, ROW_STATUS_META, allowedEntities, canCommit, commitBlockedReason, commitImport,
   countsText, downloadImportErrors, downloadTemplate, entityLabel, fetchImportHistory,
   formatRowValues, importErrorText, previewImport, uploadedByLabel, validateImportFile,
   type ImportCommitResult, type ImportEntity, type ImportMode, type ImportPreview, type PreviewRowStatus,
@@ -28,19 +28,24 @@ export default function BulkImport() {
   const [dragOver, setDragOver] = useState(false);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [previewMode, setPreviewMode] = useState<ImportMode>('create_only');
+  const [previewEntity, setPreviewEntity] = useState<ImportEntity | null>(null);
   const [result, setResult] = useState<ImportCommitResult | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [downloading, setDownloading] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false); // validate/commit in flight: inputs locked
 
   const history = useQuery({ queryKey: ['import-history'], queryFn: fetchImportHistory });
 
   // Any change to entity/mode/file invalidates the preview: a stale job must
   // never be committable against different inputs than it was validated with.
-  function resetPreview() { setPreview(null); setResult(null); setStatusFilter('ALL'); }
-  function pickEntity(next: ImportEntity) { setEntity(next); resetPreview(); }
-  function pickMode(next: ImportMode) { setMode(next); resetPreview(); }
+  function resetPreview() {
+    setPreview(null); setPreviewEntity(null); setResult(null); setStatusFilter('ALL');
+  }
+  function pickEntity(next: ImportEntity) { if (!busy) { setEntity(next); resetPreview(); } }
+  function pickMode(next: ImportMode) { if (!busy) { setMode(next); resetPreview(); } }
   function pickFile(next: File | null) {
+    if (busy) return;
     resetPreview();
     if (!next) { setFile(null); return; }
     const problem = validateImportFile(next);
@@ -49,6 +54,9 @@ export default function BulkImport() {
   }
   function onDrop(e: DragEvent) {
     e.preventDefault(); setDragOver(false);
+    if ((e.dataTransfer.files?.length ?? 0) > 1) {
+      toast('error', 'Drop one .xlsx file at a time.'); return;
+    }
     pickFile(e.dataTransfer.files?.[0] ?? null);
   }
 
@@ -63,8 +71,11 @@ export default function BulkImport() {
 
   const validate = useMutation({
     mutationFn: () => previewImport(activeEntity!, file!, mode),
+    onMutate: () => setBusy(true),
+    onSettled: () => setBusy(false),
     onSuccess: (p) => {
-      setPreview(p); setPreviewMode(mode); setResult(null); setStatusFilter('ALL');
+      setPreview(p); setPreviewMode(mode); setPreviewEntity(activeEntity);
+      setResult(null); setStatusFilter('ALL');
       toast(p.invalid_count > 0 ? 'info' : 'success',
         `Validated ${p.total} rows — ${p.valid_count} valid, ${p.invalid_count} invalid, ${p.duplicate_count} duplicate, ${p.existing_count} existing. Nothing imported yet.`);
       qc.invalidateQueries({ queryKey: ['import-history'] });
@@ -73,11 +84,16 @@ export default function BulkImport() {
   });
 
   const commit = useMutation({
-    mutationFn: () => commitImport(activeEntity!, preview!.job_id),
+    // Commit against the entity the preview was validated for, never
+    // whatever happens to be selected when the button is clicked.
+    mutationFn: () => commitImport(previewEntity ?? activeEntity!, preview!.job_id),
+    onMutate: () => setBusy(true),
+    onSettled: () => setBusy(false),
     onSuccess: (r) => {
       setResult(r);
       toast(r.failed > 0 ? 'info' : 'success',
-        `Import complete — ${r.created} created, ${r.updated} updated, ${r.skipped} skipped, ${r.failed} failed.`);
+        `Import complete — ${r.created} created, ${r.updated} updated, ${r.skipped} skipped`
+        + (r.failed > 0 ? ` (including ${r.failed} invalid/duplicate).` : '.'));
       qc.invalidateQueries({ queryKey: ['import-history'] });
       qc.invalidateQueries({ queryKey: ['machines'] });
       qc.invalidateQueries({ queryKey: ['parts'] });
@@ -89,7 +105,7 @@ export default function BulkImport() {
 
   function confirmCommit() {
     if (!preview || !activeEntity) return;
-    const label = entityLabel(activeEntity);
+    const label = entityLabel(previewEntity ?? activeEntity);
     const updates = previewMode === 'create_or_update' ? ` and update ${preview.existing_count} existing` : '';
     if (window.confirm(
       `Import ${label} now? This will create ${preview.valid_count} new record(s)${updates}. `
@@ -144,7 +160,7 @@ export default function BulkImport() {
             <div className="chip-row" role="group" aria-label="Entity to import">
               {allowed.map((e) => (
                 <button key={e.id} type="button" aria-pressed={activeEntity === e.id}
-                  className={`chip ${activeEntity === e.id ? 'active' : ''}`} onClick={() => pickEntity(e.id)}>
+                  disabled={busy} className={`chip ${activeEntity === e.id ? 'active' : ''}`} onClick={() => pickEntity(e.id)}>
                   <Icon name={e.icon} size={14} /> {e.label}
                 </button>
               ))}
@@ -156,7 +172,7 @@ export default function BulkImport() {
             <div className="chip-row" role="group" aria-label="Import mode">
               {IMPORT_MODES.map((m) => (
                 <button key={m.id} type="button" aria-pressed={mode === m.id}
-                  className={`chip ${mode === m.id ? 'active' : ''}`} onClick={() => pickMode(m.id)}>
+                  disabled={busy} className={`chip ${mode === m.id ? 'active' : ''}`} onClick={() => pickMode(m.id)}>
                   {m.label}
                 </button>
               ))}
@@ -172,17 +188,17 @@ export default function BulkImport() {
           {file ? (
             <>
               <h3 style={{ fontSize: 15.5 }}>{file.name}</h3>
-              <p>{Math.max(1, Math.round(file.size / 1024))} KB · ready to validate against {meta.label} ({IMPORT_MODES.find((m) => m.id === mode)?.label}).</p>
+              <p>{file.size >= 1024 * 1024 ? `${(file.size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`} · ready to validate against {meta.label} ({IMPORT_MODES.find((m) => m.id === mode)?.label}).</p>
               <div className="chip-row" style={{ justifyContent: 'center' }}>
-                <button type="button" className="btn btn-sm" onClick={() => fileInput.current?.click()}>Choose a different file</button>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => pickFile(null)}>Remove</button>
+                <button type="button" className="btn btn-sm" disabled={busy} onClick={() => fileInput.current?.click()}>Choose a different file</button>
+                <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => pickFile(null)}>Remove</button>
               </div>
             </>
           ) : (
             <>
               <h3 style={{ fontSize: 15.5 }}>Drag &amp; drop your .xlsx file here</h3>
-              <p>Use the downloaded {meta.label.toLowerCase()} template so columns match. Max 10 MB. Validation never writes data — you review every row first.</p>
-              <button type="button" className="btn btn-primary" onClick={() => fileInput.current?.click()}>
+              <p>Use the downloaded {meta.label.toLowerCase()} template so columns match. Max {MAX_IMPORT_BYTES / (1024 * 1024)} MB, up to 5,000 rows. Validation never writes data — you review every row first.</p>
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => fileInput.current?.click()}>
                 <Icon name="upload" size={15} /> Choose File
               </button>
             </>
@@ -226,10 +242,15 @@ export default function BulkImport() {
             <div className="banner banner-info" role="status">
               <Icon name="check" size={18} />
               <div>
-                <b>Import complete — {result.created} created · {result.updated} updated · {result.skipped} skipped · {result.failed} failed</b>
+                <b>Import complete — {result.created} created · {result.updated} updated · {result.skipped} skipped
+                  {result.failed > 0 ? ` (including ${result.failed} invalid/duplicate)` : ''}</b>
                 {result.errors.length > 0
-                  ? result.errors.map((e, i) => <div key={i} className="small">{importErrorText(e)}</div>)
-                  : 'All applied rows were written successfully.'}
+                  ? <>
+                      {result.errors.slice(0, 20).map((e, i) => <div key={i} className="small">{importErrorText(e)}</div>)}
+                      {result.errors.length > 20 && (
+                        <div className="small">…and {result.errors.length - 20} more — download the error report for the full list.</div>)}
+                    </>
+                  : <div className="small">All applied rows were written successfully.</div>}
               </div>
             </div>
           ) : blocked ? (
@@ -260,7 +281,7 @@ export default function BulkImport() {
               })}
             </div>
             <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {(preview.invalid_count > 0 || preview.duplicate_count > 0) && (
+              {(preview.invalid_count > 0 || preview.duplicate_count > 0 || preview.existing_count > 0) && (
                 <button type="button" className="btn" disabled={downloading === 'errors'}
                   onClick={() => runDownload('errors', () => downloadImportErrors(preview.job_id),
                     `${activeEntity}-import-errors.xlsx`, 'Error report downloaded')}>
@@ -271,7 +292,7 @@ export default function BulkImport() {
                 disabled={!canCommit(preview, previewMode) || committed || commit.isPending}
                 onClick={confirmCommit}>
                 {commit.isPending ? <span className="spinner" /> : <Icon name="check" size={15} />}
-                {commit.isPending ? 'Importing…' : committed ? 'Imported' : `Confirm Import (${meta.label})`}
+                {commit.isPending ? 'Importing…' : committed ? 'Imported' : `Confirm Import (${entityLabel(previewEntity ?? activeEntity)})`}
               </button>
             </div>
           </div>
@@ -294,8 +315,8 @@ export default function BulkImport() {
                         <td className="num td-main">{r.row_number}</td>
                         <td><span className={`pill pill-${ROW_STATUS_META[r.status]?.cls ?? 'muted'}`}>
                           <i className="pill-dot" />{ROW_STATUS_META[r.status]?.label ?? r.status}</span></td>
-                        <td className="small">{formatRowValues(r.values)}</td>
-                        <td className="small" style={r.errors.length ? { color: 'var(--ng)' } : undefined}>
+                        <td className="small" style={{ overflowWrap: 'anywhere' }}>{formatRowValues(r.values)}</td>
+                        <td className="small" style={{ overflowWrap: 'anywhere', ...(r.errors.length ? { color: 'var(--ng)' } : {}) }}>
                           {r.errors.length ? r.errors.join(' · ') : '—'}
                         </td>
                       </tr>
@@ -310,8 +331,8 @@ export default function BulkImport() {
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         <div className="card-head" style={{ padding: '20px 22px 0' }}>
           <div><h2>Import History</h2><div className="sub">Every validation and import job, with its error report</div></div>
-          <button type="button" className="btn btn-sm right" onClick={() => history.refetch()}>
-            <Icon name="refresh" size={14} /> Refresh
+          <button type="button" className="btn btn-sm right" disabled={history.isFetching} onClick={() => history.refetch()}>
+            <Icon name="refresh" size={14} /> {history.isFetching ? 'Refreshing…' : 'Refresh'}
           </button>
         </div>
         <div style={{ padding: '0 22px 20px' }}>
@@ -330,7 +351,7 @@ export default function BulkImport() {
                         <td className="mono small">{h.file_name}</td>
                         <td><StatusPill status={h.status} /></td>
                         <td className="small muted">{countsText(h.counts)}</td>
-                        <td>{uploadedByLabel(h.uploaded_by)}</td>
+                        <td>{uploadedByLabel(h.uploaded_by, h.uploaded_by_username)}</td>
                         <td className="muted">{fmtDate(h.created_at)}</td>
                         <td style={{ textAlign: 'right' }}>
                           <button type="button" className="btn btn-sm" disabled={downloading === h.id}

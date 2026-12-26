@@ -6,6 +6,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 _tmp = tempfile.mkdtemp(prefix="fpa-test-")
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
 os.environ["STORAGE_DIR"] = os.path.join(_tmp, "storage")
+# Explicit dev mode: tests use a throwaway SQLite DB, so opt into the
+# dev-only AUTO_CREATE_SCHEMA escape hatch (production startup verifies
+# the Alembic head instead and refuses this flag).
+os.environ["APP_ENV"] = "development"
+os.environ["AUTO_CREATE_SCHEMA"] = "1"
 os.environ["SEED_DEMO_USERS"] = "1"
 os.environ["DEMO_USER_PASSWORD"] = "ChangeMe@123"
 
@@ -55,8 +60,54 @@ def login(client, username, password="ChangeMe@123",
     return body
 
 
-@pytest.fixture(scope="session")
-def tokens(client):
+@pytest.fixture(scope="module", autouse=True)
+def _reset_db_per_module(client):
+    """Test isolation: every test module starts from the pristine seeded
+    state (41 machines 29/7/5, 20 checkpoints, demo users, default
+    settings). Modules mutate global state (extra machines, published
+    templates, settings, inspections); without this reset later modules
+    fail on earlier modules' leftovers — order-dependence, not product
+    bugs. Assertions are unchanged; each module simply gets the same
+    starting state it has when run alone."""
+    from app.database import Base, SessionLocal, engine
+    from app.rate_limit import reset_rate_limits
+    from app.routers_platform import _DASHBOARD_CACHE
+    from app.seed import seed
+    from app.intelligence.common import ensure_defaults
+
+    engine.dispose()
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        seed(db)
+        ensure_defaults(db)
+        db.commit()
+    finally:
+        db.close()
+    _DASHBOARD_CACHE.clear()
+    # Rate-limit buckets are process-wide; a module must not inherit
+    # another module's request counts (finding 4 limiter).
+    reset_rate_limits()
+    _CHANGED_PASSWORDS.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits_per_test():
+    """Limit-aware isolation (finding 4): rate-limit buckets are
+    process-wide and time-windowed, so a fast module doing 50+
+    bulk-import/report calls would otherwise trip production defaults
+    depending on machine speed. Each test starts with empty buckets;
+    tests that verify limiting tighten limits explicitly."""
+    from app.rate_limit import reset_rate_limits
+    reset_rate_limits()
+    yield
+    reset_rate_limits()
+
+
+@pytest.fixture(scope="module")
+def tokens(client, _reset_db_per_module):
     return {name: login(client, name) for name in
             ("admin", "inspector01", "qe01", "qm01")}
 

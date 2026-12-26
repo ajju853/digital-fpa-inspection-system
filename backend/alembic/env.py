@@ -16,8 +16,18 @@ from app import gauge_models  # noqa: F401  (gauge calibration tracker tables)
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
-config.set_main_option("sqlalchemy.url",
-                       os.getenv("DATABASE_URL", "sqlite:///./fpa.db"))
+# URL precedence: an explicitly passed programmatic URL
+# (app.schema_guard.run_alembic_upgrade / demo seed, flagged via
+# config.attributes) wins over everything; otherwise DATABASE_URL
+# (CLI/deploy) wins over the alembic.ini default. Escape % for
+# ConfigParser interpolation.
+if config.attributes.get("explicit_database_url"):
+    pass
+elif os.getenv("DATABASE_URL"):
+    config.set_main_option(
+        "sqlalchemy.url", os.environ["DATABASE_URL"].replace("%", "%%"))
+elif not config.get_main_option("sqlalchemy.url"):
+    config.set_main_option("sqlalchemy.url", "sqlite:///./fpa.db")
 target_metadata = Base.metadata
 
 # DESC-ordered perf indexes (migration 34b8d2585b61): SQLite reflection

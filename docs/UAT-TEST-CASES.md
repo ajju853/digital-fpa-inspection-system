@@ -7,12 +7,19 @@
 | Status vocabulary | **Implemented** = present in code · **Partial** = present with stated limits · **Planned** = not yet built |
 | Source of truth | `docs/PRD.md`, `docs/UI-ROLE-MATRIX.md`, backend API. Where this manual and the app differ, the app/backend behaviour prevails and this manual must be corrected. |
 
-> **Important — DEMO configuration:** As seeded, the 20 checkpoints are placeholders
-> (`CP-01` … `CP-20 — [QE TO CONFIGURE]`, disabled) and the decision rules
-> (`ng_policy`, Grade A/B/C `grade_policy`) are **unconfigured**. By design the
-> system never guesses an approval: a submitted inspection routes to
-> **UNDER_REVIEW** until the Quality Engineer configures real checkpoints/rules
-> and the Quality Manager publishes them. This is correct behaviour, not a fault.
+> **Important — placeholder checkpoints:** The 20 seeded checkpoints are
+> unapproved placeholders, never approved quality criteria. In **production**
+> (`APP_ENV=production`) they are seeded **disabled and not required**
+> (`CP-01` … `CP-20 — [QE TO CONFIGURE]`), startup never re-enables a
+> placeholder template QE/admin disabled, a placeholder version cannot be
+> published, and no inspection can be approved (auto or manual) on
+> placeholder/no configured criteria. Only in **demo** mode (non-production
+> with `SEED_DEMO_USERS=1`) are they enabled+required so the demo flow works,
+> labelled `DEMO Checkpoint CP-NN [UNAPPROVED] [QE TO CONFIGURE]`. Decision
+> rules (`ng_policy`, Grade A/B/C `grade_policy`) are likewise
+> **unconfigured**: a submitted inspection routes to **UNDER_REVIEW** until
+> the Quality Engineer configures real checkpoints/rules and the Quality
+> Manager publishes them. This is correct behaviour, not a fault.
 
 ## 1. Purpose and rules
 User Acceptance Testing verifies the system against `docs/PRD.md` acceptance
@@ -50,7 +57,7 @@ Build/commit ______ · Date ______ · Testers ______
 | UAT-14 | Barcode lookup / traceability | Web search or R5 report by a barcode value | Correct inspection found with all 3 barcode values | ☐ |
 | UAT-15 | Checkpoints OK/NG + progress | Complete enabled checkpoints, mix OK/NG | Progress counts correctly; instruction/criteria visible; back-navigation edits draft answers | ☐ |
 | UAT-16 | NG without remark/photo | Mark NG, leave remark empty (and photo where required), try submit | Blocked in app and backend; missing list names the checkpoint | ☐ |
-| UAT-17 | DEMO placeholder behaviour | Fresh seed: open checklist; submit a complete inspection | CP-01…CP-20 placeholders hidden/not required; result UNDER_REVIEW with reason, never APPROVED | ☐ |
+| UAT-17 | Placeholder behaviour | Production seed: open checklist. Demo seed (`SEED_DEMO_USERS=1`, non-production): submit a complete inspection | Production: CP-01…CP-20 placeholders disabled/hidden/not required, publish+approve on placeholders blocked. Demo: placeholders enabled, labelled DEMO/UNAPPROVED/[QE TO CONFIGURE]; result UNDER_REVIEW with reason, never auto-APPROVED | ☐ |
 | UAT-18 | Surface grade A/B/C | Open grade screen, compare reference photos, select grade, capture photo | References + criteria shown; grade + reference version recorded; unconfigured policy → UNDER_REVIEW | ☐ |
 | UAT-19 | Photo evidence | Capture barcode/checkpoint/grade photos; preview/retake in draft | Photos attached to correct slots; retake replaces in draft; QE sees thumbnails + full size | ☐ |
 | UAT-20 | Invalid photo upload | Attempt to upload a non-image/oversized file via API/test build | Rejected/quarantined server-side; inspection unaffected | ☐ |

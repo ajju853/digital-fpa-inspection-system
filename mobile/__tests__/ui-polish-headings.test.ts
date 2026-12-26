@@ -1,0 +1,127 @@
+/**
+ * UI polish regressions: duplicate in-page headings removed (nav header
+ * already titles the screen), checklist footer fits 390px, compact
+ * checkpoint rows / OK-NG targets, manual-entry reason only in manual
+ * mode, compact grades empty state + violet Grade C, summary Review &
+ * submit disabled while missing items block submit. No bulk marking.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import { shouldShowManualReason } from '../src/lib/barcodes';
+import { missingItems } from '../src/lib/completeness';
+import { GRADE_COLORS } from '../src/lib/grades';
+import { C } from '../src/theme';
+
+const MOBILE = path.join(__dirname, '..');
+const read = (rel: string) => fs.readFileSync(path.join(MOBILE, rel), 'utf8');
+
+describe('duplicate headings removed, chips kept', () => {
+  it('checklist: no "Checkpoints" body heading, progress chip stays', () => {
+    const s = read('app/checklist.tsx');
+    expect(s).not.toContain("t('checklist.title')");
+    expect(s).toContain("t('checklist.done'");
+    expect(s).toContain('<ProgressBar');
+  });
+  it('grades: "Surface grade references" not repeated in body', () => {
+    const s = read('app/grades.tsx');
+    expect(s).not.toContain('>Surface grade references<');
+    expect(s).toContain('grade never auto-decides approval');
+  });
+  it('summary: no "Summary" body heading, status chip row stays', () => {
+    const s = read('app/summary.tsx');
+    expect(s).not.toContain('>Summary<');
+    expect(s).toContain('<StatusPill');
+    expect(s).toContain("'DRAFT'");
+  });
+  it('barcode verify/photos: headings not duplicated under nav title', () => {
+    expect(read('app/barcode-verify.tsx')).not.toContain('>Verify barcodes<');
+    expect(read('app/barcode-photos.tsx')).not.toContain('>Barcode photos<');
+  });
+});
+
+describe('checklist footer + compact rows', () => {
+  it('Next pending compact/shrinkable, Save flexes with minWidth 0', () => {
+    const s = read('app/checklist.tsx');
+    expect(s).toContain('flexShrink: 1');
+    expect(s).toContain("flex: 1, minWidth: 0");
+    expect(s).toContain("t('checklist.nextPending')");
+    expect(s).toContain("t('checklist.saveContinue'");
+    expect(s).not.toMatch(/mark all/i);
+  });
+  it('row padding/font reduced; OK/NG row targets stay >= 44px', () => {
+    const s = read('app/checklist.tsx');
+    expect(s).toContain('paddingVertical: 8, paddingHorizontal: 10');
+    expect(s).toContain('fontSize: 14');
+    const okng = read('src/components/okng.tsx');
+    expect(okng).toContain('row ? 52'); // height
+    expect(okng).toContain('width: row ? 60');
+    expect(okng).toContain('okNgSelectionStyle'); // solid selected states
+  });
+});
+
+describe('manual-entry reason only in manual mode', () => {
+  it('visibility helper: hidden until manual mode', () => {
+    expect(shouldShowManualReason(false)).toBe(false);
+    expect(shouldShowManualReason(true)).toBe(true);
+  });
+  it('barcode step renders reason field only for a pending manual code', () => {
+    const s = read('app/barcode/[step].tsx');
+    // Not passed unconditionally into the scanner heading area.
+    expect(s).not.toContain('belowHeading');
+    expect(s).toContain('manualEntryNeedsReason');
+    expect(s).toContain('setPendingManual(v.value)');
+    const gate = s.indexOf('{pendingManual ? (');
+    const field = s.indexOf('Manual-entry reason (required)');
+    expect(gate).toBeGreaterThan(-1);
+    expect(field).toBeGreaterThan(gate); // field inside the manual-only card
+    expect(s).toContain("disabled={!reason.trim()}");
+    expect(s).toContain('Save manual code');
+  });
+});
+
+describe('grades empty state + Grade C violet + equal cards', () => {
+  it('compact top-aligned empty state, fixed-height equal cards', () => {
+    const s = read('app/grades.tsx');
+    expect(s).toContain('No Grade {tab} reference photos yet');
+    expect(s).toContain('size={40}');
+    expect(s).toContain('height: 72');
+    expect(s).not.toContain('<EmptyState');
+  });
+  it('Grade C is violet, distinct from amber B and NG red', () => {
+    expect(GRADE_COLORS.C).toBe('#5925DC');
+    expect(GRADE_COLORS.C).not.toBe(GRADE_COLORS.B);
+    expect(GRADE_COLORS.C).not.toBe(C.ngDark);
+  });
+});
+
+describe('summary Review & submit disabled state', () => {
+  it('button disabled while submit blockers remain, with hint', () => {
+    const s = read('app/summary.tsx');
+    expect(s).toContain('const submitBlocked = submitBlockers.length > 0');
+    expect(s).toContain('title="Review & submit"');
+    expect(s).toContain('disabled={submitBlocked}');
+    expect(s).toContain('Complete the missing items above to submit.');
+  });
+  it('sync-resolvable items do not block (offline-complete can queue)', () => {
+    const s = read('app/summary.tsx');
+    expect(s).toContain("!m.includes('Not created on server')");
+    expect(s).toContain("!m.includes('not uploaded yet')");
+    // Logic check against the real completeness source: an otherwise
+    // complete offline draft only misses the server-creation item.
+    const photo = (t: string) => ({ uri: `file://${t}.jpg`, photo_type: t, serverPhotoId: 'p1' });
+    const draft: any = {
+      machine: {}, part: {}, revision: {}, batchLot: 'L1', gradeId: 'g1',
+      barcodes: ['INTERNAL', 'EXTERNAL', 'BIN_CARD'].map((t) => ({ barcode_type: t, value: 'ABC12345', scan_source: 'SCAN' })),
+      checkpoints: [], results: {},
+      photoUris: [photo('BARCODE_INTERNAL'), photo('BARCODE_EXTERNAL'), photo('BARCODE_BIN_CARD')],
+    };
+    expect(missingItems(draft)).toEqual(['Not created on server yet (offline)']);
+    const incomplete = { ...draft, serverId: 's1', gradeId: undefined };
+    expect(missingItems(incomplete)).toContain('Surface grade not selected');
+  });
+  it('machine/value rows wrap cleanly with smaller value font', () => {
+    const s = read('app/summary.tsx');
+    expect(s).toContain("alignItems: 'flex-start'");
+    expect(s).toContain('fontSize: 14, lineHeight: 19, flex: 1');
+  });
+});

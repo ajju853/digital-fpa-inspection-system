@@ -4,14 +4,43 @@ import hashlib
 import math
 import json
 import re
+import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 from . import models
+from .config import Settings
 
 SEVERITY = {"PASS": 0, "APPROVE": 0, "WARN": 0, "REVIEW": 1, "REJECT": 2}
+
+# Labels that mark a checkpoint as unapproved placeholder content, never
+# approved quality criteria. ``DEMO`` is matched as a whole word so a real
+# checkpoint such as "Demoulding check" is not misclassified.
+_QE_PLACEHOLDER_RE = re.compile(r"QE TO CONFIGURE", re.IGNORECASE)
+_UNAPPROVED_RE = re.compile(r"\bUNAPPROVED\b|\bDEMO\b", re.IGNORECASE)
+_SEEDED_PLACEHOLDER_RE = re.compile(r"^Checkpoint CP-\d+", re.IGNORECASE)
+
+
+def is_production_env() -> bool:
+    """True when APP_ENV/ENVIRONMENT says production. Read fresh from the
+    environment (not the cached startup settings) so the placeholder
+    safety gates fail closed if the process environment says production."""
+    return Settings().is_production
+
+
+def is_placeholder_label(label) -> bool:
+    """True for seeded/unapproved placeholder checkpoint labels:
+    ``[QE TO CONFIGURE]``, ``DEMO``/``UNAPPROVED`` synthetic labels, or the
+    bare seeded ``Checkpoint CP-NN`` form."""
+    text = str(label or "").strip()
+    if not text:
+        return True
+    return bool(_QE_PLACEHOLDER_RE.search(text)
+                or _UNAPPROVED_RE.search(text)
+                or _SEEDED_PLACEHOLDER_RE.match(text))
 
 
 def _max_severity(a: str, b: str) -> str:
@@ -56,19 +85,31 @@ def evaluate_checkpoint(snapshot: dict, result_value, numeric_value) -> str:
     return "PASS"
 
 
-def checkpoint_is_configured(snapshot: dict) -> bool:
+def checkpoint_is_configured(snapshot: dict,
+                             allow_unapproved_demo: bool = False) -> bool:
     """A checkpoint counts as configured only when Quality has given it real
-    content: a non-placeholder label or explicit limits/ng_values."""
-    label = snapshot.get("label", "")
-    if label and "QE TO CONFIGURE" not in label and not label.startswith("Checkpoint CP-"):
-        return True
-    return bool(snapshot.get("ng_values") or snapshot.get("numeric_min") is not None
-                or snapshot.get("numeric_max") is not None)
+    content. A placeholder label (``[QE TO CONFIGURE]`` / seeded
+    ``Checkpoint CP-NN``) is NEVER configured — a seeded ``ng_values=["NG"]``
+    default does not turn placeholder content into approved criteria.
+    ``DEMO``/``UNAPPROVED`` synthetic checkpoints count only when the caller
+    explicitly allows unapproved demo content (demo dataset generation /
+    non-production submit); they are never configured in production."""
+    label = str(snapshot.get("label") or "").strip()
+    if not label or _QE_PLACEHOLDER_RE.search(label) \
+            or _SEEDED_PLACEHOLDER_RE.match(label):
+        return False
+    if _UNAPPROVED_RE.search(label) and not allow_unapproved_demo:
+        return False
+    # A real QE-supplied label is authoritative even if seed metadata in
+    # config still says placeholder (cloned draft versions carry it until
+    # QE saves; the label is the configured content).
+    return True
 
 
 def calculate_status(checkpoints: list[dict], barcodes: list[dict],
                      grade_code: str | None, rule_set: dict,
-                     required_photos_ready: bool = True) -> dict:
+                     required_photos_ready: bool = True,
+                     allow_unapproved_demo: bool = False) -> dict:
     """Pure status engine. checkpoints: [{code, snapshot, result_value,
     numeric_value}]; barcodes: [{barcode_type, validation_status}].
     Returns {status, reasons[], verdicts{code: verdict}, missing[]}.
@@ -151,8 +192,19 @@ def calculate_status(checkpoints: list[dict], barcodes: list[dict],
         reasons.append({"code": "BARCODE_INVALID_FORMAT",
                         "message": "Barcode format invalid; routed to Quality Engineer"})
 
-    unconfigured = [c["code"] for c in enabled if not checkpoint_is_configured(c["snapshot"])]
-    if unconfigured or not rule_set.get("rules_configured", False):
+    unconfigured = [c["code"] for c in enabled
+                    if not checkpoint_is_configured(
+                        c["snapshot"],
+                        allow_unapproved_demo=allow_unapproved_demo)]
+    configured_enabled = [c for c in enabled
+                          if checkpoint_is_configured(
+                              c["snapshot"],
+                              allow_unapproved_demo=allow_unapproved_demo)]
+    if unconfigured or not configured_enabled \
+            or not rule_set.get("rules_configured", False):
+        # No enabled configured checkpoint at all (e.g. production seed
+        # placeholders still disabled) also routes to review: an inspection
+        # must never auto-approve on placeholder/no criteria.
         # Cannot auto-approve what Quality has not defined (LLD §7.3).
         decision = _max_severity(decision, "REVIEW")
         reasons.append({"code": "RULES_NOT_CONFIGURED",
@@ -191,33 +243,105 @@ def validate_barcode_format(value: str, pattern: str | None) -> bool:
 
 
 # ---------------- Audit & notifications ----------------
+# Serialized chain append (FPA-QA-008): two concurrent transactions
+# used to read the same head and fork the chain (two children of one
+# prev_hash). Appends now serialize on a transaction-scoped lock —
+# PostgreSQL advisory xact lock (held to commit, same pattern as
+# inspection-number allocation), SQLite single-writer lock via a
+# no-op UPDATE (queued writers wait on PRAGMA busy_timeout) — and the
+# uq_audit_prev_hash unique index makes a fork impossible even if a
+# writer bypasses this helper. The head this transaction appended is
+# remembered in db.info so repeat audit() calls in one transaction
+# chain onto their own unflushed row (sessions run autoflush=False);
+# it is forgotten on commit/rollback so a stale head is never reused.
+_AUDIT_HEAD_KEY = "fpa_audit_head"
+_AUDIT_EVENTS_KEY = "fpa_audit_events_registered"
+_last_audit_ts: datetime | None = None
+_audit_ts_lock = threading.Lock()
+
+
+def _audit_timestamp() -> datetime:
+    """Strictly increasing audit timestamps within this process.
+
+    Chain order is (created_at, id); two rows stamped in the same
+    microsecond would order by random UUID and break linkage, so
+    never hand out a timestamp <= the previous one.
+    """
+    global _last_audit_ts
+    with _audit_ts_lock:
+        now = datetime.now(timezone.utc)
+        if _last_audit_ts is not None and now <= _last_audit_ts:
+            now = _last_audit_ts + timedelta(microseconds=1)
+        _last_audit_ts = now
+        return now
+
+
+def _forget_audit_head(session, *_args):
+    # Commit/rollback: the remembered head is now in the DB (or gone);
+    # either way re-read it next time. After a savepoint rollback,
+    # audit rows added before the savepoint may still be pending
+    # unflushed — keep chaining onto the newest of those.
+    pending = [obj for obj in session.new
+               if isinstance(obj, models.AuditLog) and obj.entry_hash]
+    if pending:
+        newest = max(pending, key=lambda obj: obj.created_at)
+        session.info[_AUDIT_HEAD_KEY] = newest.entry_hash
+    else:
+        session.info.pop(_AUDIT_HEAD_KEY, None)
+
+
+def _lock_audit_chain(db: Session) -> None:
+    if not db.info.get(_AUDIT_EVENTS_KEY):
+        db.info[_AUDIT_EVENTS_KEY] = True
+        event.listen(db, "after_commit", _forget_audit_head)
+        event.listen(db, "after_rollback", _forget_audit_head)
+        event.listen(db, "after_soft_rollback", _forget_audit_head)
+    bind = db.bind
+    if bind is not None and bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock("
+                        "hashtext('fpa-audit-chain'))"))
+    elif bind is not None and bind.dialect.name == "sqlite":
+        # Acquire SQLite's single-writer lock before reading the head
+        # (zero rows match; the lock is what matters).
+        db.execute(text("UPDATE audit_logs SET entry_hash = entry_hash "
+                        "WHERE 1 = 0"))
+
+
 def audit(db: Session, actor, action: str, entity_type: str, entity_id=None,
           before=None, after=None, correlation_id=None, ip=None,
           prev_hash: str | None = None) -> str:
-    # Tamper-evident hash chain: each entry hashes the previous entry hash
-    # plus its own canonical content; altering history breaks verification.
-    # Batch callers may pass prev_hash (the entry_hash returned by the
-    # previous audit() call) to chain in memory without a SELECT + flush
-    # per entry; the chain content is identical either way.
+    # Tamper-evident hash chain: each entry hashes the previous entry
+    # hash plus its own canonical content (v2: incl. created_at,
+    # actor_role, ip, correlation_id — FPA-QA-008); altering history
+    # breaks verification (app/audit_verify.py). Batch callers may
+    # pass prev_hash (the entry_hash returned by the previous audit()
+    # call in this transaction) to chain in memory without a SELECT
+    # per entry; the append lock is still taken so the batch cannot
+    # interleave with another transaction's appends.
+    _lock_audit_chain(db)
+    if prev_hash is None:
+        prev_hash = db.info.get(_AUDIT_HEAD_KEY)
     if prev_hash is None:
         last = (db.query(models.AuditLog)
                 .order_by(models.AuditLog.created_at.desc(),
                           models.AuditLog.id.desc())
                 .first())
         prev_hash = last.entry_hash if last and last.entry_hash else "GENESIS"
-    canonical = json.dumps({
-        "prev": prev_hash, "actor": str(actor.id) if actor else None,
-        "action": action, "entity_type": entity_type,
-        "entity_id": str(entity_id) if entity_id else None,
-        "before": before, "after": after,
-    }, sort_keys=True, default=str)
-    entry_hash = hashlib.sha256(canonical.encode()).hexdigest()
+    from .audit_verify import compute_entry_hash_v2
+    actor_role = actor.roles[0].code if actor and actor.roles else None
+    created_at = _audit_timestamp()
+    entry_hash = compute_entry_hash_v2(
+        prev_hash, actor.id if actor else None, actor_role, action,
+        entity_type, entity_id, before, after, ip, correlation_id,
+        created_at)
     db.add(models.AuditLog(
         actor_id=actor.id if actor else None,
-        actor_role=(actor.roles[0].code if actor and actor.roles else None),
+        actor_role=actor_role,
         action=action, entity_type=entity_type, entity_id=entity_id,
-        before=before, after=after, correlation_id=correlation_id, ip_address=ip,
-        prev_hash=prev_hash, entry_hash=entry_hash))
+        before=before, after=after, correlation_id=correlation_id,
+        ip_address=ip, prev_hash=prev_hash, entry_hash=entry_hash,
+        hash_version=2, created_at=created_at))
+    db.info[_AUDIT_HEAD_KEY] = entry_hash
     return entry_hash
 
 
@@ -227,8 +351,15 @@ def notify(db: Session, user_id: uuid.UUID, type_: str, title: str, body: str,
         return None  # retry-safe: no duplicate notifications
     n = models.Notification(user_id=user_id, type=type_, title=title, body=body,
                             entity_type=entity_type, entity_id=entity_id,
-                            dedupe_key=dedupe_key, push_status="SENT_SANDBOX")
+                            dedupe_key=dedupe_key, push_status="PENDING")
     db.add(n)
+    db.flush()  # id needed for the dispatch log rows
+    # Dispatch abstraction (FPA-QA-016): sandbox sender records the
+    # attempt per active device (SENT_SANDBOX / NOT_REQUIRED /
+    # FAILED); no real FCM/APNs delivery exists yet — see
+    # app/push_dispatch.py and docs/PUSH-AND-PASSWORD-RESET.md.
+    from .push_dispatch import dispatch_notification
+    dispatch_notification(db, n)
     return n
 
 

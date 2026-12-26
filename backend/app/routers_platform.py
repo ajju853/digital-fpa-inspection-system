@@ -2,7 +2,8 @@ import copy
 import os
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import func, or_
@@ -15,13 +16,18 @@ from .deps import (ApiError, created_id_cursor, cursor_page,
                    decode_created_id_cursor, get_current_user,
                    require_permission, user_permissions)
 from .routers_master import storage_path
-from .schemas import utc_iso
+from .schemas import as_utc, utc_iso
 from .serializers import (area_out, get_setting, grade_out, machine_out,
                           part_out, template_version_out)
 from .services import audit, normalize_barcode, notify, utcnow
 
 router = APIRouter(tags=["platform"])
 settings = get_settings()
+
+# Plant calendar timezone: dashboard trend buckets, report date-only
+# bounds and the monthly report are IST calendar days/months (the web
+# UI displays DD/MM/YYYY in Asia/Kolkata); instants stay UTC.
+IST = ZoneInfo("Asia/Kolkata")
 
 
 # ---------------- Notifications ----------------
@@ -86,11 +92,27 @@ def register_push_token(body: schemas.PushTokenRequest,
     if row:
         row.push_token = body.push_token
         row.platform = body.platform
+        row.is_active = True
     else:
         db.add(models.PushDevice(user_id=user.id, device_id=body.device_id,
                                  push_token=body.push_token, platform=body.platform))
     db.commit()
-    return {"message": "Push token registered (sandbox dispatch; no paid service)"}
+    return {"message": "Push token registered (sandbox dispatch; "
+                       "no real FCM/APNs delivery yet)"}
+
+
+@router.post("/devices/push-token/unregister", response_model=schemas.MessageOut)
+def unregister_push_token(body: schemas.PushTokenUnregisterRequest,
+                          user: models.User = Depends(get_current_user),
+                          db: Session = Depends(get_db)):
+    """Deactivate this device for push (logout / token rotation).
+    Idempotent: unknown device is still a success, no oracle."""
+    row = db.query(models.PushDevice).filter_by(
+        user_id=user.id, device_id=body.device_id).first()
+    if row:
+        row.is_active = False
+        db.commit()
+    return {"message": "Push token unregistered"}
 
 
 # ---------------- Dashboard ----------------
@@ -115,6 +137,7 @@ def _dashboard_fingerprint(db: Session):
 def dashboard_summary(date_from: datetime | None = None, date_to: datetime | None = None,
                       user: models.User = Depends(require_permission("dashboard:read")),
                       db: Session = Depends(get_db)):
+    date_from, date_to = as_utc(date_from), as_utc(date_to)
     cache_key = (str(date_from), str(date_to))
     fingerprint = _dashboard_fingerprint(db)
     cached = _DASHBOARD_CACHE.get(cache_key)
@@ -201,17 +224,24 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
     # it (QA-03) so trend reconciles with the other filtered figures.
     window_end = date_to or utcnow()
     window_start = date_from or (window_end - timedelta(days=30))
-    trend_query = db.query(func.date(models.Inspection.created_at),
-                           models.Inspection.status,
-                           func.count())
+    # Trend buckets are IST calendar dates: the UI renders the bucket
+    # date as DD/MM/YYYY in Asia/Kolkata, so an inspection at 20:00 UTC
+    # (01:30 IST next day) belongs to the next day's bucket. Grouping
+    # by UTC date mislabelled every evening inspection and dropped the
+    # first IST-window day's early hours from the chart.
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        ist_day = func.date(func.timezone("Asia/Kolkata",
+                                          models.Inspection.created_at))
+    else:  # SQLite stores naive UTC; IST is UTC+05:30 year-round
+        ist_day = func.date(models.Inspection.created_at,
+                            "+5 hours", "+30 minutes")
+    trend_query = db.query(ist_day, models.Inspection.status, func.count())
     if date_from or date_to:
         trend_query = in_range(trend_query)
     else:
         trend_query = trend_query.filter(
             models.Inspection.created_at >= window_start)
-    day_rows = (trend_query
-                .group_by(func.date(models.Inspection.created_at), models.Inspection.status)
-                .all())
+    day_rows = trend_query.group_by(ist_day, models.Inspection.status).all()
     trend_map: dict[str, dict] = {}
     for day, status, count in day_rows:
         entry = trend_map.setdefault(str(day), {"date": str(day), "total": 0, "by_status": {}})
@@ -220,10 +250,12 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
     # Zero-fill every day in the window (bounded) so the chart axis always
     # runs to the window end (today by default) instead of stopping at
     # the last day that happened to have inspections.
-    span_days = (window_end.date() - window_start.date()).days
+    start_day = as_utc(window_start).astimezone(IST).date()
+    end_day = as_utc(window_end).astimezone(IST).date()
+    span_days = (end_day - start_day).days
     if 0 <= span_days <= 370:
         for offset in range(span_days + 1):
-            day = (window_start.date() + timedelta(days=offset)).isoformat()
+            day = (start_day + timedelta(days=offset)).isoformat()
             trend_map.setdefault(day, {"date": day, "total": 0, "by_status": {}})
     trend = [trend_map[k] for k in sorted(trend_map)]
 
@@ -262,6 +294,7 @@ def ng_pareto(date_from: datetime | None = None, date_to: datetime | None = None
     # count; codes mapped afterwards (20 checkpoints). The inspections
     # join is only needed for an explicit date range. Figures identical;
     # count ties now break by checkpoint_code (was unspecified).
+    date_from, date_to = as_utc(date_from), as_utc(date_to)
     query = (db.query(models.InspectionCheckpoint.checkpoint_id, func.count())
              .filter(models.InspectionCheckpoint.verdict == "NG"))
     if date_from or date_to:
@@ -321,6 +354,58 @@ def report_catalog(user: models.User = Depends(require_permission("reports:read"
     return reports.REPORT_CATALOG
 
 
+@router.get("/reports/inspector-options", response_model=list[dict])
+def report_inspector_options(
+        user: models.User = Depends(require_permission("reports:generate")),
+        db: Session = Depends(get_db)):
+    """Inspectors who have inspections, for the R6 dropdown.
+
+    Quality Engineers may generate reports but have no users:read, so
+    the UI used to derive names from the newest 100 inspections — an
+    inspector whose last inspection fell outside that page (leave,
+    transferred, historical reporting) silently vanished from the
+    dropdown. This returns every inspector with inspections, with the
+    count the R6 report will contain.
+    """
+    rows = (db.query(models.User.id, models.User.full_name,
+                     models.User.username,
+                     func.count(models.Inspection.id))
+            .join(models.Inspection,
+                  models.Inspection.inspector_id == models.User.id)
+            .group_by(models.User.id, models.User.full_name,
+                      models.User.username)
+            .order_by(models.User.full_name).all())
+    return [{"id": str(uid), "full_name": full_name, "username": username,
+             "inspection_count": count}
+            for uid, full_name, username, count in rows]
+
+
+def _ist_midnight_utc(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day,
+                    tzinfo=IST).astimezone(timezone.utc)
+
+
+def _report_date_bound(value, *, end: bool) -> tuple[datetime, bool]:
+    """(UTC bound, exclusive?) for a report date_from/date_to value.
+
+    A date-only value (what the web <input type=date> sends) is an IST
+    calendar day: date_from is IST midnight, date_to is the NEXT IST
+    midnight exclusive — the whole selected day is included. Parsing
+    it as a naive midnight instant made date_to exclude almost the
+    entire end day. Full datetimes keep instant semantics (offset
+    normalized to UTC; naive assumed UTC), date_to inclusive.
+    """
+    text = str(value).strip()
+    try:
+        day = date.fromisoformat(text)
+    except ValueError:
+        day = None
+    if day is not None and len(text) == 10:
+        start = _ist_midnight_utc(day)
+        return (start + timedelta(days=1), True) if end else (start, False)
+    return as_utc(datetime.fromisoformat(text.replace("Z", "+00:00"))), False
+
+
 def _report_inspections(db: Session, code: str, params: dict, user: models.User):
     # Perf (docs/PERFORMANCE.md Finding 1): selectinload collections
     # (no joined-row multiplication: 3 collections joinedloaded turned
@@ -373,6 +458,7 @@ def _report_inspections(db: Session, code: str, params: dict, user: models.User)
 
 
 def _report_query(db, code, params, user, query):
+    month_window = None  # (start, end) for R10, range-cap checked below
     if code == "R1":
         insp_id = params.get("inspection_id")
         if not insp_id:
@@ -404,18 +490,94 @@ def _report_query(db, code, params, user, query):
     elif code == "R8":
         query = query.filter(models.Inspection.status == "REJECTED")
     elif code == "R10" and params.get("month"):
+        # Monthly summary is the IST calendar month, not the UTC month.
         year, month = str(params["month"]).split("-")[:2]
-        start = datetime(int(year), int(month), 1, tzinfo=timezone.utc)
-        end = (datetime(int(year) + (int(month) == 12), int(month) % 12 + 1, 1,
-                        tzinfo=timezone.utc))
+        start = _ist_midnight_utc(date(int(year), int(month), 1))
+        end = _ist_midnight_utc(date(int(year) + (int(month) == 12),
+                                     int(month) % 12 + 1, 1))
         query = query.filter(models.Inspection.created_at >= start,
                              models.Inspection.created_at < end)
-    for key, op in (("date_from", ">="), ("date_to", "<=")):
+        month_window = (start, end)
+    parsed_dates = {}
+    for key in ("date_from", "date_to"):
         if params.get(key):
-            dt = datetime.fromisoformat(str(params[key]).replace("Z", "+00:00"))
-            query = query.filter(models.Inspection.created_at >= dt if op == ">="
-                                 else models.Inspection.created_at <= dt)
-    rows = query.order_by(models.Inspection.created_at.desc()).limit(5000).all()
+            dt, exclusive = _report_date_bound(params[key],
+                                               end=key == "date_to")
+            parsed_dates[key] = dt
+            if key == "date_from":
+                query = query.filter(models.Inspection.created_at >= dt)
+            elif exclusive:
+                query = query.filter(models.Inspection.created_at < dt)
+            else:
+                query = query.filter(models.Inspection.created_at <= dt)
+    # Report caps (audit finding 4 + FPA-QA-019): clear 422s, never
+    # silent truncation, and every check runs BEFORE rows are loaded
+    # or the file is generated. Previously a lone date_to, an R10
+    # month, and no dates at all bypassed the range cap entirely, and
+    # the row cap was only discovered by fetching cap+1 ORM rows.
+    max_range_days = settings.report_max_date_range_days
+    if max_range_days > 0 and code not in ("R1", "R5"):
+        starts = [d for d in (month_window[0] if month_window else None,
+                              parsed_dates.get("date_from")) if d]
+        ends = [d for d in (month_window[1] if month_window else None,
+                            parsed_dates.get("date_to")) if d]
+        if parsed_dates.get("date_from") and not ends:
+            ends = [utcnow()]  # open-ended date_from runs to now
+        range_start = max(starts) if starts else None
+        range_end = min(ends) if ends else None
+        if range_start and range_end and range_end < range_start:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "date_to must not be before date_from",
+                           {"fields": {"date_to": ["before date_from"]}})
+        if range_start and range_end:
+            range_days = (range_end - range_start).total_seconds() / 86400
+        else:
+            # Lone date_to / no window at all: the effective range is
+            # the span of matching data. Pre-check it with one
+            # aggregate instead of letting it bypass the cap.
+            lo, hi = (query.enable_eagerloads(False).with_entities(
+                func.min(models.Inspection.created_at),
+                func.max(models.Inspection.created_at)).one())
+            if lo is None:
+                range_days = 0
+            else:
+                lo = lo if lo.tzinfo else lo.replace(tzinfo=timezone.utc)
+                hi = hi if hi.tzinfo else hi.replace(tzinfo=timezone.utc)
+                range_days = (hi - lo).total_seconds() / 86400
+        if range_days > max_range_days:
+            raise ApiError(
+                422, "REPORT_DATE_RANGE_EXCEEDED",
+                f"Report date range of {range_days:.1f} days exceeds "
+                f"the {max_range_days}-day limit; narrow date_from/"
+                "date_to",
+                {"limit_days": max_range_days,
+                 "requested_days": round(range_days, 1),
+                 "fields": {"date_from": ["range too large"],
+                            "date_to": ["range too large"]}})
+    max_rows = settings.report_max_rows
+    if max_rows > 0:
+        # COUNT pre-check: reject before loading any ORM rows.
+        matching = query.enable_eagerloads(False).count()
+        if matching > max_rows:
+            raise ApiError(
+                422, "REPORT_ROW_LIMIT_EXCEEDED",
+                f"Report matches {matching} inspections, more than the "
+                f"{max_rows} limit; narrow the filters/date range",
+                {"limit_rows": max_rows, "matching_rows": matching,
+                 "fields": {"parameters": ["too many matching rows"]}})
+        # Fetch one past the cap as a race backstop so overflow is
+        # still reported instead of silently truncating at the cap.
+        rows = (query.order_by(models.Inspection.created_at.desc())
+                .limit(max_rows + 1).all())
+        if len(rows) > max_rows:
+            raise ApiError(
+                422, "REPORT_ROW_LIMIT_EXCEEDED",
+                f"Report matches more than {max_rows} inspections; "
+                "narrow the filters/date range",
+                {"limit_rows": max_rows,
+                 "fields": {"parameters": ["too many matching rows"]}})
+    else:
+        rows = query.order_by(models.Inspection.created_at.desc()).all()
     if code != "R1" and len(rows) == 1:
         # build_pdf renders a detail page for a single inspection even
         # for multi-row report codes: load the full collections (one
@@ -441,7 +603,7 @@ def _report_query(db, code, params, user, query):
         # objects, 1.1k of them NG); the verdict index serves the NG
         # query in ~60ms at 50k inspections. NG codes sorted for
         # determinism (collection order was unspecified before).
-        # IN-list is bounded by the 5,000-row report cap.
+        # IN-list is bounded by the REPORT_MAX_ROWS cap (default 5,000).
         ids = [r.id for r in rows]
         ng_map: dict = {i: [] for i in ids}
         for insp_id, cp_code in (
@@ -498,13 +660,19 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
                 ng_query = ng_query.join(
                     models.Inspection,
                     models.Inspection.id == models.InspectionCheckpoint.inspection_id)
-                for _k, _op in (("date_from", ">="), ("date_to", "<=")):
+                for _k in ("date_from", "date_to"):
                     if body.parameters.get(_k):
-                        _dt = datetime.fromisoformat(
-                            str(body.parameters[_k]).replace("Z", "+00:00"))
-                        ng_query = ng_query.filter(
-                            models.Inspection.created_at >= _dt if _op == ">="
-                            else models.Inspection.created_at <= _dt)
+                        _dt, _exclusive = _report_date_bound(
+                            body.parameters[_k], end=_k == "date_to")
+                        if _k == "date_from":
+                            ng_query = ng_query.filter(
+                                models.Inspection.created_at >= _dt)
+                        elif _exclusive:
+                            ng_query = ng_query.filter(
+                                models.Inspection.created_at < _dt)
+                        else:
+                            ng_query = ng_query.filter(
+                                models.Inspection.created_at <= _dt)
             grouped = ng_query.group_by(
                 models.InspectionCheckpoint.checkpoint_id).all()
             codes = dict(db.query(models.Checkpoint.id,
@@ -512,6 +680,27 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
             rows = sorted((codes[cp_id], count) for cp_id, count in grouped
                           if cp_id in codes)
             extra = {"NG by checkpoint": (["Checkpoint", "NG count"], [list(r) for r in rows])}
+        # FPA-QA-019 size pre-check: estimate from the (already
+        # row-capped) row count and reject BEFORE generating, so an
+        # oversized report never burns the build CPU/memory. The
+        # exact post-generation check below stays as backstop.
+        # Estimates are deliberately generous per row (Excel ~350 B,
+        # PDF ~120 B compressed/rendered) plus fixed overhead.
+        max_size = settings.report_max_size_bytes
+        if max_size > 0:
+            extra_rows = sum(len(rows_) for _h, rows_ in
+                             (extra or {}).values())
+            per_row = 350 if body.format == "EXCEL" else 120
+            estimated = 8192 + per_row * (len(inspections) + extra_rows)
+            if estimated > max_size:
+                raise ApiError(
+                    422, "REPORT_SIZE_LIMIT_EXCEEDED",
+                    f"Report of {len(inspections)} rows would exceed "
+                    f"the {max_size}-byte limit (estimated "
+                    f"{estimated} bytes); narrow the filters/date range",
+                    {"limit_bytes": max_size,
+                     "estimated_bytes": estimated,
+                     "fields": {"parameters": ["report too large"]}})
         if body.format == "EXCEL":
             content = reports.build_excel(title, inspections, extra_sheets=extra)
             ext = "xlsx"
@@ -519,6 +708,18 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
             content = reports.build_pdf(title, inspections,
                                         company_name=get_setting(db, "company.name", "") or "")
             ext = "pdf"
+        max_size = settings.report_max_size_bytes
+        if max_size > 0 and len(content) > max_size:
+            # Raised before anything is written; the ApiError handler
+            # below rolls back the export row, so no partial export or
+            # oversized file is left behind.
+            raise ApiError(
+                422, "REPORT_SIZE_LIMIT_EXCEEDED",
+                f"Generated report is {len(content)} bytes, exceeding "
+                f"the {max_size}-byte limit; narrow the filters/"
+                "date range",
+                {"limit_bytes": max_size, "generated_bytes": len(content),
+                 "fields": {"parameters": ["report too large"]}})
         object_key = f"reports/{export.id}.{ext}"
         with open(storage_path(object_key), "wb") as fh:
             fh.write(content)
@@ -625,6 +826,7 @@ def list_audit(limit: int = Query(50, ge=1, le=200), cursor: str | None = None,
                date_to: datetime | None = None,
                user: models.User = Depends(require_permission("audit:read")),
                db: Session = Depends(get_db)):
+    date_from, date_to = as_utc(date_from), as_utc(date_to)
     # Outer-join the actor so responses carry the user name (audit UI must
     # not need a second users fetch) and search can match on it.
     query = (db.query(models.AuditLog, models.User.full_name, models.User.username)
@@ -669,6 +871,21 @@ def list_audit(limit: int = Query(50, ge=1, le=200), cursor: str | None = None,
                      "created_at": utc_iso(r.created_at)}
                     for r, actor_name, actor_username in page["data"]]
     return page
+
+
+@router.get("/audit-logs/verify-chain",
+            response_model=schemas.AuditChainVerifyOut)
+def verify_audit_chain_endpoint(
+        user: models.User = Depends(require_permission("audit:read")),
+        db: Session = Depends(get_db)):
+    """Recompute the audit hash chain (finding 5). Read-only: verifying
+    does not itself append an audit row. Same check as the
+    ``python -m app.audit_verify`` CLI (cron example in
+    docs/SECURITY.md). A broken chain is a 200 with ``ok=false`` and
+    ``first_broken`` identifying the row — it is a report, not a
+    request error."""
+    from .audit_verify import verify_audit_chain
+    return verify_audit_chain(db)
 
 
 @router.get("/settings", response_model=list[schemas.SettingOut])

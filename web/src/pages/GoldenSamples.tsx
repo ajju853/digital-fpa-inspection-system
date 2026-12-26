@@ -3,22 +3,30 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiBlob, qs } from '../api';
 import { useAuth } from '../auth';
 import {
-  canManageGoldenSamples, goldenStatusLabel, goldenStatusPill,
-  groupGoldenHistory, type GoldenSample,
+  approveBlockReason, canManageGoldenSamples, goldenStatusLabel, goldenStatusPill,
+  groupGoldenHistory, resolveRevisionId, utcToday, validateGoldenFile,
+  type GoldenSample,
 } from '../goldenSamples';
 import { EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, fmtDay, useToast } from '../ui';
 import type { Page, Part } from '../types';
 
 function SampleImage({ sample }: { sample: GoldenSample }) {
   const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let revoke: string | null = null;
     let live = true;
+    setUrl(null); setFailed(false);
     apiBlob(`/golden-samples/${sample.id}/content`)
       .then(({ blob }) => { if (live) { revoke = URL.createObjectURL(blob); setUrl(revoke); } })
-      .catch(() => { if (live) setUrl(null); });
+      .catch(() => { if (live) setFailed(true); });
     return () => { live = false; if (revoke) URL.revokeObjectURL(revoke); };
-  }, [sample.id]);
+  }, [sample.id, attempt]);
+  if (failed) return (
+    <div className="muted small">Could not load this master photo.{' '}
+      <button type="button" className="btn btn-sm" onClick={() => setAttempt((a) => a + 1)}>Retry</button>
+    </div>);
   if (!url) return <div className="muted small">Loading image…</div>;
   return <img src={url} alt={`Golden sample ${sample.view_label} revision ${sample.revision_number}`}
     style={{ width: '100%', maxHeight: 420, objectFit: 'contain', borderRadius: 14, background: '#07182E' }} />;
@@ -36,6 +44,10 @@ export default function GoldenSamples() {
   const [form, setForm] = useState({ part_revision_id: '', view_label: '', reference_description: '', effective_date: '' });
   const [file, setFile] = useState<File | null>(null);
   const [editDesc, setEditDesc] = useState('');
+  const [editView, setEditView] = useState('');
+  const [editEffective, setEditEffective] = useState('');
+  const [superseding, setSuperseding] = useState<GoldenSample | null>(null);
+  const [supersedeReason, setSupersedeReason] = useState('');
 
   const partsQ = useQuery({
     queryKey: ['parts'],
@@ -56,7 +68,7 @@ export default function GoldenSamples() {
     mutationFn: () => {
       const fd = new FormData();
       fd.append('file', file!);
-      fd.append('part_revision_id', form.part_revision_id || part!.revisions[0]?.id || '');
+      fd.append('part_revision_id', resolveRevisionId(part!.revisions, form.part_revision_id));
       fd.append('view_label', form.view_label.trim());
       if (form.reference_description.trim()) fd.append('reference_description', form.reference_description.trim());
       if (form.effective_date) fd.append('effective_date', form.effective_date);
@@ -77,8 +89,9 @@ export default function GoldenSamples() {
     onError: (e) => toast('error', errText(e)),
   });
   const supersede = useMutation({
-    mutationFn: (s: GoldenSample) => api<GoldenSample>(`/golden-samples/${s.id}/supersede`, { method: 'POST', body: {} }),
-    onSuccess: () => { toast('success', 'Golden sample superseded — no reference is served for that view now'); invalidate(); },
+    mutationFn: (s: GoldenSample) => api<GoldenSample>(`/golden-samples/${s.id}/supersede`,
+      { method: 'POST', body: { reason: supersedeReason.trim() || null } }),
+    onSuccess: () => { toast('success', 'Golden sample superseded — no reference is served for that view now'); setSuperseding(null); setSupersedeReason(''); invalidate(); },
     onError: (e) => toast('error', errText(e)),
   });
   const removeDraft = useMutation({
@@ -88,7 +101,12 @@ export default function GoldenSamples() {
   });
   const saveEdit = useMutation({
     mutationFn: () => api<GoldenSample>(`/golden-samples/${editing!.id}`, {
-      method: 'PATCH', body: { reference_description: editDesc.trim() || null },
+      method: 'PATCH',
+      body: {
+        reference_description: editDesc.trim() || null,
+        view_label: editView.trim(),
+        effective_date: editEffective || null,
+      },
     }),
     onSuccess: () => { toast('success', 'Draft updated'); setEditing(null); invalidate(); },
     onError: (e) => toast('error', errText(e)),
@@ -97,8 +115,14 @@ export default function GoldenSamples() {
   function submitUpload(e: FormEvent) {
     e.preventDefault();
     if (!file) { toast('error', 'Choose the master photo file.'); return; }
+    const fileProblem = validateGoldenFile(file);
+    if (fileProblem) { toast('error', fileProblem); return; }
     if (!form.view_label.trim()) { toast('error', 'View / angle label is required (use the name Quality uses for this view).'); return; }
-    if (!(form.part_revision_id || part?.revisions[0]?.id)) { toast('error', 'This part has no revision to link.'); return; }
+    if (form.effective_date && form.effective_date > utcToday()) {
+      toast('error', 'Effective date cannot be in the future — approval supersedes the previous revision immediately, so approve on the effective date.');
+      return;
+    }
+    if (!part || !resolveRevisionId(part.revisions, form.part_revision_id)) { toast('error', 'This part has no revision to link.'); return; }
     upload.mutate();
   }
 
@@ -122,13 +146,20 @@ export default function GoldenSamples() {
         <div className="field" style={{ minWidth: 280 }}>
           <label htmlFor="gs-part">Part</label>
           <select id="gs-part" className="input" value={part?.id ?? ''}
-            onChange={(e) => setPartId(e.target.value)}>
+            disabled={partsQ.isLoading || parts.length === 0}
+            onChange={(e) => {
+              setPartId(e.target.value);
+              setForm((f) => ({ ...f, part_revision_id: '' }));
+            }}>
+            {parts.length === 0 && <option value="">{partsQ.isLoading ? 'Loading parts…' : 'No parts'}</option>}
             {parts.map((p) => (
               <option key={p.id} value={p.id}>{p.part_number} — {p.name}</option>
             ))}
           </select>
         </div>
-        <span className="muted small">{samplesQ.data?.total ?? 0} golden sample revisions</span>
+        <span className="muted small">{samplesQ.data?.total ?? 0} golden sample revisions
+          {(partsQ.data?.total ?? 0) > parts.length
+            ? ` · showing first ${parts.length} of ${partsQ.data?.total} parts` : ''}</span>
       </div>
 
       {partsQ.isLoading || samplesQ.isLoading ? <SkeletonRows rows={6} />
@@ -159,7 +190,9 @@ export default function GoldenSamples() {
                   <tr key={s.id} style={s.status === 'SUPERSEDED' ? { opacity: 0.6 } : undefined}>
                     <td className="td-main mono">Rev {s.revision_number}</td>
                     <td><span className={goldenStatusPill(s)}><i className="pill-dot" />{goldenStatusLabel(s)}</span></td>
-                    <td>{s.effective_date ? fmtDay(s.effective_date) : '—'}</td>
+                    <td>{s.effective_date ? fmtDay(s.effective_date) : '—'}
+                      {s.status === 'DRAFT' && s.effective_date && s.effective_date > utcToday()
+                        ? <div className="td-sub">Approve on/after this date</div> : null}</td>
                     <td>{s.approved_by_name
                       ? <>{s.approved_by_name}<div className="td-sub">{s.approved_at ? fmtDay(s.approved_at) : ''}</div></>
                       : <span className="muted">Not approved</span>}
@@ -174,10 +207,15 @@ export default function GoldenSamples() {
                         <>
                           <button type="button" className="btn btn-sm" disabled={approve.isPending}
                             onClick={() => {
+                              const blocked = approveBlockReason(s);
+                              if (blocked) { toast('error', blocked); return; }
                               if (window.confirm(`Approve golden sample rev ${s.revision_number} (${s.view_label})? It becomes effective immediately and supersedes the previous approved revision of this view.`)) approve.mutate(s);
                             }}>Approve</button>
                           <button type="button" className="btn btn-sm"
-                            onClick={() => { setEditing(s); setEditDesc(s.reference_description ?? ''); }}>Edit</button>
+                            onClick={() => {
+                              setEditing(s); setEditDesc(s.reference_description ?? '');
+                              setEditView(s.view_label); setEditEffective(s.effective_date ?? '');
+                            }}>Edit</button>
                           <button type="button" className="btn btn-sm" disabled={removeDraft.isPending}
                             onClick={() => {
                               if (window.confirm(`Delete draft golden sample rev ${s.revision_number}?`)) removeDraft.mutate(s);
@@ -186,9 +224,7 @@ export default function GoldenSamples() {
                       )}
                       {manage && s.status === 'APPROVED' && (
                         <button type="button" className="btn btn-sm" disabled={supersede.isPending}
-                          onClick={() => {
-                            if (window.confirm(`Supersede golden sample rev ${s.revision_number} without a replacement? Inspectors will get no reference for this view until a new revision is approved.`)) supersede.mutate(s);
-                          }}>Supersede</button>
+                          onClick={() => { setSuperseding(s); setSupersedeReason(''); }}>Supersede</button>
                       )}
                     </div></td>
                   </tr>
@@ -203,25 +239,31 @@ export default function GoldenSamples() {
           <form onSubmit={submitUpload}><div className="form-grid">
             <div className="field"><label htmlFor="gs-revision">Part revision</label>
               <select id="gs-revision" className="input"
-                value={form.part_revision_id || part.revisions[0]?.id || ''}
+                value={resolveRevisionId(part.revisions, form.part_revision_id)}
                 onChange={(e) => setForm({ ...form, part_revision_id: e.target.value })}>
                 {part.revisions.map((r) => (
                   <option key={r.id} value={r.id}>Rev {r.revision_code}{r.is_current ? ' · current' : ''}</option>
                 ))}
               </select></div>
             <div className="field"><label htmlFor="gs-view">View / angle label</label>
-              <input id="gs-view" className="input" value={form.view_label}
+              <input id="gs-view" className="input" maxLength={128} value={form.view_label}
                 placeholder="Name Quality uses for this view"
                 onChange={(e) => setForm({ ...form, view_label: e.target.value })} /></div>
             <div className="field full"><label htmlFor="gs-file">Master photo (JPEG/PNG/WebP, max 10 MB)</label>
               <input id="gs-file" className="input" type="file" accept="image/jpeg,image/png,image/webp"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></div>
+                onChange={(e) => {
+                  const picked = e.target.files?.[0] ?? null;
+                  const problem = picked ? validateGoldenFile(picked) : null;
+                  if (problem) { toast('error', problem); e.target.value = ''; setFile(null); return; }
+                  setFile(picked);
+                }} />
+              {file && <div className="td-sub">{file.name} · {(file.size / 1024).toFixed(0)} KB</div>}</div>
             <div className="field full"><label htmlFor="gs-desc">Reference description (optional)</label>
-              <textarea id="gs-desc" className="input" value={form.reference_description}
+              <textarea id="gs-desc" className="input" maxLength={2000} value={form.reference_description}
                 placeholder="What this reference shows, in Quality's words"
                 onChange={(e) => setForm({ ...form, reference_description: e.target.value })} /></div>
             <div className="field"><label htmlFor="gs-effective">Effective date (optional)</label>
-              <input id="gs-effective" className="input" type="date" value={form.effective_date}
+              <input id="gs-effective" className="input" type="date" lang="en-GB" max={utcToday()} value={form.effective_date}
                 onChange={(e) => setForm({ ...form, effective_date: e.target.value })} /></div>
           </div>
           <p className="muted small">Uploads start as DRAFT. Approve the draft to make it the
@@ -239,15 +281,51 @@ export default function GoldenSamples() {
         <Modal title={`Edit Draft — ${editing.view_label} rev ${editing.revision_number}`}
           onClose={() => setEditing(null)}>
           <div className="form-grid">
+            <div className="field"><label htmlFor="gs-edit-view">View / angle label</label>
+              <input id="gs-edit-view" className="input" maxLength={128} value={editView}
+                onChange={(e) => setEditView(e.target.value)} /></div>
+            <div className="field"><label htmlFor="gs-edit-effective">Effective date (optional)</label>
+              <input id="gs-edit-effective" className="input" type="date" lang="en-GB"
+                max={utcToday()} value={editEffective}
+                onChange={(e) => setEditEffective(e.target.value)} /></div>
             <div className="field full"><label htmlFor="gs-edit-desc">Reference description</label>
-              <textarea id="gs-edit-desc" className="input" value={editDesc}
+              <textarea id="gs-edit-desc" className="input" maxLength={2000} value={editDesc}
                 onChange={(e) => setEditDesc(e.target.value)} /></div>
           </div>
           <div className="modal-foot">
             <button type="button" className="btn" onClick={() => setEditing(null)}>Cancel</button>
             <button type="button" className="btn btn-primary" disabled={saveEdit.isPending}
-              onClick={() => saveEdit.mutate()}>
+              onClick={() => {
+                if (!editView.trim()) { toast('error', 'View / angle label is required.'); return; }
+                if (editEffective && editEffective > utcToday()) {
+                  toast('error', 'Effective date cannot be in the future — approve on the effective date.');
+                  return;
+                }
+                saveEdit.mutate();
+              }}>
               {saveEdit.isPending ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {superseding && (
+        <Modal title={`Supersede rev ${superseding.revision_number} — ${superseding.view_label}`}
+          onClose={() => setSuperseding(null)}>
+          <p className="muted small" style={{ marginTop: 0 }}>
+            Retire this approved reference without a replacement? Inspectors will get
+            no reference for this view until a new revision is approved.</p>
+          <div className="form-grid">
+            <div className="field full"><label htmlFor="gs-supersede-reason">Reason (optional, kept in history)</label>
+              <textarea id="gs-supersede-reason" className="input" maxLength={2000}
+                value={supersedeReason} placeholder="Why Quality is retiring this reference"
+                onChange={(e) => setSupersedeReason(e.target.value)} /></div>
+          </div>
+          <div className="modal-foot">
+            <button type="button" className="btn" onClick={() => setSuperseding(null)}>Cancel</button>
+            <button type="button" className="btn btn-primary" disabled={supersede.isPending}
+              onClick={() => supersede.mutate(superseding)}>
+              {supersede.isPending ? 'Superseding…' : 'Supersede'}
             </button>
           </div>
         </Modal>
@@ -257,7 +335,7 @@ export default function GoldenSamples() {
         <Modal wide title={`${viewing.part_number ?? ''} · ${viewing.view_label} · GS rev ${viewing.revision_number}`}
           onClose={() => setViewing(null)}>
           <SampleImage sample={viewing} />
-          <p className="muted small" style={{ marginTop: 12 }}>
+          <p className="muted small" style={{ marginTop: 12, whiteSpace: 'pre-wrap' }}>
             {goldenStatusLabel(viewing)}
             {viewing.approved_by_name ? ` · approved by ${viewing.approved_by_name}` : ''}
             {viewing.effective_date ? ` · effective ${fmtDay(viewing.effective_date)}` : ''}

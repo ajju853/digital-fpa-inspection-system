@@ -7,6 +7,7 @@ import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, useToast,
 } from '../ui';
 import type { Area, Machine, Page } from '../types';
+import { menuTop } from '../webUi';
 
 export default function Machines() {
   const { user } = useAuth();
@@ -40,9 +41,19 @@ export default function Machines() {
   function toggleMenu(e: MouseEvent<HTMLButtonElement>, m: Machine) {
     if (menu?.machine.id === m.id) { setMenu(null); return; }
     const r = e.currentTarget.getBoundingClientRect();
-    setMenu({ machine: m, top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) });
+    // 2 menu items ≈ 96px tall incl. padding/gap; flip above the button
+    // near the viewport bottom so Deactivate is never clipped off-screen.
+    // Clamp `right` too: with the table scrolled sideways on a narrow
+    // screen the button can sit <190px from the left edge, which would
+    // push the fixed menu off-screen left.
+    setMenu({ machine: m, top: menuTop(r.top, r.bottom, 96, window.innerHeight),
+      right: Math.min(Math.max(8, window.innerWidth - r.right), Math.max(8, window.innerWidth - 206)) });
   }
   const [qrFor, setQrFor] = useState<Machine | null>(null);
+  // QR payload is a scan credential — masked in the modal until revealed.
+  const [qrRevealed, setQrRevealed] = useState(false);
+  const openQr = (m: Machine | null) => { setQrFor(m); setQrRevealed(false); };
+  const [labelBusy, setLabelBusy] = useState<string | null>(null);
   const [form, setForm] = useState({ code: '', name: '', description: '', area_id: '' });
 
   const areas = useQuery({ queryKey: ['areas'], queryFn: () => api<Area[]>('/production-areas') });
@@ -54,8 +65,8 @@ export default function Machines() {
   const invalidate = () => { qc.invalidateQueries({ queryKey: ['machines'] }); qc.invalidateQueries({ queryKey: ['areas'] }); };
   const save = useMutation({
     mutationFn: () => editing === 'new'
-      ? api('/machines', { method: 'POST', body: { code: form.code.trim(), name: form.name.trim(), description: form.description || null, area_id: form.area_id } })
-      : api(`/machines/${(editing as Machine).id}`, { method: 'PATCH', body: { name: form.name.trim(), description: form.description || null, area_id: form.area_id } }),
+      ? api('/machines', { method: 'POST', body: { code: form.code.trim(), name: form.name.trim(), description: form.description.trim() || null, area_id: form.area_id } })
+      : api(`/machines/${(editing as Machine).id}`, { method: 'PATCH', body: { name: form.name.trim(), description: form.description.trim() || null, area_id: form.area_id } }),
     onSuccess: () => { toast('success', editing === 'new' ? 'Machine added' : 'Machine updated'); setEditing(null); invalidate(); },
     onError: (e) => toast('error', errText(e)),
   });
@@ -68,7 +79,7 @@ export default function Machines() {
   });
   const replaceQr = useMutation({
     mutationFn: (m: Machine) => api<Machine>(`/machines/${m.id}/qr-codes`, { method: 'POST', body: {} }),
-    onSuccess: (m) => { toast('success', `New QR issued for ${m.code} — old label is now invalid`); setQrFor(m); invalidate(); },
+    onSuccess: (m) => { toast('success', `New QR issued for ${m.code} — old label is now invalid`); openQr(m); invalidate(); },
     onError: (e) => toast('error', errText(e)),
   });
 
@@ -76,7 +87,7 @@ export default function Machines() {
     let data = machines.data?.data ?? [];
     if (areaId !== 'ALL') data = data.filter((m) => m.area?.id === areaId);
     const needle = search.trim().toLowerCase();
-    if (needle) data = data.filter((m) => `${m.code} ${m.name} ${m.area?.name ?? ''}`.toLowerCase().includes(needle));
+    if (needle) data = data.filter((m) => `${m.code} ${m.name} ${m.description ?? ''} ${m.area?.name ?? ''}`.toLowerCase().includes(needle));
     return data;
   }, [machines.data, areaId, search]);
   const active = (machines.data?.data ?? []).filter((m) => m.is_active).length;
@@ -89,20 +100,23 @@ export default function Machines() {
   }
   function submit(e: FormEvent) {
     e.preventDefault();
+    if (save.isPending) return;
     if (!form.name.trim() || !form.area_id || (editing === 'new' && !form.code.trim())) { toast('error', 'Code, name and area are required.'); return; }
     save.mutate();
   }
   async function labelPdf(m: Machine) {
+    if (labelBusy) return;
+    setLabelBusy(m.id);
     try {
       const { blob, filename } = await apiBlob(`/machines/${m.id}/qr-label.pdf`);
       downloadBlob(blob, filename ?? `${m.code}-qr-label.pdf`);
       toast('success', `QR label downloaded for ${m.code}`);
-    } catch (e) { toast('error', errText(e)); }
+    } catch (e) { toast('error', errText(e)); } finally { setLabelBusy(null); }
   }
   async function copyPayload(m: Machine) {
     if (!m.qr_payload) { toast('error', 'No active QR payload for this machine.'); return; }
     try { await navigator.clipboard.writeText(m.qr_payload); toast('success', 'QR payload copied'); }
-    catch { toast('error', 'Clipboard unavailable — copy it manually from the QR view.'); }
+    catch { toast('error', 'Clipboard unavailable — reveal the payload in the QR view and copy it manually.'); }
   }
 
   return (
@@ -133,22 +147,27 @@ export default function Machines() {
 
       {machines.isLoading ? <SkeletonRows rows={8} />
         : machines.isError ? <ErrorState error={machines.error} onRetry={() => machines.refetch()} />
-        : rows.length === 0 ? <EmptyState icon="factory" title="No machines match" hint="Try another area or search term." />
+        : rows.length === 0
+          ? ((machines.data?.total ?? 0) === 0 && areaId === 'ALL' && !search.trim()
+            ? <EmptyState icon="factory" title="No machines yet" hint={manage ? 'Add the first station — each machine gets a QR identity inspectors scan to start an FPA.' : 'Machines are added by Quality Managers and Admins.'}
+                action={manage ? <button type="button" className="btn btn-primary" onClick={() => openForm('new')}><Icon name="plus" size={15} /> Add Machine</button> : undefined} />
+            : <EmptyState icon="search" title="No machines match" hint="Try another area or search term."
+                action={<button type="button" className="btn" onClick={() => { setAreaId('ALL'); setSearch(''); }}><Icon name="x" size={14} /> Clear filters</button>} />)
         : (
           <div className="table-wrap"><table>
             <thead><tr><th>Code</th><th>Machine</th><th>Area</th><th>Status</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
             <tbody>
               {rows.map((m) => (
-                <tr key={m.id} style={m.is_active ? undefined : { opacity: 0.55 }}>
+                <tr key={m.id}>
                   <td className="td-main mono">{m.code}</td>
-                  <td><div style={{ fontWeight: 600 }}>{m.name}</div>{m.description && <div className="td-sub">{m.description}</div>}</td>
+                  <td><div style={{ fontWeight: 600 }} title={m.name}>{m.name}</div>{m.description && <div className="td-sub" title={m.description}>{m.description}</div>}</td>
                   <td>{m.area?.name ?? '—'}</td>
                   <td><span className={`pill ${m.is_active ? 'pill-ok' : 'pill-muted'}`}><><i className="pill-dot" />{m.is_active ? 'Active' : 'Inactive'}</></span></td>
                   <td>
                     <div className="row-actions">
-                      <button type="button" className="btn btn-sm" onClick={() => setQrFor(m)} title="View QR"><Icon name="qr" size={14} /> QR</button>
-                      <button type="button" className="btn btn-sm" onClick={() => copyPayload(m)} title="Copy QR payload" aria-label={`Copy QR payload for ${m.code}`}><Icon name="copy" size={14} /></button>
-                      <button type="button" className="btn btn-sm" onClick={() => labelPdf(m)} title="Download QR label PDF"><Icon name="download" size={14} /> Label</button>
+                      <button type="button" className="btn btn-sm" onClick={() => openQr(m)} title="View QR"><Icon name="qr" size={14} /> QR</button>
+                      {manage && <button type="button" className="btn btn-sm" disabled={!m.qr_payload} onClick={() => copyPayload(m)} title="Copy QR payload" aria-label={`Copy QR payload for ${m.code}`}><Icon name="copy" size={14} /></button>}
+                      {manage && <button type="button" className="btn btn-sm" disabled={!m.qr_payload || labelBusy === m.id} onClick={() => labelPdf(m)} title="Download QR label PDF"><Icon name="download" size={14} /> {labelBusy === m.id ? 'Preparing…' : 'Label'}</button>}
                       {manage && (
                         <span className="menu-wrap">
                           <button type="button" className="btn btn-sm" aria-haspopup="menu" aria-expanded={menu?.machine.id === m.id}
@@ -167,10 +186,10 @@ export default function Machines() {
 
       {menu && manage && (
         <div className="menu" role="menu" aria-label={`Actions for ${menu.machine.code}`}
-          style={{ top: menu.top, right: menu.right }}>
+          style={{ top: menu.top, right: menu.right, maxWidth: 'min(320px, calc(100vw - 16px))' }}>
           <button type="button" role="menuitem" className="menu-item"
             onClick={() => { const m = menu.machine; setMenu(null); openForm(m); }}>
-            <Icon name="list" size={15} /> Edit {menu.machine.code}
+            <Icon name="list" size={15} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>Edit {menu.machine.code}</span>
           </button>
           <button type="button" role="menuitem" className={`menu-item ${menu.machine.is_active ? 'danger' : ''}`}
             disabled={toggleActive.isPending}
@@ -189,18 +208,22 @@ export default function Machines() {
             <div className="form-grid">
               <div className="field"><label htmlFor="machine-code">Machine code</label>
                 <input id="machine-code" className="input mono" value={form.code} disabled={editing !== 'new'} placeholder="e.g. MLD-30"
-                  onChange={(e) => setForm({ ...form, code: e.target.value })} /></div>
+                  required maxLength={32} autoFocus={editing === 'new'} autoComplete="off"
+                  onChange={(e) => setForm({ ...form, code: e.target.value })} />
+                {editing !== 'new' && <div className="td-sub">Code cannot be changed after creation.</div>}</div>
               <div className="field"><label htmlFor="machine-area">Production area</label>
-                <select id="machine-area" className="input" value={form.area_id} onChange={(e) => setForm({ ...form, area_id: e.target.value })}>
+                <select id="machine-area" className="input" value={form.area_id} required disabled={!areas.data?.length}
+                  onChange={(e) => setForm({ ...form, area_id: e.target.value })}>
+                  <option value="">{areas.isLoading ? 'Loading areas…' : areas.data?.length ? 'Select area…' : 'No areas available'}</option>
                   {(areas.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                 </select></div>
               <div className="field full"><label htmlFor="machine-name">Machine name</label>
-                <input id="machine-name" className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+                <input id="machine-name" className="input" value={form.name} required maxLength={128} autoFocus={editing !== 'new'} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
               <div className="field full"><label htmlFor="machine-desc">Description (optional)</label>
                 <input id="machine-desc" className="input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
             </div>
             <div className="modal-foot">
-              <button type="button" className="btn" onClick={() => setEditing(null)}>Cancel</button>
+              <button type="button" className="btn" disabled={save.isPending} onClick={() => setEditing(null)}>Cancel</button>
               <button type="submit" className="btn btn-primary" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save Machine'}</button>
             </div>
           </form>
@@ -208,19 +231,27 @@ export default function Machines() {
       )}
 
       {qrFor && (
-        <Modal title={`QR Identity — ${qrFor.code}`} onClose={() => setQrFor(null)}>
+        <Modal title={`QR Identity — ${qrFor.code}`} onClose={() => openQr(null)}>
           <p className="muted small" style={{ marginTop: 0 }}>{qrFor.name} · {qrFor.area?.name}. Inspectors scan this label to start an FPA. Replacing the QR invalidates every previously printed label.</p>
-          <div className="qr-payload">{qrFor.qr_payload ?? 'No active QR — issue one below.'}</div>
+          <div className="qr-payload" aria-label={qrFor.qr_payload && !qrRevealed ? 'QR payload hidden' : undefined}>
+            {!qrFor.qr_payload ? 'No active QR — issue one below.'
+              : qrRevealed && manage ? qrFor.qr_payload : 'FPA1:••••••••-••••-••••-••••-••••••••••••:••••'}
+          </div>
           <div className="modal-foot" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
-            <button type="button" className="btn" onClick={() => copyPayload(qrFor)}><Icon name="copy" size={15} /> Copy payload</button>
-            <button type="button" className="btn" onClick={() => labelPdf(qrFor)}><Icon name="download" size={15} /> Label PDF</button>
+            {manage && qrFor.qr_payload && (
+              <button type="button" className="btn" aria-pressed={qrRevealed} onClick={() => setQrRevealed((v) => !v)}>
+                <Icon name={qrRevealed ? 'eyeOff' : 'eye'} size={15} /> {qrRevealed ? 'Hide payload' : 'Reveal payload'}
+              </button>
+            )}
+            {manage && <button type="button" className="btn" disabled={!qrFor.qr_payload} onClick={() => copyPayload(qrFor)}><Icon name="copy" size={15} /> Copy payload</button>}
+            {manage && <button type="button" className="btn" disabled={!qrFor.qr_payload || labelBusy === qrFor.id} onClick={() => labelPdf(qrFor)}><Icon name="download" size={15} /> {labelBusy === qrFor.id ? 'Preparing…' : 'Label PDF'}</button>}
             {manage && (
               <button type="button" className="btn btn-ng" disabled={replaceQr.isPending}
                 onClick={() => { if (window.confirm(`Replace QR for ${qrFor.code}? Every previously printed label becomes invalid.`)) replaceQr.mutate(qrFor); }}>
                 <Icon name="refresh" size={15} /> {replaceQr.isPending ? 'Issuing…' : 'Replace QR'}
               </button>
             )}
-            <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto' }} onClick={() => setQrFor(null)}>Close</button>
+            <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto' }} onClick={() => openQr(null)}>Close</button>
           </div>
         </Modal>
       )}

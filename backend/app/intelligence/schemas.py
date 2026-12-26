@@ -27,12 +27,21 @@ class AlertConfigUpdate(RequestModel):
     @field_validator("severity_thresholds")
     @classmethod
     def _check_thresholds(cls, v):
-        allowed = {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
-        if not v or not set(v).issubset(allowed):
-            raise ValueError("severity_thresholds keys must be LOW/MEDIUM/HIGH/CRITICAL")
-        if any(int(x) < 1 for x in v.values()):
+        order = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
+        if set(v) != set(order):
+            raise ValueError(
+                "severity_thresholds must define exactly LOW/MEDIUM/HIGH/CRITICAL")
+        thresholds = {k: int(v[k]) for k in order}
+        if any(x < 1 for x in thresholds.values()):
             raise ValueError("severity thresholds must be >= 1")
-        return {k: int(x) for k, x in v.items()}
+        # Strictly increasing by severity: a non-monotonic map would label
+        # a large repeat count with a low severity (e.g. 9 NGs as LOW).
+        values = [thresholds[k] for k in order]
+        if values != sorted(values) or len(set(values)) != len(values):
+            raise ValueError(
+                "severity thresholds must strictly increase "
+                "LOW < MEDIUM < HIGH < CRITICAL")
+        return thresholds
 
     @field_validator("responsible_role")
     @classmethod
@@ -72,6 +81,15 @@ class HealthConfigUpdate(RequestModel):
         return v
 
 
+def _validate_timezone(v):
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    try:
+        ZoneInfo(v)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError("unknown timezone")
+    return v
+
+
 class ShiftCreate(RequestModel):
     area_id: uuid.UUID
     name: str = Field(min_length=1, max_length=64)
@@ -82,12 +100,7 @@ class ShiftCreate(RequestModel):
     @field_validator("timezone")
     @classmethod
     def _check_tz(cls, v):
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-        try:
-            ZoneInfo(v)
-        except (ZoneInfoNotFoundError, ValueError):
-            raise ValueError("unknown timezone")
-        return v
+        return _validate_timezone(v)
 
 
 class ShiftPatch(RequestModel):
@@ -96,6 +109,13 @@ class ShiftPatch(RequestModel):
     end_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     timezone: str | None = Field(default=None, max_length=64)
     is_active: bool | None = None
+
+    @field_validator("timezone")
+    @classmethod
+    def _check_tz(cls, v):
+        # Same validation as create: an invalid timezone stored here would
+        # crash every later handover generation for the shift.
+        return _validate_timezone(v) if v is not None else v
 
 
 class HandoverGenerateRequest(RequestModel):

@@ -14,8 +14,12 @@ from app.main import app
 from app.permissions import PERMISSIONS
 from tests.conftest import auth
 
+# Public by design: health/ready, credential issuance (login/refresh),
+# password reset request/redeem (FPA-QA-016, token is the credential),
+# and logout (FPA-QA-004, refresh token is the credential).
 PUBLIC_PATHS = {"/api/v1/health", "/api/v1/ready", "/api/v1/auth/login",
-                "/api/v1/auth/refresh"}
+                "/api/v1/auth/refresh", "/api/v1/auth/forgot-password",
+                "/api/v1/auth/reset-password", "/api/v1/auth/logout"}
 BINARY_PATHS = {"/api/v1/machines/{machine_id}/qr-label.pdf",
                 "/api/v1/photos/{photo_id}/content",
                 "/api/v1/reports/exports/{export_id}/download"}

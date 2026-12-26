@@ -97,7 +97,11 @@ h1,h2,h3{margin:0;letter-spacing:-.022em;color:var(--ink)}
    .user-chip span rule above (higher specificity than .avatar) paints
    them muted grey-blue and they vanish against the gradient. */
 .user-chip .avatar{color:#fff;font-size:12.5px}
-.content{padding:28px 30px 52px;max-width:1440px;width:100%;margin:0 auto;animation:pageIn .24s var(--ease) both}
+/* fill backwards, NOT both: forwards-fill retains pageIn's interpolated
+   identity transform on .content, which becomes the containing block for
+   fixed descendants (⋯ menus, modal backdrop) — they then position
+   against the scrolled content box and render off-screen. */
+.content{padding:28px 30px 52px;max-width:1440px;width:100%;margin:0 auto;animation:pageIn .24s var(--ease) backwards}
 @keyframes pageIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .page-head{display:flex;align-items:flex-end;gap:18px;margin-bottom:22px;flex-wrap:wrap}
 .page-head h1{font-size:28px;font-weight:780;letter-spacing:-.028em}
@@ -418,6 +422,9 @@ textarea.input{resize:vertical;min-height:76px}
 /* position:fixed + inline top/right from the button rect, so the menu is
    never clipped by .table-wrap's overflow */
 .menu{position:fixed;z-index:80;min-width:190px;padding:6px;
+  /* Never clipped by the viewport: cap to it and scroll inside the menu
+     (page scroll closes menus, so an off-screen item is unreachable). */
+  max-width:min(320px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow-y:auto;
   background:var(--surface);border:1px solid var(--border);border-radius:13px;box-shadow:var(--shadow-md);
   display:flex;flex-direction:column;gap:2px;animation:modalIn .16s var(--ease)}
 .menu-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:none;background:none;
@@ -429,14 +436,17 @@ textarea.input{resize:vertical;min-height:76px}
 /* Review decision panel stays visible while evidence scrolls.
    Top offset clears the sticky topbar (~66px). */
 .sticky-panel{position:sticky;top:84px;align-self:start;max-height:calc(100vh - 104px);overflow-y:auto;scrollbar-width:thin}
-@media(max-width:1180px){.sticky-panel{position:static}}
+/* .grid-main collapses to one column at 1400px; below that the panel is
+   a full-width row under the evidence, so sticky + internal scroll only
+   traps the decision buttons in a nested scroller. Match breakpoints. */
+@media(max-width:1400px){.sticky-panel{position:static;max-height:none;overflow:visible}}
 /* KPI cards that navigate to the filtered inspections list */
 button.kpi{font:inherit;text-align:left;width:100%;cursor:pointer}
 button.kpi:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(11,92,230,.35)}
 .kpi-link-hint{display:inline-flex;align-items:center;gap:4px;margin-top:9px;font-size:12px;
   font-weight:700;color:var(--primary)}
 /* Toolbar filter selects (review queue) */
-.filter-select{width:auto;min-width:180px;max-width:260px;padding:8px 12px}
+.filter-select{width:auto;min-width:min(180px,100%);max-width:min(260px,100%);padding:8px 12px}
 /* Sidebar sections (Operations / Setup / Admin): contents so items keep
    flowing in the .nav flex column (and the mobile horizontal scroller) */
 .nav-group{display:contents}
@@ -452,3 +462,68 @@ details.disclaimer summary{cursor:pointer;font-weight:700;font-size:13.5px}
 details.disclaimer .banner{margin:10px 0 0}
 .date-filter{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:650;color:var(--muted)}
 .date-filter input{width:auto;padding:8px 10px}
+
+/* ============ web UI audit fixes (2026-12-27) ============ */
+/* Sidebar: 17 nav items + quality card must fit 1000px height without
+   clipping the card at the bottom. */
+.brand{padding:18px 20px 14px}
+.nav{padding:4px 12px}
+.nav-label{padding:10px 10px 5px}
+.nav-item{padding:7.5px 12px}
+.sidebar-foot{padding:12px 16px 16px}
+.quality-card{padding:11px 13px}
+.quality-card p{font-size:11.5px}
+/* Topbar title duplicates the page H1 — keep it as a quiet breadcrumb. */
+.topbar{padding:9px 30px}
+.topbar-title{font-size:13px;color:var(--muted);font-weight:650}
+.topbar-title span{display:inline;margin-left:8px;font-size:12px}
+.topbar-title span::before{content:'· '}
+@media(max-width:860px){.topbar-title span{display:none}}
+/* Tables: codes/references must not break mid-token (ASM- / 01), area
+   names must not split words (Inspectio / n), actions stay on one row. */
+tbody td{overflow-wrap:break-word}
+td .mono,.td-main.mono{white-space:nowrap}
+.row-actions{flex-wrap:nowrap;align-items:center}
+.row-actions .btn{padding:6px 10px}
+.check-cell input,.row-check{width:18px;height:18px}
+/* Search boxes grow instead of truncating their placeholder. */
+.toolbar .search-box{flex:1 1 240px;min-width:220px;max-width:420px}
+.search-box input{width:100%}
+/* Date filters: roomy enough for DD/MM/YYYY + calendar icon. */
+.date-filter input{min-width:158px}
+input[type="date"].input{min-width:158px}
+/* Empty/error states: less dead space, especially on short pages. */
+.empty{padding:36px 24px}
+.empty-icon{width:54px;height:54px;margin-bottom:12px}
+/* Disabled switches must look disabled (published template lock). */
+.switch input:disabled{cursor:not-allowed}
+.switch input:disabled + i{opacity:.45}
+/* Small inline links need a usable click target. */
+.kpi-link-hint{padding:4px 2px;margin-top:5px}
+.back-link{display:inline-flex;align-items:center;gap:5px;padding:6px 2px;font-weight:650;font-size:13.5px}
+/* Password field eye toggle inside the input. */
+.password-wrap{position:relative}
+.password-wrap .input{padding-right:50px}
+.password-eye{position:absolute;right:3px;top:50%;transform:translateY(-50%);width:40px;height:40px;
+  border:none;background:transparent;border-radius:9px;color:var(--muted);
+  display:inline-flex;align-items:center;justify-content:center}
+.password-eye:hover{color:var(--primary);background:var(--surface2)}
+.password-rules{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;
+  font-size:12.5px;color:var(--muted)}
+.password-rules li{display:flex;align-items:center;gap:7px}
+.password-rules li.ok{color:var(--ok);font-weight:600}
+.login-link{align-self:center;border:none;background:none;color:var(--primary);
+  font-weight:650;font-size:13.5px;padding:8px 12px}
+.login-link:hover{text-decoration:underline}
+.login-notice{background:var(--ok-bg);color:#045C36;border-radius:11px;padding:12px 15px;
+  font-size:13.5px;font-weight:600;display:flex;gap:9px;align-items:center;margin-bottom:16px}
+.login-error{margin-bottom:16px}
+/* Settings: human label first, raw key as quiet mono subtext. */
+.setting-key{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:var(--faint);font-weight:550}
+/* TV count labels must not wrap to two lines. */
+.tv-count span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Template/version selects: don't truncate the selected label. */
+.select-wide{min-width:340px;max-width:100%}
+/* QR payload cell: shortened display, full value in title tooltip. */
+.qr-payload-cell{white-space:nowrap;color:var(--muted)}
+.section-link{padding:6px 4px;display:inline-block}

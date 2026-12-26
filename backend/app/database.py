@@ -1,11 +1,24 @@
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from .config import get_settings
 
 settings = get_settings()
-_connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
+_is_sqlite = settings.database_url.startswith("sqlite")
+_connect_args = {"check_same_thread": False} if _is_sqlite else {}
 engine = create_engine(settings.database_url, connect_args=_connect_args, pool_pre_ping=True)
+
+if _is_sqlite:
+    @event.listens_for(engine, "connect")
+    def _sqlite_busy_timeout(dbapi_connection, _record):
+        # Concurrent writers (e.g. 10 inspectors submitting at once)
+        # serialise on SQLite's single-writer lock. The pysqlite default
+        # 5s busy timeout is shorter than a queue of submit transactions
+        # under load, turning queued writers into "database is locked"
+        # 500s; wait for the lock instead. No-op on PostgreSQL.
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.close()
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 Base = declarative_base()
 

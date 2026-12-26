@@ -1,6 +1,6 @@
 /** Screen 17 — Camera capture: compress → POST photos → multipart upload */
 import React, { useRef, useState } from 'react';
-import { Alert, FlatList, Image, Platform, Pressable, Text, View } from 'react-native';
+import { Alert, FlatList, Platform, Pressable, Text, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -11,6 +11,9 @@ import { Card, EmptyState, GhostButton, IconTile, PrimaryButton, Screen } from '
 import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
+import { newUuid } from '../src/lib/offlineSync';
+import { persistCapturedPhoto } from '../src/lib/photoVault';
+import { VaultImage } from '../src/components/VaultImage';
 
 export async function compress(uri: string): Promise<string> {
   try {
@@ -23,18 +26,32 @@ export default function CameraCapture() {
   const { draft, setDraft, t } = useApp(); const router = useRouter();
   const [perm, requestPerm] = useCameraPermissions();
   const cam = useRef<CameraView>(null); const [busy, setBusy] = useState(false);
-  if (!draft) return <Screen><EmptyState icon="camera" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="camera" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
   const attach = async (rawUri: string) => {
     setBusy(true);
-    const uri = await compress(rawUri);
+    const compressed = await compress(rawUri);
+    const clientPhotoId = newUuid();
+    // Copy into the encrypted app-private vault (FPA-QA-018) — the
+    // cache URI from camera/picker/manipulator is plaintext and
+    // OS-purgeable. Failure is surfaced; the photo is never silently
+    // kept as a cache URI.
+    let uri: string;
+    try {
+      uri = await persistCapturedPhoto(compressed, clientPhotoId);
+    } catch (e: any) {
+      setBusy(false);
+      Alert.alert('Photo could not be secured on this device',
+        `${safeErrorMessage(e)} Please retake the photo.`);
+      return;
+    }
     // checkpoint_id links evidence to its checkpoint so a photo_required
     // checkpoint's submit gate can be satisfied from mobile (QA-07).
-    const entry = { uri, photo_type: photoType || 'GENERAL', checkpoint_id: checkpointId || undefined };
+    const entry = { uri, photo_type: photoType || 'GENERAL', checkpoint_id: checkpointId || undefined, clientPhotoId };
     let next = { ...draft, photoUris: [...draft.photoUris, entry], updatedAt: Date.now() };
     setDraft(next);
     if (draft.serverId) {
       try {
-        const p = await api<any>(`/inspections/${draft.serverId}/photos`, { method: 'POST', body: { photo_type: entry.photo_type, checkpoint_id: entry.checkpoint_id, content_type: 'image/jpeg' } });
+        const p = await api<any>(`/inspections/${draft.serverId}/photos`, { method: 'POST', body: { id: entry.clientPhotoId, photo_type: entry.photo_type, checkpoint_id: entry.checkpoint_id, content_type: 'image/jpeg' } });
         await uploadPhoto(p.id, uri);
         next = { ...next, photoUris: next.photoUris.map((x) => (x.uri === uri ? { ...x, serverPhotoId: p.id } : x)) };
         setDraft(next);
@@ -58,7 +75,7 @@ export default function CameraCapture() {
       ) : (
         <Card style={{ margin: S.md, alignItems: 'center', paddingVertical: S.lg }}>
           <IconTile name="camera" size={68} iconSize={32} radius={22} />
-          <Text style={{ color: C.text, fontWeight: '800', fontSize: 16, marginTop: S.md }}>{Platform.OS === 'web' ? t('camera.usePickerWeb') : t('camera.permissionNeeded')}</Text>
+          <Text style={{ color: C.text, fontWeight: '800', fontSize: 16, marginTop: S.md, textAlign: 'center', lineHeight: 21 }}>{Platform.OS === 'web' ? t('camera.usePickerWeb') : t('camera.permissionNeeded')}</Text>
           {Platform.OS !== 'web' && !perm?.granted ? <View style={{ marginTop: S.md, alignSelf: 'stretch' }}><PrimaryButton title={t('camera.allow')} icon="camera" onPress={requestPerm} /></View> : null}
         </Card>
       )}
@@ -67,16 +84,16 @@ export default function CameraCapture() {
         <GhostButton title={t('camera.pickGallery')} icon="image" onPress={pick} />
         <GhostButton title="Golden sample overlay" icon="layers" onPress={() => router.push('/golden-compare')} />
       </View>
-      <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2, padding: S.md, paddingBottom: 4 }}>{t('camera.attached', { count: draft.photoUris.length })}</Text>
-      <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, paddingHorizontal: S.md, paddingBottom: 4 }}>{t('camera.instruction')}</Text>
-      <FlatList data={draft.photoUris} keyExtractor={(p, i) => `${p.uri}-${i}`} numColumns={3} contentContainerStyle={{ padding: S.md }}
+      <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2, lineHeight: 21, paddingHorizontal: S.md, paddingTop: S.md }}>{t('camera.attached', { count: draft.photoUris.length })}</Text>
+      <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, paddingHorizontal: S.md, marginTop: 4 }}>{t('camera.instruction')}</Text>
+      <FlatList data={draft.photoUris} keyExtractor={(p, i) => `${p.uri}-${i}`} numColumns={3} style={{ flex: 1 }} contentContainerStyle={{ padding: S.md, paddingTop: S.sm }}
         ListEmptyComponent={<Text style={{ color: C.muted }}>{t('camera.none')}</Text>}
         renderItem={({ item }) => (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Open attached photo, ${item.photo_type}, ${item.serverPhotoId ? 'uploaded' : 'local only'}`} style={{ flex: 1, margin: 4, minHeight: 48 }} onPress={() => router.push({ pathname: '/image-preview', params: { uri: item.uri, title: item.photo_type } })}>
-            <Image source={{ uri: item.uri }} style={{ height: 96, borderRadius: 14, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
+          <Pressable accessibilityRole="button" accessibilityLabel={`Open attached photo, ${item.photo_type}, ${item.serverPhotoId ? 'uploaded' : 'local only'}`} style={{ flex: 1, maxWidth: '31.5%', margin: 4, minHeight: 48 }} onPress={() => router.push({ pathname: '/image-preview', params: { uri: item.uri, title: item.photo_type } })}>
+            <VaultImage uri={item.uri} style={{ height: 96, borderRadius: 14, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}>
               <Icon name={item.serverPhotoId ? 'checkCircle' : 'clock'} size={13} color={item.serverPhotoId ? C.okDark : C.amberDark} strokeWidth={2.2} />
-              <Text style={{ color: item.serverPhotoId ? C.okDark : C.amberDark, fontSize: 11, fontWeight: '800' }}>{item.serverPhotoId ? t('camera.uploaded') : t('camera.localOnly')}</Text>
+              <Text style={{ color: item.serverPhotoId ? C.okDark : C.amberDark, fontSize: 11, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>{item.serverPhotoId ? t('camera.uploaded') : t('camera.localOnly')}</Text>
             </View>
           </Pressable>)} />
       <View style={{ padding: S.md, borderTopWidth: 1, borderColor: C.border, backgroundColor: C.card }}>

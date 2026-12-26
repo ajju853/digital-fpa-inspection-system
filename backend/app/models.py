@@ -40,6 +40,11 @@ class User(Base, TimestampMixin):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    # Access-token revocation counter (FPA-QA-016): minted into every
+    # access JWT as `tv`; bumped on password reset/change so all
+    # previously issued access tokens are rejected immediately
+    # (denylist-equivalent without storing every jti).
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     roles: Mapped[list["Role"]] = relationship(secondary="user_roles", back_populates="users",
                                                foreign_keys="[UserRole.user_id, UserRole.role_id]")
 
@@ -89,6 +94,36 @@ class RefreshToken(Base, TimestampMixin):
     replaced_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("refresh_tokens.id"), nullable=True)
     device_info: Mapped[str | None] = mapped_column(String(255), nullable=True)
     ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class IssuedAccessToken(Base):
+    """Registry of issued access-token jtis; revoked_at = denylist.
+
+    Access JWTs are otherwise stateless, so without this a logged-out
+    (or password-changed) session's access token stayed valid until
+    expiry (FPA-QA-005). Every minted jti is recorded with its
+    refresh-token family; logout revokes that family's jtis,
+    password change/reset revokes all of the user's, and
+    deps.get_current_user rejects a revoked jti. Rows are deleted
+    once expired (cleanup on issue/logout/password change), so the
+    table only ever holds live-or-recently-revoked tokens. A jti
+    absent from the table (minted before this registry existed)
+    is not denylisted — it simply expires within its 15 minutes.
+    """
+    __tablename__ = "issued_access_tokens"
+    __table_args__ = (Index("ix_issued_access_user", "user_id"),
+                      Index("ix_issued_access_family", "family_id"),
+                      Index("ix_issued_access_expires", "expires_at"))
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    family_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, nullable=False)
 
 
 class IdempotencyKey(Base, TimestampMixin):
@@ -472,9 +507,13 @@ class Notification(Base, TimestampMixin):
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
+    # uq_audit_prev_hash (FPA-QA-008): one child per parent hash, so
+    # concurrent appends cannot fork the chain even if the append
+    # lock is bypassed (NULLs stay exempt for pre-chain legacy rows).
     __table_args__ = (Index("ix_audit_entity", "entity_type", "entity_id", "created_at"),
                       Index("ix_audit_actor", "actor_id", "created_at"),
-                      Index("ix_audit_action", "action", "created_at"))
+                      Index("ix_audit_action", "action", "created_at"),
+                      Index("uq_audit_prev_hash", "prev_hash", unique=True))
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
     actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     actor_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -488,6 +527,12 @@ class AuditLog(Base):
     correlation_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     entry_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # Hash format version (FPA-QA-008): 1 = legacy canonical content
+    # (prev/actor/action/entity/before/after); 2 additionally covers
+    # created_at, actor_role, ip_address and correlation_id. Rows
+    # written before v2 keep verifying under v1 (see audit_verify).
+    hash_version: Mapped[int] = mapped_column(
+        Integer, default=2, server_default="1", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
 
 
@@ -545,4 +590,50 @@ class PushDevice(Base, TimestampMixin):
     device_id: Mapped[str] = mapped_column(String(128), nullable=False)
     push_token: Mapped[str] = mapped_column(String(512), nullable=False)
     platform: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     __table_args__ = (UniqueConstraint("user_id", "device_id", name="uq_push_user_device"),)
+
+
+class PasswordResetToken(Base, TimestampMixin):
+    """Single-use, expiring password-reset token (FPA-QA-016).
+
+    Only the SHA-256 hash is stored; the raw token exists solely in
+    the email/console stub sent to the account holder.
+    """
+    __tablename__ = "password_reset_tokens"
+    # FPA-QA-014 pattern: unique constraint + plain index exactly as
+    # migrated; Column(unique=True, index=True) declares a UNIQUE index
+    # and makes `alembic check` report drift on a fresh DB.
+    __table_args__ = (
+        Index("ix_pwreset_user_created", "user_id", "created_at"),
+        UniqueConstraint("token_hash"),
+        Index("ix_password_reset_tokens_token_hash", "token_hash"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    requested_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class PushDispatchLog(Base, TimestampMixin):
+    """One row per push dispatch attempt (FPA-QA-016).
+
+    With the sandbox sender this is the recording that a dispatch
+    *would* have happened; status SENT_SANDBOX must never be read as
+    delivered to a device. See app/push_dispatch.py.
+    """
+    __tablename__ = "push_dispatch_log"
+    __table_args__ = (Index("ix_pushdispatch_notif", "notification_id"),
+                      Index("ix_pushdispatch_user_created", "user_id", "created_at"))
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
+    notification_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("notifications.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    device_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    platform: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    provider: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)

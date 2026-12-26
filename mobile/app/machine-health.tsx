@@ -85,7 +85,7 @@ export default function MachineHealthScreen() {
         <Stack.Screen options={{ title: 'Machine health detail' }} />
         <ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
           refreshControl={<RefreshControl refreshing={detailLoading} onRefresh={() => openDetail(selected)} tintColor={C.primary} />}>
-          <GhostButton title="Back to ranking" icon="arrowLeft" onPress={() => setSelected(null)} />
+          <View style={{ alignSelf: 'flex-start' }}><GhostButton size="small" title="Back to ranking" icon="arrowLeft" onPress={() => setSelected(null)} /></View>
           <View style={{ height: S.md }} />
           {detailError ? <ErrorBox message={detailError} onRetry={() => openDetail(selected)} /> : null}
           <Card style={{ marginBottom: S.md }}>
@@ -95,7 +95,7 @@ export default function MachineHealthScreen() {
                 <Text style={{ color: C.text, fontSize: 20, fontWeight: '900', letterSpacing: -0.3 }} numberOfLines={2}>
                   {selected.machine_code ?? 'Machine'}
                 </Text>
-                <Text style={{ color: C.muted, fontSize: 13 }} numberOfLines={1}>
+                <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18 }} numberOfLines={2}>
                   {[selected.machine_name, selected.area_code].filter(Boolean).join(' · ')}
                 </Text>
               </View>
@@ -126,7 +126,7 @@ export default function MachineHealthScreen() {
               {components.map(([key, comp]) => (
                 <View key={key} style={{ marginBottom: S.md }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <Text style={{ color: C.text, fontWeight: '700', flex: 1 }}>{componentLabel(key)}</Text>
+                    <Text style={{ color: C.text, fontWeight: '700', flex: 1, paddingRight: S.sm, lineHeight: 20 }}>{componentLabel(key)}</Text>
                     <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700', marginRight: S.sm }}>
                       weight {Math.round((comp.weight ?? 0) * 100)}%
                     </Text>
@@ -167,7 +167,7 @@ export default function MachineHealthScreen() {
         contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(period, true)} tintColor={C.primary} />}
         ListHeaderComponent={<>
-          <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4 }}>Machine health</Text>
+          {/* Header already carries the title — no in-page duplicate. */}
           <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
             Quality-health ranking from inspection records. Tap a machine for its score breakdown.
           </Text>
@@ -178,11 +178,11 @@ export default function MachineHealthScreen() {
                 <Pressable key={p.key} accessibilityRole="button" accessibilityState={{ selected: sel }}
                   accessibilityLabel={`${p.label} period`} onPress={() => pickPeriod(p.key)}
                   style={({ pressed }) => ({
-                    flex: 1, alignItems: 'center', borderRadius: R.ctrl, borderWidth: 1,
-                    paddingVertical: 11, backgroundColor: sel ? C.primary : C.card,
+                    flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: R.ctrl, borderWidth: 1,
+                    minHeight: 48, paddingVertical: 11, paddingHorizontal: 4, backgroundColor: sel ? C.primary : C.card,
                     borderColor: sel ? C.primary : C.border, opacity: pressed ? 0.85 : 1,
                   })}>
-                  <Text style={{ color: sel ? C.white : C.text, fontWeight: '800', fontSize: 14 }}>{p.label}</Text>
+                  <Text style={{ color: sel ? C.white : C.text, fontWeight: '800', fontSize: 14 }} numberOfLines={1}>{p.label}</Text>
                 </Pressable>
               );
             })}
@@ -201,7 +201,7 @@ export default function MachineHealthScreen() {
             <Card accessibilityLabel={`${item.machine_code ?? 'Machine'}, ${insufficient ? 'insufficient data' : `score ${scoreLabel(item.score)}, ${m.label}`}, ${item.inspection_count} inspections. Open detail.`}
               onPress={() => openDetail(item)}
               style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-              <Text style={{ color: C.faint, fontSize: 15, fontWeight: '900', width: 26, textAlign: 'center' }}>{index + 1}</Text>
+              <Text style={{ color: C.muted, fontSize: 15, fontWeight: '900', width: 26, textAlign: 'center' }} numberOfLines={1}>{index + 1}</Text>
               <View style={{ flex: 1 }}>
                 <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }} numberOfLines={1}>
                   {item.machine_code ?? '—'}{item.area_code ? ` · ${item.area_code}` : ''}
@@ -216,9 +216,9 @@ export default function MachineHealthScreen() {
                 <Text style={{ color: insufficient ? C.muted : m.textColor, fontSize: 26, fontWeight: '900' }}>
                   {scoreLabel(item.score)}
                 </Text>
-                <Text style={{ color: C.faint, fontSize: 10, fontWeight: '700' }}>{insufficient ? 'NO DATA' : 'SCORE'}</Text>
+                <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.4 }}>{insufficient ? 'NO DATA' : 'SCORE'}</Text>
               </View>
-              <Icon name="chevronRight" size={20} color={C.faint} />
+              <Icon name="chevronRight" size={20} color={C.muted} />
             </Card>
           );
         }} />

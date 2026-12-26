@@ -45,6 +45,7 @@ export interface DashboardSummary {
 export interface ParetoRow { checkpoint_code: string; ng_count: number; share: number; cumulative_share: number; }
 export interface AgingRow { id: string; inspection_number: string | null; status: string; machine_code: string | null; part_number?: string | null; submitted_at: string | null; age_hours: number | null; }
 export interface ReportCatalogItem { code: string; name: string; params: string[]; }
+export interface ReportInspectorOption { id: string; full_name: string; username: string; inspection_count: number; }
 export interface ReportExport { id: string; report_code: string; format: string; parameters: Record<string, unknown>; status: string; size_bytes: number | null; row_count: number | null; error_message: string | null; created_at: string; }
 export interface Role { id: string; code: string; name: string; permissions: string[]; }
 export interface AuditLog { id: string; actor_id: string | null; actor_role: string | null; actor_name?: string | null; actor_username?: string | null; action: string; entity_type: string; entity_id: string | null; before: unknown; after: unknown; created_at: string; }

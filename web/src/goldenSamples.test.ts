@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  canManageGoldenSamples, goldenStatusLabel, groupGoldenHistory,
-  type GoldenSample,
+  approveBlockReason, canManageGoldenSamples, defaultRevisionId, goldenStatusLabel,
+  groupGoldenHistory, resolveRevisionId, validateGoldenFile, type GoldenSample,
 } from './goldenSamples';
 import type { User } from './types';
 
@@ -51,5 +51,36 @@ describe('revision history grouping', () => {
     const front = groups.find((g) => g.label.includes('Front'))!;
     expect(front.rows.map((r) => r.revision_number)).toEqual([2, 1]);
     expect(front.rows[0].is_effective).toBe(true);
+  });
+});
+
+describe('upload revision default', () => {
+  const revs = [
+    { id: 'r-old', revision_code: 'A', is_current: false },
+    { id: 'r-cur', revision_code: 'B', is_current: true },
+  ];
+  it('pre-selects the current revision, not revisions[0]', () => {
+    expect(defaultRevisionId(revs)).toBe('r-cur');
+    expect(defaultRevisionId([])).toBe('');
+  });
+  it('drops a stale revision id from another part', () => {
+    expect(resolveRevisionId(revs, 'r-from-other-part')).toBe('r-cur');
+    expect(resolveRevisionId(revs, 'r-old')).toBe('r-old');
+  });
+});
+
+describe('approval guard', () => {
+  it('blocks future-dated drafts, allows today/past/undated', () => {
+    expect(approveBlockReason(sample({ effective_date: '2027-01-01' }), '2026-12-27'))
+      .toContain('future');
+    expect(approveBlockReason(sample({ effective_date: '2026-12-27' }), '2026-12-27')).toBeNull();
+    expect(approveBlockReason(sample({ effective_date: null }), '2026-12-27')).toBeNull();
+    expect(approveBlockReason(sample({ status: 'APPROVED' }), '2026-12-27')).toContain('draft');
+  });
+  it('master-photo file rules mirror backend', () => {
+    expect(validateGoldenFile({ type: 'image/webp', size: 100 })).toBeNull();
+    expect(validateGoldenFile({ type: 'application/pdf', size: 100 })).toContain('JPEG/PNG/WebP');
+    expect(validateGoldenFile({ type: 'image/png', size: 0 })).toContain('empty');
+    expect(validateGoldenFile({ type: 'image/png', size: 11 * 1024 * 1024 })).toContain('10 MB');
   });
 });

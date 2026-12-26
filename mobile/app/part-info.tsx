@@ -10,6 +10,8 @@ import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 import { safeErrorMessage, validateBatchLot } from '../src/lib/validate';
 import { RepeatDefectWarningPanel } from '../src/components/repeat-defect-warning';
+import { KEYS, getJSON, setJSON } from '../src/lib/storage';
+import { createIdempotencyKey, ensureClientIds } from '../src/lib/offlineSync';
 
 export default function PartInfo() {
   const { draft, setDraft } = useApp(); const router = useRouter();
@@ -18,11 +20,21 @@ export default function PartInfo() {
   const loadParts = () => {
     setLoading(true); setError('');
     // Server returns inactive parts too — never offer them for a new FPA.
-    api<any>('/parts?page_size=200').then((d) => setParts((d.data ?? d ?? []).filter((x: Part) => x.is_active !== false)))
-      .catch((e) => setError(safeErrorMessage(e))).finally(() => setLoading(false));
+    // The list is cached (encrypted) so part selection still works offline;
+    // the inspection itself is created on the server at sync time.
+    api<any>('/parts?page_size=200').then(async (d) => {
+      const active = (d.data ?? d ?? []).filter((x: Part) => x.is_active !== false);
+      setParts(active);
+      try { await setJSON(KEYS.partsCache, active); }
+      catch (e: any) { setError(`Parts could not be cached for offline use: ${e?.message ?? e}`); }
+    }).catch(async (e) => {
+      const cached = await getJSON<Part[]>(KEYS.partsCache, []);
+      if (cached.length) { setParts(cached); setError('Offline — showing cached parts. The inspection will be created on the server when you sync; it is NOT approved offline.'); }
+      else setError(safeErrorMessage(e));
+    }).finally(() => setLoading(false));
   };
   useEffect(loadParts, []);
-  if (!draft?.machine) return <Screen><EmptyState icon="gear" title="No machine selected" hint="Scan a machine QR or pick a machine first." actionTitle="Scan machine QR" onAction={() => router.replace('/scan-qr')} /></Screen>;
+  if (!draft?.machine) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="gear" title="No machine selected" hint="Scan a machine QR or pick a machine first." actionTitle="Scan machine QR" onAction={() => router.replace('/scan-qr')} /></Screen>;
   const pickPart = (p: Part) => {
     const rev = p.revisions?.find((r) => r.is_current) ?? p.revisions?.[0];
     setDraft({ ...draft, part: p, revision: rev, updatedAt: Date.now() });
@@ -32,17 +44,29 @@ export default function PartInfo() {
     const lot = validateBatchLot(draft.batchLot);
     if (!lot.ok) return setLotError(lot.error!);
     setLotError(''); setBusy(true);
+    // Stable client UUID persisted before the call: an offline create
+    // retried at sync time returns the same server inspection instead of
+    // duplicating it. Distinct create key — submit uses its own.
+    const prepared = ensureClientIds({ ...draft, batchLot: lot.value, updatedAt: Date.now() });
+    setDraft(prepared);
     try {
       const insp = await api<Inspection>('/inspections', {
-        method: 'POST', idempotencyKey: draft.idempotencyKey,
-        body: { machine_id: draft.machine!.id, part_revision_id: draft.revision.id, batch_lot: lot.value },
+        method: 'POST', idempotencyKey: createIdempotencyKey(prepared),
+        body: { id: prepared.clientInspectionId, machine_id: prepared.machine!.id, part_revision_id: prepared.revision!.id, batch_lot: lot.value },
       });
       const cps: Checkpoint[] = (insp.checkpoints ?? []).filter((c) => c.is_enabled).sort((a, b) => a.sort_order - b.sort_order);
-      setDraft({ ...draft, batchLot: lot.value, serverId: insp.id, version: insp.version, checkpoints: cps, updatedAt: Date.now() });
+      setDraft({ ...prepared, serverId: insp.id, version: insp.version, checkpoints: cps.length ? cps : prepared.checkpoints, updatedAt: Date.now() });
       router.push({ pathname: '/barcode/[step]', params: { step: '1' } });
     } catch (e: any) {
-      if (isNetworkError(e)) Alert.alert('Offline', 'Inspection draft saved on this device. Connect to create it on the server, then continue — it is NOT approved offline.');
-      else Alert.alert('Could not create inspection', safeErrorMessage(e));
+      if (isNetworkError(e)) {
+        // Offline-created inspection: keep working locally (barcodes,
+        // photos, grade). Sync creates it on the server, pushes every
+        // local change, then submits — never approved offline.
+        Alert.alert('Offline — draft saved on this device',
+          'Continue capturing barcodes and photos. When connection returns, Sync creates this inspection on the server and uploads everything. It is NOT approved offline.',
+          [{ text: 'Continue offline', onPress: () => router.push({ pathname: '/barcode/[step]', params: { step: '1' } }) },
+           { text: 'Stay here', style: 'cancel' }]);
+      } else Alert.alert('Could not create inspection', safeErrorMessage(e));
     } finally { setBusy(false); }
   };
   return (
@@ -53,7 +77,7 @@ export default function PartInfo() {
           <View style={{ flex: 1 }}>
             <Text style={{ color: C.muted, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 }}>MACHINE</Text>
             <Text style={{ color: C.text, fontSize: 19, fontWeight: '900', letterSpacing: -0.3, marginTop: 2 }} numberOfLines={2} ellipsizeMode="tail">{draft.machine.name}</Text>
-            <Text style={{ color: C.muted, marginTop: 1 }}>{draft.machine.code || ''}{(draft.machine.area?.name || draft.machine.area_name) ? ` · ${draft.machine.area?.name || draft.machine.area_name}` : ''}</Text>
+            <Text style={{ color: C.muted, marginTop: 1, lineHeight: 20 }} numberOfLines={2}>{draft.machine.code || ''}{(draft.machine.area?.name || draft.machine.area_name) ? ` · ${draft.machine.area?.name || draft.machine.area_name}` : ''}</Text>
           </View>
         </Card>
         <RepeatDefectWarningPanel machineId={draft.machine.id} machineCode={draft.machine.code}
@@ -79,12 +103,12 @@ export default function PartInfo() {
                 <Text style={{ color: C.text, fontWeight: '800', fontSize: 16, fontVariant: ['tabular-nums'], flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{item.part_number}</Text>
                 {selected ? <Icon name="check" size={18} color={C.primary} strokeWidth={2.4} /> : null}
               </View>
-              <Text style={{ color: C.muted, marginTop: 4 }} numberOfLines={2} ellipsizeMode="tail">{item.name}</Text>
+              <Text style={{ color: C.muted, marginTop: 4, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{item.name}</Text>
               <View style={{ flexDirection: 'row', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
                 {(item.revisions ?? []).map((r) => (
                   <Pressable key={r.id} accessibilityRole="button" accessibilityLabel={`Select revision ${r.revision_code}${r.is_current ? ', current' : ''} for part ${item.part_number}`} accessibilityState={{ selected: draft.revision?.id === r.id }} onPress={() => setDraft({ ...draft, part: item, revision: r })}
-                    style={{ minHeight: 48, justifyContent: 'center' }}>
-                    <Text style={{ color: draft.revision?.id === r.id ? '#fff' : C.muted, backgroundColor: draft.revision?.id === r.id ? C.primary : C.surfaceMuted, borderWidth: 1, borderColor: draft.revision?.id === r.id ? C.primary : C.border, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, overflow: 'hidden', fontWeight: '700', fontSize: 12 }}>
+                    style={{ minHeight: 48, justifyContent: 'center', maxWidth: '100%', paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, backgroundColor: draft.revision?.id === r.id ? C.primary : C.surfaceMuted, borderColor: draft.revision?.id === r.id ? C.primary : C.border }}>
+                    <Text style={{ color: draft.revision?.id === r.id ? '#fff' : C.muted, fontWeight: '700', fontSize: 12, flexShrink: 1 }} numberOfLines={2}>
                       Rev {r.revision_code}{r.is_current ? ' · current' : ''}
                     </Text>
                   </Pressable>))}

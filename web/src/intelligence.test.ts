@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import qiSrc from './pages/QualityIntelligence.tsx?raw';
 import {
-  alertActions, alertStatusPill, formatScore, handoverStatusPill, healthCategoryLabel,
+  alertActions, alertStatusPill, canAckHandover, formatScore, handoverStatusPill, healthCategoryLabel,
   healthCategoryPill, isInsufficient, remarksRequired, scoreBarWidth, scoreColor,
   severityPill, summaryNumber, trendPoints,
 } from './intelligence';
@@ -20,9 +21,11 @@ describe('severity / status mapping', () => {
     expect(alertStatusPill('CLOSED')).toBe('pill-muted');
   });
   it('lifecycle actions mirror backend transitions', () => {
-    expect(alertActions('OPEN')).toEqual(['acknowledge', 'escalate', 'resolve', 'close']);
-    expect(alertActions('ACKNOWLEDGED')).not.toContain('acknowledge');
-    expect(alertActions('ESCALATED')).not.toContain('escalate');
+    // Backend TRANSITIONS: CLOSE only from RESOLVED (earlier = 409).
+    expect(alertActions('OPEN')).toEqual(['acknowledge', 'escalate', 'resolve']);
+    expect(alertActions('ACKNOWLEDGED')).toEqual(['escalate', 'resolve']);
+    expect(alertActions('ESCALATED')).toEqual(['acknowledge', 'resolve']);
+    expect(alertActions('OPEN')).not.toContain('close');
     expect(alertActions('RESOLVED')).toEqual(['close']);
     expect(alertActions('CLOSED')).toEqual([]);
   });
@@ -82,5 +85,35 @@ describe('handover helpers', () => {
     expect(summaryNumber({ total_inspections: 12 }, 'total_inspections')).toBe(12);
     expect(summaryNumber({}, 'missing')).toBe(0);
     expect(summaryNumber({ x: 'nope' }, 'x')).toBe(0);
+  });
+});
+
+describe('canAckHandover (outgoing → incoming, four-eyes)', () => {
+  const ack = (role: 'OUTGOING' | 'INCOMING', user_id: string) => ({
+    id: role, user_id, user_name: 'X', ack_role: role, remarks: null,
+    acknowledged_at: '2026-12-27T00:00:00Z',
+  });
+  it('outgoing first, then incoming by a different user', () => {
+    expect(canAckHandover({ acknowledgements: [] }, 'OUTGOING', 'u1')).toBe(true);
+    expect(canAckHandover({ acknowledgements: [] }, 'INCOMING', 'u1')).toBe(false);
+    const h = { acknowledgements: [ack('OUTGOING', 'u1')] };
+    expect(canAckHandover(h, 'OUTGOING', 'u2')).toBe(false);
+    expect(canAckHandover(h, 'INCOMING', 'u1')).toBe(false); // same user
+    expect(canAckHandover(h, 'INCOMING', 'u2')).toBe(true);
+    expect(canAckHandover(h, 'INCOMING', undefined)).toBe(true); // backend enforces
+    const done = { acknowledgements: [ack('OUTGOING', 'u1'), ack('INCOMING', 'u2')] };
+    expect(canAckHandover(done, 'INCOMING', 'u3')).toBe(false);
+  });
+});
+
+describe('Quality Intelligence page (static)', () => {
+  it('disclaimer is always visible, exactly once (not collapsed)', () => {
+    expect(qiSrc).not.toContain('<details className="disclaimer">');
+    expect(qiSrc).toContain('Proposed configuration — not official standards');
+    expect(qiSrc.match(/HEALTH_DISCLAIMER/g)).toHaveLength(2); // import + render
+  });
+  it('escalation deadline only promised for OPEN alerts', () => {
+    expect(qiSrc).toContain("a.status === 'OPEN' && a.escalation_deadline");
+    expect(qiSrc).toContain('if unacknowledged');
   });
 });

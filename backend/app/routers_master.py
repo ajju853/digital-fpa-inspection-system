@@ -16,7 +16,8 @@ from .schemas import utc_iso
 from .serializers import (area_out, checkpoint_version_out, grade_out,
                           machine_out, part_out, resolve_template_version,
                           template_version_out)
-from .services import audit, utcnow
+from .services import audit, is_placeholder_label, is_production_env, utcnow
+from .upload_validation import InvalidImageError, validate_image_bytes
 
 router = APIRouter(tags=["master"])
 settings = get_settings()
@@ -499,9 +500,24 @@ def publish_template_version(version_id: uuid.UUID,
         raise ApiError(404, "NOT_FOUND", "Template version not found")
     if tv.status != "DRAFT":
         raise ApiError(409, "INVALID_STATE_TRANSITION", "Only DRAFT versions can be published")
+    if is_production_env():
+        # Placeholders must never be presented as approved quality
+        # criteria: in production a version with enabled placeholder
+        # (DEMO/UNAPPROVED/[QE TO CONFIGURE]) checkpoints cannot be
+        # published. QE replaces them with real names/limits first.
+        placeholders = sorted(
+            cv.checkpoint.code for cv in tv.checkpoint_versions
+            if cv.is_enabled and cv.checkpoint
+            and is_placeholder_label(cv.label))
+        if placeholders:
+            raise ApiError(
+                422, "UNAPPROVED_PLACEHOLDER_CHECKPOINTS",
+                "Cannot publish in production: enabled checkpoints are "
+                "unapproved placeholders. Quality Engineer must configure "
+                "real checkpoint names/limits first.",
+                {"placeholder_checkpoints": placeholders})
     # All 20 required checkpoints must be present and enabled before a
-    # template version may be published (labels may still be marked
-    # QE TO CONFIGURE; enablement is what the gate enforces).
+    # template version may be published.
     required = [cv for cv in tv.checkpoint_versions if cv.is_required]
     enabled_required = [cv for cv in required if cv.is_enabled]
     if len(enabled_required) < 20 or len(enabled_required) != len(required):
@@ -595,9 +611,10 @@ def upload_reference_photo(grade_id: uuid.UUID, response: Response,
     if file.content_type not in ("image/jpeg", "image/png", "image/webp"):
         raise ApiError(422, "VALIDATION_ERROR", "Only JPEG/PNG/WebP images allowed",
                        {"fields": {"file": ["invalid content type"]}})
-    magic_ok = (content[:3] == b"\xff\xd8\xff" or content[:8] == b"\x89PNG\r\n\x1a\n"
-                or (content[:4] == b"RIFF" and content[8:12] == b"WEBP"))
-    if not magic_ok:
+    # FPA-QA-011: magic must match the declared type + full decode.
+    try:
+        validate_image_bytes(content, file.content_type)
+    except InvalidImageError:
         raise ApiError(422, "VALIDATION_ERROR", "File content is not a valid image",
                        {"fields": {"file": ["invalid image content"]}})
     sha = hashlib.sha256(content).hexdigest()

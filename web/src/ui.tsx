@@ -13,7 +13,8 @@ const PATHS: Record<string, ReactNode> = {
   chart: <><path d="M4 20V10M10 20V4M16 20v-8M22 20H2" /></>,
   users: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5M16 5.2a3.5 3.5 0 0 1 0 6.1M18.5 15.3c1.6.7 2.7 2.2 3.1 4.7" /></>,
   scroll: <><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6z" /><path d="M9 8h6M9 12h6M9 16h4" /></>,
-  gear: <><circle cx="12" cy="12" r="3.2" /><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1" /></>,
+  gear: <><circle cx="12" cy="12" r="3.2" /><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.23.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z" /></>,
+  eyeOff: <><path d="M3 3l18 18" /><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.2 3.5M6.6 6.9A16.9 16.9 0 0 0 2 12s3.5 6 10 6a9.7 9.7 0 0 0 4.4-1" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></>,
   bell: <><path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16z" /><path d="M10 21a2.2 2.2 0 0 0 4 0" /></>,
   search: <><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.8-3.8" /></>,
   check: <path d="M4 12.5l5 5L20 6.5" />,
@@ -77,8 +78,38 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 export function errText(e: unknown): string {
-  if (e instanceof ApiError) return e.requestId ? `${e.message} (ref ${e.requestId.slice(0, 8)})` : e.message;
+  if (e instanceof ApiError) {
+    // Never leak internal API paths/instructions to the user.
+    if (/password change required/i.test(e.message)) {
+      return 'Your password must be changed before using the system. Sign out and sign in again to set a new password.';
+    }
+    const clean = e.message.replace(/;?\s*call\s+(GET|POST|PUT|PATCH|DELETE)\s+\S+/gi, '').trim();
+    return e.requestId ? `${clean} (ref ${e.requestId.slice(0, 8)})` : clean;
+  }
   return e instanceof Error ? e.message : 'Something went wrong. Please try again.';
+}
+
+/* Password input with show/hide eye toggle inside the field. */
+export function PasswordField({ id, label, value, onChange, autoComplete, placeholder, hint }: {
+  id: string; label: string; value: string; onChange: (v: string) => void;
+  autoComplete?: string; placeholder?: string; hint?: string;
+}) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <div className="password-wrap">
+        <input id={id} className="input" type={show ? 'text' : 'password'} autoComplete={autoComplete}
+          required aria-required="true" placeholder={placeholder ?? '••••••••••'}
+          value={value} onChange={(e) => onChange(e.target.value)} />
+        <button type="button" className="password-eye" aria-label={show ? 'Hide password' : 'Show password'}
+          aria-pressed={show} onClick={() => setShow((s) => !s)}>
+          <Icon name={show ? 'eyeOff' : 'eye'} size={18} />
+        </button>
+      </div>
+      {hint && <span className="hint">{hint}</span>}
+    </div>
+  );
 }
 
 /* ---------- status ---------- */
@@ -205,4 +236,15 @@ export function ageLabel(hours: number | null): string {
   if (hours < 48) return `${hours.toFixed(1)} h`;
   return `${(hours / 24).toFixed(1)} d`;
 }
-export const initials = (name: string) => name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+/**
+ * Avatar initials: first letter/digit of the first two words.
+ * Leading/extra spaces or punctuation must not eat a slot
+ * ("  Quality  Manager" -> "QM", not "Q"); empty name -> "?".
+ */
+export function initials(name: string): string {
+  const letters = name.split(/\s+/)
+    .map((w) => w.match(/[\p{L}\p{N}]/u)?.[0])
+    .filter((c): c is string => !!c)
+    .slice(0, 2);
+  return letters.length ? letters.join('').toUpperCase() : '?';
+}

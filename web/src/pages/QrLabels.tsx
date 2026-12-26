@@ -39,6 +39,17 @@ export default function QrLabels() {
     if (headerCheck.current) headerCheck.current.indeterminate = headState === 'some';
   }, [headState]);
 
+  // Drop selected ids that no longer exist in the loaded list, so
+  // "Generate Selected (n)" never sends stale ids the backend rejects.
+  useEffect(() => {
+    if (!machines.data) return;
+    const known = new Set(all.map((m) => m.id));
+    setSelected((prev) => {
+      const next = new Set([...prev].filter((id) => known.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [machines.data, all]);
+
   const generate = useMutation({
     mutationFn: (selectedIds: string[] | null) => generateQrPdf(
       buildPdfRequest({ selectedIds, includeInactive, regenerate })),
@@ -47,6 +58,11 @@ export default function QrLabels() {
       toast('success', selectedIds === null
         ? `QR labels PDF generated for all ${active} active machines`
         : `QR labels PDF generated for ${selectedIds.length} machine(s)`);
+      // One-shot toggles/selection: leaving Regenerate armed (or the same
+      // selection picked) invites an accidental second regeneration that
+      // invalidates the labels just printed.
+      setRegenerate(false);
+      if (selectedIds !== null) setSelected(new Set());
       qc.invalidateQueries({ queryKey: ['qr-label-history'] });
       qc.invalidateQueries({ queryKey: ['qr-label-machines'] });
       qc.invalidateQueries({ queryKey: ['machines'] });
@@ -63,12 +79,18 @@ export default function QrLabels() {
   }
 
   async function singleLabel(m: QrMachine) {
+    if (regenerate && !window.confirm(
+      `Regenerate the QR code for ${m.code}? The new code replaces the current one — every previously printed label for this machine becomes invalid and must be reprinted.`)) {
+      return;
+    }
     setLabelBusy(m.id);
     try {
-      const { blob, filename } = await downloadMachineLabel(m.id);
+      const { blob, filename } = await downloadMachineLabel(m.id, regenerate);
       downloadBlob(blob, filename ?? `${m.code}-qr-label.pdf`);
       toast('success', `QR label downloaded for ${m.code}`);
+      setRegenerate(false);
       qc.invalidateQueries({ queryKey: ['qr-label-history'] });
+      qc.invalidateQueries({ queryKey: ['qr-label-machines'] });
     } catch (e) { toast('error', errText(e)); } finally { setLabelBusy(null); }
   }
 
@@ -89,12 +111,14 @@ export default function QrLabels() {
             <button type="button" className="btn" disabled={selected.size === 0 || generate.isPending}
               onClick={() => confirmGenerate([...selected])}>
               <Icon name="qr" size={15} />
-              {generate.isPending ? 'Generating…' : `Generate Selected (${selected.size})`}
+              {generate.isPending && Array.isArray(generate.variables)
+                ? 'Generating…' : `Generate Selected (${selected.size})`}
             </button>
             <button type="button" className="btn btn-primary" disabled={active === 0 || generate.isPending}
               onClick={() => confirmGenerate(null)}>
               <Icon name="download" size={15} />
-              {generate.isPending ? 'Generating…' : `Generate All ${active} Machine QR Labels`}
+              {generate.isPending && generate.variables === null
+                ? 'Generating…' : `Generate All ${active} Machine QR Labels`}
             </button>
           </>
         )} />
@@ -120,7 +144,13 @@ export default function QrLabels() {
           <label className="toggle-row" htmlFor="qr-include-inactive">
             <span className="switch">
               <input id="qr-include-inactive" type="checkbox" checked={includeInactive}
-                onChange={(e) => setIncludeInactive(e.target.checked)} /><i />
+                onChange={(e) => {
+                  setIncludeInactive(e.target.checked);
+                  if (!e.target.checked) {
+                    const inactive = new Set(all.filter((m) => !m.is_active).map((m) => m.id));
+                    setSelected((prev) => new Set([...prev].filter((id) => !inactive.has(id))));
+                  }
+                }} /><i />
             </span>
             <span>Include inactive machines
               <span className="hint">Show them in the list and allow them in a selected PDF. “Generate All” always covers active machines only.</span>
@@ -161,7 +191,7 @@ export default function QrLabels() {
                   aria-label="Select all machines shown"
                   onChange={(e) => setSelected(setRowsSelected(selected, rows, e.target.checked))} />
               </th>
-              <th>Code</th><th>Machine</th><th>Area</th><th>Machine status</th><th>QR status</th>
+              <th>Code</th><th>Machine</th><th>Area</th><th>Status</th>
               <th>QR payload</th><th style={{ textAlign: 'right' }}>Actions</th>
             </tr></thead>
             <tbody>
@@ -177,12 +207,10 @@ export default function QrLabels() {
                     <td className="td-main mono">{m.code}</td>
                     <td style={{ fontWeight: 600 }}>{m.name}</td>
                     <td>{m.area_name ?? '—'}</td>
-                    <td><span className={`pill ${m.is_active ? 'pill-ok' : 'pill-muted'}`}>
-                      <i className="pill-dot" />{m.is_active ? 'Active' : 'Inactive'}</span></td>
-                    <td><span className={`pill pill-${qr.cls}`}><i className="pill-dot" />{qr.label}</span></td>
-                    <td className="mono small" title={m.qr_payload ?? undefined}
-                      style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {m.qr_payload ?? '—'}
+                    <td><span className={`pill pill-${qr.cls}`}><i className="pill-dot" />{qr.label}</span>
+                      {!m.is_active && <span className="pill pill-muted" style={{ marginLeft: 6 }}><i className="pill-dot" />Inactive</span>}</td>
+                    <td className="mono small qr-payload-cell" title={m.qr_payload ?? undefined}>
+                      {m.qr_payload ? `${m.qr_payload.slice(0, 14)}…` : '—'}
                     </td>
                     <td>
                       <div className="row-actions">
@@ -212,8 +240,8 @@ export default function QrLabels() {
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         <div className="card-head" style={{ padding: '20px 22px 0' }}>
           <div><h2>Download History</h2><div className="sub">Label PDFs generated from this portal</div></div>
-          <button type="button" className="btn btn-sm right" onClick={() => history.refetch()}>
-            <Icon name="refresh" size={14} /> Refresh
+          <button type="button" className="btn btn-sm right" disabled={history.isFetching} onClick={() => history.refetch()}>
+            <Icon name="refresh" size={14} /> {history.isFetching ? 'Refreshing…' : 'Refresh'}
           </button>
         </div>
         <div style={{ padding: '0 22px 20px' }}>
@@ -224,13 +252,16 @@ export default function QrLabels() {
                   hint="Generate labels above — each PDF will be recorded here with its label count." />
               : (
                 <div className="table-wrap" style={{ boxShadow: 'none' }}><table>
-                  <thead><tr><th>Generated</th><th>Labels</th><th>Generated by</th></tr></thead>
+                  <thead><tr><th>Generated</th><th>Labels</th><th>Regenerated</th><th>Generated by</th></tr></thead>
                   <tbody>
                     {(history.data?.data ?? []).map((h) => (
                       <tr key={h.id}>
                         <td className="muted">{fmtDate(h.created_at)}</td>
                         <td className="num td-main">{h.count}</td>
-                        <td>{generatedByLabel(h.generated_by)}</td>
+                        <td>{h.regenerated
+                          ? <span className="pill pill-warn"><i className="pill-dot" />Yes</span>
+                          : <span className="muted">No</span>}</td>
+                        <td>{generatedByLabel(h.generated_by, h.generated_by_username)}</td>
                       </tr>
                     ))}
                   </tbody>

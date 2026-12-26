@@ -12,7 +12,7 @@ certified predictive-maintenance result.
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import joinedload
 from sqlalchemy.orm import Session
 
@@ -44,12 +44,13 @@ def category_for_score(cfg: im.HealthScoreConfig, score: float) -> str:
 
 
 def _empty_stats(checkpoint_codes: dict) -> dict:
-    return {"total": 0, "rejected": 0, "ng_by_checkpoint": {},
+    return {"total": 0, "rejected": 0, "with_checkpoint_data": 0,
+            "ng_by_checkpoint": {},
             "checkpoint_codes": checkpoint_codes, "open_alerts": []}
 
 
 def _batch_machine_stats(db: Session, machine_ids: list, start, end) -> dict:
-    """Stats for many machines in 4 grouped queries total (was ~6 queries
+    """Stats for many machines in 5 grouped queries total (was ~6 queries
     per machine: 41 machines -> ~250 queries, incl. a full Checkpoint
     scan and a superseded-ids subquery rebuilt every time)."""
     checkpoint_codes = {str(c.id): c.code for c in db.query(models.Checkpoint).all()}
@@ -78,7 +79,10 @@ def _batch_machine_stats(db: Session, machine_ids: list, start, end) -> dict:
                .join(models.Inspection,
                      models.InspectionCheckpoint.inspection_id == models.Inspection.id)
                .filter(models.Inspection.machine_id.in_(machine_ids),
-                       models.InspectionCheckpoint.verdict == "NG",
+                       # Same NG predicate as defect detection: legacy rows
+                       # with result_value='NG' but verdict never persisted
+                       # (UNSET) must not be invisible to health either.
+                       NG_CONDITION,
                        models.Inspection.submitted_at.isnot(None),
                        models.Inspection.submitted_at >= start,
                        models.Inspection.submitted_at < end,
@@ -88,6 +92,25 @@ def _batch_machine_stats(db: Session, machine_ids: list, start, end) -> dict:
                          models.InspectionCheckpoint.checkpoint_id).all())
     for row in ng_rows:
         stats[row.machine_id]["ng_by_checkpoint"][str(row.checkpoint_id)] = int(row.ng_count)
+    # Inspections carrying at least one answered checkpoint. A submitted
+    # inspection with no checkpoint evidence (missing/corrupt data) must
+    # not count toward data sufficiency — absence of evidence is not
+    # evidence of health.
+    answered = (db.query(models.Inspection.machine_id,
+                         func.count(func.distinct(models.Inspection.id)).label("n"))
+                .join(models.InspectionCheckpoint,
+                      models.InspectionCheckpoint.inspection_id == models.Inspection.id)
+                .filter(models.Inspection.machine_id.in_(machine_ids),
+                        or_(models.InspectionCheckpoint.verdict != "UNSET",
+                            models.InspectionCheckpoint.result_value.isnot(None)),
+                        models.Inspection.submitted_at.isnot(None),
+                        models.Inspection.submitted_at >= start,
+                        models.Inspection.submitted_at < end,
+                        models.Inspection.status != "DRAFT",
+                        ~models.Inspection.id.in_(superseded))
+                .group_by(models.Inspection.machine_id).all())
+    for row in answered:
+        stats[row.machine_id]["with_checkpoint_data"] = int(row.n or 0)
     alerts = (db.query(im.RepeatDefectAlert)
               .filter(im.RepeatDefectAlert.machine_id.in_(machine_ids),
                       im.RepeatDefectAlert.status.in_(im.OPEN_ALERT_STATUSES)).all())
@@ -162,12 +185,14 @@ def compute_machine_health(db: Session, machine: models.Machine, period_type: st
     start, end = period_bounds(period_type, now)
     if stats is None:
         stats = _machine_stats(db, machine.id, start, end)
-    if stats["total"] < cfg.min_inspections:
+    if (stats["total"] < cfg.min_inspections
+            or stats.get("with_checkpoint_data", 0) < cfg.min_inspections):
         score, category, sufficiency = None, "INSUFFICIENT_DATA", "INSUFFICIENT"
         components, explanation = {}, [
-            f"Only {stats['total']} submitted inspection(s) in period; "
-            f"minimum {cfg.min_inspections} required — machine is NOT "
-            f"classified healthy on insufficient data."]
+            f"Only {stats['total']} submitted inspection(s) in period "
+            f"({stats.get('with_checkpoint_data', 0)} with checkpoint "
+            f"evidence); minimum {cfg.min_inspections} required — machine "
+            f"is NOT classified healthy on insufficient/missing data."]
     else:
         components, explanation = compute_components(stats, cfg)
         weight_sum = sum(c["weight"] for c in components.values()) or 1.0

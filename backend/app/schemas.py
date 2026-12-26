@@ -22,6 +22,25 @@ def utc_iso(value: datetime | None) -> str | None:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def as_utc(value: datetime | None) -> datetime | None:
+    """Normalize a client-supplied datetime to aware UTC for DB compares.
+
+    Clients may send ``Z``, an explicit offset (the web register/audit
+    IST day bounds send ``+05:30``), or naive (assumed UTC). This must
+    happen before the value reaches SQLAlchemy: on SQLite an aware
+    non-UTC datetime is stored/compared with its offset stripped and
+    NO conversion, so ``2026-12-27T00:00:00+05:30`` would compare as
+    midnight UTC instead of 18:30 UTC the day before — silently
+    selecting the wrong IST day. Aware UTC compares correctly on both
+    SQLite (naive-UTC storage) and Postgres (timestamptz).
+    """
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 # Response timestamp type: serializes to "...Z" in JSON mode while the
 # Python value stays a datetime. Request models keep plain ``datetime``
 # so clients may send Z, an explicit offset, or naive (assumed UTC).
@@ -85,6 +104,15 @@ class TokenResponse(BaseModel):
 
 class RefreshRequest(RequestModel):
     refresh_token: str
+
+
+class ForgotPasswordRequest(RequestModel):
+    email: str = Field(min_length=3, max_length=255)
+
+
+class ResetPasswordRequest(RequestModel):
+    token: str = Field(min_length=10, max_length=512)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class ChangePasswordRequest(RequestModel):
@@ -323,6 +351,8 @@ class InspectionCreate(RequestModel):
 
 
 class InspectionPatch(RequestModel):
+    # Presence is significant (model_fields_set, FPA-QA-006): an explicit
+    # null clears the field on a DRAFT; omitting it leaves it unchanged.
     batch_lot: str | None = None
     surface_grade_id: uuid.UUID | None = None
     grade_note: str | None = None
@@ -352,7 +382,10 @@ class CheckpointResultsRequest(RequestModel):
 
 class BarcodeItem(RequestModel):
     barcode_type: str
-    value: str
+    # Explicit null = delete this barcode type from the DRAFT
+    # (FPA-QA-006 clear propagation). Omitting the type entirely from
+    # the PUT leaves any existing row unchanged (partial clients).
+    value: str | None = None
     scan_source: str = "SCAN"
     manual_reason: str | None = None
     scanned_at: datetime | None = None
@@ -487,9 +520,13 @@ class UnreadCountOut(BaseModel):
 
 
 class PushTokenRequest(RequestModel):
-    device_id: str = Field(max_length=128)
-    push_token: str = Field(max_length=512)
+    device_id: str = Field(min_length=1, max_length=128)
+    push_token: str = Field(min_length=8, max_length=512)
     platform: str | None = Field(default=None, max_length=16)
+
+
+class PushTokenUnregisterRequest(RequestModel):
+    device_id: str = Field(min_length=1, max_length=128)
 
 
 class ReportExportRequest(RequestModel):
@@ -534,6 +571,14 @@ class AuditLogOut(BaseModel):
     before: dict | None = None
     after: dict | None = None
     created_at: UtcDateTime
+
+
+class AuditChainVerifyOut(BaseModel):
+    ok: bool
+    checked: int
+    head_hash: str | None = None
+    first_broken: dict | None = None
+    verified_at: str
 
 
 class SettingOut(BaseModel):

@@ -58,6 +58,12 @@ def contract_case(method: str, path: str):
 PUBLIC_ROUTES = {
     ("GET", "/api/v1/health"), ("GET", "/api/v1/ready"),
     ("POST", "/api/v1/auth/login"), ("POST", "/api/v1/auth/refresh"),
+    # Logout authenticates by refresh-token possession (FPA-QA-004) so an
+    # expired access token cannot block revocation; no access token needed.
+    ("POST", "/api/v1/auth/logout"),
+    # Password reset (FPA-QA-016): token-possession / generic response.
+    ("POST", "/api/v1/auth/forgot-password"),
+    ("POST", "/api/v1/auth/reset-password"),
 }
 HTTP_METHODS = ("get", "post", "put", "patch", "delete")
 DUMMY = "00000000-0000-0000-0000-000000000001"
@@ -353,7 +359,8 @@ INSPECTION_KEYS = {
     "inspector_id", "surface_grade_id", "grade_note", "batch_lot",
     "status_reasons", "submitted_at", "created_at", "updated_at",
     "machine", "part", "inspector", "machine_name", "inspector_name",
-    "area_name", "checkpoints", "barcodes", "photos", "reviews"}
+    "area_name", "checkpoints", "barcodes", "photos", "reviews",
+    "gauge_usages"}
 
 
 def assert_inspection_out(i, ctx="inspection"):
@@ -395,7 +402,7 @@ def assert_inspection_out(i, ctx="inspection"):
         assert_keys(cp, {"id", "checkpoint_id", "code", "label", "result_type",
                          "is_required", "is_enabled", "sort_order",
                          "photo_required", "result_value", "numeric_value",
-                         "verdict", "remark", "snapshot"}, f"{ctx}.checkpoint")
+                         "verdict", "remark", "snapshot", "gauge"}, f"{ctx}.checkpoint")
         assert_uuid(cp["id"], ctx)
         assert_uuid(cp["checkpoint_id"], ctx)
         assert cp["result_type"] is None or cp["result_type"] in RESULT_TYPES
@@ -554,7 +561,12 @@ def test_route_coverage_meta_every_openapi_route_has_contract_case():
 def test_openapi_every_route_documents_2xx_schema():
     binary = {"/api/v1/machines/{machine_id}/qr-label.pdf",
               "/api/v1/photos/{photo_id}/content",
-              "/api/v1/reports/exports/{export_id}/download"}
+              "/api/v1/reports/exports/{export_id}/download",
+              "/api/v1/gauges/{gauge_id}/calibrations/{record_id}/certificate",
+              "/api/v1/golden-samples/{sample_id}/content",
+              "/api/v1/imports/templates/{entity}",
+              "/api/v1/imports/{job_id}/errors.xlsx",
+              "/api/v1/qr-labels/machines/{machine_id}/label.pdf"}
     problems = []
     for path, item in app.openapi()["paths"].items():
         if not path.startswith("/api/v1") or path in binary:
@@ -671,6 +683,8 @@ FORBIDDEN_CASES = [
     ("GET", "/api/v1/dashboard/ng-pareto", "inspector01"),
     ("GET", "/api/v1/dashboard/aging", "inspector01"),
     ("GET", "/api/v1/audit-logs", "qe01"),
+    ("GET", "/api/v1/audit-logs/verify-chain", "qe01"),
+    ("GET", "/api/v1/audit-logs/verify-chain", "inspector01"),
     ("GET", "/api/v1/settings", "qe01"),
     ("PATCH", "/api/v1/settings/{key}", "qm01"),  # QM: settings:read only
 ]
@@ -892,6 +906,56 @@ def test_refresh_and_logout_shape(client):
         json={"refresh_token": session2["refresh_token"]}))
     assert_error(client.post("/api/v1/auth/refresh", json={
         "refresh_token": session2["refresh_token"]}), 401)
+
+
+@contract_case("POST", "/api/v1/auth/forgot-password")
+@contract_case("POST", "/api/v1/auth/reset-password")
+@contract_case("POST", "/api/v1/devices/push-token/unregister")
+def test_password_reset_and_push_unregister_shape(client, tokens):
+    # Forgot-password: identical generic MessageOut, no enumeration.
+    assert_message(client.post("/api/v1/auth/forgot-password", json={
+        "email": "nobody-contract@example.com"}))
+    assert_error(client.post("/api/v1/auth/forgot-password", json={}),
+                 422, "VALIDATION_ERROR")
+    # Reset with an unknown token: generic 422, no oracle.
+    assert_error(client.post("/api/v1/auth/reset-password", json={
+        "token": "contract-unknown-token", "new_password": "NewPass@456"}),
+        422, "VALIDATION_ERROR")
+    # Reset success shape: seed a reset token row directly (email delivery
+    # is out of contract scope; flow is pinned in test_password_reset_push).
+    username = uniq("ctreset").lower()
+    created = assert_ok(client.post("/api/v1/users", headers=auth(tokens, "admin"),
+                                    json={"username": username,
+                                          "full_name": "Contract Reset",
+                                          "email": f"{username}@example.com",
+                                          "password": "ChangeMe@123",
+                                          "roles": ["INSPECTOR"]}), 201).json()
+    from datetime import timedelta
+
+    from app import models
+    from app.database import SessionLocal
+    from app.security import hash_token
+    from app.services import utcnow
+    raw = f"contract-reset-{uuid.uuid4().hex}"
+    db = SessionLocal()
+    try:
+        db.add(models.PasswordResetToken(
+            user_id=uuid.UUID(created["id"]), token_hash=hash_token(raw),
+            expires_at=utcnow() + timedelta(minutes=30)))
+        db.commit()
+    finally:
+        db.close()
+    assert_message(client.post("/api/v1/auth/reset-password", json={
+        "token": raw, "new_password": "ResetPass@789"}))
+    assert_token_response(login(client, username, "ResetPass@789"))
+    # Push unregister: authenticated, idempotent MessageOut; 401 without.
+    assert_error(client.post("/api/v1/devices/push-token/unregister",
+                             json={"device_id": "contract-device"}),
+                 401, "UNAUTHENTICATED")
+    assert_message(client.post(
+        "/api/v1/devices/push-token/unregister",
+        headers=auth(tokens, "inspector01"),
+        json={"device_id": "contract-device"}))
 
 
 @contract_case("POST", "/api/v1/auth/change-password")
@@ -1659,6 +1723,7 @@ def assert_report_export_out(e, ctx="report export"):
     assert_iso(e["created_at"], ctx)
 
 
+@contract_case("GET", "/api/v1/reports/inspector-options")
 @contract_case("GET", "/api/v1/reports/catalog")
 @contract_case("POST", "/api/v1/reports/exports")
 @contract_case("GET", "/api/v1/reports/exports")
@@ -1666,6 +1731,22 @@ def assert_report_export_out(e, ctx="report export"):
 @contract_case("GET", "/api/v1/reports/exports/{export_id}/download-url")
 @contract_case("GET", "/api/v1/reports/exports/{export_id}/download")
 def test_reports_shape_and_content_types(client, tokens):
+    # FPA-QA-003: inspector-options contract (401 unauthenticated, 200
+    # shape for reports:generate holders incl. QE without users:read).
+    assert_error(client.get("/api/v1/reports/inspector-options"),
+                 401, "UNAUTHENTICATED")
+    options = assert_ok(client.get("/api/v1/reports/inspector-options",
+                                   headers=auth(tokens, "qe01"))).json()
+    assert isinstance(options, list)
+    for entry in options:
+        assert_keys(entry, {"id", "full_name", "username",
+                            "inspection_count"}, "inspector-options[]")
+        assert_uuid(entry["id"], "inspector-options")
+        assert isinstance(entry["full_name"], str) and entry["full_name"]
+        assert isinstance(entry["username"], str) and entry["username"]
+        assert_int(entry["inspection_count"])
+        assert entry["inspection_count"] > 0
+
     catalog = assert_ok(client.get("/api/v1/reports/catalog",
                                    headers=auth(tokens, "qm01"))).json()
     assert isinstance(catalog, list) and len(catalog) == 10
@@ -1736,9 +1817,12 @@ def test_audit_logs_shape(client, tokens):
     assert_cursor_page(page, "audit page")
     assert page["data"]
     for row in page["data"]:
-        assert_keys(row, {"id", "actor_id", "actor_role", "action",
+        assert_keys(row, {"id", "actor_id", "actor_role", "actor_name",
+                          "actor_username", "action",
                           "entity_type", "entity_id", "before", "after",
                           "created_at"}, "audit[]")
+        assert_str_or_none(row["actor_name"], "audit")
+        assert_str_or_none(row["actor_username"], "audit")
         assert_uuid(row["id"], "audit")
         assert row["actor_id"] is None or _is_uuid(row["actor_id"])
         assert_str_or_none(row["actor_role"], "audit")
@@ -1756,6 +1840,24 @@ def test_audit_logs_shape(client, tokens):
         assert_cursor_page(page2, "audit page 2")
         assert {r["id"] for r in page["data"]}.isdisjoint(
             {r["id"] for r in page2["data"]})
+
+
+@contract_case("GET", "/api/v1/audit-logs/verify-chain")
+def test_audit_verify_chain_shape(client, tokens):
+    body = assert_ok(client.get("/api/v1/audit-logs/verify-chain",
+                                headers=auth(tokens, "qm01"))).json()
+    assert_keys(body, {"ok", "checked", "head_hash", "first_broken",
+                       "verified_at"}, "verify-chain")
+    assert isinstance(body["ok"], bool)
+    assert_int(body["checked"], "verify-chain.checked")
+    assert body["checked"] >= 0
+    assert_str_or_none(body["head_hash"], "verify-chain")
+    assert body["first_broken"] is None or isinstance(
+        body["first_broken"], dict)
+    assert_iso(body["verified_at"], "verify-chain.verified_at")
+    # Admin holds audit:read too.
+    assert_ok(client.get("/api/v1/audit-logs/verify-chain",
+                         headers=auth(tokens, "admin")))
 
 
 @contract_case("GET", "/api/v1/settings")
@@ -2268,3 +2370,984 @@ def test_contract_intelligence_handover_pdf(client, tokens):
         f"/api/v1/intelligence/handovers/{handover['id']}/pdf",
         headers=auth(tokens, "qe01")))
     assert resp.content.startswith(b"%PDF")
+
+
+# ------------------------------------------------- i18n + voice remarks
+@contract_case("GET", "/api/v1/i18n/languages")
+def test_contract_i18n_languages(client, tokens):
+    body = assert_ok(client.get("/api/v1/i18n/languages",
+                                headers=auth(tokens, "inspector01"))).json()
+    assert_keys(body, {"default_language", "languages", "voice"})
+    assert body["default_language"] == "en"
+    assert [x["code"] for x in body["languages"]] == ["en", "hi", "mr"]
+    for lang in body["languages"]:
+        assert_keys(lang, {"code", "name", "native_name"})
+    assert_keys(body["voice"], {"audio_storage_enabled", "transcript_only"})
+    assert_bool(body["voice"]["audio_storage_enabled"])
+    assert_bool(body["voice"]["transcript_only"])
+
+
+@contract_case("GET", "/api/v1/i18n/checkpoint-translations")
+def test_contract_i18n_checkpoint_translations(client, tokens):
+    body = assert_ok(client.get(
+        "/api/v1/i18n/checkpoint-translations?language=hi",
+        headers=auth(tokens, "inspector01"))).json()
+    assert_keys(body, {"language", "default_language", "data"})
+    assert body["language"] == "hi" and body["default_language"] == "en"
+    assert len(body["data"]) >= 20
+    assert "CP-01" in {r["checkpoint_code"] for r in body["data"]}
+    for row in body["data"]:
+        assert_keys(row, {"checkpoint_id", "checkpoint_code", "language",
+                          "label", "instruction", "acceptance_criteria",
+                          "is_reviewed", "has_translation",
+                          "english_label", "updated_at"})
+        assert_uuid(row["checkpoint_id"])
+        assert row["checkpoint_code"].startswith("CP-")
+        assert_str_or_none(row["label"])
+        assert_bool(row["is_reviewed"])
+        assert_bool(row["has_translation"])
+
+
+@contract_case("PUT",
+               "/api/v1/i18n/checkpoint-translations/{checkpoint_id}/{language}")
+def test_contract_i18n_checkpoint_translation_upsert(client, tokens):
+    listing = assert_ok(client.get(
+        "/api/v1/i18n/checkpoint-translations?language=mr",
+        headers=auth(tokens, "qe01"))).json()["data"]
+    cp_id = listing[0]["checkpoint_id"]
+    body = assert_ok(client.put(
+        f"/api/v1/i18n/checkpoint-translations/{cp_id}/mr",
+        headers=auth(tokens, "qe01"),
+        json={"label": "तपासणी बिंदू [उदाहरण]", "is_reviewed": False})).json()
+    assert body["checkpoint_id"] == cp_id
+    assert body["language"] == "mr"
+    assert body["has_translation"] is True
+    assert body["is_reviewed"] is False
+
+
+@contract_case("POST", "/api/v1/inspections/{inspection_id}/voice-remarks")
+@contract_case("GET", "/api/v1/inspections/{inspection_id}/voice-remarks")
+@contract_case("PATCH",
+               "/api/v1/inspections/{inspection_id}/voice-remarks/{remark_id}")
+def test_contract_voice_remarks(client, tokens):
+    draft = make_draft(client, tokens)
+    cp_id = draft["checkpoints"][0]["checkpoint_id"]
+    url = f"/api/v1/inspections/{draft['id']}/voice-remarks"
+    created = assert_ok(client.post(
+        url, headers=auth(tokens, "inspector01"),
+        json={"checkpoint_id": cp_id, "transcript": "पृष्ठभागावर ओरखडा",
+              "language_code": "mr", "source": "VOICE"}), 201).json()
+    assert_keys(created, {"id", "inspection_id", "checkpoint_id",
+                          "checkpoint_code", "inspector_id", "transcript",
+                          "language_code", "source", "audio_stored",
+                          "client_mutation_id", "client_created_at",
+                          "created_at", "updated_at"})
+    assert_uuid(created["id"])
+    assert created["transcript"] == "पृष्ठभागावर ओरखडा"  # verbatim
+    assert created["audio_stored"] is False
+    assert_iso(created["created_at"])
+
+    listing = assert_ok(client.get(
+        url, headers=auth(tokens, "inspector01"))).json()
+    assert_keys(listing, {"data"})
+    assert [x["id"] for x in listing["data"]] == [created["id"]]
+
+    patched = assert_ok(client.patch(
+        f"{url}/{created['id']}", headers=auth(tokens, "inspector01"),
+        json={"transcript": "पृष्ठभागावर खोल ओरखडा"})).json()
+    assert patched["transcript"] == "पृष्ठभागावर खोल ओरखडा"
+    assert patched["language_code"] == "mr"
+
+
+# ============================================================ gauges
+# Gauge Calibration Tracker routes — success-shape contract cases.
+GAUGE_KEYS = {
+    "id", "code", "name", "gauge_type", "serial_number", "range_min",
+    "range_max", "range_unit", "resolution", "resolution_unit",
+    "certificate_number", "last_calibration_date", "calibration_due_date",
+    "calibration_status", "days_until_due", "is_active", "usable",
+    "notes", "version", "created_at", "updated_at"}
+GAUGE_STATUSES = {"VALID", "EXPIRED", "INACTIVE", "NO_CALIBRATION",
+                  "DUE_SOON"}
+
+
+def assert_gauge_out(g, ctx="gauge"):
+    assert_keys(g, GAUGE_KEYS, ctx)
+    assert_uuid(g["id"], ctx)
+    assert isinstance(g["code"], str) and g["code"]
+    assert isinstance(g["name"], str) and g["name"]
+    assert isinstance(g["gauge_type"], str) and g["gauge_type"]
+    assert_str_or_none(g["serial_number"], ctx)
+    for f in ("range_min", "range_max", "resolution"):
+        assert g[f] is None or isinstance(g[f], (int, float)), (ctx, f)
+        assert not isinstance(g[f], bool), (ctx, f)
+    assert_str_or_none(g["range_unit"], ctx)
+    assert_str_or_none(g["resolution_unit"], ctx)
+    assert_str_or_none(g["certificate_number"], ctx)
+    for f in ("last_calibration_date", "calibration_due_date"):
+        assert g[f] is None or re.fullmatch(r"\d{4}-\d{2}-\d{2}", g[f]), (ctx, f)
+    assert g["calibration_status"] in GAUGE_STATUSES, g["calibration_status"]
+    assert g["days_until_due"] is None or isinstance(g["days_until_due"], int)
+    assert_bool(g["is_active"], ctx)
+    assert_bool(g["usable"], ctx)
+    assert_str_or_none(g["notes"], ctx)
+    assert_int(g["version"], ctx)
+    assert_iso(g["created_at"], f"{ctx}.created_at")
+    assert_iso(g["updated_at"], f"{ctx}.updated_at")
+
+
+def _ct_make_gauge(client, tokens, *, due_offset=180, cal_offset=-30):
+    from datetime import date, timedelta
+    today = date.today()
+    suffix = uuid.uuid4().hex[:8].upper()
+    r = client.post("/api/v1/gauges", headers=auth(tokens, "qm01"), json={
+        "code": f"G-{suffix}", "name": f"Contract Gauge {suffix}",
+        "gauge_type": "Micrometer", "serial_number": f"SN-{suffix}",
+        "range_min": 0, "range_max": 25, "range_unit": "mm",
+        "resolution": 0.001, "resolution_unit": "mm", "is_active": True,
+        "certificate_number": f"CERT-{suffix}",
+        "last_calibration_date": (today + timedelta(days=cal_offset)).isoformat(),
+        "calibration_due_date": (today + timedelta(days=due_offset)).isoformat(),
+        "calibrated_by": "Contract Calibration Lab"})
+    return assert_ok(r, 201).json()
+
+
+@contract_case("POST", "/api/v1/gauges")
+@contract_case("GET", "/api/v1/gauges")
+@contract_case("GET", "/api/v1/gauges/{gauge_id}")
+@contract_case("GET", "/api/v1/gauges/lookup")
+@contract_case("PATCH", "/api/v1/gauges/{gauge_id}")
+@contract_case("GET", "/api/v1/gauges/{gauge_id}/calibrations")
+@contract_case("POST", "/api/v1/gauges/{gauge_id}/calibrations")
+@contract_case("POST",
+               "/api/v1/gauges/{gauge_id}/calibrations/{record_id}/certificate")
+@contract_case("GET",
+               "/api/v1/gauges/{gauge_id}/calibrations/{record_id}/certificate")
+@contract_case("GET", "/api/v1/gauges/{gauge_id}/usage")
+def test_gauge_lifecycle_shape(client, tokens):
+    from datetime import date, timedelta
+    created = _ct_make_gauge(client, tokens, due_offset=10)
+    assert_gauge_out(created, "POST /gauges")
+    assert created["calibration_status"] == "VALID"
+    assert created["usable"] is True and created["is_active"] is True
+    assert 0 <= created["days_until_due"] <= 10
+    assert created["range_max"] == 25
+
+    page = assert_ok(client.get("/api/v1/gauges?page=1&page_size=5",
+                                headers=auth(tokens, "inspector01"))).json()
+    assert_page(page, "gauges page")
+    assert page["total"] >= 1
+    for g in page["data"]:
+        assert_gauge_out(g, "gauges[]")
+
+    fetched = assert_ok(client.get(f"/api/v1/gauges/{created['id']}",
+                                   headers=auth(tokens, "inspector01"))).json()
+    assert_gauge_out(fetched, "GET /gauges/{id}")
+    assert fetched["id"] == created["id"] and fetched["code"] == created["code"]
+
+    for scan_value in (created["code"], created["serial_number"]):
+        looked = assert_ok(client.get(
+            f"/api/v1/gauges/lookup?code={scan_value}",
+            headers=auth(tokens, "inspector01"))).json()
+        assert_gauge_out(looked, "GET /gauges/lookup")
+        assert looked["id"] == created["id"]
+
+    patched = assert_ok(client.patch(
+        f"/api/v1/gauges/{created['id']}", headers=auth(tokens, "qm01"),
+        json={"name": "Contract Gauge Renamed"})).json()
+    assert_gauge_out(patched, "PATCH /gauges/{id}")
+    assert patched["name"] == "Contract Gauge Renamed"
+    assert patched["version"] > created["version"]
+
+    history = assert_ok(client.get(
+        f"/api/v1/gauges/{created['id']}/calibrations",
+        headers=auth(tokens, "inspector01"))).json()
+    assert isinstance(history, list) and len(history) == 1
+    record = history[0]
+    assert_keys(record, {"id", "gauge_id", "certificate_number",
+                         "calibration_date", "due_date", "calibrated_by",
+                         "notes", "certificate", "recorded_by", "created_at"},
+                "calibration record")
+    assert_uuid(record["id"], "calibration record")
+    assert record["gauge_id"] == created["id"]
+    assert record["certificate_number"] == created["certificate_number"]
+    assert record["certificate"] is None
+    assert_iso(record["created_at"], "calibration.created_at")
+
+    today = date.today()
+    renewal = assert_ok(client.post(
+        f"/api/v1/gauges/{created['id']}/calibrations",
+        headers=auth(tokens, "qm01"), json={
+            "certificate_number": f"CERT-{uuid.uuid4().hex[:8].upper()}",
+            "calibration_date": today.isoformat(),
+            "due_date": (today + timedelta(days=365)).isoformat(),
+            "calibrated_by": "Contract Calibration Lab"}), 201).json()
+    assert renewal["gauge_id"] == created["id"]
+    assert renewal["certificate"] is None
+    assert_gauge_out(renewal["gauge"], "POST calibration .gauge")
+    assert renewal["gauge"]["calibration_status"] == "VALID"
+    assert renewal["gauge"]["certificate_number"] == renewal["certificate_number"]
+
+    pdf = b"%PDF-1.4\n% contract certificate\n"
+    cert_url = (f"/api/v1/gauges/{created['id']}"
+                f"/calibrations/{renewal['id']}/certificate")
+    uploaded = assert_ok(client.post(
+        cert_url, headers=auth(tokens, "qm01"),
+        files={"file": ("cert.pdf", io.BytesIO(pdf), "application/pdf")})).json()
+    assert uploaded["id"] == renewal["id"]
+    cert = uploaded["certificate"]
+    assert_keys(cert, {"file_name", "content_type", "size_bytes", "sha256",
+                       "download_url"}, "certificate")
+    assert cert["content_type"] == "application/pdf"
+    assert cert["size_bytes"] == len(pdf)
+    assert re.fullmatch(r"[0-9a-f]{64}", cert["sha256"])
+    assert isinstance(cert["download_url"], str) and cert["download_url"]
+
+    download = assert_ok(client.get(cert_url,
+                                    headers=auth(tokens, "inspector01")))
+    assert download.headers["content-type"].startswith("application/pdf")
+    assert download.content == pdf
+    assert "attachment" in download.headers["content-disposition"]
+
+    usage = assert_ok(client.get(f"/api/v1/gauges/{created['id']}/usage",
+                                 headers=auth(tokens, "qm01"))).json()
+    assert_page(usage, "gauge usage page")
+    assert usage["total"] == 0 and usage["data"] == []
+
+
+@contract_case("GET", "/api/v1/gauges/expired")
+@contract_case("GET", "/api/v1/gauges/upcoming")
+@contract_case("POST", "/api/v1/gauges/reminders/run")
+@contract_case("DELETE", "/api/v1/gauges/{gauge_id}")
+def test_gauge_reports_reminders_delete_shape(client, tokens):
+    expired = _ct_make_gauge(client, tokens, due_offset=-5, cal_offset=-370)
+    assert expired["calibration_status"] == "EXPIRED"
+    assert expired["usable"] is False
+    due_soon = _ct_make_gauge(client, tokens, due_offset=10)
+
+    report = assert_ok(client.get("/api/v1/gauges/expired?page_size=200",
+                                  headers=auth(tokens, "qm01"))).json()
+    assert_page(report, "expired gauges page")
+    codes = [g["code"] for g in report["data"]]
+    assert expired["code"] in codes
+    assert due_soon["code"] not in codes
+    for g in report["data"]:
+        assert_gauge_out(g, "expired[]")
+        assert g["calibration_status"] in ("EXPIRED", "INACTIVE")
+
+    upcoming = assert_ok(client.get(
+        "/api/v1/gauges/upcoming?within_days=30&page_size=200",
+        headers=auth(tokens, "qm01"))).json()
+    assert_page(upcoming, "upcoming gauges page")
+    codes = [g["code"] for g in upcoming["data"]]
+    assert due_soon["code"] in codes
+    assert expired["code"] not in codes
+    for g in upcoming["data"]:
+        assert_gauge_out(g, "upcoming[]")
+    dues = [g["calibration_due_date"] for g in upcoming["data"]]
+    assert dues == sorted(dues), "upcoming must be soonest-first"
+
+    run = assert_ok(client.post("/api/v1/gauges/reminders/run",
+                                headers=auth(tokens, "qm01"),
+                                json={"within_days": 30})).json()
+    assert_keys(run, {"within_days", "gauges_flagged",
+                      "notifications_created", "recipients"}, "reminders run")
+    assert run["within_days"] == 30
+    assert_int(run["notifications_created"], "notifications_created")
+    assert run["notifications_created"] >= 0
+    assert_int(run["recipients"], "recipients")
+    assert run["recipients"] >= 1
+    flagged = [g["code"] for g in run["gauges_flagged"]]
+    assert expired["code"] in flagged and due_soon["code"] in flagged
+    for g in run["gauges_flagged"]:
+        assert_keys(g, {"gauge_id", "code", "calibration_status",
+                        "calibration_due_date"}, "flagged gauge")
+        assert_uuid(g["gauge_id"], "flagged gauge")
+        assert g["calibration_status"] in GAUGE_STATUSES
+
+    assert_message(client.delete(f"/api/v1/gauges/{expired['id']}",
+                                 headers=auth(tokens, "qm01")))
+    after = assert_ok(client.get(f"/api/v1/gauges/{expired['id']}",
+                                 headers=auth(tokens, "qm01"))).json()
+    assert_gauge_out(after, "GET deleted gauge")
+    assert after["is_active"] is False
+    assert after["calibration_status"] == "INACTIVE"
+    assert after["usable"] is False
+
+
+# ============================================================ golden samples
+GOLDEN_KEYS = {
+    "id", "part_id", "part_number", "part_revision_id",
+    "part_revision_code", "view_label", "revision_number",
+    "reference_description", "status", "is_effective", "effective_date",
+    "content_type", "size_bytes", "sha256", "original_filename",
+    "content_url", "created_by", "created_by_name", "approved_by",
+    "approved_by_name", "approved_at", "superseded_by_id",
+    "superseded_at", "supersede_reason", "version", "created_at",
+    "updated_at", "visual_aid_only"}
+
+
+def assert_golden_out(s, ctx="golden sample"):
+    assert_keys(s, GOLDEN_KEYS, ctx)
+    assert_uuid(s["id"], ctx)
+    assert_uuid(s["part_id"], ctx)
+    assert_uuid(s["part_revision_id"], ctx)
+    assert isinstance(s["part_number"], str) and s["part_number"]
+    assert isinstance(s["view_label"], str) and s["view_label"]
+    assert_int(s["revision_number"], ctx)
+    assert s["status"] in {"DRAFT", "APPROVED", "SUPERSEDED"}, s["status"]
+    assert_bool(s["is_effective"], ctx)
+    assert s["effective_date"] is None or re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}", s["effective_date"])
+    assert s["content_type"] in {"image/png", "image/jpeg", "image/webp"}
+    assert_int(s["size_bytes"], ctx)
+    assert s["size_bytes"] > 0
+    assert re.fullmatch(r"[0-9a-f]{64}", s["sha256"])
+    assert s["content_url"] == f"/api/v1/golden-samples/{s['id']}/content"
+    assert_uuid(s["created_by"], ctx)
+    assert s["approved_by"] is None or _is_uuid(s["approved_by"])
+    assert s["superseded_by_id"] is None or _is_uuid(s["superseded_by_id"])
+    assert_int(s["version"], ctx)
+    assert_iso(s["created_at"], f"{ctx}.created_at")
+    assert_iso(s["updated_at"], f"{ctx}.updated_at")
+    assert s["visual_aid_only"] is True
+
+
+def _ct_upload_golden(client, tokens, part, view="Front"):
+    r = client.post(f"/api/v1/parts/{part['id']}/golden-samples",
+                    headers=auth(tokens, "qe01"),
+                    data={"part_revision_id": part["revisions"][0]["id"],
+                          "view_label": view,
+                          "reference_description": "Contract master reference"},
+                    files={"file": ("master.png", io.BytesIO(PNG_1PX),
+                                    "image/png")})
+    return assert_ok(r, 201).json()
+
+
+def _ct_approved_golden(client, tokens, part, view="Front"):
+    draft = _ct_upload_golden(client, tokens, part, view=view)
+    r = client.post(f"/api/v1/golden-samples/{draft['id']}/approve",
+                    headers=auth(tokens, "qm01"), json={})
+    return assert_ok(r).json()
+
+
+@contract_case("POST", "/api/v1/parts/{part_id}/golden-samples")
+@contract_case("PATCH", "/api/v1/golden-samples/{sample_id}")
+@contract_case("GET", "/api/v1/golden-samples/{sample_id}")
+@contract_case("POST", "/api/v1/golden-samples/{sample_id}/approve")
+@contract_case("GET", "/api/v1/parts/{part_id}/golden-samples")
+@contract_case("GET", "/api/v1/parts/{part_id}/golden-samples/effective")
+@contract_case("GET", "/api/v1/golden-samples/{sample_id}/content")
+@contract_case("GET", "/api/v1/golden-samples/{sample_id}/history")
+@contract_case("POST", "/api/v1/golden-samples/{sample_id}/supersede")
+@contract_case("DELETE", "/api/v1/golden-samples/{sample_id}")
+def test_golden_sample_lifecycle_shape(client, tokens):
+    import hashlib
+    part = make_part(client, tokens)
+    draft = _ct_upload_golden(client, tokens, part)
+    assert_golden_out(draft, "POST golden sample")
+    assert draft["part_id"] == part["id"]
+    assert draft["part_revision_id"] == part["revisions"][0]["id"]
+    assert draft["status"] == "DRAFT" and draft["is_effective"] is False
+    assert draft["revision_number"] == 1
+    assert draft["approved_by"] is None and draft["approved_at"] is None
+    assert draft["sha256"] == hashlib.sha256(PNG_1PX).hexdigest()
+    assert draft["size_bytes"] == len(PNG_1PX)
+
+    patched = assert_ok(client.patch(
+        f"/api/v1/golden-samples/{draft['id']}", headers=auth(tokens, "qe01"),
+        json={"reference_description": "Contract master, updated"})).json()
+    assert_golden_out(patched, "PATCH golden sample")
+    assert patched["reference_description"] == "Contract master, updated"
+    assert patched["version"] > draft["version"]
+
+    fetched = assert_ok(client.get(f"/api/v1/golden-samples/{draft['id']}",
+                                   headers=auth(tokens, "qe01"))).json()
+    assert_golden_out(fetched, "GET golden sample")
+    assert fetched["id"] == draft["id"] and fetched["status"] == "DRAFT"
+
+    approved = assert_ok(client.post(
+        f"/api/v1/golden-samples/{draft['id']}/approve",
+        headers=auth(tokens, "qm01"), json={"note": "Contract approval"})).json()
+    assert_golden_out(approved, "POST approve golden sample")
+    assert approved["status"] == "APPROVED" and approved["is_effective"] is True
+    assert approved["approved_by"] and approved["approved_at"]
+    assert approved["effective_date"]
+
+    listing = assert_ok(client.get(f"/api/v1/parts/{part['id']}/golden-samples",
+                                   headers=auth(tokens, "inspector01"))).json()
+    assert_keys(listing, {"data", "total", "visual_aid_only"}, "golden list")
+    assert listing["visual_aid_only"] is True
+    assert_int(listing["total"], "golden list.total")
+    assert [s["id"] for s in listing["data"]] == [approved["id"]]
+    assert_golden_out(listing["data"][0], "golden list[]")
+
+    effective = assert_ok(client.get(
+        f"/api/v1/parts/{part['id']}/golden-samples/effective",
+        headers=auth(tokens, "inspector01"),
+        params={"part_revision_id": part["revisions"][0]["id"]})).json()
+    assert_keys(effective, {"data", "total", "visual_aid_only"},
+                "golden effective")
+    assert [s["id"] for s in effective["data"]] == [approved["id"]]
+    assert effective["data"][0]["is_effective"] is True
+
+    content = assert_ok(client.get(
+        f"/api/v1/golden-samples/{approved['id']}/content",
+        headers=auth(tokens, "inspector01")))
+    assert content.headers["content-type"].startswith("image/png")
+    assert content.content == PNG_1PX
+    assert content.content.startswith(b"\x89PNG\r\n\x1a\n")
+    assert content.headers.get("x-golden-revision") == "1"
+
+    history = assert_ok(client.get(
+        f"/api/v1/golden-samples/{approved['id']}/history",
+        headers=auth(tokens, "qe01"))).json()
+    assert_keys(history, {"data", "total", "visual_aid_only"}, "golden history")
+    assert [s["revision_number"] for s in history["data"]] == [1]
+    assert [s["status"] for s in history["data"]] == ["APPROVED"]
+    assert_golden_out(history["data"][0], "golden history[]")
+
+    superseded = assert_ok(client.post(
+        f"/api/v1/golden-samples/{approved['id']}/supersede",
+        headers=auth(tokens, "qm01"),
+        json={"reason": "Contract master retired"})).json()
+    assert_golden_out(superseded, "POST supersede golden sample")
+    assert superseded["status"] == "SUPERSEDED"
+    assert superseded["is_effective"] is False
+    assert superseded["supersede_reason"] == "Contract master retired"
+    assert superseded["superseded_at"]
+
+    throwaway = _ct_upload_golden(client, tokens, part, view="Back")
+    assert_message(client.delete(f"/api/v1/golden-samples/{throwaway['id']}",
+                                 headers=auth(tokens, "qe01")))
+    assert_error(client.get(f"/api/v1/golden-samples/{throwaway['id']}",
+                            headers=auth(tokens, "qe01")), 404, "NOT_FOUND")
+
+
+@contract_case("POST",
+               "/api/v1/inspections/{inspection_id}/golden-comparison-evidence")
+@contract_case("GET",
+               "/api/v1/inspections/{inspection_id}/golden-comparison-evidence")
+def test_golden_comparison_evidence_shape(client, tokens):
+    import hashlib
+    machine, part = make_machine(client, tokens), make_part(client, tokens)
+    approved = _ct_approved_golden(client, tokens, part)
+    draft = assert_ok(client.post(
+        "/api/v1/inspections", headers=auth(tokens, "inspector01"), json={
+            "machine_id": machine["id"],
+            "part_revision_id": part["revisions"][0]["id"],
+            "batch_lot": uniq("LOT")}), 201).json()
+    url = f"/api/v1/inspections/{draft['id']}/golden-comparison-evidence"
+    created = assert_ok(client.post(
+        url, headers=auth(tokens, "inspector01"),
+        data={"golden_sample_id": approved["id"],
+              "overlay_settings": '{"opacity_percent": 50, "zoom": 1.2}'},
+        files={"file": ("capture.png", io.BytesIO(PNG_1PX), "image/png")}),
+        201).json()
+    assert_keys(created, {
+        "id", "inspection_id", "inspection_photo_id", "photo_type",
+        "photo_sha256", "photo_content_url", "golden_sample_id",
+        "golden_revision_number", "golden_content_url", "view_label",
+        "part_id", "part_revision_id", "machine_id", "captured_by",
+        "overlay_settings", "created_at", "visual_aid_only"}, "evidence")
+    assert_uuid(created["id"], "evidence")
+    assert created["inspection_id"] == draft["id"]
+    assert created["machine_id"] == machine["id"]
+    assert created["part_id"] == part["id"]
+    assert created["golden_sample_id"] == approved["id"]
+    assert created["golden_revision_number"] == approved["revision_number"]
+    assert created["photo_type"] == "GOLDEN_COMPARISON"
+    assert created["photo_sha256"] == hashlib.sha256(PNG_1PX).hexdigest()
+    assert created["overlay_settings"]["opacity_percent"] == 50
+    assert created["visual_aid_only"] is True
+    assert_iso(created["created_at"], "evidence.created_at")
+
+    listing = assert_ok(client.get(
+        url, headers=auth(tokens, "inspector01"))).json()
+    assert_keys(listing, {"data", "total"}, "evidence list")
+    assert listing["total"] == 1
+    assert [e["id"] for e in listing["data"]] == [created["id"]]
+    assert listing["data"][0]["golden_revision_number"] == 1
+
+
+# ============================================================ repeat-defect warning
+def assert_warning_scope(scope, ctx):
+    assert_keys(scope, {"inspections_considered", "has_previous_ng",
+                        "repeat_checkpoint_count", "checkpoints",
+                        "last_inspections"}, ctx)
+    assert_int(scope["inspections_considered"], ctx)
+    assert_bool(scope["has_previous_ng"], ctx)
+    assert_int(scope["repeat_checkpoint_count"], ctx)
+    assert isinstance(scope["checkpoints"], list)
+    assert isinstance(scope["last_inspections"], list)
+
+
+def assert_warning_out(body, ctx="repeat-defect warning"):
+    assert_keys(body, {
+        "machine_id", "machine_code", "machine_name", "area_id", "part_id",
+        "part_number", "warning_only", "blocking", "window_hours",
+        "window_start", "window_end", "min_repeat_count",
+        "lookback_inspections", "config_is_demo", "config_note",
+        "machine_history", "machine_part_history", "part_history",
+        "has_warning"} | ({"inspection_id", "inspection_status"}
+                          if "inspection_id" in body else set()), ctx)
+    assert_uuid(body["machine_id"], ctx)
+    assert isinstance(body["machine_code"], str) and body["machine_code"]
+    assert body["warning_only"] is True
+    assert body["blocking"] is False
+    assert_bool(body["has_warning"], ctx)
+    assert_int(body["window_hours"], ctx)
+    assert body["window_hours"] > 0
+    assert_iso(body["window_start"], f"{ctx}.window_start")
+    assert_iso(body["window_end"], f"{ctx}.window_end")
+    assert_int(body["min_repeat_count"], ctx)
+    assert_int(body["lookback_inspections"], ctx)
+    assert_bool(body["config_is_demo"], ctx)
+    assert_warning_scope(body["machine_history"], f"{ctx}.machine_history")
+
+
+@contract_case("GET", "/api/v1/machines/{machine_id}/repeat-defects")
+@contract_case("GET", "/api/v1/inspections/{inspection_id}/previous-defects")
+def test_repeat_defect_warning_shape(client, tokens):
+    machine, part = make_machine(client, tokens), make_part(client, tokens)
+    body = assert_ok(client.get(
+        f"/api/v1/machines/{machine['id']}/repeat-defects",
+        headers=auth(tokens, "inspector01"),
+        params={"part_id": part["id"]})).json()
+    assert_warning_out(body, "GET repeat-defects")
+    assert body["machine_id"] == machine["id"]
+    assert body["machine_code"] == machine["code"]
+    assert body["part_id"] == part["id"]
+    assert body["part_number"] == part["part_number"]
+    # Fresh machine + part: graceful empty history, never blocking.
+    assert body["has_warning"] is False
+    for scope_name in ("machine_history", "machine_part_history",
+                       "part_history"):
+        assert_warning_scope(body[scope_name], scope_name)
+        assert body[scope_name]["has_previous_ng"] is False
+        assert body[scope_name]["checkpoints"] == []
+        assert body[scope_name]["inspections_considered"] == 0
+
+    draft = assert_ok(client.post(
+        "/api/v1/inspections", headers=auth(tokens, "inspector01"), json={
+            "machine_id": machine["id"],
+            "part_revision_id": part["revisions"][0]["id"],
+            "batch_lot": uniq("LOT")}), 201).json()
+    previous = assert_ok(client.get(
+        f"/api/v1/inspections/{draft['id']}/previous-defects",
+        headers=auth(tokens, "inspector01"))).json()
+    assert_warning_out(previous, "GET previous-defects")
+    assert previous["inspection_id"] == draft["id"]
+    assert previous["inspection_status"] == "DRAFT"
+    assert previous["machine_id"] == machine["id"]
+    assert previous["part_id"] == part["id"]
+    assert previous["has_warning"] is False
+    # Warning lookup must not mutate the draft.
+    detail = assert_ok(client.get(f"/api/v1/inspections/{draft['id']}",
+                                  headers=auth(tokens, "inspector01"))).json()
+    assert detail["status"] == "DRAFT"
+    assert all(c["verdict"] == "UNSET" for c in detail["checkpoints"])
+
+
+@contract_case("GET", "/api/v1/repeat-defect-warning/config")
+@contract_case("PUT", "/api/v1/repeat-defect-warning/config")
+def test_repeat_defect_warning_config_shape(client, tokens):
+    cfg = assert_ok(client.get("/api/v1/repeat-defect-warning/config",
+                               headers=auth(tokens, "qe01"))).json()
+    assert_keys(cfg, {"window_hours", "min_repeat_count",
+                      "lookback_inspections", "is_demo", "note",
+                      "disclaimer"}, "repeat-defect-warning config")
+    assert_int(cfg["window_hours"], "config.window_hours")
+    assert cfg["window_hours"] > 0
+    assert_int(cfg["min_repeat_count"], "config.min_repeat_count")
+    assert_int(cfg["lookback_inspections"], "config.lookback_inspections")
+    assert_bool(cfg["is_demo"], "config.is_demo")
+    assert_str_or_none(cfg["note"], "config.note")
+    assert isinstance(cfg["disclaimer"], str) and cfg["disclaimer"]
+
+    # Round-trip the live values so other suites keep their thresholds.
+    updated = assert_ok(client.put(
+        "/api/v1/repeat-defect-warning/config", headers=auth(tokens, "qe01"),
+        json={"window_hours": cfg["window_hours"],
+              "min_repeat_count": cfg["min_repeat_count"],
+              "lookback_inspections": cfg["lookback_inspections"],
+              "note": cfg["note"]})).json()
+    assert_keys(updated, set(cfg.keys()), "PUT repeat-defect-warning config")
+    assert updated["window_hours"] == cfg["window_hours"]
+    assert updated["min_repeat_count"] == cfg["min_repeat_count"]
+    assert updated["lookback_inspections"] == cfg["lookback_inspections"]
+    assert_bool(updated["is_demo"], "updated.is_demo")
+
+
+# ============================================================ shop-floor TV
+@contract_case("GET", "/api/v1/dashboard/shop-floor")
+def test_shop_floor_tv_shape(client, tokens):
+    body = assert_ok(client.get("/api/v1/dashboard/shop-floor",
+                                headers=auth(tokens, "inspector01"))).json()
+    assert_keys(body, {
+        "server_timestamp", "machine_total", "machine_status_counts",
+        "inspection_status_counts", "inspection_total", "areas",
+        "machines_under_inspection", "recent_ng_checkpoints",
+        "repeat_defect_machines", "expired_gauge_alerts",
+        "pending_change_triggered_fpa"}, "shop-floor")
+    assert_iso(body["server_timestamp"], "shop-floor.server_timestamp")
+    assert_int(body["machine_total"], "shop-floor.machine_total")
+    assert body["machine_total"] >= 41
+    assert sum(body["machine_status_counts"].values()) == body["machine_total"]
+    assert all(isinstance(v, int) and not isinstance(v, bool)
+               for v in body["machine_status_counts"].values())
+    assert set(body["inspection_status_counts"]) == INSPECTION_STATUSES
+    assert body["inspection_total"] == sum(
+        body["inspection_status_counts"].values())
+    assert {a["area_code"] for a in body["areas"]} == {
+        "MOULDING", "ASSEMBLY_ONLINE", "FIREWALL"}
+    assert sum(a["machine_total"] for a in body["areas"]) == body["machine_total"]
+    for area in body["areas"]:
+        assert_keys(area, {"area_code", "area_name", "machine_status_counts",
+                           "machine_total", "machines"}, "shop-floor area")
+        assert_int(area["machine_total"], "area.machine_total")
+        assert area["machine_total"] == len(area["machines"])
+        assert sum(area["machine_status_counts"].values()) == area["machine_total"]
+        for m in area["machines"]:
+            assert isinstance(m["machine_code"], str) and m["machine_code"]
+            assert isinstance(m["display_status"], str) and m["display_status"]
+    for section in ("machines_under_inspection", "recent_ng_checkpoints",
+                    "repeat_defect_machines"):
+        assert isinstance(body[section], list), section
+    for section in ("expired_gauge_alerts", "pending_change_triggered_fpa"):
+        alerts = body[section]
+        assert_keys(alerts, {"available", "count", "items", "source_tables"},
+                    f"shop-floor.{section}")
+        assert alerts["available"] is True
+        assert_int(alerts["count"], f"{section}.count")
+        assert isinstance(alerts["items"], list)
+        assert alerts["count"] == len(alerts["items"])
+    # TV feed carries no personal fields.
+    assert "inspector_id" not in str(body)
+    assert "password" not in str(body)
+
+
+# ============================================================ change-trigger FPA
+@contract_case("GET", "/api/v1/change-trigger-config")
+@contract_case("PUT", "/api/v1/change-trigger-config")
+def test_change_trigger_config_shape(client, tokens):
+    cfg = assert_ok(client.get("/api/v1/change-trigger-config",
+                               headers=auth(tokens, "qe01"))).json()
+    assert_keys(cfg, {"version", "is_demo", "rules", "exclusions",
+                      "minimum_conditions", "note", "disclaimer"},
+                "change-trigger config")
+    assert_int(cfg["version"], "config.version")
+    assert_bool(cfg["is_demo"], "config.is_demo")
+    assert {"MOULD", "MATERIAL", "OPERATOR", "SHIFT"} <= set(cfg["rules"])
+    for change_type, rule in cfg["rules"].items():
+        assert isinstance(rule, dict), change_type
+        assert_bool(rule["enabled"], f"rules.{change_type}.enabled")
+    assert_keys(cfg["exclusions"], {"machine_ids", "part_ids", "area_ids"},
+                "config.exclusions")
+    assert isinstance(cfg["minimum_conditions"], dict)
+    assert_str_or_none(cfg["note"], "config.note")
+    assert isinstance(cfg["disclaimer"], str) and cfg["disclaimer"]
+
+    # Round-trip the live config so trigger behaviour is unchanged.
+    updated = assert_ok(client.put(
+        "/api/v1/change-trigger-config", headers=auth(tokens, "qe01"),
+        json={"rules": cfg["rules"], "exclusions": cfg["exclusions"],
+              "minimum_conditions": cfg["minimum_conditions"],
+              "note": cfg["note"]})).json()
+    assert_keys(updated, set(cfg.keys()), "PUT change-trigger config")
+    assert updated["rules"] == cfg["rules"]
+    assert updated["exclusions"] == cfg["exclusions"]
+    assert_int(updated["version"], "updated.version")
+    assert updated["version"] >= cfg["version"]
+
+
+def assert_production_change_out(ev, ctx="production change"):
+    for key in ("id", "client_event_id", "machine_id", "machine_code",
+                "area_id", "part_id", "change_types", "reason",
+                "changed_by", "occurred_at", "fpa_required", "evaluation",
+                "config_version", "requirement_id", "requirement_status",
+                "created_at", "updated_at"):
+        assert key in ev, f"{ctx} missing {key}"
+    assert_uuid(ev["id"], ctx)
+    assert_uuid(ev["machine_id"], ctx)
+    assert isinstance(ev["change_types"], list) and ev["change_types"]
+    assert_bool(ev["fpa_required"], ctx)
+    assert isinstance(ev["evaluation"], dict)
+    assert isinstance(ev["evaluation"]["outcome"], str)
+    assert_int(ev["config_version"], ctx)
+    assert_iso(ev["occurred_at"], f"{ctx}.occurred_at")
+    assert_iso(ev["created_at"], f"{ctx}.created_at")
+
+
+def assert_requirement_out(req, ctx="fpa requirement"):
+    for key in ("id", "change_event_id", "machine_id", "machine_code",
+                "area_id", "part_id", "status", "reasons", "change_types",
+                "config_version", "linked_inspection_id",
+                "linked_inspection_status", "review_action",
+                "review_remarks", "version", "created_at", "updated_at"):
+        assert key in req, f"{ctx} missing {key}"
+    assert_uuid(req["id"], ctx)
+    assert_uuid(req["change_event_id"], ctx)
+    assert_uuid(req["machine_id"], ctx)
+    assert req["status"] in {"PENDING", "CONFIRMED", "WAIVED", "FULFILLED"}, \
+        req["status"]
+    assert isinstance(req["reasons"], list) and req["reasons"]
+    assert isinstance(req["change_types"], list) and req["change_types"]
+    assert_int(req["version"], ctx)
+    assert_iso(req["created_at"], f"{ctx}.created_at")
+
+
+@contract_case("POST", "/api/v1/production-changes")
+@contract_case("GET", "/api/v1/production-changes")
+@contract_case("GET", "/api/v1/production-changes/{event_id}")
+@contract_case("GET", "/api/v1/fpa-requirements")
+@contract_case("GET", "/api/v1/fpa-requirements/{requirement_id}")
+@contract_case("POST", "/api/v1/fpa-requirements/{requirement_id}/review")
+@contract_case("POST",
+               "/api/v1/fpa-requirements/{requirement_id}/link-inspection")
+def test_production_change_requirement_flow_shape(client, tokens):
+    machine, part = make_machine(client, tokens), make_part(client, tokens)
+    # A real submitted inspection on the same machine/part to link later.
+    draft = assert_ok(client.post(
+        "/api/v1/inspections", headers=auth(tokens, "inspector01"), json={
+            "machine_id": machine["id"],
+            "part_revision_id": part["revisions"][0]["id"],
+            "batch_lot": uniq("LOT")}), 201).json()
+    version, _suffix = complete_draft(client, tokens, draft)
+    submitted = assert_ok(client.post(
+        f"/api/v1/inspections/{draft['id']}/submit",
+        headers=auth(tokens, "inspector01"),
+        json={"expected_version": version})).json()
+    assert submitted["status"] in INSPECTION_STATUSES
+    assert submitted["status"] != "DRAFT"
+
+    event = assert_ok(client.post(
+        "/api/v1/production-changes", headers=auth(tokens, "inspector01"),
+        json={"client_event_id": f"evt-{uuid.uuid4().hex}",
+              "machine_id": machine["id"], "part_id": part["id"],
+              "change_types": ["MOULD"], "previous_mould": "MOULD-A",
+              "new_mould": "MOULD-B", "reason": "planned mould change",
+              "operator_name": "Contract Operator",
+              "shift_name": "Shift A"}), 201).json()
+    assert_production_change_out(event, "POST production change")
+    assert event["machine_id"] == machine["id"]
+    assert event["machine_code"] == machine["code"]
+    assert event["part_id"] == part["id"]
+    assert event["fpa_required"] is True
+    assert event["duplicate"] is False
+    assert event["evaluation"]["outcome"] == "REQUIREMENT_CREATED"
+    requirement = event["requirement"]
+    assert_requirement_out(requirement, "POST production change.requirement")
+    assert requirement["status"] == "PENDING"
+    assert requirement["change_event_id"] == event["id"]
+    assert event["requirement_id"] == requirement["id"]
+    assert event["requirement_status"] == "PENDING"
+
+    listing = assert_ok(client.get("/api/v1/production-changes",
+                                   headers=auth(tokens, "qe01"))).json()
+    assert_keys(listing, {"data"}, "production changes list")
+    assert isinstance(listing["data"], list) and listing["data"]
+    row = next(e for e in listing["data"] if e["id"] == event["id"])
+    assert_production_change_out(row, "production changes[]")
+
+    fetched = assert_ok(client.get(
+        f"/api/v1/production-changes/{event['id']}",
+        headers=auth(tokens, "inspector01"))).json()
+    assert_production_change_out(fetched, "GET production change")
+    assert fetched["id"] == event["id"]
+    assert fetched["requirement_id"] == requirement["id"]
+
+    queue = assert_ok(client.get(
+        "/api/v1/fpa-requirements", headers=auth(tokens, "inspector01"),
+        params={"machine_id": machine["id"]})).json()
+    assert_keys(queue, {"data"}, "fpa requirements list")
+    assert [r["id"] for r in queue["data"]] == [requirement["id"]]
+    assert_requirement_out(queue["data"][0], "fpa requirements[]")
+
+    detail = assert_ok(client.get(
+        f"/api/v1/fpa-requirements/{requirement['id']}",
+        headers=auth(tokens, "inspector01"))).json()
+    assert_requirement_out(detail, "GET fpa requirement")
+    assert detail["id"] == requirement["id"]
+    assert detail["status"] == "PENDING"
+    assert detail["change_event"]["id"] == event["id"]
+
+    reviewed = assert_ok(client.post(
+        f"/api/v1/fpa-requirements/{requirement['id']}/review",
+        headers=auth(tokens, "qe01"),
+        json={"action": "CONFIRM", "remarks": "FPA stands"})).json()
+    assert_requirement_out(reviewed, "POST requirement review")
+    assert reviewed["status"] == "CONFIRMED"
+    assert reviewed["review_action"] == "CONFIRM"
+    assert reviewed["review_remarks"] == "FPA stands"
+    assert reviewed["version"] > requirement["version"]
+
+    linked = assert_ok(client.post(
+        f"/api/v1/fpa-requirements/{requirement['id']}/link-inspection",
+        headers=auth(tokens, "inspector01"),
+        json={"inspection_id": submitted["id"]})).json()
+    assert_requirement_out(linked, "POST link inspection")
+    assert linked["status"] == "FULFILLED"
+    assert linked["linked_inspection_id"] == submitted["id"]
+    assert linked["linked_inspection_status"] == submitted["status"]
+    # Linking never auto-approves the inspection.
+    after = assert_ok(client.get(f"/api/v1/inspections/{submitted['id']}",
+                                 headers=auth(tokens, "inspector01"))).json()
+    assert after["status"] == submitted["status"]
+
+
+# ============================================================ bulk import
+IMPORT_JOB_KEYS = {
+    "id", "job_id", "entity_type", "file_name", "file_sha256",
+    "uploaded_by", "uploaded_by_username", "status", "mode", "counts",
+    "errors", "created_at", "committed_at", "preview_token", "rows",
+    "summary"}
+
+
+def assert_import_job_out(job, ctx="import job"):
+    assert_keys(job, IMPORT_JOB_KEYS, ctx)
+    assert_uuid(job["id"], ctx)
+    assert job["job_id"] == job["id"]
+    assert job["entity_type"] == "machines"
+    assert isinstance(job["file_name"], str) and job["file_name"]
+    assert re.fullmatch(r"[0-9a-f]{64}", job["file_sha256"])
+    assert job["status"] in {"PREVIEWED", "COMMITTED"}, job["status"]
+    assert isinstance(job["counts"], dict)
+    for key in ("total", "valid", "invalid", "duplicate", "existing",
+                "will_create", "will_update", "will_skip"):
+        assert_int(job["counts"][key], f"{ctx}.counts.{key}")
+    assert isinstance(job["errors"], list)
+    assert_iso(job["created_at"], f"{ctx}.created_at")
+
+
+@contract_case("GET", "/api/v1/imports/templates/{entity}")
+@contract_case("POST", "/api/v1/imports/{entity}/preview")
+@contract_case("POST", "/api/v1/imports/{entity}/commit")
+@contract_case("GET", "/api/v1/imports/history")
+@contract_case("GET", "/api/v1/imports/{job_id}/errors.xlsx")
+def test_bulk_import_shape(client, tokens):
+    from openpyxl import Workbook
+    template = assert_ok(client.get("/api/v1/imports/templates/machines",
+                                    headers=auth(tokens, "admin")))
+    assert "spreadsheetml" in template.headers["content-type"]
+    assert template.content.startswith(b"PK\x03\x04")  # xlsx zip magic
+    assert len(template.content) > 1000
+
+    suffix = uuid.uuid4().hex[:6].upper()
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["machine_code", "machine_name", "production_area",
+               "machine_type", "location", "description", "active_status"])
+    # INACTIVE valid row: no active-machine count pollution for other suites.
+    ws.append([f"BI-{suffix}-E1", "Contract Import Machine", "MOULDING",
+               "", "", "", "INACTIVE"])
+    ws.append([f"BI-{suffix}-E2", "Bad Area", "WRONG-AREA",
+               "", "", "", "ACTIVE"])
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    job = assert_ok(client.post(
+        "/api/v1/imports/machines/preview", headers=auth(tokens, "admin"),
+        files={"file": ("import.xlsx", io.BytesIO(buf.getvalue()),
+                        "application/vnd.openxmlformats-officedocument"
+                        ".spreadsheetml.sheet")},
+        data={"mode": "create_only"})).json()
+    assert_import_job_out(job, "POST import preview")
+    assert job["status"] == "PREVIEWED"
+    assert job["counts"]["total"] == 2
+    assert job["counts"]["valid"] == 1
+    assert job["counts"]["invalid"] == 1
+    assert [row["status"] for row in job["rows"]] == ["valid", "invalid"]
+    for row in job["rows"]:
+        assert_keys(row, {"row_number", "key", "status", "data", "errors"},
+                    "import preview row")
+        assert_int(row["row_number"], "row.row_number")
+        assert isinstance(row["errors"], list)
+
+    committed = assert_ok(client.post(
+        "/api/v1/imports/machines/commit", headers=auth(tokens, "admin"),
+        json={"job_id": job["job_id"]})).json()
+    assert_import_job_out(committed, "POST import commit")
+    assert committed["status"] == "COMMITTED"
+    assert committed["committed_at"]
+    assert committed["summary"]["created"] == 1
+    assert committed["summary"]["skipped"] == 1
+    assert_int(committed["summary"]["total"], "summary.total")
+
+    history = assert_ok(client.get(
+        "/api/v1/imports/history", headers=auth(tokens, "admin"),
+        params={"entity": "machines"})).json()
+    assert_keys(history, {"data", "total"}, "import history")
+    assert_int(history["total"], "import history.total")
+    row = next(j for j in history["data"] if j["id"] == job["job_id"])
+    assert_import_job_out(row, "import history[]")
+    assert row["status"] == "COMMITTED"
+
+    errors = assert_ok(client.get(f"/api/v1/imports/{job['job_id']}/errors.xlsx",
+                                  headers=auth(tokens, "admin")))
+    assert "spreadsheetml" in errors.headers["content-type"]
+    assert errors.content.startswith(b"PK\x03\x04")
+    assert len(errors.content) > 1000
+
+
+# ============================================================ QR labels
+@contract_case("GET", "/api/v1/qr-labels/machines")
+@contract_case("POST", "/api/v1/qr-labels/pdf")
+@contract_case("GET", "/api/v1/qr-labels/machines/{machine_id}/label.pdf")
+@contract_case("GET", "/api/v1/qr-labels/history")
+def test_qr_labels_shape(client, tokens):
+    machine = make_machine(client, tokens)
+    listing = assert_ok(client.get("/api/v1/qr-labels/machines",
+                                   headers=auth(tokens, "admin"))).json()
+    assert_keys(listing, {"data", "total"}, "qr machines list")
+    assert_int(listing["total"], "qr machines.total")
+    assert listing["total"] == len(listing["data"])
+    assert listing["total"] >= 41
+    for m in listing["data"]:
+        assert_keys(m, {"id", "code", "name", "area", "area_name",
+                        "is_active", "has_active_qr", "qr_status",
+                        "qr_payload"}, "qr machine")
+        assert_uuid(m["id"], "qr machine")
+        assert_bool(m["is_active"], "qr machine.is_active")
+        assert_bool(m["has_active_qr"], "qr machine.has_active_qr")
+        assert m["qr_status"] in {"ACTIVE", "REVOKED", "REPLACED", "NONE"}
+    row = next(m for m in listing["data"] if m["id"] == machine["id"])
+    assert row["code"] == machine["code"]
+    assert row["has_active_qr"] is True
+    assert re.fullmatch(r"FPA1:[0-9a-f-]{36}:[0-9a-f]{4}", row["qr_payload"])
+
+    pdf = assert_ok(client.post("/api/v1/qr-labels/pdf",
+                                headers=auth(tokens, "admin"),
+                                json={"machine_ids": [machine["id"]]}))
+    assert pdf.headers["content-type"].startswith("application/pdf")
+    assert pdf.content.startswith(b"%PDF")
+    assert len(pdf.content) > 1000
+    assert pdf.headers.get("x-label-count") == "1"
+    assert machine["code"].encode() in pdf.content
+
+    label = assert_ok(client.get(
+        f"/api/v1/qr-labels/machines/{machine['id']}/label.pdf",
+        headers=auth(tokens, "admin")))
+    assert label.headers["content-type"].startswith("application/pdf")
+    assert label.content.startswith(b"%PDF")
+    assert label.headers.get("x-label-count") == "1"
+    assert machine["code"].encode() in label.content
+
+    history = assert_ok(client.get("/api/v1/qr-labels/history",
+                                   headers=auth(tokens, "admin"))).json()
+    assert_keys(history, {"data", "total"}, "qr history")
+    assert_int(history["total"], "qr history.total")
+    assert history["data"]
+    for entry in history["data"]:
+        assert_keys(entry, {"id", "count", "machine_ids", "regenerated",
+                            "generated_by", "generated_by_username",
+                            "created_at"}, "qr history entry")
+        assert_uuid(entry["id"], "qr history entry")
+        assert_int(entry["count"], "qr history.count")
+        assert isinstance(entry["machine_ids"], list)
+        assert_bool(entry["regenerated"], "qr history.regenerated")
+        assert_iso(entry["created_at"], "qr history.created_at")
+    mine = [e for e in history["data"] if machine["id"] in e["machine_ids"]]
+    assert mine, "label generations for the contract machine not in history"
+    assert mine[0]["generated_by_username"] == "admin"
+    assert mine[0]["count"] == 1

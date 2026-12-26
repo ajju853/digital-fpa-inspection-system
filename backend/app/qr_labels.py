@@ -30,10 +30,20 @@ def _now():
     return datetime.now(timezone.utc)
 
 
-def _active_qr(db: Session, machine_id):
+def _active_qrs(db: Session, machine_id):
+    """All ACTIVE QR rows for a machine, newest first. Normally exactly
+    one; concurrent regeneration can leave duplicates (no partial unique
+    index on (machine_id) WHERE status='ACTIVE'), and every one of them
+    validates, so callers that replace/print must account for all."""
     return (db.query(models.MachineQrCode)
             .filter_by(machine_id=machine_id, status="ACTIVE")
-            .order_by(models.MachineQrCode.issued_at.desc()).first())
+            .order_by(models.MachineQrCode.issued_at.desc(),
+                      models.MachineQrCode.created_at.desc()).all())
+
+
+def _active_qr(db: Session, machine_id):
+    actives = _active_qrs(db, machine_id)
+    return actives[0] if actives else None
 
 
 def _latest_qr_status(db: Session, machine_id):
@@ -67,19 +77,34 @@ def list_machines_for_labels(db: Session) -> list[dict]:
 
 
 def _ensure_active_qr(db: Session, machine, user, regenerate: bool):
-    qr = _active_qr(db, machine.id)
-    if qr is not None and regenerate:
-        qr.status = "REPLACED"
-        qr.revoked_at = _now()
-        qr.revoke_reason = "replaced via QR label regeneration"
+    actives = _active_qrs(db, machine.id)
+    if regenerate:
+        # Replace EVERY active QR, not just the newest: any duplicate
+        # left ACTIVE would keep validating after regeneration, which
+        # promises previously printed labels stop validating.
+        for qr in actives:
+            qr.status = "REPLACED"
+            qr.revoked_at = _now()
+            qr.revoke_reason = "replaced via QR label regeneration"
+        if actives:
+            db.flush()
+        actives = []
+    elif len(actives) > 1:
+        # Heal duplicate ACTIVE rows (concurrent generation): keep the
+        # newest, supersede the rest so exactly one payload validates.
+        for qr in actives[1:]:
+            qr.status = "REPLACED"
+            qr.revoked_at = _now()
+            qr.revoke_reason = "duplicate active QR superseded"
         db.flush()
-        qr = None
-    if qr is None:
-        qr = models.MachineQrCode(machine_id=machine.id,
-                                  payload_token=uuid.uuid4(),
-                                  status="ACTIVE", issued_by=user.id)
-        db.add(qr)
-        db.flush()
+        actives = actives[:1]
+    if actives:
+        return actives[0]
+    qr = models.MachineQrCode(machine_id=machine.id,
+                              payload_token=uuid.uuid4(),
+                              status="ACTIVE", issued_by=user.id)
+    db.add(qr)
+    db.flush()
     return qr
 
 
@@ -170,7 +195,14 @@ def _select_machines(db, machine_ids, include_inactive):
     query = (db.query(models.Machine)
              .options(joinedload(models.Machine.area))
              .filter(models.Machine.deleted_at.is_(None)))
-    if machine_ids:
+    if machine_ids is not None:
+        # An explicit empty selection is not "all machines" (omitting
+        # machine_ids is). Treating [] as all would print — and with
+        # regenerate=true, replace — every machine's QR label.
+        if len(machine_ids) == 0:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "No machines selected",
+                           {"fields": {"machine_ids": ["empty selection"]}})
         wanted = []
         seen = set()
         for raw in machine_ids:

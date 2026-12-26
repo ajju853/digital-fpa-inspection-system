@@ -22,7 +22,9 @@ export default function Home() {
     setLoading(true); setError('');
     try {
       const [insp, ars] = await Promise.all([api<any>('/inspections?limit=50'), api<any>('/production-areas')]);
-      setItems(insp.data ?? insp ?? []); const a: Area[] = ars.data ?? ars ?? []; setAreas(a); setJSON(KEYS.refCache, { areas: a }); setOffline(false);
+      setItems(insp.data ?? insp ?? []); const a: Area[] = ars.data ?? ars ?? []; setAreas(a); setOffline(false);
+      try { await setJSON(KEYS.refCache, { areas: a }); }
+      catch (e: any) { setError(`Areas could not be cached for offline use: ${e?.message ?? e}`); }
     } catch (e: any) {
       if (isNetworkError(e)) { setOffline(true); const cache = await getJSON<any>(KEYS.refCache, {}); setAreas(cache.areas ?? []); }
       else setError(safeErrorMessage(e));
@@ -38,7 +40,7 @@ export default function Home() {
       <FlatList
         data={items.slice(0, 10)} keyExtractor={(i) => i.id}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
-        contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}
+        contentContainerStyle={{ padding: S.md, paddingBottom: 104 }}
         ListHeaderComponent={<>
           <LinearGradient colors={[...GRAD_HERO]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
             style={{ borderRadius: 24, padding: S.lg, shadowColor: '#07182E', shadowOpacity: 0.3, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: 6 }}>
@@ -77,12 +79,21 @@ export default function Home() {
           {isReviewer ? <View style={{ marginTop: S.sm }}><PrimaryButton title="Review queue" icon="shieldCheck" onPress={() => router.push('/(tabs)/pending')} /></View> : null}
           <SectionTitle style={{ marginTop: S.lg, marginBottom: S.sm }}>Production areas</SectionTitle>
           {loading && !areas.length ? <><Skeleton height={72} /><Skeleton height={72} /></> :
-            areas.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm }}>
-              {areas.map((a) => (
-                <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={canInspect ? `Browse machines in ${a.name}` : a.name} accessibilityState={{ disabled: !canInspect }} disabled={!canInspect} onPress={() => router.push({ pathname: '/machines', params: { areaId: a.id, areaName: a.name } })} style={{ width: '48%' }}>
-                  <Card style={{ minHeight: 132 }}><IconTile name="factory" size={44} iconSize={22} /><Text style={{ color: C.text, fontWeight: '800', fontSize: 15.5, lineHeight: 20, letterSpacing: -0.2, marginTop: 10 }} numberOfLines={3} ellipsizeMode="tail">{a.name}</Text>
-                  <Text style={{ color: C.muted, marginTop: 2 }} numberOfLines={1}>{a.machine_count != null ? `${a.machine_count} machines` : a.code || ''}</Text></Card>
-                </Pressable>))}
+            areas.length ? <View style={{ gap: S.sm }}>
+              {/* Rows of two with flex:1 + stretch: equal-height cards,
+                  full area names wrap (never truncated), odd last card
+                  keeps half width via the spacer. */}
+              {Array.from({ length: Math.ceil(areas.length / 2) }, (_, r) => areas.slice(r * 2, r * 2 + 2)).map((row, r) => (
+                <View key={r} style={{ flexDirection: 'row', gap: S.sm, alignItems: 'stretch' }}>
+                  {row.map((a) => (
+                    <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={canInspect ? `Browse machines in ${a.name}` : a.name} accessibilityState={{ disabled: !canInspect }} disabled={!canInspect} onPress={() => router.push({ pathname: '/machines', params: { areaId: a.id, areaName: a.name } })} style={{ flex: 1 }}>
+                      <Card style={{ flex: 1, minHeight: 148 }}><IconTile name="factory" size={44} iconSize={22} />
+                        <Text style={{ color: C.text, fontWeight: '800', fontSize: 15, lineHeight: 19, letterSpacing: -0.2, marginTop: 10, flex: 1 }} numberOfLines={3}>{a.name}</Text>
+                        <Text style={{ color: C.muted, marginTop: 4 }} numberOfLines={1}>{a.machine_count != null ? `${a.machine_count} machines` : a.code || ''}</Text>
+                      </Card>
+                    </Pressable>))}
+                  {row.length === 1 ? <View style={{ flex: 1 }} /> : null}
+                </View>))}
             </View> : <EmptyState icon="factory" title="No areas loaded" hint="Connect to the server or check server URL in Settings." actionTitle="Retry" onAction={load} />}
           <SectionTitle style={{ marginTop: S.lg, marginBottom: S.sm }}>Recent inspections</SectionTitle>
           {loading && !items.length ? <><Skeleton /><Skeleton /></> : null}

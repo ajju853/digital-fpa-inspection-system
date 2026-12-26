@@ -45,12 +45,13 @@ def _job_out(job: ImportJob) -> dict:
 
 def _get_own_job(db, job_id, user) -> ImportJob:
     job = db.query(ImportJob).filter_by(id=job_id).first()
-    if job is None:
+    # Owner-scoped 404: a non-uploader (with or without the entity
+    # permission) must not be able to distinguish "job exists but is
+    # someone else's" from "no such job" — same anti-enumeration rule
+    # as other-inspector inspection/photo access.
+    if job is None or job.uploaded_by != user.id:
         raise ApiError(404, "NOT_FOUND", "Import job not found")
     _require_entity_permission(job.entity_type, user)
-    if job.uploaded_by != user.id:
-        raise ApiError(403, "FORBIDDEN",
-                       "Only the uploader can act on this import job")
     return job
 
 
@@ -164,7 +165,9 @@ def commit(entity: str, body: CommitRequest,
                        f"Job {job.id} is for {job.entity_type}, not {entity}",
                        {"fields": {"job_id": ["entity mismatch"]}})
     summary = bulk_import.commit_import(db, job, user)
-    db.refresh(job)
+    # No db.refresh(job): it re-read parsed_rows (up to 5,000 rows of
+    # JSON) from the DB; commit_import already updated status/counts/
+    # committed_at in memory and expire_on_commit is off.
     out = _job_out(job)
     out["summary"] = summary
     return out
@@ -185,18 +188,31 @@ def import_history(entity: str | None = None,
         raise ApiError(403, "FORBIDDEN",
                        "Missing permission: machines:manage, parts:manage "
                        "or templates:manage")
-    jobs = (db.query(ImportJob)
+    # True total before the limit truncates the page (same contract as
+    # every other list endpoint: total is the full matching count,
+    # not len(data)).
+    total = (db.query(ImportJob.id)
+             .filter(ImportJob.entity_type.in_(allowed)).count())
+    # Column-only: history never returns parsed_rows, and loading up to
+    # 200 full jobs would drag 200 x 5,000-row JSON blobs into memory.
+    jobs = (db.query(ImportJob.id, ImportJob.entity_type,
+                     ImportJob.file_name, ImportJob.file_sha256,
+                     ImportJob.uploaded_by, ImportJob.status, ImportJob.mode,
+                     ImportJob.counts, ImportJob.errors,
+                     ImportJob.created_at, ImportJob.committed_at)
             .filter(ImportJob.entity_type.in_(allowed))
             .order_by(ImportJob.created_at.desc())
             .limit(limit).all())
-    usernames = {u.id: u.username for u in db.query(models.User).filter(
-        models.User.id.in_({j.uploaded_by for j in jobs})).all()} if jobs else {}
+    usernames = {uid: username for uid, username in
+                 db.query(models.User.id, models.User.username).filter(
+                     models.User.id.in_({j.uploaded_by for j in jobs})).all()
+                 } if jobs else {}
     out = []
     for job in jobs:
         item = _job_out(job)
         item["uploaded_by_username"] = usernames.get(job.uploaded_by)
         out.append(item)
-    return {"data": out, "total": len(out)}
+    return {"data": out, "total": total}
 
 
 @router.get("/imports/{job_id}/errors.xlsx",
@@ -271,6 +287,7 @@ def qr_label_history(limit: int = Query(50, ge=1, le=200),
                      user: models.User = Depends(
                          require_permission("machines:manage")),
                      db: Session = Depends(get_db)):
+    total = db.query(QrLabelDownload.id).count()
     rows = (db.query(QrLabelDownload)
             .order_by(QrLabelDownload.created_at.desc())
             .limit(limit).all())
@@ -283,4 +300,4 @@ def qr_label_history(limit: int = Query(50, ge=1, le=200),
         "regenerated": r.regenerated,
         "created_at": utc_iso(r.created_at),
     } for r in rows]
-    return {"data": data, "total": len(data)}
+    return {"data": data, "total": total}

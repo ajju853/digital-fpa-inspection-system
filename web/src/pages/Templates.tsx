@@ -129,7 +129,7 @@ export default function Templates() {
           </button>) : undefined} />
 
       <div className="toolbar">
-        <select className="input" style={{ maxWidth: 340 }} value={template.id} aria-label="Template"
+        <select className="input select-wide" style={{ width: 'auto' }} value={template.id} aria-label="Template"
           onChange={(e) => { setTemplateId(e.target.value); setVersionId(null); }}>
           {(templates.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code})</option>)}
         </select>

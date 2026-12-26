@@ -16,6 +16,7 @@ does not approve quality records.
 """
 import hashlib
 import json
+import math
 import os
 import uuid
 from datetime import date
@@ -34,6 +35,7 @@ from .golden_sample_models import GoldenComparisonEvidence, GoldenSample
 from .routers_master import storage_path
 from .schemas import utc_iso
 from .services import audit, utcnow
+from .upload_validation import InvalidImageError, validate_image_bytes
 
 router = APIRouter(tags=["golden-samples"])
 settings = get_settings()
@@ -136,12 +138,11 @@ def _validate_image(file: UploadFile) -> tuple[bytes, str]:
     if not content:
         raise ApiError(422, "VALIDATION_ERROR", "Photo file is empty",
                        {"fields": {"file": ["empty"]}})
-    magic = {
-        "image/jpeg": content[:3] == b"\xff\xd8\xff",
-        "image/png": content[:8] == b"\x89PNG\r\n\x1a\n",
-        "image/webp": content[:4] == b"RIFF" and content[8:12] == b"WEBP",
-    }[file.content_type]
-    if not magic:
+    # FPA-QA-011: magic matched to declared type + Pillow decode-verify
+    # (header-only/corrupt files no longer pass).
+    try:
+        validate_image_bytes(content, file.content_type)
+    except InvalidImageError:
         raise ApiError(422, "VALIDATION_ERROR",
                        "File content is not a valid image of the declared type",
                        {"fields": {"file": ["invalid image content"]}})
@@ -599,12 +600,28 @@ def create_comparison_evidence(
             raise ApiError(422, "VALIDATION_ERROR",
                            "overlay_settings must be a JSON object",
                            {"fields": {"overlay_settings": ["not an object"]}})
-        opacity = overlay.get("opacity_percent")
-        if opacity is not None and not (10 <= float(opacity) <= 90):
-            raise ApiError(422, "VALIDATION_ERROR",
-                           "Overlay opacity must be between 10 and 90 percent",
-                           {"fields": {"overlay_settings.opacity_percent":
-                                       ["out of range 10-90"]}})
+        # Known overlay fields are traceability numbers with the same
+        # bounds the mobile controls enforce. Non-numeric values (str,
+        # bool, list, NaN/Infinity from lenient JSON) must be a 422,
+        # never a 500 from float() or garbage stored in the evidence.
+        for field, lo, hi in (("opacity_percent", 10, 90),
+                              ("zoom", 0.5, 3),
+                              ("rotation_deg", -180, 180),
+                              ("offset_x", -200, 200),
+                              ("offset_y", -200, 200)):
+            value = overlay.get(field)
+            if value is None:
+                continue
+            if (isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(value)
+                    or not (lo <= value <= hi)):
+                raise ApiError(
+                    422, "VALIDATION_ERROR",
+                    f"Overlay {field} must be a number between "
+                    f"{lo} and {hi}",
+                    {"fields": {f"overlay_settings.{field}":
+                                [f"out of range {lo}-{hi}"]}})
     content, ext = _validate_image(file)
     photo_id = uuid.uuid4()
     object_key = f"inspections/{insp.id}/{photo_id}.{ext}"

@@ -9,7 +9,7 @@ import { shouldShowManualReason } from '../lib/barcodes';
 
 export function Scanner({ title, hint, onCode, manualLabel, belowHeading }: { title?: string; hint: string; onCode: (code: string, source: 'SCAN' | 'MANUAL') => void; manualLabel: string; belowHeading?: React.ReactNode }) {
   const [perm, requestPerm] = useCameraPermissions();
-  const [manual, setManual] = useState(''); const [showManual, setShowManual] = useState(Platform.OS === 'web');
+  const [manual, setManual] = useState(''); const [showManual, setShowManual] = useState(false);
   const lock = useRef(false);
   const handle = (code: string, source: 'SCAN' | 'MANUAL') => { if (lock.current) return; lock.current = true; onCode(code, source); setTimeout(() => { lock.current = false; }, 1200); };
   const cameraLive = !showManual && perm?.granted;
@@ -49,10 +49,10 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading }: { ti
         </Card>
       )}
       <Pressable onPress={() => setShowManual(!showManual)} accessibilityRole="button"
-        accessibilityLabel={showManual && Platform.OS !== 'web' ? 'Use camera instead' : 'Enter code manually'}
+        accessibilityLabel={showManual ? 'Use camera instead' : 'Enter code manually'}
         style={{ alignItems: 'center', justifyContent: 'center', minHeight: 52, marginVertical: S.sm, flexDirection: 'row', gap: 8 }}>
-        <Icon name={showManual && Platform.OS !== 'web' ? 'camera' : 'keyboard'} size={19} color={C.primary} />
-        <Text style={{ color: C.primary, fontWeight: '800' }}>{showManual && Platform.OS !== 'web' ? 'Use camera instead' : 'Enter code manually'}</Text>
+        <Icon name={showManual ? 'camera' : 'keyboard'} size={19} color={C.primary} />
+        <Text style={{ color: C.primary, fontWeight: '800' }}>{showManual ? 'Use camera instead' : 'Enter code manually'}</Text>
       </Pressable>
       {showManual ? <>
         <Field label={manualLabel} value={manual} onChangeText={setManual} autoCapitalize="characters" autoCorrect={false} placeholder="Type / paste code" />

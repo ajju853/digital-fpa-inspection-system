@@ -7,12 +7,19 @@
 | Status vocabulary | **Implemented** = present in code · **Partial** = present with stated limits · **Planned** = not yet built |
 | Source of truth | `docs/PRD.md`, `docs/UI-ROLE-MATRIX.md`, backend API. Where this manual and the app differ, the app/backend behaviour prevails and this manual must be corrected. |
 
-> **Important — DEMO configuration:** As seeded, the 20 checkpoints are placeholders
-> (`CP-01` … `CP-20 — [QE TO CONFIGURE]`, disabled) and the decision rules
-> (`ng_policy`, Grade A/B/C `grade_policy`) are **unconfigured**. By design the
-> system never guesses an approval: a submitted inspection routes to
-> **UNDER_REVIEW** until the Quality Engineer configures real checkpoints/rules
-> and the Quality Manager publishes them. This is correct behaviour, not a fault.
+> **Important — placeholder checkpoints:** The 20 seeded checkpoints are
+> unapproved placeholders, never approved quality criteria. In **production**
+> (`APP_ENV=production`) they are seeded **disabled and not required**
+> (`CP-01` … `CP-20 — [QE TO CONFIGURE]`), startup never re-enables a
+> placeholder template QE/admin disabled, a placeholder version cannot be
+> published, and no inspection can be approved (auto or manual) on
+> placeholder/no configured criteria. Only in **demo** mode (non-production
+> with `SEED_DEMO_USERS=1`) are they enabled+required so the demo flow works,
+> labelled `DEMO Checkpoint CP-NN [UNAPPROVED] [QE TO CONFIGURE]`. Decision
+> rules (`ng_policy`, Grade A/B/C `grade_policy`) are likewise
+> **unconfigured**: a submitted inspection routes to **UNDER_REVIEW** until
+> the Quality Engineer configures real checkpoints/rules and the Quality
+> Manager publishes them. This is correct behaviour, not a fault.
 
 ## 1. Who uses what
 
@@ -91,9 +98,12 @@ Scan each label separately — values are never copied between types:
   backend compares it with the configured limits.
 - You may go back and change answers **while it is a draft**; changes are kept
   in the draft audit trail.
-- Disabled DEMO placeholders (`CP-01…CP-20 — [QE TO CONFIGURE]`) are hidden and
-  never required. If no checkpoint is enabled yet, the checklist says so —
-  submit still routes to UNDER_REVIEW (see header note).
+- In production, placeholder checkpoints (`CP-01…CP-20 — [QE TO CONFIGURE]`)
+  are disabled, hidden and never required until QE configures real
+  names/limits; no inspection can be approved on them. In demo mode only,
+  they are enabled and shown labelled `DEMO … [UNAPPROVED] [QE TO CONFIGURE]`
+  so the demo flow works. If no checkpoint is enabled yet, the checklist
+  says so — submit still routes to UNDER_REVIEW (see header note).
 
 ### 3.6 Surface grade A / B / C
 Compare the physical surface with the Grade A/B/C reference photos and criteria

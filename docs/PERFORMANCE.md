@@ -439,3 +439,109 @@ full-history aggregation while any write that changes figures invalidates
 immediately. Dashboard QA tests pass (`pytest tests/test_qa_scenarios.py -k
 dashboard` → 2 passed). A clean-machine/PostgreSQL re-benchmark is still
 required to certify p95 ≤ 400ms — Partial until then.
+
+
+---
+
+## FPA-QA-010 — PostgreSQL/Docker: BLOCKED here, exact staging procedure
+
+**Status 2026-12-27: still unverified.** Docker/PostgreSQL are not
+available on this machine, so no PostgreSQL number in this document
+exists and none must be inferred from the SQLite figures above.
+SQLite results are regression/scaling evidence only. The procedure
+below is the exact run required on staging (or any Docker host) to
+close FPA-QA-010; until its results table is filled from a real run,
+performance sign-off stays **Partial/Blocked**.
+
+### Staging benchmark procedure (run verbatim, record everything)
+
+Prerequisites: Docker + Compose v2 on a quiet staging host (record
+CPU/RAM/OS), repo at the release commit (record `git rev-parse HEAD`),
+no other load on the host during measurement.
+
+```bash
+# 1. Configure staging secrets (never production data/credentials).
+cp .env.example .env   # set POSTGRES_PASSWORD, JWT_SECRET (>=32 chars),
+                       # APP_ENV=production, CORS_ORIGINS for staging
+# 2. Build + start db (postgres:16.6-alpine) and api only.
+docker compose build api
+docker compose up -d db api
+docker compose ps            # both healthy/running; record image digests:
+docker compose images
+# 3. Migrations run via the api startup schema guard; verify head:
+docker compose exec api alembic current   # expect single head, no error
+docker compose exec db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+  -c '\dt' -c 'select version();'
+```
+
+Seed the synthetic dataset **into a throwaway staging database**
+(demo seed refuses production-looking URLs and `APP_ENV=production`;
+run it from a one-off container/host venv with `APP_ENV=development`
+against a separate `fpa_perf` database, never the staging app DB):
+
+```bash
+docker compose exec db createdb -U "$POSTGRES_USER" fpa_perf
+cd backend
+DATABASE_URL="postgresql+psycopg://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:5432/fpa_perf" \
+APP_ENV=development STORAGE_DIR=/tmp/fpa-perf-storage \
+  .venv/bin/python -m seed.demo --inspections 50000 --confirm-demo
+# (Publish db port 5432 only on the staging host / use a compose
+#  override; do not expose Postgres publicly. Repeat with
+#  --inspections 5000/10000/25000 top-ups if per-scale curves wanted,
+#  measuring at each scale before growing, as the SQLite run did.)
+docker compose exec db psql -U "$POSTGRES_USER" -d fpa_perf \
+  -c 'ANALYZE;' \
+  -c 'select count(*) from inspections;' \
+  -c 'select count(*) from inspection_checkpoints;'
+```
+
+Point a benchmark api instance at `fpa_perf` (compose override
+`DATABASE_URL`, `APP_ENV=development`, `SEED_DEMO_USERS=1` only for
+this throwaway DB), wait for `GET /api/v1/health` + `/ready`, log in
+as the synthetic demo QM user, then measure each endpoint with
+3 warmup + 20 timed iterations over real HTTP (uvicorn + network,
+unlike the in-process SQLite run), e.g. with a small Python/`httpx`
+loop or `hey -n 20 -c 1` per endpoint; concurrency: 20 parallel
+`GET /dashboard/summary`. Endpoints/budgets: dashboard summary,
+NG pareto, aging (400ms p95), inspection list + machine/status
+filters + barcode lookup (200ms), part search (80ms), R7 report
+Excel (≤15s) / PDF (≤10s) at the 5,000-row cap — budgets from
+`docs/API-CONTRACT-AND-PERFORMANCE.md` §5. Note: `perf/benchmark.py`
+is SQLite-only (it ignores ambient `DATABASE_URL` by design), so it
+cannot produce these numbers; do not point it at Postgres and claim
+otherwise. Also capture plans:
+
+```bash
+docker compose exec db psql -U "$POSTGRES_USER" -d fpa_perf \
+  -c 'EXPLAIN (ANALYZE, BUFFERS) SELECT ... -- dashboard/list hot queries'
+```
+
+Record in this file (new dated section, raw JSON/log committed under
+`backend/perf/results/`): host spec, commit, image digests,
+Postgres version + non-default settings (`shared_buffers`,
+`work_mem`, `max_connections`), dataset counts, per-endpoint
+n/p50/p95/max, concurrency wall/throughput/errors, budget verdicts,
+and any index/cache change made as a result. Only then may the
+dashboard p95 ≤400ms budget and FPA-QA-010 be marked verified.
+Tear down afterwards: `docker compose down` and drop `fpa_perf`
+(keep `pgdata` only if staging data must persist).
+
+
+### Dashboard-cache re-measure attempt (2026-12-27, SQLite) — invalid, not quotable
+
+Attempted on the kept benchmark DB (`backend/perf/.work/perf-benchmark.db`,
+47,000 inspections / 940,000 checkpoint rows at attempt time — the DB
+had been partly reused since the 50k run) by calling
+`dashboard_summary()` directly, cache cleared, then warm repeats.
+The shared VM was under extreme contention from parallel workstreams
+(load average ≈ 8.8–9.2 on 1.5 shared CPUs; a full backend pytest
+suite and web vitest were running concurrently): the cold call took
+83.5s and warm cache-hit calls did not complete inside a 100s
+timeout; the cache fingerprint query alone measured 481–1,044ms
+warm (3,843ms first) under that load. **These numbers measure
+contention, not the cache, and must not be quoted as dashboard
+performance.** The cache mechanism (15s TTL, fingerprint invalidation)
+is code-verified and covered by dashboard QA tests; certifying
+p95 ≤ 400ms requires the quiet-host staging run above (Postgres) or
+a quiet-machine SQLite re-run of `perf/benchmark.py`. FPA-QA-010
+remains **Blocked/Partial** until then.
