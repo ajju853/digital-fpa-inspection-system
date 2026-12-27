@@ -3,7 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import { ResultValue } from '../lib/types';
 import { okNgSelectionStyle } from '../lib/checklist';
 import { Icon } from './icons';
-import { C } from '../theme';
+import { C, FONT } from '../theme';
 
 /**
  * OK / NG targets — colour + SVG icon + label, never colour alone.
@@ -48,7 +48,7 @@ export function OkNg({ value, onChange, compact, row, labels }: {
         })}>
         <Icon name={v === 'OK' ? 'check' : 'x'} size={row ? 17 : compact ? 22 : 26} color={s.selected ? C.onPrimary : C.muted} />
         <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7}
-          style={{ color: s.selected ? C.onPrimary : C.muted, fontSize: row ? 14 : 17, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: 0.4, flexShrink: 1, textAlign: 'center', lineHeight: row ? 17 : 22, paddingHorizontal: 4 }}>
+          style={{ color: s.selected ? C.onPrimary : C.muted, fontSize: row ? 14 : 17, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.4, flexShrink: 1, textAlign: 'center', lineHeight: row ? 17 : 22, paddingHorizontal: 4 }}>
           {row ? v : v === 'OK' ? (labels?.ok ?? v) : (labels?.ng ?? v)}
         </Text>
       </Pressable>

@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query, Response
-from sqlalchemy import func, or_
+from sqlalchemy import and_, case, exists, func, or_
 from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 
 from . import models, reports, schemas
@@ -138,6 +138,11 @@ def _dashboard_fingerprint(db: Session):
                     func.max(models.Inspection.updated_at)).one()
     cp = db.query(func.count(models.InspectionCheckpoint.id),
                   func.max(models.InspectionCheckpoint.updated_at)).one()
+    # First-pass rate reads QualityReview (APPROVE/CLOSE rows), so a
+    # review write must invalidate the cache even if it somehow lands
+    # without bumping the inspection's updated_at.
+    reviews = db.query(func.count(models.QualityReview.id),
+                       func.max(models.QualityReview.updated_at)).one()
     areas = tuple(db.query(models.ProductionArea.id, models.ProductionArea.code,
                            models.ProductionArea.name,
                            models.ProductionArea.sort_order)
@@ -147,6 +152,7 @@ def _dashboard_fingerprint(db: Session):
     users = tuple(db.query(models.User.id, models.User.full_name)
                   .order_by(models.User.id).all())
     return (insp[0], str(insp[1]), cp[0], str(cp[1]),
+            reviews[0], str(reviews[1]),
             tuple((str(a[0]), a[1], a[2], a[3]) for a in areas),
             tuple((str(m[0]), m[1]) for m in machines),
             tuple((str(u[0]), u[1]) for u in users))
@@ -225,6 +231,38 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
     total = sum(by_status.values())
     decided = by_status["APPROVED"] + by_status["REJECTED"]
     approval_rate = round(by_status["APPROVED"] / decided, 4) if decided else None
+
+    # First-pass approval rate (PRD §12): APPROVED *without review* /
+    # submitted — NOT approval_rate above (APPROVED / decided), which
+    # credits review-approved records and drops UNDER_REVIEW/CLOSED
+    # from the denominator. Numerator: currently APPROVED with no
+    # APPROVE review, plus CLOSED-from-APPROVED with no APPROVE review
+    # (auto-approved then closed is still a first pass; closed from
+    # REJECTED/UNDER_REVIEW is not). COMMENT reviews do not
+    # disqualify. Denominator: submitted_at set (drafts and
+    # never-submitted PENDING rows are not submissions), same
+    # created_at cohort as every other figure (QA-03).
+    approve_review = exists().where(
+        models.QualityReview.inspection_id == models.Inspection.id,
+        models.QualityReview.action == "APPROVE")
+    closed_from_approved = exists().where(
+        models.QualityReview.inspection_id == models.Inspection.id,
+        models.QualityReview.action == "CLOSE",
+        models.QualityReview.from_status == "APPROVED")
+    first_pass = and_(
+        models.Inspection.submitted_at.isnot(None),
+        or_(models.Inspection.status == "APPROVED",
+            and_(models.Inspection.status == "CLOSED",
+                 closed_from_approved)),
+        ~approve_review)
+    fp_row = in_range(db.query(
+        func.sum(case((models.Inspection.submitted_at.isnot(None), 1),
+                      else_=0)),
+        func.sum(case((first_pass, 1), else_=0)))).one()
+    submitted_count = int(fp_row[0] or 0)
+    first_pass_approved = int(fp_row[1] or 0)
+    first_pass_rate = (round(first_pass_approved / submitted_count, 4)
+                       if submitted_count else None)
 
     # OK/NG in one indexed pass (ix_insp_cp_verdict_cp); the inspections
     # join is only needed to apply an explicit date range.
@@ -310,6 +348,9 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
                "created_at": utc_iso(r.created_at)} for r in recent_rows]
 
     payload = {"total": total, "by_status": by_status, "approval_rate": approval_rate,
+               "first_pass_rate": first_pass_rate,
+               "first_pass_approved": first_pass_approved,
+               "submitted_count": submitted_count,
                "ok_vs_ng": {"OK": ok, "NG": ng}, "by_area": by_area,
                "by_machine": by_machine, "by_inspector": by_inspector,
                "trend": trend, "recent": recent}

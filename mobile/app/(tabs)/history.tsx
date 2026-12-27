@@ -12,7 +12,7 @@ import { offlineDisplayStatus } from '../../src/lib/outbox';
 import { formatDateTimeIST } from '../../src/lib/dates';
 import { dateGroupLabel } from '../../src/lib/format';
 import { Icon } from '../../src/components/icons';
-import { C, S } from '../../src/theme';
+import { C, FONT, S } from '../../src/theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTabBarInset } from '../../src/lib/layout';
 import { safeErrorMessage } from '../../src/lib/validate';
@@ -84,7 +84,7 @@ export default function History() {
     <Screen>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, paddingHorizontal: S.md, paddingTop: insets.top + 8, width: '100%', maxWidth: 760, alignSelf: 'center' }}>
         <View style={{ width: 48 }} />
-        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.4, flexShrink: 1, textAlign: 'center' }}>History</Text>
+        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.4, flexShrink: 1, textAlign: 'center' }}>History</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Reset filter to All" onPress={() => setFilter('ALL')}
           style={({ pressed }) => ({ width: 48, height: 48, minHeight: 48, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.85 : 1 })}>
           <Icon name="sliders" size={21} color={filter === 'ALL' ? C.muted : C.text} />
@@ -100,7 +100,7 @@ export default function History() {
             return (
               <Pressable key={f.value} accessibilityRole="button" accessibilityLabel={`Filter ${f.label}`} accessibilityState={{ selected }} onPress={() => setFilter(f.value)}
                 style={({ pressed }) => ({ flex: 1, minHeight: 48, paddingHorizontal: 2, justifyContent: 'center', alignItems: 'center', borderRadius: 999, borderWidth: 1, borderColor: selected ? C.white : C.border, backgroundColor: selected ? C.white : C.card, opacity: pressed ? 0.85 : 1 })}>
-                <Text maxFontSizeMultiplier={1.3} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: selected ? C.onNested : C.muted, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 11.5, letterSpacing: -0.2 }}>{f.label}</Text>
+                <Text maxFontSizeMultiplier={1.3} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: selected ? C.onNested : C.muted, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 11.5, letterSpacing: -0.2 }}>{f.label}</Text>
               </Pressable>);
           })}
         </View>
@@ -114,8 +114,8 @@ export default function History() {
               style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, borderColor: outbox.length ? C.amber : C.border, backgroundColor: C.card }}>
               <IconTile name="wifiOff" size={44} iconSize={22} radius={12} bg={outbox.length ? C.amberBg : C.slateBg} color={outbox.length ? C.amber : C.muted} />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ color: C.text, fontSize: 16, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.2 }}>Drafts on this device ({drafts.length})</Text>
-                <Text style={{ color: outbox.length ? C.amber : C.muted, fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 13, marginTop: 2, lineHeight: 18 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.2 }}>Drafts on this device ({drafts.length})</Text>
+                <Text style={{ color: outbox.length ? C.amberDark : C.muted, fontFamily: FONT.heading, fontWeight: '700', fontSize: 13, marginTop: 2, lineHeight: 18 }}>
                   {outbox.length ? `${outbox.length} item(s) in the sync queue — tap to review` : 'Not submitted yet — tap to review & sync'}
                 </Text>
               </View>
@@ -127,8 +127,8 @@ export default function History() {
                 style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
                 <IconTile name="inspections" size={42} iconSize={21} radius={12} bg={d.queuedSubmit ? C.amberBg : C.slateBg} color={d.queuedSubmit ? C.amber : C.muted} />
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', lineHeight: 20 }}>{draftLabel(d)}</Text>
-                  <Text style={{ color: C.muted, fontFamily: 'Inter_600SemiBold', fontWeight: '600', fontSize: 12.5, marginTop: 2, lineHeight: 17 }}>
+                  <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', lineHeight: 20 }}>{draftLabel(d)}</Text>
+                  <Text style={{ color: C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 12.5, marginTop: 2, lineHeight: 17 }}>
                     {offlineDisplayStatus(!!d.queuedSubmit)} · {formatDateTimeIST(d.updatedAt)}
                   </Text>
                 </View>
@@ -149,7 +149,7 @@ export default function History() {
           : <EmptyState icon="history" title="Nothing here" hint={canInspect ? 'Inspections you create will appear here.' : 'No inspections match this filter.'} actionTitle={canInspect ? 'Start inspection' : undefined} onAction={canInspect ? () => router.push('/(tabs)/scan') : undefined} />}
         renderItem={({ item: row }) => {
           if (row.type === 'header') {
-            return <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1.1, textTransform: 'uppercase', marginTop: S.md, marginBottom: S.sm }}>{row.label}</Text>;
+            return <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.1, textTransform: 'uppercase', marginTop: S.md, marginBottom: S.sm }}>{row.label}</Text>;
           }
           const item = row.item;
           return (
@@ -169,7 +169,7 @@ export default function History() {
                         truncation), pill is flexShrink:0 so it never
                         ellipsizes. */}
                     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.sm }}>
-                      <Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 15.5, fontVariant: ['tabular-nums'], flex: 1, lineHeight: 21 }}>{item.inspection_number || `Draft · ${draftLabel(item as any)}`}</Text>
+                      <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 15.5, fontVariant: ['tabular-nums'], flex: 1, lineHeight: 21 }}>{item.inspection_number || `Draft · ${draftLabel(item as any)}`}</Text>
                       <View style={{ flexShrink: 0 }}><StatusPill status={item.status} /></View>
                     </View>
                     {/* Meta: real fields only — machine code, batch, date.

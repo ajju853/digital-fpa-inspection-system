@@ -45,6 +45,41 @@ def _clear_login_attempts() -> None:
 # the middleware limiter in app.rate_limit.
 register_rate_limit_reset(_clear_login_attempts)
 
+# Change-password guessing: a stolen access token must not become an
+# unthrottled current-password oracle (the global bucket allows
+# 2400/min/user). Same bounded in-memory sliding window as login,
+# keyed per user+IP; env-tunable like the reset limiter.
+_change_password_attempts: dict[str, list] = {}
+_change_password_attempts_lock = threading.Lock()
+
+
+def _clear_change_password_attempts() -> None:
+    with _change_password_attempts_lock:
+        _change_password_attempts.clear()
+
+
+register_rate_limit_reset(_clear_change_password_attempts)
+
+
+def _change_password_rate_limited(key: str, now) -> bool:
+    limit = int(os.environ.get("CHANGE_PASSWORD_RATE_LIMIT", "10"))
+    if limit <= 0:
+        return False
+    with _change_password_attempts_lock:
+        attempts = [t for t in _change_password_attempts.get(key, [])
+                    if (now - t).total_seconds() < _LOGIN_WINDOW_SECONDS]
+        if len(attempts) >= limit:
+            _change_password_attempts[key] = attempts
+            return True
+        attempts.append(now)
+        _change_password_attempts[key] = attempts
+        if len(_change_password_attempts) > _MAX_LOGIN_ATTEMPT_KEYS:
+            for k in [k for k, ts in _change_password_attempts.items()
+                      if not ts or (now - ts[-1]).total_seconds()
+                      >= _LOGIN_WINDOW_SECONDS]:
+                del _change_password_attempts[k]
+        return False
+
 
 def _login_rate_limited(key: str, now) -> bool:
     """Record one login attempt; True when the per-key limit is hit."""
@@ -248,7 +283,7 @@ def _reject_refresh_reuse(db: Session, rt: models.RefreshToken):
 
 
 @router.post("/auth/logout", response_model=schemas.MessageOut)
-def logout(body: schemas.RefreshRequest,
+def logout(body: schemas.RefreshRequest, request: Request,
            user: models.User | None = Depends(get_current_user_optional),
            db: Session = Depends(get_db)):
     """Revoke the refresh-token family (FPA-QA-004).
@@ -270,6 +305,15 @@ def logout(body: schemas.RefreshRequest,
         _revoke_access_tokens(db, family_id=rt.family_id)
         if actor is None:
             actor = db.query(models.User).filter_by(id=rt.user_id).first()
+    # The presented access token itself dies too, even when the
+    # refresh token matched no family (garbage/rotated value from a
+    # stale client): "Logged out" must not leave a live bearer token
+    # behind on a shared tablet. access_jti is only set after the
+    # signature/claims verified in deps, so this can only ever revoke
+    # the caller's own token — another user's family stays untouched.
+    presented_jti = getattr(request.state, "access_jti", None)
+    if presented_jti:
+        _revoke_access_tokens(db, jti=presented_jti)
     if actor is not None:
         audit(db, actor, "AUTH_LOGOUT", "user", actor.id)
     db.commit()
@@ -282,9 +326,13 @@ def me(user: models.User = Depends(get_current_user)):
 
 
 @router.post("/auth/change-password", response_model=schemas.MessageOut)
-def change_password(body: schemas.ChangePasswordRequest,
+def change_password(body: schemas.ChangePasswordRequest, request: Request,
                     user: models.User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
+    if _change_password_rate_limited(
+            f"{client_ip(request, settings)}:{user.id}", utcnow()):
+        raise ApiError(429, "RATE_LIMITED",
+                       "Too many password change attempts; retry later")
     if not verify_password(body.current_password, user.password_hash):
         audit(db, user, "AUTH_PASSWORD_CHANGE_FAILED", "user", user.id)
         db.commit()
@@ -443,7 +491,7 @@ def reset_password(body: schemas.ResetPasswordRequest, request: Request,
 
 # ---------------- Users / roles ----------------
 @router.get("/users", response_model=schemas.PageOut)
-def list_users(page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=200),
+def list_users(page: int = Query(1, ge=1, le=100000), page_size: int = Query(25, ge=1, le=200),
                q: str | None = None,
                user: models.User = Depends(require_permission("users:read")),
                db: Session = Depends(get_db)):

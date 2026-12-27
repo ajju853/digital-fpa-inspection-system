@@ -47,6 +47,7 @@
 import {
   BarcodeEntry, Checkpoint, CheckpointResult, Draft, Inspection,
 } from './types';
+import { randomBytes } from './crypto';
 
 export const BARCODE_TYPES = ['INTERNAL', 'EXTERNAL', 'BIN_CARD'] as const;
 
@@ -179,10 +180,15 @@ export const isUuid = (v: unknown): v is string =>
 /** Client-generated UUID (identifier only, never a secret). Uses the
  * CSPRNG when the runtime provides one. */
 export function newUuid(): string {
-  const bytes = new Uint8Array(16);
-  const c: any = (globalThis as any).crypto;
-  if (c?.getRandomValues) c.getRandomValues(bytes);
-  else for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  // randomBytes uses WebCrypto OR the registered native CSPRNG
+  // (expo-crypto on Hermes, lib/csprng.ts). Checking only
+  // globalThis.crypto here meant every native client/photo UUID was
+  // Math.random-based despite the registered OS CSPRNG.
+  let bytes: Uint8Array;
+  try { bytes = Uint8Array.from(randomBytes(16)); } catch {
+    bytes = new Uint8Array(16);
+    for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -526,10 +532,20 @@ export async function syncDraftInspection(
 
   // ---- 4. Grade + batch lot (explicit nulls clear stale values) ----
   {
+    const patch = buildGradeBatchPatch(draft);
     await versioned((v) => deps.api(`/inspections/${serverId}`, {
       method: 'PATCH',
-      body: { ...buildGradeBatchPatch(draft), expected_version: v },
+      body: { ...patch, expected_version: v },
     }));
+    // Fold the confirmed grade/batch into the expected server content
+    // (like checkpoints/barcodes/photos): without this, a submit-time
+    // version-drift 409 re-read saw the NEW batch/grade against the
+    // stale pre-PATCH snapshot and reported a false concurrent-edit
+    // conflict instead of retrying with the fresh version.
+    expectedContent = {
+      ...expectedContent,
+      batchLot: normText(patch.batch_lot), gradeId: patch.surface_grade_id,
+    };
     draft = { ...draft, version, updatedAt: Date.now() };
     await progress();
   }
@@ -547,7 +563,14 @@ export async function syncDraftInspection(
         content_type: 'image/jpeg',
       },
     });
-    await deps.uploadPhoto(created.id, photo.uri);
+    // Idempotent create may return a photo a previous attempt already
+    // uploaded (READY) but whose serverPhotoId persistence was lost
+    // after the merge step: re-uploading identical bytes is wasteful
+    // and fails outright if the local vault file is gone, even though
+    // the server already holds the evidence.
+    if (created.upload_status !== 'READY') {
+      await deps.uploadPhoto(created.id, photo.uri);
+    }
     draft = {
       ...draft, updatedAt: Date.now(),
       photoUris: draft.photoUris.map((p, j) => (j === i

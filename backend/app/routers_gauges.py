@@ -173,7 +173,7 @@ def _apply_calibration(db: Session, gauge: Gauge, *, certificate_number: str,
 
 # ---------------- Reports / lookup (before /gauges/{id}) ----------------
 @router.get("/gauges/expired", response_model=schemas.PageOut)
-def expired_gauges(page: int = Query(1, ge=1),
+def expired_gauges(page: int = Query(1, ge=1, le=100000),
                    page_size: int = Query(50, ge=1, le=200),
                    include_inactive: bool = False,
                    user: models.User = Depends(require_permission("gauges:manage")),
@@ -193,7 +193,7 @@ def expired_gauges(page: int = Query(1, ge=1),
 
 @router.get("/gauges/upcoming", response_model=schemas.PageOut)
 def upcoming_gauges(within_days: int = Query(..., ge=0, le=3650),
-                    page: int = Query(1, ge=1),
+                    page: int = Query(1, ge=1, le=100000),
                     page_size: int = Query(50, ge=1, le=200),
                     user: models.User = Depends(require_permission("gauges:manage")),
                     db: Session = Depends(get_db)):
@@ -301,7 +301,7 @@ def run_expiry_reminders(body: ReminderRun,
 
 # ---------------- Master data CRUD ----------------
 @router.get("/gauges", response_model=schemas.PageOut)
-def list_gauges(page: int = Query(1, ge=1),
+def list_gauges(page: int = Query(1, ge=1, le=100000),
                 page_size: int = Query(50, ge=1, le=200),
                 q: str | None = None, gauge_type: str | None = None,
                 is_active: bool | None = None, status: str | None = None,
@@ -633,7 +633,7 @@ def download_certificate(gauge_id: uuid.UUID, record_id: uuid.UUID,
 # ---------------- Usage history ----------------
 @router.get("/gauges/{gauge_id}/usage", response_model=schemas.PageOut)
 def gauge_usage(gauge_id: uuid.UUID,
-                page: int = Query(1, ge=1),
+                page: int = Query(1, ge=1, le=100000),
                 page_size: int = Query(50, ge=1, le=200),
                 user: models.User = Depends(require_permission("gauges:manage")),
                 db: Session = Depends(get_db)):

@@ -9,6 +9,8 @@ import qiSrc from './pages/QualityIntelligence.tsx?raw';
 import gradesSrc from './pages/Grades.tsx?raw';
 import reviewSrc from './pages/ReviewQueue.tsx?raw';
 import settingsSrc from './pages/Settings.tsx?raw';
+import appSrc from './App.tsx?raw';
+import fontsCss from './fonts.css?raw';
 
 // Obsidian Lime v2 factory-grade guards: lime budget (hero + primary
 // CTA + active nav), semantic status colours, flat canvas, local font
@@ -30,7 +32,6 @@ describe('v2 tokens', () => {
     expect(v2).toContain("'Inter'");
     expect(v2).toContain("'JetBrains Mono'");
     // Bundled woff2 @font-face, local /fonts only.
-    const fontsCss = require('fs').readFileSync(require('path').join(__dirname, 'fonts.css'), 'utf8');
     expect(fontsCss).toContain("@font-face{font-family:'Inter'");
     expect(fontsCss).toContain("url('/fonts/inter-latin-400-normal.woff2')");
     expect(fontsCss).not.toMatch(/https?:/);
@@ -119,5 +120,12 @@ describe('daylight theme', () => {
     expect(settingsSrc).toContain('AppearanceCard');
     expect(settingsSrc).toContain('Daylight (bright areas)');
     expect(settingsSrc).toContain('saveTheme');
+  });
+  it('shell topbar toggle reaches roles without settings:read', () => {
+    // Inspector/QE have no Settings route; daylight must not be
+    // gated behind it. The shell toggle is permission-free.
+    expect(appSrc).toContain("saveTheme(theme === 'daylight' ? 'obsidian' : 'daylight')");
+    expect(appSrc).toContain('Switch to Daylight (bright areas)');
+    expect(appSrc).toContain("name={theme === 'daylight' ? 'moon' : 'sun'}");
   });
 });

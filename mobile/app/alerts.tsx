@@ -11,7 +11,7 @@ import {
   EmptyState, ErrorBox, Field, GhostButton, IconTile, Screen, ScreenHeader, Skeleton, StatusPill,
 } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
-import { C, R, S } from '../src/theme';
+import { C, FONT, R, S } from '../src/theme';
 import { useApp } from '../src/lib/store';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
@@ -87,7 +87,7 @@ export default function Alerts() {
                     backgroundColor: selected ? '#FFFFFF' : C.card,
                     borderColor: selected ? '#FFFFFF' : C.border, opacity: pressed ? 0.8 : 1,
                   })}>
-                  <Text style={{ color: selected ? '#14161A' : C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13 }}>{f.label}</Text>
+                  <Text style={{ color: selected ? '#14161A' : C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 13 }}>{f.label}</Text>
                 </Pressable>
               );
             })}
@@ -121,13 +121,13 @@ export default function Alerts() {
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: sev.bg, borderWidth: 1, borderColor: sev.color + '59', borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
                     <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: sev.color }} />
-                    <Text style={{ color: sev.textColor, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.5 }}>{sev.label.toUpperCase()}</Text>
+                    <Text style={{ color: sev.textColor, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.5 }}>{sev.label.toUpperCase()}</Text>
                   </View>
                   <StatusPill status={item.status} />
                   <View style={{ flex: 1 }} />
                   <Icon name="chevronRight" size={19} color="#5A6577" />
                 </View>
-                <Text style={{ color: '#14161A', fontSize: 19, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', marginTop: S.sm }} numberOfLines={2}>
+                <Text style={{ color: '#14161A', fontSize: 19, fontFamily: FONT.extrabold, fontWeight: '800', marginTop: S.sm }} numberOfLines={2}>
                   {item.machine_code ?? 'Machine'} · {item.checkpoint_code ?? '—'}
                 </Text>
                 <Text style={{ color: '#4A4F4A', fontSize: 13, marginTop: 2, lineHeight: 19 }}>
@@ -147,7 +147,7 @@ export default function Alerts() {
                       : `Escalates if unacknowledged by ${formatDateTime(item.escalation_deadline)}`}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: S.sm, alignSelf: 'flex-start', backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 7 }}>
                     <Icon name="alertTriangle" size={15} color={C.amberDark} />
-                    <Text style={{ color: C.amberDark, fontSize: 12, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', flexShrink: 1 }}>
+                    <Text style={{ color: C.amberDark, fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800', flexShrink: 1 }}>
                       {item.status === 'ESCALATED' ? 'Escalated — ack overdue since '
                         : overdue ? 'Escalation overdue since ' : 'Escalates if unacknowledged by '}
                       {formatDateTime(item.escalation_deadline)}
@@ -164,7 +164,7 @@ export default function Alerts() {
                   onPress={() => { setAckFor(item.id); setRemarks(''); setAckError(''); }}
                   style={({ pressed }) => ({ marginTop: S.md, minHeight: 52, borderRadius: R.pill, backgroundColor: '#14161A', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: pressed ? 0.85 : 1 })}>
                   <Icon name="check" size={17} color="#FFFFFF" />
-                  <Text style={{ color: '#FFFFFF', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 14 }}>Acknowledge</Text>
+                  <Text style={{ color: '#FFFFFF', fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 14 }}>Acknowledge</Text>
                 </Pressable>
               ) : null}
               {canAck && ackOpen ? (
@@ -180,7 +180,7 @@ export default function Alerts() {
                       style={({ pressed }) => ({ minHeight: 48, borderRadius: R.pill, backgroundColor: '#14161A', borderWidth: 1, borderColor: C.border, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, flexShrink: 1, opacity: acking ? 0.6 : pressed ? 0.85 : 1 })}>
                       {acking ? <ActivityIndicator color="#FFFFFF" /> : <>
                         <Icon name="check" size={16} color="#FFFFFF" />
-                        <Text style={{ color: '#FFFFFF', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13, flexShrink: 1, textAlign: 'center' }}>Confirm acknowledgement</Text></>}
+                        <Text style={{ color: '#FFFFFF', fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 13, flexShrink: 1, textAlign: 'center' }}>Confirm acknowledgement</Text></>}
                     </Pressable>
                     <GhostButton size="small" title="Cancel" onPress={() => { setAckFor(null); setAckError(''); }} />
                   </View>

@@ -129,4 +129,85 @@ describe('setJSON storage-error surfacing', () => {
     await expect(storage.getJSON(storage.KEYS.drafts, []))
       .resolves.toEqual([{ localId: 'd1' }]);
   });
+
+  it('transient read failure preserves the record (fallback never overwrites it)', async () => {
+    const { storage, secure, asyncStore } = freshStorage();
+    await storage.setJSON(storage.KEYS.drafts, [{ localId: 'real-draft' }]);
+    const sealedBefore = asyncStore.__store.get(storage.KEYS.drafts);
+    // Simulate an app restart (key cache empty) + one transient
+    // SecureStore failure during the load, then recovery.
+    jest.resetModules();
+    // Fresh module registry = fresh mock stores; carry the persisted
+    // bytes over so this is a restart, not a new device.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const secure2 = require('expo-secure-store');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const async2 = require('@react-native-async-storage/async-storage').default;
+    for (const [k, v] of secure.__store) secure2.__store.set(k, v);
+    for (const [k, v] of asyncStore.__store) async2.__store.set(k, v);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const storage2 = require('../src/lib/storage');
+    const originalGet = secure2.getItemAsync;
+    let failOnce = true;
+    secure2.getItemAsync = async (k: string) => {
+      if (failOnce && k === 'fpa_offline_key_v2') {
+        failOnce = false; throw new Error('keystore temporarily unavailable');
+      }
+      return originalGet(k);
+    };
+    try {
+      // Load falls back to [] ...
+      await expect(storage2.getJSON(storage2.KEYS.drafts, [])).resolves.toEqual([]);
+      // ... and persisting that fallback must REFUSE, not destroy the
+      // real encrypted drafts (the store re-persists loaded state).
+      await expect(storage2.setJSON(storage2.KEYS.drafts, []))
+        .rejects.toBeInstanceOf(storage2.StorageError);
+      expect(async2.__store.get(storage2.KEYS.drafts)).toBe(sealedBefore);
+      // A successful re-read clears the preservation mark.
+      await expect(storage2.getJSON(storage2.KEYS.drafts, []))
+        .resolves.toEqual([{ localId: 'real-draft' }]);
+      await expect(storage2.setJSON(storage2.KEYS.drafts, [{ localId: 'd2' }]))
+        .resolves.toBeUndefined();
+    } finally { secure2.getItemAsync = originalGet; }
+  });
+
+  it('wipe cannot be undone by a write that started before it', async () => {
+    const { storage, secure, asyncStore } = freshStorage();
+    await storage.setJSON(storage.KEYS.drafts, [{ localId: 'd1' }]);
+    // Slow the AsyncStorage write so the wipe starts mid-write.
+    const originalSet = asyncStore.setItem;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    let gated = true;
+    asyncStore.setItem = async (k: string, v: string) => {
+      if (gated) { gated = false; await gate; }
+      return originalSet(k, v);
+    };
+    try {
+      const write = storage.setJSON(storage.KEYS.drafts, [{ localId: 'late' }]);
+      const wipe = storage.wipeLocalData();
+      release();
+      await write; // started before wipe: lands, then wipe deletes it
+      await wipe;
+    } finally { asyncStore.setItem = originalSet; }
+    expect(asyncStore.__store.has(storage.KEYS.drafts)).toBe(false);
+    expect(secure.__store.has('fpa_offline_key_v2')).toBe(false);
+    // And a write attempted DURING a wipe is refused outright.
+    const originalRemove = asyncStore.multiRemove;
+    let releaseWipe: () => void = () => {};
+    const wipeGate = new Promise<void>((r) => { releaseWipe = r; });
+    asyncStore.multiRemove = async (ks: string[]) => {
+      await wipeGate; return originalRemove(ks);
+    };
+    try {
+      const wipe2 = storage.wipeLocalData();
+      await expect(storage.setJSON(storage.KEYS.drafts, [{ localId: 'x' }]))
+        .rejects.toBeInstanceOf(storage.StorageError);
+      await expect(storage.tokens.save('a', 'r')).rejects.toThrow(/wipe in progress/);
+      releaseWipe();
+      await wipe2;
+    } finally { asyncStore.multiRemove = originalRemove; }
+    expect(asyncStore.__store.has(storage.KEYS.drafts)).toBe(false);
+    expect(secure.__store.has('fpa_access_token')).toBe(false);
+  });
 });

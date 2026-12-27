@@ -12,7 +12,7 @@ import { Checkpoint, CheckpointResult } from '../src/lib/types';
 import { OkNg } from '../src/components/okng';
 import { Card, EmptyState, GhostButton, PrimaryButton, ProgressBar, Screen, ScreenHeader } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
-import { C, R, S } from '../src/theme';
+import { C, FONT, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { checkpointLabel } from '../src/i18n';
 import { LanguageSelector } from '../src/components/LanguageSelector';
@@ -30,6 +30,12 @@ export default function Checklist() {
   const listRef = useRef<FlatList<Checkpoint>>(null);
   const [cursor, setCursor] = useState(-1); // last marked / jumped-to row
   const [highlight, setHighlight] = useState(-1); const insets = useSafeAreaInsets();
+  // Latest-draft ref + synchronous save guard: rapid OK/NG/remark edits
+  // and edits made while the save PUT is in flight must merge into the
+  // newest draft, never be overwritten by a stale closure; a double-tap
+  // Save must not fire two PUTs.
+  const draftRef = useRef(draft); draftRef.current = draft;
+  const savingRef = useRef(false);
   if (!draft) return <Screen><EmptyState icon="inspections" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
   const cps = draft.checkpoints.filter((x) => x.is_enabled !== false); // disabled placeholders hidden
   const hasResult = (c: Checkpoint) => hasCheckpointResult(draft.results[c.checkpoint_id]);
@@ -43,8 +49,10 @@ export default function Checklist() {
   const saveBlocked = isSaveBlocked(cps, draft.results, gaugeMissing.length);
 
   const patchResult = (id: string, p: Partial<CheckpointResult>) => {
-    const prev: CheckpointResult = draft.results[id] ?? { checkpoint_id: id, result_value: null };
-    setDraft({ ...draft, results: { ...draft.results, [id]: { ...prev, ...p } }, updatedAt: Date.now() });
+    const base = draftRef.current ?? draft;
+    const prev: CheckpointResult = base.results[id] ?? { checkpoint_id: id, result_value: null };
+    const next = { ...base, results: { ...base.results, [id]: { ...prev, ...p } }, updatedAt: Date.now() };
+    draftRef.current = next; setDraft(next);
   };
   const setResult = (index: number, id: string, v: 'OK' | 'NG') => {
     patchResult(id, { result_value: v });
@@ -57,6 +65,7 @@ export default function Checklist() {
     listRef.current?.scrollToIndex({ index: i, animated: true, viewPosition: 0.08 });
   };
   const saveAndContinue = async () => {
+    if (savingRef.current) return;
     // Button is disabled while blocked; these alerts stay as a second gate.
     const missing = cps.filter((c) => c.is_required && !hasResult(c));
     if (missing.length) return showAlert(t('checklist.pendingTitle'), t('checklist.pendingBody', { count: missing.length }));
@@ -76,19 +85,24 @@ export default function Checklist() {
       return showAlert(t('checklist.offlineTitle'), t('checklist.offlineBody'),
         [{ text: t('common.continue'), onPress: () => router.push('/grades') }]);
     }
-    setBusy(true);
+    savingRef.current = true; setBusy(true);
     try {
       // Explicit nulls for cleared/unmarked checkpoints (FPA-QA-006):
       // omitting them would keep stale server values.
-      const results = buildCheckpointResultsPayload(draft, cps.map((c) => c.checkpoint_id));
-      const d = await api<any>(`/inspections/${draft.serverId}/checkpoints`, { method: 'PUT', body: { results, expected_version: draft.version } });
-      setDraft({ ...draft, version: d.version ?? draft.version, updatedAt: Date.now() });
+      const saving = draftRef.current ?? draft;
+      const results = buildCheckpointResultsPayload(saving, cps.map((c) => c.checkpoint_id));
+      const d = await api<any>(`/inspections/${saving.serverId}/checkpoints`, { method: 'PUT', body: { results, expected_version: saving.version } });
+      // Merge only the new version into the LATEST draft so edits made
+      // while the PUT was in flight survive (they re-sync on submit).
+      const latest = draftRef.current ?? saving;
+      const merged = { ...latest, version: d.version ?? latest.version, updatedAt: Date.now() };
+      draftRef.current = merged; setDraft(merged);
       router.push('/grades');
     } catch (e: any) {
       if (isNetworkError(e)) showAlert(t('checklist.offlineTitle'), t('checklist.offlineBody'),
         [{ text: t('common.continue'), onPress: () => router.push('/grades') }]);
       else showAlert(t('checklist.saveFailed'), safeErrorMessage(e));
-    } finally { setBusy(false); }
+    } finally { savingRef.current = false; setBusy(false); }
   };
   const blockedHint = [
     reqMissing ? t('checklist.pendingBody', { count: reqMissing }) : '',
@@ -104,16 +118,16 @@ export default function Checklist() {
           {ngCount ? (
             <View accessible accessibilityLabel={`${ngCount} NG marked`} style={{ backgroundColor: C.ng, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Icon name="x" size={13} color={C.onPrimary} />
-              <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>{ngCount} NG</Text>
+              <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>{ngCount} NG</Text>
             </View>
           ) : null}
-          <View style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 5, flexShrink: 0 }}><Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 14, fontVariant: ['tabular-nums'] }}>{t('checklist.done', { done, total: cps.length })}</Text></View>
+          <View style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 5, flexShrink: 0 }}><Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 14, fontVariant: ['tabular-nums'] }}>{t('checklist.done', { done, total: cps.length })}</Text></View>
         </View>
         <View style={{ marginVertical: 6 }}><ProgressBar done={done} total={cps.length} /></View>
         <View style={{ marginBottom: 6 }}><LanguageSelector compact /></View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: S.sm }}>
           <Icon name={ngCount ? 'alertTriangle' : 'checkCircle'} size={17} color={ngCount ? C.ng : C.muted} />
-          <Text style={{ color: ngCount ? C.ngDark : C.muted, fontFamily: 'Inter_700Bold', fontWeight: '700', flex: 1, lineHeight: 20 }}>{ngCount ? t('checklist.ngMarked', { count: ngCount }) : t('checklist.instruction')}</Text>
+          <Text style={{ color: ngCount ? C.ngDark : C.muted, fontFamily: FONT.heading, fontWeight: '700', flex: 1, lineHeight: 20 }}>{ngCount ? t('checklist.ngMarked', { count: ngCount }) : t('checklist.instruction')}</Text>
         </View>
       </View>
       <KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)} style={{ flex: 1 }}>
@@ -129,7 +143,7 @@ export default function Checklist() {
           return (
             <Card style={{
               marginBottom: 6, paddingVertical: 8, paddingHorizontal: 10,
-              borderColor: index === highlight ? C.primary : isNg ? C.ng : C.border,
+              borderColor: index === highlight ? C.primaryDeep : isNg ? C.ng : C.border,
               borderWidth: index === highlight ? 2 : 1,
               backgroundColor: index === highlight ? C.surfaceMuted : C.card,
             }}>
@@ -138,10 +152,10 @@ export default function Checklist() {
                   accessibilityLabel={`${item.code} ${t('checklist.detailRemarkPhoto')}`}
                   onPress={() => router.push({ pathname: '/checkpoint/[id]', params: { id: item.checkpoint_id } })}
                   style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 52, justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>
-                  <Text style={{ color: C.neutralIcon, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 10.5, letterSpacing: 1.1, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
+                  <Text style={{ color: C.neutralIcon, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 10.5, letterSpacing: 1.1, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
                     {item.code} · {index + 1}/{cps.length}{item.is_required ? ` · ${t('common.required')}` : ''}
                   </Text>
-                  <Text style={{ color: C.text, fontSize: 14, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: -0.1, marginTop: 1, lineHeight: 17 }}
+                  <Text style={{ color: C.text, fontSize: 14, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.1, marginTop: 1, lineHeight: 17 }}
                     numberOfLines={2} ellipsizeMode="tail">
                     {checkpointLabel(lang, item, checkpointTranslations)}
                   </Text>
@@ -151,7 +165,7 @@ export default function Checklist() {
                   labels={{ ok: t('result.okWord'), ng: t('result.ngWord'), markOk: t('result.markOk'), markNg: t('result.markNg') }} />
               </View>
               {checkpointNeedsGauge(item) ? (
-                <Text style={{ color: result?.gauge_code ? C.okDark : C.amber, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13, marginTop: 6, lineHeight: 18 }}>
+                <Text style={{ color: result?.gauge_code ? C.okDark : C.amberDark, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 13, marginTop: 6, lineHeight: 18 }}>
                   {result?.gauge_code
                     ? `Gauge ${result.gauge_code} selected`
                     : 'Calibrated gauge required — open detail to select/scan'}
@@ -168,11 +182,11 @@ export default function Checklist() {
                     multiline
                     style={{
                       minHeight: 48, borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8,
-                      borderColor: result?.remark?.trim() ? C.border : C.ng, backgroundColor: C.obsidian,
+                      borderColor: result?.remark?.trim() ? C.border : C.ng, backgroundColor: C.inputBg,
                       color: C.text, fontSize: 14, textAlignVertical: 'top',
                     }} />
                   {!result?.remark?.trim() ? (
-                    <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 12, marginTop: 5 }}>
+                    <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 12, marginTop: 5 }}>
                       {t('checklist.ngRemarkMissing')}
                     </Text>
                   ) : null}
@@ -191,9 +205,9 @@ export default function Checklist() {
             </Card>
           );
         }} />
-      <View style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12) + 4, borderTopWidth: 1, borderColor: C.border, backgroundColor: C.obsidian }}>
+      <View style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12) + 4, borderTopWidth: 1, borderColor: C.border, backgroundColor: C.bg }}>
         {saveBlocked && blockedHint ? (
-          <Text accessibilityLiveRegion="polite" style={{ color: C.amber, fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 13, marginBottom: S.sm, lineHeight: 18 }}>
+          <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontFamily: FONT.heading, fontWeight: '700', fontSize: 13, marginBottom: S.sm, lineHeight: 18 }}>
             {blockedHint}
           </Text>
         ) : null}
@@ -215,7 +229,7 @@ export default function Checklist() {
             })}>
             <Icon name={pending.length ? 'arrowRight' : 'checkCircle'} size={16}
               color={pending.length ? C.amberDark : C.okDark} />
-            <Text numberOfLines={2} style={{ color: pending.length ? C.amberDark : C.okDark, fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 12.5, flexShrink: 1, textAlign: 'center', lineHeight: 16 }}>
+            <Text numberOfLines={2} style={{ color: pending.length ? C.amberDark : C.okDark, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12.5, flexShrink: 1, textAlign: 'center', lineHeight: 16 }}>
               {pending.length ? t('checklist.nextPending') : t('checklist.allMarked')}
             </Text>
           </Pressable>

@@ -1,6 +1,7 @@
 import hashlib
 import io
 import os
+import re
 import uuid
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
@@ -43,7 +44,7 @@ def list_areas(user: models.User = Depends(get_current_user), db: Session = Depe
 
 
 @router.get("/machines", response_model=schemas.PageOut)
-def list_machines(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
+def list_machines(page: int = Query(1, ge=1, le=100000), page_size: int = Query(50, ge=1, le=200),
                   limit: int | None = Query(None, ge=1, le=200),
                   area_id: uuid.UUID | None = None, q: str | None = None,
                   is_active: bool | None = None,
@@ -234,13 +235,17 @@ def qr_label_pdf(machine_id: uuid.UUID,
     pdf = render_single_label_pdf(m, qr_payload(qr.payload_token))
     audit(db, user, "MACHINE_QR_LABEL_DOWNLOADED", "machine", m.id)
     db.commit()
+    # Machine codes are free text: never interpolate one raw into a
+    # header (quote/CRLF in a code breaks Content-Disposition).
+    safe_code = re.sub(r"[^A-Za-z0-9._-]", "_", m.code) or str(m.id)
     return Response(content=pdf, media_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="qr-{m.code}.pdf"'})
+                    headers={"Content-Disposition":
+                             f'attachment; filename="qr-{safe_code}.pdf"'})
 
 
 # ---------------- Parts ----------------
 @router.get("/parts", response_model=schemas.PageOut)
-def list_parts(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
+def list_parts(page: int = Query(1, ge=1, le=100000), page_size: int = Query(50, ge=1, le=200),
                q: str | None = None,
                user: models.User = Depends(require_permission("parts:read")),
                db: Session = Depends(get_db)):

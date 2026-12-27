@@ -6,7 +6,7 @@ import { can } from '../permissions';
 import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, titleCase, useToast } from '../ui';
 import type { Setting } from '../types';
 import { parseSettingValue } from '../validation';
-import { saveTheme, storedTheme, type ThemeName } from '../theme';
+import { saveTheme, storedTheme, useThemeName, type ThemeName } from '../theme';
 
 function humanizeKey(key: string): string {
   return key.split(/[._]/).filter(Boolean)
@@ -118,6 +118,9 @@ function SettingRow({ setting, editable }: { setting: Setting; editable: boolean
    The shop-floor TV wallboard always stays obsidian. */
 function AppearanceCard() {
   const [theme, setTheme] = useState<ThemeName>(() => storedTheme());
+  // Stay in sync when the shell topbar toggle flips the theme.
+  const liveTheme = useThemeName();
+  useEffect(() => { setTheme(liveTheme); }, [liveTheme]);
   const choose = (t: ThemeName) => { setTheme(t); saveTheme(t); };
   return (
     <div className="card" style={{ marginBottom: 20 }}>

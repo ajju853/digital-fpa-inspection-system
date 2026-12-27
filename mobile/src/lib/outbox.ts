@@ -3,6 +3,8 @@
  * Rules: idempotency-key dedupe, FIFO, exponential backoff, conflict (409)
  * stops auto-retry, an offline-queued submit is NEVER "approved".
  */
+import { hexEncode, randomBytes } from './crypto';
+
 export type OpKind = 'create_inspection' | 'update_checkpoints' | 'update_barcodes' | 'set_grade' | 'submit_inspection';
 export type OpState = 'queued' | 'sending' | 'failed' | 'conflict' | 'done';
 export interface OutboxOp {
@@ -15,11 +17,21 @@ export const MAX_ATTEMPTS = 8;
 export function backoffMs(attempts: number): number {
   return Math.min(60_000, 1000 * 2 ** Math.max(0, attempts - 1));
 }
+/** CSPRNG suffix (WebCrypto or registered expo-crypto source);
+ * Math.random only when no CSPRNG exists at all. Idempotency keys
+ * must not be predictable/collidable across devices sharing a user
+ * account — a collision makes the backend replay/reject another
+ * draft's create/submit. */
+function randomSuffix(bytes: number): string {
+  try { return hexEncode(randomBytes(bytes)); } catch {
+    return Math.random().toString(36).slice(2, 2 + bytes * 2);
+  }
+}
 export function newId(prefix = 'op'): string {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}_${Date.now().toString(36)}_${randomSuffix(6)}`;
 }
 export function newIdempotencyKey(): string {
-  return `idem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}_${Math.random().toString(36).slice(2, 8)}`;
+  return `idem_${Date.now().toString(36)}_${randomSuffix(12)}`;
 }
 /** Enqueue with dedupe: same idempotencyKey already in the outbox (any
  * state — incl. conflict/failed awaiting manual retry) → no-op, so a
@@ -86,17 +98,30 @@ export function syncedSubmitLocalIds(before: OutboxOp[], after: OutboxOp[]): str
     .map((q) => q.inspectionLocalId);
 }
 export type Executor = (op: OutboxOp) => Promise<void>;
-/** Drain eligible ops sequentially; stops at first network failure to keep order. */
+/** Drain eligible ops sequentially. A transient failure (network,
+ * 408/429, 5xx) stops the drain to preserve FIFO order and avoid
+ * hammering a dead connection. A deterministic conflict/4xx op is
+ * parked as `conflict` and the drain CONTINUES with other
+ * inspections' ops — one draft needing human review must not block
+ * every later draft's sync until the user taps Sync again. Later ops
+ * for the SAME inspection as a conflicted op are skipped this drain. */
 export async function drain(queue: OutboxOp[], exec: Executor, now = Date.now()): Promise<{ queue: OutboxOp[]; sent: number }> {
   let q = queue; let sent = 0;
+  const blockedInspections = new Set<string>();
   for (;;) {
-    const op = nextEligible(q, now);
-    if (!op) break;
+    const eligible = [...q].sort((a, b) => a.createdAt - b.createdAt)
+      .find((op) => op.state === 'queued' && op.nextAttemptAt <= now
+        && op.attempts < MAX_ATTEMPTS
+        && !blockedInspections.has(op.inspectionLocalId)) ?? null;
+    if (!eligible) break;
+    const op = eligible;
     q = markSending(q, op.id);
     try { await exec(op); q = markDone(q, op.id); sent += 1; }
     catch (e: any) {
       q = markFailed(q, op.id, String(e?.message ?? 'sync failed'), e?.status, now);
-      break; // preserve FIFO ordering on failure
+      const parked = q.find((x) => x.id === op.id);
+      if (parked?.state !== 'conflict') break; // transient: preserve FIFO
+      blockedInspections.add(op.inspectionLocalId);
     }
   }
   return { queue: q, sent };

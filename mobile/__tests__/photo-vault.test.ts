@@ -56,7 +56,9 @@ describe('FPA-QA-018: encrypted photo vault', () => {
     // 'FPV2' magic + IV(16) + MAC(32) + ciphertext (SEC-FPA-031
     // identity-bound seal); JPEG magic must not appear.
     expect(sealed.length).toBe(52 + JPEG.length);
-    expect([...sealed]).not.toEqual(expect.arrayContaining([0xff, 0xd8, 0xff, 0xe0]));
+    // Contiguous JPEG magic must not appear (arrayContaining would
+    // match those byte VALUES anywhere in random ciphertext — flaky).
+    expect(Buffer.from(sealed).includes(Buffer.from([0xff, 0xd8, 0xff, 0xe0]))).toBe(false);
     expect(Buffer.from(sealed).includes(Buffer.from(JPEG))).toBe(false);
     // Plaintext cache source removed — vault is the only stored copy.
     expect(fs.files.has(cacheUri)).toBe(false);

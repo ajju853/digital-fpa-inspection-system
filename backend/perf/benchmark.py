@@ -325,6 +325,9 @@ def main():
     scales = [int(s) for s in args.scales.split(",") if s.strip()]
     if scales != sorted(scales) or not scales or scales[0] <= 0:
         raise SystemExit("--scales must be ascending positive integers")
+    if args.iterations < 1 or args.report_iterations < 1:
+        raise SystemExit("--iterations and --report-iterations must be "
+                         ">= 1 (0 crashed summarise() with IndexError)")
     workdir = Path(args.workdir).resolve()
     db_path = prepare_workdir(workdir, args.force_clean)
     storage_dir = workdir / "storage"
@@ -337,6 +340,11 @@ def main():
     os.environ["DATABASE_URL"] = f"sqlite:///{db_path}"
     os.environ["STORAGE_DIR"] = str(storage_dir)
     os.environ["JWT_SECRET"] = "perf-benchmark-only-not-a-real-secret"
+    # Isolated throwaway DB: the schema guard refuses to boot without
+    # Alembic stamps unless the dev-only auto-create hatch is on.
+    # Without these the benchmark died at TestClient startup.
+    os.environ["APP_ENV"] = "development"
+    os.environ["AUTO_CREATE_SCHEMA"] = "1"
     os.environ.pop("SEED_DEMO_USERS", None)
     sys.path.insert(0, str(BACKEND_DIR))
 

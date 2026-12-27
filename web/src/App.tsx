@@ -8,7 +8,7 @@ import { Icon, Logo, initials } from './ui';
 import CommandSearch from './CommandSearch';
 import type { User } from './types';
 import { useReviewCounts } from './reviewCount';
-import { applyTheme, effectiveTheme, storedTheme } from './theme';
+import { applyTheme, effectiveTheme, saveTheme, storedTheme, useThemeName } from './theme';
 
 const Login = lazy(() => import('./pages/Login'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -111,6 +111,10 @@ let lastShellPath: string | null = null;
 
 function Shell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
+  // Daylight is per-device, not a settings permission: the toggle lives
+  // in the shell so Inspectors/QEs (no settings:read, bright shop
+  // floor) can switch too. Settings keeps the same control.
+  const theme = useThemeName();
   const navigate = useNavigate();
   const location = useLocation();
   // Sign-out confirm modal (PDF p.16) — UI state only; the logout
@@ -239,6 +243,13 @@ function Shell({ children }: { children: ReactNode }) {
           </span>
           <div className="topbar-search"><CommandSearch user={user} /></div>
           <div className="topbar-right">
+            <button type="button" className="icon-btn theme-btn"
+              aria-label={theme === 'daylight' ? 'Switch to Obsidian (dark)' : 'Switch to Daylight (bright areas)'}
+              aria-pressed={theme === 'daylight'}
+              title={theme === 'daylight' ? 'Obsidian (dark)' : 'Daylight (bright areas)'}
+              onClick={() => saveTheme(theme === 'daylight' ? 'obsidian' : 'daylight')}>
+              <Icon name={theme === 'daylight' ? 'moon' : 'sun'} size={19} />
+            </button>
             <button type="button" className="icon-btn bell-btn" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={() => navigate('/notifications')}>
               <Icon name="alerts" size={19} />{unread > 0 && <span className="dot" aria-hidden="true" />}
             </button>

@@ -35,6 +35,7 @@ export interface Page<T> { data: T[]; total: number; page: number; page_size: nu
 export interface CursorPage<T> { data: T[]; next_cursor: string | null; has_more: boolean; }
 export interface DashboardSummary {
   total: number; by_status: Record<string, number>; approval_rate: number | null;
+  first_pass_rate?: number | null; first_pass_approved?: number; submitted_count?: number;
   ok_vs_ng: { OK: number; NG: number };
   by_area: { area_id: string; code: string; name: string; total: number; by_status: Record<string, number> }[];
   by_machine: { machine_code: string; total: number; by_status: Record<string, number> }[];

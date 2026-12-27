@@ -11,7 +11,7 @@ import {
   Screen, ScreenHeader, SectionTitle, Skeleton, StatusPill,
 } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
-import { C, R, S } from '../src/theme';
+import { C, FONT, R, S } from '../src/theme';
 import { useApp } from '../src/lib/store';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
@@ -23,7 +23,7 @@ function DemoPill() {
   return (
     <View accessible accessibilityLabel="Demo shift configuration"
       style={{ backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3 }}>
-      <Text style={{ color: C.amberDark, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.5 }}>DEMO SHIFT</Text>
+      <Text style={{ color: C.amberDark, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.5 }}>DEMO SHIFT</Text>
     </View>
   );
 }
@@ -31,8 +31,8 @@ function DemoPill() {
 function Stat({ label, value, color }: { label: string; value: number; color?: string }) {
   return (
     <View style={{ width: '31%', minHeight: 80, justifyContent: 'center', backgroundColor: C.surfaceMuted, borderRadius: R.ctrl, paddingVertical: 10, paddingHorizontal: 8, alignItems: 'center' }}>
-      <Text style={{ color: color ?? C.text, fontSize: 20, fontFamily: 'Inter_700Bold', fontWeight: '700' }}>{value}</Text>
-      <Text style={{ color: C.muted, fontSize: 11, fontFamily: 'Inter_700Bold', fontWeight: '700', textAlign: 'center', lineHeight: 14, marginTop: 2 }}>{label}</Text>
+      <Text style={{ color: color ?? C.text, fontSize: 20, fontFamily: FONT.heading, fontWeight: '700' }}>{value}</Text>
+      <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.heading, fontWeight: '700', textAlign: 'center', lineHeight: 14, marginTop: 2 }}>{label}</Text>
     </View>
   );
 }
@@ -92,7 +92,7 @@ export default function ShiftHandoverScreen() {
           <IconTile name={slot.done ? 'checkCircle' : 'clock'} size={38} iconSize={20} radius={12}
             bg={slot.done ? C.okBg : '#EEF1F6'} color={slot.done ? C.okDark : '#4A4F4A'} />
           <View style={{ flex: 1 }}>
-            <Text style={{ color: '#14161A', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 15 }}>{title}</Text>
+            <Text style={{ color: '#14161A', fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 15 }}>{title}</Text>
             <Text style={{ color: '#4A4F4A', fontSize: 13, lineHeight: 18 }}>
               {slot.done
                 ? `Acknowledged by ${slot.by ?? '—'} · ${formatDateTime(slot.at)}`
@@ -107,14 +107,14 @@ export default function ShiftHandoverScreen() {
             onPress={() => doAck(slot.role)}
             style={({ pressed }) => ({ marginTop: S.sm, minHeight: 54, borderRadius: R.pill, backgroundColor: '#14161A', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, paddingHorizontal: 16, opacity: acking !== null && acking !== slot.role ? 0.5 : pressed ? 0.85 : 1 })}>
             {acking === slot.role ? <ActivityIndicator color="#FFFFFF" /> : <>
-              <Text style={{ color: '#FFFFFF', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 14, flexShrink: 1, textAlign: 'center', lineHeight: 19 }}>
+              <Text style={{ color: '#FFFFFF', fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 14, flexShrink: 1, textAlign: 'center', lineHeight: 19 }}>
                 {`Acknowledge Handover — ${slot.role === 'OUTGOING' ? 'outgoing' : 'incoming'} shift`}
               </Text>
               <Icon name="check" size={17} color="#FFFFFF" /></>}
           </Pressable>
         ) : null}
         {!slot.done && !slot.canAck && slot.blockedReason ? (
-          <Text style={{ color: '#B54708', fontSize: 13, fontFamily: 'Inter_600SemiBold', fontWeight: '600', marginTop: 6 }}>{slot.blockedReason}</Text>
+          <Text style={{ color: '#B54708', fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 6 }}>{slot.blockedReason}</Text>
         ) : null}
       </View>
     );
@@ -130,20 +130,20 @@ export default function ShiftHandoverScreen() {
           {detailError ? <ErrorBox message={detailError} onRetry={() => openDetail(selected)} /> : null}
 
           <View style={{ backgroundColor: C.primary, borderRadius: 28, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.md }}>
-            <Text style={{ color: '#14161A', fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1.2, opacity: 0.7 }}>ASIA / KOLKATA</Text>
+            <Text style={{ color: '#14161A', fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.2, opacity: 0.7 }}>ASIA / KOLKATA</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap', marginTop: 4 }}>
-              <Text style={{ color: '#14161A', fontSize: 22, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.4, flexShrink: 1 }} numberOfLines={2}>
+              <Text style={{ color: '#14161A', fontSize: 22, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.4, flexShrink: 1 }} numberOfLines={2}>
                 {selected.shift_name ?? 'Shift'}
               </Text>
               {selected.shift_is_demo ? <DemoPill /> : null}
               <StatusPill status={selected.status} />
             </View>
-            <Text style={{ color: '#14161A', fontSize: 13, fontFamily: 'Inter_600SemiBold', fontWeight: '600', marginTop: 4, lineHeight: 19, opacity: 0.8 }}>
+            <Text style={{ color: '#14161A', fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 4, lineHeight: 19, opacity: 0.8 }}>
               {selected.area_name || selected.area_code || ''}
               {'\n'}{formatPeriod(selected.period_start, selected.period_end)}
             </Text>
             {selected.shift_is_demo ? (
-              <Text style={{ color: '#14161A', fontSize: 12, fontFamily: 'Inter_700Bold', fontWeight: '700', marginTop: 4 }}>
+              <Text style={{ color: '#14161A', fontSize: 12, fontFamily: FONT.heading, fontWeight: '700', marginTop: 4 }}>
                 Demo shift timings — plant must confirm real shift timings.
               </Text>
             ) : null}
@@ -162,11 +162,11 @@ export default function ShiftHandoverScreen() {
 
             {(sum.ng_checkpoint_summary ?? []).length > 0 ? (
               <View style={{ marginTop: S.md }}>
-                <Text style={{ color: C.muted, fontSize: 12, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.8, marginBottom: 6 }}>NG CHECKPOINTS THIS SHIFT</Text>
+                <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.8, marginBottom: 6 }}>NG CHECKPOINTS THIS SHIFT</Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm }}>
                   {sum.ng_checkpoint_summary!.map((row) => (
                     <View key={row.checkpoint_code} style={{ backgroundColor: C.ngBg, borderWidth: 1, borderColor: C.ng, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 5 }}>
-                      <Text style={{ color: C.ngDark, fontSize: 12, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>{row.checkpoint_code} · {row.ng_count} NG</Text>
+                      <Text style={{ color: C.ngDark, fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800' }}>{row.checkpoint_code} · {row.ng_count} NG</Text>
                     </View>
                   ))}
                 </View>
@@ -175,7 +175,7 @@ export default function ShiftHandoverScreen() {
 
             {(sum.machines_requiring_attention ?? []).length > 0 ? (
               <View style={{ marginTop: S.md }}>
-                <Text style={{ color: C.muted, fontSize: 12, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.8, marginBottom: 6 }}>MACHINES REQUIRING ATTENTION</Text>
+                <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.8, marginBottom: 6 }}>MACHINES REQUIRING ATTENTION</Text>
                 {sum.machines_requiring_attention!.map((row, i) => (
                   <Text key={i} style={{ color: C.text, fontSize: 14, lineHeight: 21 }}>
                     {row.machine_code ?? '—'} · health {scoreLabel(row.score)} · {prettyEnum(row.category)}
@@ -187,10 +187,10 @@ export default function ShiftHandoverScreen() {
 
           <View style={{ marginBottom: S.md, backgroundColor: '#FFFFFF', borderRadius: 28, padding: S.lg }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap', marginBottom: S.sm }}>
-              <Text style={{ color: '#14161A', fontSize: 19, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', flex: 1 }}>Open Items ({items.length})</Text>
+              <Text style={{ color: '#14161A', fontSize: 19, fontFamily: FONT.extrabold, fontWeight: '800', flex: 1 }}>Open Items ({items.length})</Text>
               <View accessible accessibilityLabel={ack.complete ? 'Acknowledged' : 'Pending acknowledgement'}
                 style={{ backgroundColor: ack.complete ? C.okBg : C.amberBg, borderWidth: 1, borderColor: ack.complete ? C.ok : C.amber, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
-                <Text style={{ color: ack.complete ? C.ok : C.amberDark, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>{ack.complete ? 'Acknowledged' : 'Pending Ack'}</Text>
+                <Text style={{ color: ack.complete ? C.ok : C.amberDark, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800' }}>{ack.complete ? 'Acknowledged' : 'Pending Ack'}</Text>
               </View>
             </View>
             {detailLoading && items.length === 0 ? <Skeleton height={64} /> : items.length === 0 ? (
@@ -199,7 +199,7 @@ export default function ShiftHandoverScreen() {
               <View key={item.id} style={{ flexDirection: 'row', gap: S.sm, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#EEF1F6' }}>
                 <Icon name="alertTriangle" size={19} color={item.item_type === 'OPEN_ESCALATION' ? '#B42318' : '#B54708'} />
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: '#14161A', fontFamily: 'Inter_700Bold', fontWeight: '700', lineHeight: 20 }}>{item.title}</Text>
+                  <Text style={{ color: '#14161A', fontFamily: FONT.heading, fontWeight: '700', lineHeight: 20 }}>{item.title}</Text>
                   <Text style={{ color: '#4A4F4A', fontSize: 12, marginTop: 2 }}>
                     {prettyEnum(item.item_type)} · {prettyEnum(item.status)}
                   </Text>
@@ -209,14 +209,14 @@ export default function ShiftHandoverScreen() {
           </View>
 
           <View style={{ backgroundColor: '#FFFFFF', borderRadius: 28, padding: S.lg }}>
-            <Text style={{ color: '#14161A', fontSize: 17, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', marginBottom: S.sm }}>Acknowledgement</Text>
+            <Text style={{ color: '#14161A', fontSize: 17, fontFamily: FONT.extrabold, fontWeight: '800', marginBottom: S.sm }}>Acknowledgement</Text>
             {ack.complete ? (
-              <Text style={{ color: '#05603A', fontFamily: 'Inter_700Bold', fontWeight: '700', marginBottom: S.md }}>
+              <Text style={{ color: '#05603A', fontFamily: FONT.heading, fontWeight: '700', marginBottom: S.md }}>
                 Handover completed — both shifts have acknowledged.
               </Text>
             ) : (
               <View style={{ marginBottom: S.md }}>
-                <Text style={{ color: '#4A4F4A', fontSize: 12, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.6, marginBottom: 6 }}>REMARKS (OPTIONAL)</Text>
+                <Text style={{ color: '#4A4F4A', fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.6, marginBottom: 6 }}>REMARKS (OPTIONAL)</Text>
                 <TextInput accessibilityLabel="Remarks (optional)" value={remarks} onChangeText={setRemarks}
                   placeholder="Notes for the next shift…" placeholderTextColor="#8A94A6" multiline
                   style={{ minHeight: 84, borderRadius: 16, backgroundColor: '#EEF1F6', borderWidth: 1, borderColor: '#E5E9F2', paddingHorizontal: 14, paddingVertical: 12, color: '#14161A', fontSize: 15, textAlignVertical: 'top' }} />
@@ -256,7 +256,7 @@ export default function ShiftHandoverScreen() {
             <Card accessibilityLabel={`${item.shift_name ?? 'Shift'} handover, ${item.area_name ?? ''}, status ${prettyEnum(item.status)}${item.shift_is_demo ? ', demo shift' : ''}. Open detail.`}
               onPress={() => openDetail(item)} style={{ marginBottom: S.sm, borderLeftWidth: 5, borderLeftColor: C.hairline }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
-                <Text style={{ color: C.text, fontSize: 16, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', flex: 1, lineHeight: 21 }} numberOfLines={2}>
+                <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.extrabold, fontWeight: '800', flex: 1, lineHeight: 21 }} numberOfLines={2}>
                   {item.shift_name ?? 'Shift'}
                 </Text>
                 {item.shift_is_demo ? <DemoPill /> : null}
@@ -270,7 +270,7 @@ export default function ShiftHandoverScreen() {
                 {sum.total_inspections ?? 0} inspections · {sum.rejected ?? 0} rejected ·{' '}
                 {sum.repeat_defect_alerts_open ?? 0} open alert(s) · {sum.pending_quality_reviews ?? 0} pending review(s)
               </Text>
-              <Text style={{ color: ack.complete ? C.ok : C.amberDark, fontSize: 13, fontFamily: 'Inter_700Bold', fontWeight: '700', marginTop: 4 }}>
+              <Text style={{ color: ack.complete ? C.ok : C.amberDark, fontSize: 13, fontFamily: FONT.heading, fontWeight: '700', marginTop: 4 }}>
                 {ack.complete ? 'Both shifts acknowledged'
                   : ack.outgoing.done ? 'Waiting for incoming acknowledgement'
                   : 'Waiting for outgoing review'}

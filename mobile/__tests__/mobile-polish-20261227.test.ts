@@ -105,8 +105,13 @@ describe('image placeholder/error + checkpoint grades', () => {
 
 describe('badge contrast + hi/mr overflow', () => {
   it('tab badge is obsidian text on red (AA), not white', () => {
+    // Theme-aware token: obsidian #121412 on #FF3B30, daylight white
+    // on #DC2626 (both AA; see src/theme.ts onNg comments).
     expect(read('app/(tabs)/_layout.tsx'))
-      .toContain("tabBarBadgeStyle: { backgroundColor: C.ng, color: '#121412'");
+      .toContain('tabBarBadgeStyle: { backgroundColor: C.ng, color: C.onNg');
+    const theme = read('src/theme.ts');
+    expect(theme).toContain("onNg: '#121412'");
+    expect(theme).toContain("onNg: '#FFFFFF'");
   });
   it('buttons and OK/NG labels wrap to two lines and can shrink', () => {
     const ui = read('src/components/ui.tsx');

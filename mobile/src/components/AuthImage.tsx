@@ -9,7 +9,7 @@ import { getBase } from '../lib/api';
 import { tokens } from '../lib/storage';
 import { AuthImageSource, serverImageSource } from '../lib/authImage';
 import { Icon } from './icons';
-import { C } from '../theme';
+import { C, FONT } from '../theme';
 
 export function ImagePlaceholder({ style, label, loading }: {
   style?: ImageProps['style']; label: string; loading?: boolean;
@@ -22,7 +22,7 @@ export function ImagePlaceholder({ style, label, loading }: {
       }]}>
       {loading ? <ActivityIndicator color={C.muted} />
         : <Icon name="image" size={22} color={C.muted} />}
-      <Text style={{ color: C.muted, fontSize: 11, fontFamily: 'Inter_700Bold', fontWeight: '700', textAlign: 'center', lineHeight: 14 }}
+      <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.heading, fontWeight: '700', textAlign: 'center', lineHeight: 14 }}
         numberOfLines={2}>{label}</Text>
     </View>
   );

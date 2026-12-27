@@ -21,3 +21,22 @@ export function canInspect(u: User | null | undefined): boolean {
   if (!u || isAdminOnly(u)) return false;
   return (u.permissions ?? []).includes('inspections:create');
 }
+
+/** Copy for a user who cannot create inspections. Only a pure
+ * Administrator is labelled as one — a QE/QM reviewer (or any other
+ * role) without inspections:create must not be told they are Admin. */
+export function inspectBlockedCopy(u: User | null | undefined): {
+  kind: 'admin' | 'restricted'; title: string; hint: string;
+} {
+  return isAdminOnly(u)
+    ? {
+        kind: 'admin',
+        title: 'Not available for Administrator',
+        hint: 'Inspection creation is for Inspector / QE / QM. Admin user & system management is on the web portal.',
+      }
+    : {
+        kind: 'restricted',
+        title: 'Inspection creation not enabled',
+        hint: 'Your account does not have inspection-create permission. Inspection creation is for Inspector / QE / QM — ask Admin/QM if you need access.',
+      };
+}

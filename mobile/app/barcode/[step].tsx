@@ -16,7 +16,7 @@ import { goBackOrHome } from '../../src/lib/navigation';
 import { Scanner } from '../../src/components/scanner';
 import { Card, EmptyState, GhostButton, ManualBadge, Screen } from '../../src/components/ui';
 import { Icon } from '../../src/components/icons';
-import { C, R, S } from '../../src/theme';
+import { C, FONT, R, S } from '../../src/theme';
 import { validateBarcode } from '../../src/lib/validate';
 import { validBarcodeStep } from '../../src/lib/deeplink';
 import { keyboardBehavior } from '../../src/lib/layout';
@@ -69,9 +69,9 @@ export default function BarcodeStep() {
       automaticallyAdjustKeyboardInsets contentContainerStyle={{ paddingBottom: 32 }}>
       <View style={{ paddingHorizontal: S.md, paddingTop: S.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
-          <Text style={{ color: C.neutralIcon, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 12, letterSpacing: 1.4, flex: 1 }}>BARCODE {idx + 1} OF 3</Text>
+          <Text style={{ color: C.neutralIcon, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 12, letterSpacing: 1.4, flex: 1 }}>BARCODE {idx + 1} OF 3</Text>
           <View accessible accessibilityLabel={`Barcode ${idx + 1} of 3`} style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
-            <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>{idx + 1}/3</Text>
+            <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>{idx + 1}/3</Text>
           </View>
         </View>
         {/* Segmented lime progress — one segment per barcode step. */}
@@ -80,7 +80,7 @@ export default function BarcodeStep() {
             <View key={i} style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: i <= idx ? C.primary : C.card2 }} />
           ))}
         </View>
-        {existing ? <Card style={{ marginTop: S.md, borderColor: C.ok, backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', gap: S.sm }}><Icon name="checkCircle" size={20} color={C.okDark} /><Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', flex: 1, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">Current: {existing.value}</Text>{existing.scan_source === 'MANUAL' ? <ManualBadge /> : null}</Card> : null}
+        {existing ? <Card style={{ marginTop: S.md, borderColor: C.ok, backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', gap: S.sm }}><Icon name="checkCircle" size={20} color={C.okDark} /><Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', flex: 1, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">Current: {existing.value}</Text>{existing.scan_source === 'MANUAL' ? <ManualBadge /> : null}</Card> : null}
       </View>
       <Scanner title={def.title} hint={def.hint} manualLabel={def.title} onCode={onCode} />
       {pendingManual ? (
@@ -89,14 +89,14 @@ export default function BarcodeStep() {
               pill with a lime orb (design p.07). Reason gate unchanged. */}
           <View style={{ backgroundColor: C.nested, borderRadius: R.hero, padding: S.md }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1.1, flex: 1 }}>MANUAL ENTRY</Text>
+              <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.1, flex: 1 }}>MANUAL ENTRY</Text>
               <ManualBadge />
             </View>
-            <Text style={{ color: C.onNested, fontSize: 19, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', marginTop: 6, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{pendingManual}</Text>
+            <Text style={{ color: C.onNested, fontSize: 19, fontFamily: FONT.extrabold, fontWeight: '800', marginTop: 6, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{pendingManual}</Text>
             <Text style={{ color: C.onNested, opacity: 0.72, marginTop: 4, lineHeight: 19 }}>
               This code was typed, not scanned. Add the reason for the audit trail, then save.
             </Text>
-            <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1.1, marginTop: S.md, marginBottom: 6 }}>REASON (REQUIRED)</Text>
+            <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.1, marginTop: S.md, marginBottom: 6 }}>REASON (REQUIRED)</Text>
             <TextInput accessibilityLabel="Manual-entry reason (required)" value={reason} onChangeText={setReason}
               placeholder="e.g. label damaged, unreadable" placeholderTextColor={C.onNestedMuted} autoFocus onFocus={scrollToReason} returnKeyType="done"
               style={{ backgroundColor: C.nested, borderWidth: 1.5, borderColor: 'rgba(18,20,18,0.18)', borderRadius: R.ctrl, color: C.onNested, fontSize: 16, paddingHorizontal: 16, minHeight: 56 }} />
@@ -108,7 +108,7 @@ export default function BarcodeStep() {
                 flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
                 paddingLeft: S.lg, paddingRight: 9, opacity: !reason.trim() ? 0.4 : pressed ? 0.88 : 1,
               })}>
-              <Text style={{ color: C.white, fontSize: 16, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>Save manual code</Text>
+              <Text style={{ color: C.white, fontSize: 16, fontFamily: FONT.extrabold, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>Save manual code</Text>
               <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <Icon name="arrowUpRight" size={17} color={C.onPrimary} />
               </View>
@@ -121,7 +121,7 @@ export default function BarcodeStep() {
                 flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: S.md,
               })}>
               <Icon name="x" size={17} color={C.onNested} />
-              <Text style={{ color: C.onNested, fontFamily: 'Inter_700Bold', fontWeight: '700', flexShrink: 1 }} numberOfLines={1}>Cancel manual entry</Text>
+              <Text style={{ color: C.onNested, fontFamily: FONT.heading, fontWeight: '700', flexShrink: 1 }} numberOfLines={1}>Cancel manual entry</Text>
             </Pressable>
           </View>
         </View>

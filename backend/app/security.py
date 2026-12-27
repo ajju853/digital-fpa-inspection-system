@@ -46,7 +46,14 @@ def create_access_token(user_id: uuid.UUID, roles: list[str],
 
 
 def decode_access_token(token: str) -> dict:
-    return jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
+    # Require the full claim set create_access_token mints: a signed
+    # token without exp would otherwise never expire, and one without
+    # jti could never be denylisted on logout. verify_iat rejects a
+    # token "issued" in the future.
+    return jwt.decode(
+        token, settings.jwt_secret, algorithms=[settings.jwt_algorithm],
+        options={"require": ["sub", "iat", "exp", "jti", "type"],
+                 "verify_iat": True})
 
 
 def new_refresh_token() -> tuple[str, str]:
@@ -104,6 +111,34 @@ def _normalized_password(password: str) -> str:
     return "".join(ch for ch in password.lower() if ch.isalnum())
 
 
+# Leet spellings of a denylisted base are the same guessable password
+# (P@ssw0rd1234, L3tmein@12345). "1" stays a digit so the numeric
+# suffix check below still sees it.
+_LEET = str.maketrans({"@": "a", "$": "s", "0": "o", "3": "e",
+                       "4": "a", "5": "s", "7": "t", "8": "b"})
+
+
+def _is_denylisted(password: str) -> bool:
+    # Every base, with or without a numeric suffix: Company@12345 and
+    # Inspector@123 are as guessable as Password1234 (previously only
+    # six bases got the suffix check, so the rest slipped through).
+    # Leet is decoded only inside the base-length prefix, so the
+    # numeric suffix (1234) is not itself leet-mapped into letters.
+    cleaned = "".join(ch for ch in password.lower()
+                      if ch.isalnum() or ch in "@$")
+    # Also the separator-stripped form: Fpa@123456789 puts the @
+    # between base and suffix, shifting the base-length prefix.
+    for candidate in {cleaned, _normalized_password(password)}:
+        for base in _DENYLIST_BASES:
+            prefix = candidate[:len(base)]
+            if prefix != base and prefix.translate(_LEET) != base:
+                continue
+            suffix = candidate[len(base):].strip("@$")
+            if not suffix or suffix.isdigit():
+                return True
+    return False
+
+
 def password_policy_error(password: str, *, username: str | None = None,
                           denylist: bool = True) -> str | None:
     """Human-readable policy violation, or None when compliant."""
@@ -112,14 +147,10 @@ def password_policy_error(password: str, *, username: str | None = None,
     if len(password) > PASSWORD_MAX_LENGTH:
         return f"must be at most {PASSWORD_MAX_LENGTH} characters"
     if denylist:
-        normalized = _normalized_password(password)
-        if normalized in _DENYLIST_BASES or any(
-                normalized.startswith(base) and
-                normalized[len(base):].isdigit()
-                for base in ("password", "changeme", "welcome", "qwerty",
-                             "admin", "letmein")):
+        if _is_denylisted(password):
             return "is too common; choose a less predictable password"
-        if username and normalized == _normalized_password(username):
+        if username and _normalized_password(password) == \
+                _normalized_password(username):
             return "must not equal the username"
     return None
 

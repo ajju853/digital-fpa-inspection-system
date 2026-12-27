@@ -6,7 +6,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
 import { useApp } from '../src/lib/store';
 import { Icon } from '../src/components/icons';
-import { C } from '../src/theme';
+import { C, FONT } from '../src/theme';
 
 const INK = '#121412'; // black text/icon on lime
 
@@ -27,7 +27,7 @@ export default function Splash() {
         <Icon name="shieldCheck" size={54} color={INK} />
       </View>
       <Text accessibilityRole="header"
-        style={{ color: C.text, fontSize: 34, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.8, marginTop: 28, textAlign: 'center', lineHeight: 40 }}>
+        style={{ color: C.text, fontSize: 34, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.8, marginTop: 28, textAlign: 'center', lineHeight: 40 }}>
         Digital FPA{'\n'}Inspection
       </Text>
       <Text style={{ color: C.muted, marginTop: 12, fontSize: 15, textAlign: 'center', lineHeight: 21, maxWidth: 280 }}>
@@ -43,7 +43,7 @@ export default function Splash() {
         marginTop: 28, borderWidth: 1, borderColor: C.hairline, borderRadius: 999,
         paddingHorizontal: 14, paddingVertical: 6,
       }}>
-        <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 12, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.6 }}>
+        <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.6 }}>
           v1.0 · IST Plant Mode
         </Text>
       </View>

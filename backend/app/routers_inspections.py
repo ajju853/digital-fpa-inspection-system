@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session, joinedload
 from . import models, schemas
 from .config import get_settings
 from .database import get_db
-from .deps import (ApiError, created_id_cursor, cursor_page, decode_cursor,
+from .deps import (ApiError, created_id_cursor, cursor_datetime, cursor_page,
+                   decode_cursor,
                    decode_created_id_cursor, encode_cursor, get_current_user,
                    get_current_user_optional, require_permission,
                    user_permissions)
@@ -551,7 +552,7 @@ def create_inspection(body: schemas.InspectionCreate, response: Response,
 
 @router.get("/inspections", response_model=schemas.CursorPageOut)
 def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=100),
-                     page: int | None = Query(None, ge=1),
+                     page: int | None = Query(None, ge=1, le=100000),
                      page_size: int | None = Query(None, ge=1, le=100),
                      status: str | None = None, area_id: uuid.UUID | None = None,
                      machine_id: uuid.UUID | None = None,
@@ -1586,8 +1587,10 @@ def review_queue(status: str = "REJECTED,UNDER_REVIEW",
                  db: Session = Depends(get_db)):
     # Real keyset cursor (GAP-C6). FIFO order is preserved:
     # (submitted_at, created_at, id) ascending, NULL submitted_at
-    # first (SQLite/Postgres ASC default for the queue's statuses is
-    # non-null in practice; drafts only appear if explicitly asked).
+    # first — explicitly, because the defaults disagree: SQLite ASC
+    # puts NULLs first, Postgres ASC puts them last, so on Postgres
+    # the cursor filter below (which assumes NULLs page first) would
+    # strand every NULL-submitted_at row past the last page.
     # Unknown statuses are a loud 422, never a silently empty queue
     # (a typo'd filter must not look like "nothing to review").
     statuses = list(dict.fromkeys(
@@ -1606,9 +1609,9 @@ def review_queue(status: str = "REJECTED,UNDER_REVIEW",
         parts = decode_cursor(cursor)
         try:
             submitted_raw, created_raw, id_raw = parts
-            cursor_submitted = (datetime.fromisoformat(submitted_raw)
+            cursor_submitted = (cursor_datetime(submitted_raw)
                                 if submitted_raw else None)
-            cursor_created = datetime.fromisoformat(created_raw)
+            cursor_created = cursor_datetime(created_raw)
             cursor_id = uuid.UUID(id_raw)
         except Exception:
             raise ApiError(422, "VALIDATION_ERROR", "Invalid cursor",
@@ -1626,7 +1629,7 @@ def review_queue(status: str = "REJECTED,UNDER_REVIEW",
                 models.Inspection.submitted_at > cursor_submitted,
                 (models.Inspection.submitted_at == cursor_submitted) &
                 after_tiebreak))
-    rows = (query.order_by(models.Inspection.submitted_at.asc(),
+    rows = (query.order_by(models.Inspection.submitted_at.asc().nulls_first(),
                            models.Inspection.created_at.asc(),
                            models.Inspection.id.asc())
             .limit(limit + 1).all())

@@ -76,6 +76,7 @@ export const OBSIDIAN = {
   slateBg: '#262A26', // muted text on it: 7.0
   accentText: '#DCFF00', tabBarBg: 'rgba(30,32,30,0.92)',
   inputBg: '#161816', overlayBg: 'rgba(0,0,0,0.6)',
+  onNg: '#121412', // text on ng fill: black on #FF3B30 = 5.2:1
 };
 /** Live palette: ThemeProvider mutates these values on mode change and
  * re-renders the tree, so every inline style reading C.* follows. */
@@ -151,8 +152,18 @@ export function statusLabel(status?: string | null): string {
 /** Font system: Inter UI / JetBrains Mono numerals / Noto Sans
  * Devanagari, TTFs bundled in assets/fonts and loaded non-blocking
  * via expo-font (src/lib/fonts.ts). Zero CDN, offline-safe. Each
- * weight is its own family name (Android custom-font weights). */
-export const FONT = {
+ * weight is its own family name (Android custom-font weights).
+ *
+ * Inter has ZERO Devanagari glyphs, so hi/mr must not render through
+ * it (that silently fell back to whatever system font the device
+ * happened to ship, and the bundled Noto was never used). FONT is a
+ * live object like C: applyLocaleFonts() swaps every UI weight to
+ * the bundled Noto Sans Devanagari for hi/mr (its TTF also carries
+ * Latin, so mixed IDs/labels stay in one family) and back to Inter
+ * for en. Screens must read FONT.* — never a literal family name —
+ * so the swap reaches every Text on the next render. Mono stays
+ * JetBrains (IDs/barcodes are Latin/digits in every locale). */
+export const FONT_EN = {
   heading: 'Inter_700Bold',
   body: 'Inter_400Regular',
   medium: 'Inter_500Medium',
@@ -163,13 +174,35 @@ export const FONT = {
   devanagari: 'NotoSansDevanagari_400Regular',
   devanagariSemibold: 'NotoSansDevanagari_600SemiBold',
 } as const;
+/** Noto ships 400/600/700 here: 500→400, 800→700 (nearest bundled). */
+export const FONT_DEVANAGARI: Record<keyof typeof FONT_EN, string> = {
+  heading: 'NotoSansDevanagari_700Bold',
+  body: 'NotoSansDevanagari_400Regular',
+  medium: 'NotoSansDevanagari_400Regular',
+  semibold: 'NotoSansDevanagari_600SemiBold',
+  extrabold: 'NotoSansDevanagari_700Bold',
+  mono: 'JetBrainsMono_400Regular',
+  monoSemibold: 'JetBrainsMono_600SemiBold',
+  devanagari: 'NotoSansDevanagari_400Regular',
+  devanagariSemibold: 'NotoSansDevanagari_600SemiBold',
+};
+export const FONT: Record<keyof typeof FONT_EN, string> = { ...FONT_EN };
+export type FontLocale = 'en' | 'hi' | 'mr';
+let activeFontLocale: FontLocale = 'en';
+export function getActiveFontLocale(): FontLocale { return activeFontLocale; }
+/** Swap the live FONT families in place (called by AppProvider on
+ * hydration + every setLang, before the re-render it triggers). */
+export function applyLocaleFonts(locale: string | null | undefined): void {
+  activeFontLocale = locale === 'hi' || locale === 'mr' ? locale : 'en';
+  Object.assign(FONT, activeFontLocale === 'en' ? FONT_EN : FONT_DEVANAGARI);
+}
 /** Tabular numerals for IDs/counts/metrics (pair with FONT.mono). */
 export const TABULAR = { fontVariant: ['tabular-nums'] } as const;
 
 /** Daylight palette — every OBSIDIAN key, AA on light surfaces.
  * #DCFF00 is fill-only (black text); accentText/primaryDeep are dark
  * olive/obsidian so lime is never text on white. Status text darkened
- * to match web daylight (OK #15803D, NG #D92D20, amber #B45309). */
+ * to match web daylight (OK #15803D, NG #B4232A, amber #B45309). */
 export const DAYLIGHT: Record<keyof typeof OBSIDIAN, string> = {
   ink: '#F4F6F2', ink2: '#FFFFFF', bg: '#F4F6F2', card: '#FFFFFF',
   card2: '#E9ECE7', surfaceMuted: '#EEF1EC', border: '#D5DAD3',
@@ -182,12 +215,13 @@ export const DAYLIGHT: Record<keyof typeof OBSIDIAN, string> = {
   indigo: '#3F6212', violet: '#3F6212', cyan: '#0369A1', sky: '#0369A1',
   teal: '#0F766E', heroFrom: '#DCFF00', heroTo: '#C8F000',
   ok: '#16A34A', okDark: '#15803D', okBg: '#DCFCE7',
-  ng: '#DC2626', ngDark: '#D92D20', ngBg: '#FEE4E2',
+  ng: '#DC2626', ngDark: '#B4232A', ngBg: '#FEE4E2', // ngDark AA on ngBg (5.4) + canvas; #D92D20 was 4.0/4.4
   amber: '#D97706', amberDark: '#B45309', amberBg: '#FEF3C7',
   orange: '#EA580C', orangeDark: '#C2410C', orangeBg: '#FFEDD5',
   slate: '#4A4F4A', slateBg: '#E6EAE4',
   accentText: '#121412', tabBarBg: 'rgba(255,255,255,0.96)',
   inputBg: '#FFFFFF', overlayBg: 'rgba(18,20,18,0.45)',
+  onNg: '#FFFFFF', // white on daylight ng #DC2626 = 4.8:1 (black = 3.9)
 };
 export type ThemeMode = 'obsidian' | 'daylight';
 export function parseThemeMode(v: string | null | undefined): ThemeMode {

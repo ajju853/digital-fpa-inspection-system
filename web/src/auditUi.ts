@@ -28,6 +28,9 @@ export const AUDIT_ENTITY_OPTIONS: AuditEntityOption[] = [
   { value: 'quality_alert_config', label: 'Quality alert config' },
   { value: 'health_score_configuration', label: 'Health score configuration' },
   { value: 'shift_handover_record', label: 'Shift handover' },
+  // PERMISSION_DENIED rows (routers deps) — security events must be
+  // filterable, not only findable by free-text search.
+  { value: 'permission', label: 'Permission denied' },
 ];
 
 const ENTITY_LABELS = new Map(AUDIT_ENTITY_OPTIONS.map((o) => [o.value, o.label]));
@@ -75,4 +78,27 @@ export function auditDateRangeInvalid(dateFrom: string, dateTo: string): boolean
 export function auditActionTone(action: string): 'ng' | 'tag' {
   return /(^|_)(FAILED|FAILURE|FAIL|DENIED|REJECTED|LOCKED|INVALID|UNAUTHORIZED|FORBIDDEN|ERROR)($|_)/.test(action.toUpperCase())
     ? 'ng' : 'tag';
+}
+
+/** GET /audit-logs/verify-chain report (backend audit_verify.py). */
+export interface AuditChainResult {
+  ok: boolean;
+  checked: number;
+  head_hash: string | null;
+  first_broken: {
+    id: string; created_at: string | null; action: string;
+    entity_type: string; reason: string;
+  } | null;
+  verified_at: string;
+}
+
+/** One-line verify-chain verdict; never claims more than was checked. */
+export function auditChainSummary(r: AuditChainResult): string {
+  if (r.ok) {
+    const head = r.head_hash ? ` · head ${r.head_hash.slice(0, 12)}…` : '';
+    return `Hash chain intact — ${r.checked} ${r.checked === 1 ? 'entry' : 'entries'} verified${head}.`;
+  }
+  const b = r.first_broken;
+  const where = b ? ` First broken entry: ${auditActionLabel(b.action)} (${auditEntityLabel(b.entity_type)}), reason ${b.reason.replace(/_/g, ' ').toLowerCase()}.` : '';
+  return `Hash chain BROKEN after ${r.checked} verified ${r.checked === 1 ? 'entry' : 'entries'}.${where} Escalate to Quality IT — do not edit audit rows.`;
 }
