@@ -225,3 +225,29 @@ def test_gauge_and_change_sections(client, tokens):
                for i in pending["items"])
     assert pending["count"] == len(pending["items"])
     assert not (set(_walk_keys(payload)) & FORBIDDEN_KEYS)
+
+
+def test_seed_heals_canonical_machine_wrong_area(client, tokens):
+    """FWL-01 under Moulding (30/7/4) must heal back to Firewall on
+    seed/startup so area counts return to canonical 29/7/5."""
+    from app.seed import seed
+    db = SessionLocal()
+    try:
+        moulding = db.query(models.ProductionArea).filter_by(
+            code="MOULDING").first()
+        fwl01 = db.query(models.Machine).filter_by(code="FWL-01").first()
+        fwl01.area_id = moulding.id
+        db.commit()
+        seed(db)
+        db.commit()
+        db.refresh(fwl01)
+        firewall = db.query(models.ProductionArea).filter_by(
+            code="FIREWALL").first()
+        assert fwl01.area_id == firewall.id
+        payload = client.get(URL, headers=auth(tokens, "admin")).json()
+        by_area = {a["area_code"]: a["machine_total"]
+                   for a in payload["areas"]}
+        assert by_area == {"MOULDING": 29, "ASSEMBLY_ONLINE": 7,
+                           "FIREWALL": 5}
+    finally:
+        db.close()

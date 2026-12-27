@@ -123,7 +123,19 @@ def seed(db: Session, demo_users: bool | None = None,
     for code, _name, count, prefix in AREAS:
         for i in range(1, count + 1):
             mcode = f"{prefix}-{i:02d}"
-            if db.query(models.Machine).filter_by(code=mcode).first():
+            existing = db.query(models.Machine).filter_by(code=mcode).first()
+            if existing:
+                # Canonical seeded machines (MLD-01..29 / ASM-01..07 /
+                # FWL-01..05) belong to their canonical area (29/7/5).
+                # A stray area edit/import once left FWL-01 under
+                # Moulding, breaking every area count and the TV grid
+                # (30/7/4). Heal it on startup; non-canonical machines
+                # are never touched.
+                if existing.area_id != areas[code].id:
+                    logger.warning(
+                        "Seed heal: canonical machine %s was in wrong "
+                        "area, moving back to %s", mcode, code)
+                    existing.area_id = areas[code].id
                 continue
             m = models.Machine(area_id=areas[code].id, code=mcode,
                                name=f"{prefix} Machine {i:02d} [PLANT TO CONFIRM NAME]")
