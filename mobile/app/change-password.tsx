@@ -33,7 +33,7 @@ function WhitePasswordField({ label, rules, ...props }: {
       <Text style={labelStyle}>{label.toUpperCase()}</Text>
       <View style={{
         flexDirection: 'row', alignItems: 'center', minHeight: 56,
-        backgroundColor: INPUT_FILL, borderRadius: 999, paddingLeft: 18, paddingRight: 6,
+        backgroundColor: INPUT_FILL, borderRadius: 14, paddingLeft: 18, paddingRight: 6,
         borderWidth: focused ? 2 : 1, borderColor: focused ? C.onNested : INPUT_BORDER,
       }}>
         <TextInput placeholderTextColor={C.onNestedMuted} accessibilityLabel={label}

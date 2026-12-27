@@ -5,6 +5,7 @@
 import React, { useCallback, useState } from 'react';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, isNetworkError } from '../src/lib/api';
 import { Area } from '../src/lib/types';
 import { Card, EmptyState, ErrorBox, Screen, ScreenHeader, Skeleton } from '../src/components/ui';
@@ -22,7 +23,7 @@ interface ShopFloorArea {
 const norm = (v?: string | null) => (v ?? '').trim().toUpperCase();
 
 export default function Areas() {
-  const router = useRouter(); const { canInspect, user } = useApp(); const [areas, setAreas] = useState<Area[]>([]);
+  const router = useRouter(); const insets = useSafeAreaInsets(); const { canInspect, user } = useApp(); const [areas, setAreas] = useState<Area[]>([]);
   const [loading, setLoading] = useState(true); const [error, setError] = useState('');
   const [shopFloor, setShopFloor] = useState<ShopFloorArea[] | null>(null);
   const load = useCallback(async () => {
@@ -61,7 +62,7 @@ export default function Areas() {
   const stationTotal = areas.length && areas.every((a) => a.machine_count != null)
     ? areas.reduce((sum, a) => sum + (a.machine_count ?? 0), 0) : null;
   return (
-    <Screen><ScreenHeader title="Production areas" /><FlatList data={areas} keyExtractor={(a) => a.id} contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 115 }}
+    <Screen><ScreenHeader title="Production areas" /><FlatList data={areas} keyExtractor={(a) => a.id} contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: Math.max(insets.bottom, 20) + 24 }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
       ListHeaderComponent={<>
         {areas.length ? (

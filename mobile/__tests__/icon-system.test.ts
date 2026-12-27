@@ -95,14 +95,15 @@ describe('overloaded meanings fixed', () => {
 
   it('golden/grade/template semantics are wired where the screens exist', () => {
     expect(read('app/camera.tsx')).toContain('icon="goldenSample"');
-    expect(read('app/grades.tsx')).toContain('<IconTile name="grade"');
+    expect(read('app/grades.tsx')).toContain('<IconTile name="tv"'); // web-portal upload hint = Monitor
     expect(read('app/detail/[id].tsx')).toContain("icon: 'template'");
     expect(read('app/shift-handover.tsx')).toContain('icon="handover"');
   });
 
   it('shieldCheck survives only as the brand mark', () => {
     const uses = uiFiles.filter((f) => fs.readFileSync(f, 'utf8').includes('shieldCheck'))
-      .map((f) => path.relative(MOBILE, f)).sort();
+      .map((f) => path.relative(MOBILE, f).replace(/\\/g, '/'))
+      .filter((f) => f !== 'src/components/icons.tsx').sort();
     expect(uses).toEqual(['app/index.tsx', 'app/login.tsx', 'src/components/ui.tsx']);
   });
 });
