@@ -34,8 +34,34 @@ export interface QrPdfRequest {
   regenerate: boolean;
 }
 
+/**
+ * Plant order everywhere: Moulding (MLD) first, then Assembly (ASM),
+ * then Firewall (FWL) — the API list is code-sorted, which put
+ * Assembly first. Falls back to the machine-code prefix when a row
+ * has no area name, so MLD machines still lead the QR table.
+ */
+export function plantRank(areaName: string | null | undefined, code = ''): number {
+  const a = (areaName ?? '').toUpperCase();
+  if (a.includes('MOULD')) return 0;
+  if (a.includes('ASSEMBL')) return 1;
+  if (a.includes('FIREWALL')) return 2;
+  const prefix = code.toUpperCase().split('-')[0];
+  if (prefix === 'MLD') return 0;
+  if (prefix === 'ASM') return 1;
+  if (prefix === 'FWL' || prefix === 'FW') return 2;
+  return 3;
+}
+
 export function areasOf(machines: QrMachine[]): string[] {
-  return [...new Set(machines.map((m) => m.area_name).filter((a): a is string => !!a))].sort();
+  return [...new Set(machines.map((m) => m.area_name).filter((a): a is string => !!a))]
+    .sort((a, b) => plantRank(a) - plantRank(b) || a.localeCompare(b));
+}
+
+/** QR rows in plant order, then natural machine-code order. */
+export function sortQrMachines(machines: QrMachine[]): QrMachine[] {
+  return [...machines].sort((a, b) =>
+    plantRank(a.area_name, a.code) - plantRank(b.area_name, b.code)
+    || a.code.localeCompare(b.code, undefined, { numeric: true }));
 }
 
 export function filterQrMachines(

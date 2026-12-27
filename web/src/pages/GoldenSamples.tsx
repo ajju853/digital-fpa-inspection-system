@@ -29,7 +29,7 @@ function SampleImage({ sample }: { sample: GoldenSample }) {
     </div>);
   if (!url) return <div className="muted small">Loading image…</div>;
   return <img src={url} alt={`Golden sample ${sample.view_label} revision ${sample.revision_number}`}
-    style={{ width: '100%', maxHeight: 420, objectFit: 'contain', borderRadius: 14, background: '#07182E' }} />;
+    style={{ width: '100%', maxHeight: 420, objectFit: 'contain', borderRadius: 14, background: '#121412' }} />;
 }
 
 export default function GoldenSamples() {
@@ -128,6 +128,7 @@ export default function GoldenSamples() {
 
   return (
     <>
+      <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
       <PageHead title="Golden Samples"
         sub="QE-managed master reference photos per part, revision and view — inspectors overlay the approved photo while capturing evidence"
         actions={manage && part ? (
@@ -166,10 +167,10 @@ export default function GoldenSamples() {
         : partsQ.isError ? <ErrorState error={partsQ.error} onRetry={() => partsQ.refetch()} />
         : samplesQ.isError ? <ErrorState error={samplesQ.error} onRetry={() => samplesQ.refetch()} />
         : !part ? (
-          <EmptyState icon="box" title="No parts yet"
+          <EmptyState icon="part" title="No parts yet"
             hint="Add a part first (Parts page), then upload its master photo here." />
         ) : groups.length === 0 ? (
-          <EmptyState icon="camera" title="No golden samples for this part"
+          <EmptyState icon="goldenSample" title="No golden samples for this part"
             hint={manage
               ? 'Upload the approved master photo for a part revision and view, then approve it so inspectors can overlay it.'
               : 'Quality has not approved a master photo for this part yet.'}
@@ -180,7 +181,7 @@ export default function GoldenSamples() {
         ) : groups.map((g) => (
           <div key={g.key} style={{ marginBottom: 22 }}>
             <h3 style={{ margin: '0 0 10px' }}>{g.label}</h3>
-            <div className="table-wrap"><table>
+            <div className="table-wrap"><table style={{ minWidth: 940 }}>
               <thead><tr>
                 <th>GS Rev</th><th>Status</th><th>Effective</th><th>Approved by</th>
                 <th>Reference description</th><th style={{ textAlign: 'right' }}>Actions</th>
@@ -264,7 +265,7 @@ export default function GoldenSamples() {
                 onChange={(e) => setForm({ ...form, reference_description: e.target.value })} /></div>
             <div className="field"><label htmlFor="gs-effective">Effective date (optional)</label>
               <input id="gs-effective" className="input" type="date" lang="en-GB" max={utcToday()} value={form.effective_date}
-                onChange={(e) => setForm({ ...form, effective_date: e.target.value })} /></div>
+                onChange={(e) => setForm({ ...form, effective_date: e.target.value })} /><span className="hint">DD/MM/YYYY</span></div>
           </div>
           <p className="muted small">Uploads start as DRAFT. Approve the draft to make it the
             effective reference; approval supersedes the previous approved revision of the same view.</p>
@@ -287,7 +288,7 @@ export default function GoldenSamples() {
             <div className="field"><label htmlFor="gs-edit-effective">Effective date (optional)</label>
               <input id="gs-edit-effective" className="input" type="date" lang="en-GB"
                 max={utcToday()} value={editEffective}
-                onChange={(e) => setEditEffective(e.target.value)} /></div>
+                onChange={(e) => setEditEffective(e.target.value)} /><span className="hint">DD/MM/YYYY</span></div>
             <div className="field full"><label htmlFor="gs-edit-desc">Reference description</label>
               <textarea id="gs-edit-desc" className="input" maxLength={2000} value={editDesc}
                 onChange={(e) => setEditDesc(e.target.value)} /></div>

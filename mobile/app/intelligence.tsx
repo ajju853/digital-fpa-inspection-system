@@ -5,7 +5,7 @@
 import React, { useCallback, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
-import { Card, ErrorBox, IconTile, Screen, Skeleton } from '../src/components/ui';
+import { Card, ErrorBox, IconTile, Screen, ScreenHeader, Skeleton } from '../src/components/ui';
 import { Icon, IconName } from '../src/components/icons';
 import { C, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
@@ -33,26 +33,27 @@ export default function IntelligenceHub() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const nav: { route: string; icon: IconName; title: string; hint: string }[] = [
-    { route: '/alerts', icon: 'bell', title: 'Repeat-Defect Alerts', hint: 'Escalation & resolution' },
+    { route: '/alerts', icon: 'alerts', title: 'Repeat-Defect Alerts', hint: 'Escalation & resolution' },
     { route: '/defect-history', icon: 'history', title: 'Defect History', hint: 'Checkpoint NG trends' },
-    { route: '/machine-health', icon: 'factory', title: 'Machine Health', hint: 'Score & sufficiency' },
-    { route: '/shift-handover', icon: 'send', title: 'Shift Handover', hint: 'A / B / C acknowledge' },
-    { route: '/production-change', icon: 'clipboard', title: '4M Change Trigger', hint: 'Mould / Material / Operator / Shift' },
+    { route: '/machine-health', icon: 'machine', title: 'Machine Health', hint: 'Score & sufficiency' },
+    { route: '/shift-handover', icon: 'handover', title: 'Shift Handover', hint: 'A / B / C acknowledge' },
+    { route: '/production-change', icon: 'change4m', title: '4M Change Trigger', hint: 'Mould / Material / Operator / Shift' },
   ];
 
   const maxTrend = Math.max(1, ...(data?.historical_trends ?? []).map((t) => t.inspections_with_ng));
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: 'Quality intelligence' }} />
-      <ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={C.primary} />}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <ScreenHeader title="Quality intelligence" />
+      <ScrollView contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={C.muted} />}>
 
         {error ? <ErrorBox message={error} onRetry={() => load()} /> : null}
 
         {loading && !data ? (<><Skeleton height={140} /><Skeleton height={76} /><Skeleton height={76} /></>) : data ? (<>
           {/* Lime Live Plant Signals hero — real dashboard counts only. */}
-          <View style={{ backgroundColor: C.primary, borderRadius: 28, padding: S.lg, marginBottom: S.md }}>
+          <View style={{ backgroundColor: C.primary, borderRadius: 28, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.md }}>
             <Text style={{ color: '#14161A', fontSize: 11, fontWeight: '800', letterSpacing: 1.2, opacity: 0.7 }}>LIVE SIGNALS · LAST {data.window_days} DAYS</Text>
             <Text style={{ color: '#14161A', fontSize: 24, fontWeight: '800', letterSpacing: -0.4, marginTop: 4 }}>Live Plant Signals</Text>
             <View style={{ flexDirection: 'row', gap: S.md, marginTop: S.md }}>
@@ -68,13 +69,16 @@ export default function IntelligenceHub() {
             </View>
           </View>
           <Card style={{ marginBottom: S.md }}>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginTop: S.md }}>
+            <Text style={{ color: C.muted, fontSize: 12, fontWeight: '800', letterSpacing: 0.8 }}>
+              ACTIVE ALERTS BY SEVERITY
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginTop: S.sm }}>
               {SEVERITIES.map((sev) => {
                 const m = severityMeta(sev);
                 const n = data.alerts_by_severity?.[sev] ?? 0;
                 return (
                   <View key={sev} accessible accessibilityLabel={`${m.label} severity: ${n} active alerts`}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: m.bg, borderWidth: 1, borderColor: m.color + '59', borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 5 }}>
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexGrow: 1, flexBasis: '47%', backgroundColor: m.bg, borderWidth: 1, borderColor: m.color + '59', borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 5 }}>
                     <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: m.color }} />
                     <Text style={{ color: m.textColor, fontSize: 12, fontWeight: '800' }}>{m.label} · {n}</Text>
                   </View>
@@ -126,7 +130,7 @@ export default function IntelligenceHub() {
           <Card key={item.route} accessibilityLabel={`Open ${item.title}`}
             onPress={() => router.push(item.route as any)}
             style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-            <IconTile name={item.icon} size={48} iconSize={24} radius={16} bg={C.surfaceMuted} color={C.primary} />
+            <IconTile name={item.icon} size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
             <View style={{ flex: 1 }}>
               <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2, lineHeight: 21 }} numberOfLines={2}>{item.title}</Text>
               <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18 }}>{item.hint}</Text>

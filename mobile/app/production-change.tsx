@@ -19,7 +19,7 @@ import { useApp } from '../src/lib/store';
 import { Machine, Part } from '../src/lib/types';
 import {
   Card, EmptyState, ErrorBox, Field, GhostButton, PrimaryButton, Screen,
-  SectionTitle, Skeleton,
+  ScreenHeader, SectionTitle, Skeleton,
 } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, R, S } from '../src/theme';
@@ -54,7 +54,7 @@ const VALUE_FIELDS: Partial<Record<ChangeType, {
 function WhiteField({ label, error, ...props }: any) {
   return (
     <View style={{ marginBottom: S.md }}>
-      <Text style={{ color: '#5A6577', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: 6 }}>{label.toUpperCase()}</Text>
+      <Text style={{ color: '#4A4F4A', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: 6 }}>{label.toUpperCase()}</Text>
       <TextInput placeholderTextColor="#8A94A6" accessibilityLabel={label}
         style={{ minHeight: 52, borderRadius: 16, backgroundColor: '#EEF1F6', borderWidth: 1,
           borderColor: error ? C.ng : '#E5E9F2', paddingHorizontal: 14, paddingVertical: 12,
@@ -82,6 +82,9 @@ export default function ProductionChange() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [waiveFor, setWaiveFor] = useState<string | null>(null);
+  const [machineQuery, setMachineQuery] = useState('');
+  const [showAllMachines, setShowAllMachines] = useState(false);
+  const [showAllParts, setShowAllParts] = useState(false);
   const [waiveRemarks, setWaiveRemarks] = useState('');
   // One client_event_id per form instance: a double-tap / retry replays the
   // same event server-side instead of creating a duplicate requirement.
@@ -111,6 +114,7 @@ export default function ProductionChange() {
       ? prev.filter((t) => t !== type) : [...prev, type]);
 
   const submit = async () => {
+    if (busy) return;
     const revision = part?.revisions?.find((r) => r.is_current) ?? part?.revisions?.[0];
     const input: ProductionChangeInput = {
       client_event_id: clientEventId.current,
@@ -169,19 +173,33 @@ export default function ProductionChange() {
     }
   };
 
+  // Selected = black chip, white text + check (lime restraint: no wall
+  // of lime text across machine/part/type chips on the white card).
   const chip = (selected: boolean) => ({
-    borderRadius: R.pill, borderWidth: 1, paddingHorizontal: 14, maxWidth: '100%' as const,
+    borderRadius: R.pill, borderWidth: selected ? 1.5 : 1, paddingHorizontal: 14, maxWidth: '100%' as const,
     paddingVertical: 10, minHeight: 48, justifyContent: 'center' as const,
+    flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5,
     backgroundColor: selected ? '#14161A' : '#EEF1F6',
     borderColor: selected ? '#14161A' : '#E5E9F2',
   });
+  const chipText = (selected: boolean) => ({
+    color: selected ? '#FFFFFF' : '#14161A', fontWeight: '700' as const, fontSize: 13,
+  });
+  const machineMatches = machines.filter((m) =>
+    !machineQuery.trim()
+    || `${m.code ?? ''} ${m.name ?? ''}`.toLowerCase().includes(machineQuery.trim().toLowerCase()));
+  const visibleParts = showAllParts ? parts : parts.filter((pt, i) => i < 8 || part?.id === pt.id);
+  const visibleMachines = showAllMachines || machineQuery.trim()
+    ? machineMatches
+    : machineMatches.filter((m, i) => i < 12 || machine?.id === m.id);
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: 'Production change' }} />
-      <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
+      <Stack.Screen options={{ headerShown: false }} />
+      <ScreenHeader title="Production change" />
+      <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
         refreshControl={<RefreshControl refreshing={refreshing}
-          onRefresh={() => load(true)} tintColor={C.primary} />}>
+          onRefresh={() => load(true)} tintColor={C.muted} />}>
         {/* Header already carries the title — no in-page duplicate. */}
         <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
           Record a mould, material, operator or shift change. If the configured
@@ -198,59 +216,79 @@ export default function ProductionChange() {
         ) : null}
 
         <View style={{ backgroundColor: '#FFFFFF', borderRadius: 28, padding: S.lg }}>
-        <Text style={{ color: '#5A6577', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>MACHINE *</Text>
-        {loading && !machines.length ? <Skeleton height={56} /> : (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginBottom: S.md }}>
-            {machines.map((m) => (
+        <Text style={{ color: '#4A4F4A', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>MACHINE *</Text>
+        {loading && !machines.length ? <Skeleton height={56} /> : (<>
+          <WhiteField label="Search machine" value={machineQuery} onChangeText={setMachineQuery}
+            placeholder="Type machine code, e.g. MLD-02" autoCapitalize="characters" autoCorrect={false} />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginBottom: S.sm }}>
+            {visibleMachines.map((m) => (
               <Pressable key={m.id} accessibilityRole="button"
                 accessibilityLabel={`Select machine ${m.code ?? m.name}`}
                 accessibilityState={{ selected: machine?.id === m.id }}
                 onPress={() => setMachine(m)} style={({ pressed }) => [chip(machine?.id === m.id), { opacity: pressed ? 0.8 : 1 }]}>
-                <Text style={{ color: machine?.id === m.id ? C.primary : '#14161A',
-                               fontWeight: '700', fontSize: 13 }}>
-                  {m.code || m.name}
-                </Text>
+                {machine?.id === m.id ? <Icon name="check" size={13} color="#FFFFFF" /> : null}
+                <Text style={chipText(machine?.id === m.id)}>{m.code || m.name}</Text>
               </Pressable>
             ))}
+            {!visibleMachines.length ? (
+              <Text style={{ color: '#4A4F4A', fontSize: 13, lineHeight: 19 }}>No machine matches “{machineQuery}”.</Text>
+            ) : null}
           </View>
-        )}
+          {!machineQuery.trim() && machineMatches.length > 12 ? (
+            <Pressable accessibilityRole="button"
+              accessibilityLabel={showAllMachines ? 'Show fewer machines' : `Show all ${machineMatches.length} machines`}
+              accessibilityState={{ expanded: showAllMachines }}
+              onPress={() => setShowAllMachines(!showAllMachines)}
+              style={({ pressed }) => ({ minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 4, marginBottom: S.sm, opacity: pressed ? 0.7 : 1 })}>
+              <Text style={{ color: '#14161A', fontWeight: '800', fontSize: 13.5 }}>
+                {showAllMachines ? 'Show fewer machines' : `Show all ${machineMatches.length} machines`}
+              </Text>
+            </Pressable>
+          ) : <View style={{ height: S.sm }} />}
+        </>)}
         {errors.machine_id ? (
           <Text style={{ color: '#B42318', fontWeight: '600', marginBottom: S.md }}>{errors.machine_id}</Text>
         ) : null}
 
-        <Text style={{ color: '#5A6577', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>PART (OPTIONAL)</Text>
+        <Text style={{ color: '#4A4F4A', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>PART (OPTIONAL)</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginBottom: S.md }}>
           <Pressable accessibilityRole="button" accessibilityLabel="No specific part"
             accessibilityState={{ selected: !part }} onPress={() => setPart(null)}
             style={chip(!part)}>
-            <Text style={{ color: !part ? C.primary : '#14161A', fontWeight: '700', fontSize: 13 }}>
-              No specific part
-            </Text>
+            {!part ? <Icon name="check" size={13} color="#FFFFFF" /> : null}
+            <Text style={chipText(!part)}>No specific part</Text>
           </Pressable>
-          {parts.map((p) => (
+          {visibleParts.map((p) => (
             <Pressable key={p.id} accessibilityRole="button"
               accessibilityLabel={`Select part ${p.part_number}`}
               accessibilityState={{ selected: part?.id === p.id }}
               onPress={() => setPart(p)} style={chip(part?.id === p.id)}>
-              <Text style={{ color: part?.id === p.id ? C.primary : '#14161A',
-                             fontWeight: '700', fontSize: 13 }}>
-                {p.part_number}
-              </Text>
+              {part?.id === p.id ? <Icon name="check" size={13} color="#FFFFFF" /> : null}
+              <Text style={chipText(part?.id === p.id)}>{p.part_number}</Text>
             </Pressable>
           ))}
         </View>
+        {parts.length > 8 ? (
+          <Pressable accessibilityRole="button"
+            accessibilityLabel={showAllParts ? 'Show fewer parts' : `Show all ${parts.length} parts`}
+            accessibilityState={{ expanded: showAllParts }}
+            onPress={() => setShowAllParts(!showAllParts)}
+            style={({ pressed }) => ({ minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 4, marginBottom: S.sm, opacity: pressed ? 0.7 : 1 })}>
+            <Text style={{ color: '#14161A', fontWeight: '800', fontSize: 13.5 }}>
+              {showAllParts ? 'Show fewer parts' : `Show all ${parts.length} parts`}
+            </Text>
+          </Pressable>
+        ) : null}
 
-        <Text style={{ color: '#5A6577', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>CHANGE TYPE *</Text>
+        <Text style={{ color: '#4A4F4A', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>CHANGE TYPE *</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginBottom: S.md }}>
           {CHANGE_TYPES.map((type) => (
             <Pressable key={type} accessibilityRole="button"
               accessibilityLabel={CHANGE_TYPE_LABEL[type]}
               accessibilityState={{ selected: types.includes(type) }}
               onPress={() => toggleType(type)} style={chip(types.includes(type))}>
-              <Text style={{ color: types.includes(type) ? C.primary : '#14161A',
-                             fontWeight: '700', fontSize: 13 }}>
-                {CHANGE_TYPE_LABEL[type]}
-              </Text>
+              {types.includes(type) ? <Icon name="check" size={13} color="#FFFFFF" /> : null}
+              <Text style={chipText(types.includes(type))}>{CHANGE_TYPE_LABEL[type]}</Text>
             </Pressable>
           ))}
         </View>
@@ -281,7 +319,7 @@ export default function ProductionChange() {
           onChangeText={(t: string) => setValue('reason', t)} multiline />
         <WhiteField label="Notes" value={values.notes ?? ''}
           onChangeText={(t: string) => setValue('notes', t)} multiline />
-        <PrimaryButton title="Record production change" icon="send"
+        <PrimaryButton title="Record change" icon="send"
           onPress={submit} loading={busy} />
         </View>
         <Text style={{ color: C.muted, fontSize: 13, lineHeight: 19, marginTop: S.md }}>Waiving a triggered FPA requirement needs mandatory QE/QM remarks.</Text>
@@ -298,7 +336,7 @@ export default function ProductionChange() {
           <Card key={req.id} style={{ marginBottom: S.sm, borderLeftWidth: 5,
                                       borderLeftColor: C.amber }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
-              <Icon name="clipboard" size={20} color={C.amberDark} />
+              <Icon name="change4m" size={20} color={C.amberDark} />
               <Text style={{ color: C.text, fontWeight: '800', fontSize: 15, flex: 1, lineHeight: 20 }} numberOfLines={2}>
                 {req.machine_code ?? 'Machine'}
                 {req.part_number ? ` · ${req.part_number}` : ''}
@@ -336,7 +374,7 @@ export default function ProductionChange() {
               ) : (
                 <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.md }}>
                   <View style={{ flex: 1 }}>
-                    <PrimaryButton title="Confirm FPA" icon="shieldCheck"
+                    <PrimaryButton title="Confirm FPA" icon="review"
                       onPress={() => doReview(req, 'CONFIRM')} />
                   </View>
                   <View style={{ flex: 1 }}>

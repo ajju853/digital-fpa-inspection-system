@@ -10,21 +10,19 @@ import { can } from '../permissions';
 import { useAuth } from '../auth';
 import {
   EmptyState, ErrorState, Icon, PageHead, SkeletonCards, SkeletonRows, StatusPill,
-  ageLabel, fmtDate, fmtDay, inspectionRefLabel, pct,
-} from '../ui';
+  ageLabel, fmtDate, fmtDay, inspectionRefLabel, pct, IconTile, areaIcon } from '../ui';
 import { fillTrendDays, istWindowStartISO } from '../dates';
 import { inspectionsPath } from '../listFilters';
 import type { AgingRow, DashboardSummary, ParetoRow } from '../types';
+import { chartPalette, useThemeName } from '../theme';
 import './dashboard.css';
 
-/* Obsidian Lime chart palette: acid-lime approved/pass, signal red NG,
-   amber in-review, grey other — on charcoal cards. */
-const C = { ok: '#DCFF00', ng: '#FF3B30', warn: '#FFB020', primary: '#DCFF00', teal: '#DCFF00', slate: '#6B7280' };
-const AXIS = '#9CA3AF'; const GRID = '#262626';
+/* Obsidian Lime v2 chart palette (theme.ts chartPalette): Approved/OK
+   is GREEN (never lime — lime is the hero only), NG red, in-review
+   amber, other/Draft grey, cumulative neutral. Daylight darkens every
+   series/axis so nothing is pale-on-white. */
 /** Indian digit grouping for counts (1,00,000), matching the IST dates. */
 const num = (v: number) => v.toLocaleString('en-IN');
-const tooltipStyle = { borderRadius: 12, border: '1px solid #333', background: '#171717', boxShadow: '0 14px 30px -14px rgba(0,0,0,.7)', fontSize: 13, color: '#F5F5F0' };
-const tooltipLabel = { color: '#F5F5F0', fontWeight: 700 };
 
 /** Big hero total (Indian-grouped by caller). */
 function HeroTotal({ value }: { value: string }) {
@@ -41,7 +39,7 @@ function Kpi({ icon, label, value, sub, color, valueColor, delay, onClick }: {
       style={{ ['--kpi-color' as string]: color, animationDelay: `${delay}ms` }}>
       <span className="dash-subcard-label"><span className="dash-subcard-icon"><Icon name={icon} size={15} /></span>{label}</span>
       <span className="dash-subcard-value" style={{ color: valueColor ?? '#0A0A0A', ...(value.length > 7 ? { fontSize: 24, overflowWrap: 'anywhere' } : {}) }}>{value}</span>
-      <span className="dash-subcard-sub">{sub}</span>
+      <span className="dash-subcard-sub" title={typeof sub === 'string' ? sub : undefined}>{sub}</span>
     </button>
   );
 }
@@ -50,6 +48,9 @@ export default function Dashboard() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [range, setRange] = useState<'30' | '7' | 'all'>('30');
+  const palette = chartPalette(useThemeName());
+  const C = palette; const AXIS = palette.axis; const GRID = palette.grid;
+  const tooltipStyle = palette.tooltip; const tooltipLabel = palette.tooltipLabel;
 
   const params = useMemo(() => {
     // Explicit epoch start: with no date_from the backend defaults the
@@ -128,25 +129,25 @@ export default function Dashboard() {
             </div>
             <button type="button" className="dash-hero-arrow" aria-label="View all inspections in range"
               onClick={() => navigate(inspectionsPath(undefined, kpiCreatedFrom))}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 18L18 6M9 6h9v9" /></svg>
+              <Icon name="arrowUpRight" size={20} />
             </button>
           </div>
         </div>
         <div className="dash-subcards">
-          <Kpi icon="check" label="Approved" value={num(s.APPROVED ?? 0)} delay={0} color="#079455"
+          <Kpi icon="check" label="Approved" value={num(s.APPROVED ?? 0)} delay={0} color="#045C36"
             onClick={() => navigate(inspectionsPath('APPROVED', kpiCreatedFrom))}
             sub={decided > 0
               ? <><b className="dash-rate">{pct((s.APPROVED ?? 0) / decided)} rate</b> of {num(decided)} decided</>
               : <>No decided inspections yet</>} />
           <Kpi icon="clock" label="Pending / In Review" value={num(pending)} delay={70} color="#B45309"
             onClick={() => navigate(inspectionsPath('UNDER_REVIEW,PENDING,SUBMITTED', kpiCreatedFrom))}
-            sub={<><span className="nowrap">{num(s.PENDING ?? 0)} pending</span> · <span className="nowrap">{num(s.UNDER_REVIEW ?? 0)} under review</span> · <span className="nowrap">{num(s.SUBMITTED ?? 0)} submitted</span></>} />
-          <Kpi icon="clipboard" label="Open Drafts" value={num(s.DRAFT ?? 0)} delay={140} color="#6B7280"
+            sub={<><span className="nowrap">{num(s.PENDING ?? 0)} pending</span> · <span className="nowrap">{num(s.UNDER_REVIEW ?? 0)} in review</span> · <span className="nowrap">{num(s.SUBMITTED ?? 0)} submitted</span></>} />
+          <Kpi icon="clipboardList" label="Open Drafts" value={num(s.DRAFT ?? 0)} delay={140} color="#4A4F4A"
             onClick={() => navigate(inspectionsPath('DRAFT', kpiCreatedFrom))}
             sub={<>Not yet submitted</>} />
           <Kpi icon="x" label="Rejected" value={num(s.REJECTED ?? 0)} delay={210} color="#E5484D" valueColor="#D92D20"
             onClick={() => navigate(inspectionsPath('REJECTED', kpiCreatedFrom))}
-            sub={<>{num(d.ok_vs_ng.NG)} NG checkpoint verdicts · action required</>} />
+            sub={<>{num(d.ok_vs_ng.NG)} NG verdicts · action required</>} />
         </div>
       </section>
 
@@ -160,7 +161,7 @@ export default function Dashboard() {
               </div>
             </div>
             {!trendHasData
-              ? <EmptyState icon="chart" title="No inspections yet" hint="Trends appear as soon as inspectors submit First Piece Approvals from the mobile app." />
+              ? <EmptyState icon="analytics" title="No inspections yet" hint="Trends appear as soon as inspectors submit First Piece Approvals from the mobile app." />
               : (
                 <ResponsiveContainer width="100%" height={290}>
                   <AreaChart data={trend} margin={{ top: 8, right: 12, left: -14, bottom: 0 }}>
@@ -172,7 +173,7 @@ export default function Dashboard() {
                     <CartesianGrid strokeDasharray="2 6" stroke={GRID} vertical={false} />
                     <XAxis dataKey="date" tickFormatter={(v: string) => v.slice(0, 5)} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} minTickGap={28} />
                     <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
-                    <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ stroke: 'rgba(220,255,0,.35)' }} />
+                    <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ stroke: palette.cursor }} />
                     <Area type="monotone" dataKey="Approved" stroke={C.ok} strokeWidth={2.6} fill="url(#gOk)" dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
                     <Area type="monotone" dataKey="Rejected" stroke={C.ng} strokeWidth={2.4} strokeDasharray="6 5" fill="url(#gNg)" dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
                     <Area type="monotone" dataKey="Under Review" stroke={C.warn} strokeWidth={2.2} fill="url(#gWarn)" dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
@@ -189,14 +190,14 @@ export default function Dashboard() {
               </div>
             </div>
             {!areaHasData
-              ? <EmptyState icon="factory" title="No area activity yet" hint="Area outcomes appear once inspections are submitted in Moulding, Assembly or Firewall." />
+              ? <EmptyState icon="area" title="No area activity yet" hint="Area outcomes appear once inspections are submitted in Moulding, Assembly or Firewall." />
               : (<>
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={areaBars} margin={{ top: 8, right: 12, left: -14, bottom: 0 }} barCategoryGap="32%">
                 <CartesianGrid strokeDasharray="2 6" stroke={GRID} vertical={false} />
-                <XAxis dataKey="name" tick={{ fontSize: 12.5, fill: '#D1D5DB' }} axisLine={false} tickLine={false} />
+                <XAxis dataKey="name" tick={{ fontSize: 12.5, fill: palette.axisStrong }} axisLine={false} tickLine={false} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ fill: 'rgba(220,255,0,.06)' }} />
+                <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ fill: palette.grid }} />
                 <Bar dataKey="Approved" stackId="a" fill={C.ok} radius={[0, 0, 0, 0]} isAnimationActive={false} />
                 <Bar dataKey="Under Review" stackId="a" fill={C.warn} isAnimationActive={false} />
                 <Bar dataKey="Rejected" stackId="a" fill={C.ng} radius={[7, 7, 0, 0]} isAnimationActive={false} />
@@ -204,7 +205,7 @@ export default function Dashboard() {
             </ResponsiveContainer>
             <div className="meta-grid" style={{ marginTop: 8 }}>
               {d.by_area.map((a) => (
-                <div key={a.area_id} style={{ minWidth: 0 }}><div className="k" style={{ overflowWrap: 'anywhere' }}>{a.name}</div><div className="v num">{num(a.total)} inspections</div></div>
+                <div key={a.area_id} style={{ minWidth: 0, display: 'flex', gap: 10, alignItems: 'center' }}><IconTile name={areaIcon({ name: a.name })} size={36} iconSize={19} /><div style={{ minWidth: 0 }}><div className="k" style={{ overflowWrap: 'anywhere' }}>{a.name}</div><div className="v num">{num(a.total)} inspections</div></div></div>
               ))}
             </div>
             </>)}
@@ -217,17 +218,17 @@ export default function Dashboard() {
             {pareto.isLoading ? <SkeletonRows rows={3} /> : pareto.isError
               ? <ErrorState error={pareto.error} onRetry={() => pareto.refetch()} />
               : paretoData.length === 0
-                ? <EmptyState icon="award" title="Zero NG verdicts" hint="No checkpoint has failed yet. When NGs occur, the Pareto shows exactly where to act first." />
+                ? <EmptyState icon="checkCircle" title="Zero NG verdicts" hint="No checkpoint has failed yet. When NGs occur, the Pareto shows exactly where to act first." />
                 : (
                   <ResponsiveContainer width="100%" height={250}>
                     <ComposedChart data={paretoData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="2 6" stroke={GRID} vertical={false} />
-                      <XAxis dataKey="code" tick={{ fontSize: 12, fill: '#DCFF00', fontWeight: 700 }} axisLine={false} tickLine={false} minTickGap={4} />
+                      <XAxis dataKey="code" tick={{ fontSize: 11.5, fill: AXIS, fontWeight: 700 }} axisLine={false} tickLine={false} interval={0} angle={-32} textAnchor="end" height={58} />
                       <YAxis yAxisId="l" allowDecimals={false} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
                       <YAxis yAxisId="r" orientation="right" domain={[0, 100]} unit="%" tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
-                      <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ fill: 'rgba(220,255,0,.06)' }} />
+                      <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ fill: palette.grid }} />
                       <Bar yAxisId="l" dataKey="NG" radius={[7, 7, 0, 0]} isAnimationActive={false}>
-                        {paretoData.map((_, i) => <Cell key={i} fill={i === 0 ? C.ng : 'rgba(255,59,48,.62)'} />)}
+                        {paretoData.map((_, i) => <Cell key={i} fill={i === 0 ? C.ng : palette.slate} />)}
                       </Bar>
                       <Line yAxisId="r" type="monotone" dataKey="Cumulative" stroke={C.primary} strokeWidth={2.6} dot={{ r: 3.5, fill: C.primary }} isAnimationActive={false} />
                     </ComposedChart>
@@ -240,7 +241,7 @@ export default function Dashboard() {
           <div className="card dash-card">
             <div className="card-head"><div><h2>Outcome Mix</h2><div className="sub">Approval at a glance</div></div></div>
             {donut.length === 0
-              ? <EmptyState icon="chart" title="No data yet" hint="Submit the first inspection to light up this chart." />
+              ? <EmptyState icon="analytics" title="No data yet" hint="Submit the first inspection to light up this chart." />
               : (
                 <>
                   <div style={{ position: 'relative' }}>
@@ -249,7 +250,7 @@ export default function Dashboard() {
                         <Pie data={donut} dataKey="value" nameKey="name" innerRadius={68} outerRadius={92} paddingAngle={3} cornerRadius={7} stroke="none" isAnimationActive={false}>
                           {donut.map((x) => <Cell key={x.name} fill={x.color} />)}
                         </Pie>
-                        <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ stroke: 'rgba(220,255,0,.35)' }} />
+                        <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ stroke: palette.cursor }} />
                       </PieChart>
                     </ResponsiveContainer>
                     <div className="dash-donut-center">
@@ -291,7 +292,7 @@ export default function Dashboard() {
           <div className="card dash-card">
             <div className="card-head">
               <div><h2>Review Aging</h2><div className="sub">Oldest open decisions first</div></div>
-              {can(user, 'inspections:review') && <Link className="right small" to="/reviews" style={{ fontWeight: 700 }}>Open queue →</Link>}
+              {can(user, 'inspections:review') && <Link className="right small" to="/reviews" style={{ fontWeight: 700 }}>Open queue <Icon name="arrowRight" size={14} /></Link>}
             </div>
             {aging.isLoading ? <SkeletonRows rows={3} /> : aging.isError
               ? <ErrorState error={aging.error} onRetry={() => aging.refetch()} />
@@ -313,10 +314,10 @@ export default function Dashboard() {
           <div className="card dash-card">
             <div className="card-head">
               <div><h2>Recent Activity</h2><div className="sub">Latest inspections</div></div>
-              <Link className="right small section-link" to="/inspections" style={{ fontWeight: 700 }}>View all →</Link>
+              <Link className="right small section-link" to="/inspections" style={{ fontWeight: 700 }}>View all <Icon name="arrowRight" size={14} /></Link>
             </div>
             {d.recent.length === 0
-              ? <EmptyState icon="clipboard" title="No activity yet" hint="New FPA submissions will appear here in real time." />
+              ? <EmptyState icon="inspections" title="No activity yet" hint="New FPA submissions will appear here in real time." />
               : d.recent.slice(0, 7).map((r) => (
                 <button type="button" className="feed-item feed-btn" key={r.id} onClick={() => navigate(`/inspections/${r.id}`)}
                   aria-label={`Open inspection ${inspectionRefLabel(r)}`}>
@@ -338,9 +339,9 @@ export default function Dashboard() {
               ? <p className="muted small" style={{ margin: 0 }}>No machine activity yet.</p>
               : d.by_machine.slice(0, 6).map((m) => (
                 <div className="mini-row" key={m.machine_code}>
-                  <span className="feed-dot info" style={{ width: 32, height: 32 }}><Icon name="factory" size={15} /></span>
-                  <span style={{ fontWeight: 650, minWidth: 0, overflowWrap: 'anywhere' }} className="mono">{m.machine_code}</span>
-                  <span className="small muted" style={{ minWidth: 0 }}>{num(m.by_status.APPROVED ?? 0)} approved · {num(m.by_status.REJECTED ?? 0)} rejected</span>
+                  <span className="feed-dot info" style={{ width: 32, height: 32 }}><Icon name="machine" size={15} /></span>
+                  <span style={{ fontWeight: 650, minWidth: 0, flex: '1 1 34%', overflowWrap: 'anywhere' }} className="mono">{m.machine_code}</span>
+                  <span className="small muted" style={{ minWidth: 0, flex: '1 1 30%', textAlign: 'right' }}>{num(m.by_status.APPROVED ?? 0)} approved · {num(m.by_status.REJECTED ?? 0)} rejected</span>
                   <b className="num" style={{ marginLeft: 'auto', flexShrink: 0 }}>{num(m.total)}</b>
                 </div>
               ))}
@@ -350,8 +351,8 @@ export default function Dashboard() {
                 {d.by_inspector.slice(0, 5).map((i) => (
                   <div className="mini-row" key={i.inspector}>
                     <span className="avatar" style={{ width: 32, height: 32, fontSize: 11 }}>{i.inspector.split(/\s+/).map((w) => w[0]).slice(0, 2).join('')}</span>
-                    <span style={{ fontWeight: 650, minWidth: 0, overflowWrap: 'anywhere' }}>{i.inspector}</span>
-                    <span className="small muted" style={{ minWidth: 0 }}>{num(i.by_status.APPROVED ?? 0)} approved · {num(i.by_status.REJECTED ?? 0)} rejected</span>
+                    <span style={{ fontWeight: 650, minWidth: 0, flex: '1 1 34%', overflowWrap: 'anywhere' }}>{i.inspector}</span>
+                    <span className="small muted" style={{ minWidth: 0, flex: '1 1 30%', textAlign: 'right' }}>{num(i.by_status.APPROVED ?? 0)} approved · {num(i.by_status.REJECTED ?? 0)} rejected</span>
                     <b className="num" style={{ marginLeft: 'auto', flexShrink: 0 }}>{num(i.total)}</b>
                   </div>
                 ))}

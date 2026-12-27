@@ -47,7 +47,7 @@ for (const [role, username] of ROLES) {
   const errors = [];
   page.on('pageerror', e => errors.push(String(e).slice(0, 160)));
   let signedIn = false;
-  for (const pw of ['ChangeMe@123', 'ChangeMe@124']) {
+  for (const pw of ['ChangeMe@123', 'DemoFpa@2026x']) {
     await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' }).catch(() => {});
     await page.waitForTimeout(800);
     await page.getByPlaceholder(/inspector01/).fill(username).catch(() => {});
@@ -57,7 +57,7 @@ for (const [role, username] of ROLES) {
     let body = await page.locator('body').innerText().catch(() => '');
     if (page.url().includes('/change-password') || body.includes('requires a new password')) {
       const f = page.locator('input[type="password"]');
-      await f.nth(0).fill(pw); await f.nth(1).fill('ChangeMe@124'); await f.nth(2).fill('ChangeMe@124');
+      await f.nth(0).fill(pw); await f.nth(1).fill('DemoFpa@2026x'); await f.nth(2).fill('DemoFpa@2026x');
       await page.getByText('Change password', { exact: true }).last().click({ timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(2800);
       body = await page.locator('body').innerText().catch(() => '');

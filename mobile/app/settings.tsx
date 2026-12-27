@@ -4,7 +4,7 @@
  * sign-in), language, change password. Dark grouped sections;
  * security logic unchanged. */
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { DEFAULT_BASE, api, getBase, setBase } from '../src/lib/api';
@@ -55,7 +55,7 @@ function DarkField({ label, error, secure, rules, ...props }: {
         flexDirection: 'row', alignItems: 'center', minHeight: 56,
         backgroundColor: C.bg, borderRadius: 999, paddingLeft: 18, paddingRight: secure ? 6 : 18,
         borderWidth: focused || error ? 1.5 : 1,
-        borderColor: error ? C.ng : focused ? C.primary : C.border,
+        borderColor: error ? C.ng : focused ? C.text : C.border,
       }}>
         <TextInput placeholderTextColor={C.muted} accessibilityLabel={label}
           secureTextEntry={secure ? !show : undefined} autoCapitalize="none" autoCorrect={false}
@@ -69,7 +69,7 @@ function DarkField({ label, error, secure, rules, ...props }: {
             accessibilityState={{ selected: show }}
             onPress={() => setShow(!show)} hitSlop={4}
             style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
-            <Icon name={show ? 'eyeOff' : 'eye'} size={22} color={show ? C.primary : C.muted} strokeWidth={1.8} />
+            <Icon name={show ? 'eyeOff' : 'eye'} size={22} color={show ? C.text : C.muted} />
           </Pressable>
         ) : null}
       </View>
@@ -80,7 +80,7 @@ function DarkField({ label, error, secure, rules, ...props }: {
         <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel="Password rules">
           {rules.map((r) => (
             <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-              <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? C.primary : C.muted} strokeWidth={2.2} />
+              <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? C.ok : C.muted} />
               <Text style={{ color: r.met ? C.text : C.muted, fontSize: 13, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 18 }}>{r.label}</Text>
             </View>
           ))}
@@ -108,7 +108,7 @@ function LimeCta({ title, icon, onPress, loading, disabled }: {
         <>
           <Text numberOfLines={1} style={{ color: disabled ? C.muted : INK, fontSize: 16, fontWeight: '800', flexShrink: 1 }}>{title}</Text>
           <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: INK, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Icon name={icon} size={21} color={C.primary} strokeWidth={2.5} />
+            <Icon name={icon} size={21} color={C.primary} />
           </View>
         </>
       )}
@@ -117,7 +117,7 @@ function LimeCta({ title, icon, onPress, loading, disabled }: {
 }
 
 export default function Settings() {
-  const { user, t, lang, setLang, logout, pendingSync } = useApp();
+  const { user, t, lang, setLang, logout, login, pendingSync } = useApp();
   const router = useRouter(); const confirmLogout = useLogoutFlow();
   const [url, setUrl] = useState(''); const [urlError, setUrlError] = useState('');
   const [cur, setCur] = useState(''); const [next, setNext] = useState(''); const [busy, setBusy] = useState(false);
@@ -160,23 +160,43 @@ export default function Settings() {
       ]);
   };
   const changePassword = async () => {
-    if (next.length < 8) return showAlert('Weak password', 'New password must be at least 8 characters.');
+    if (!cur) return showAlert('Current password required', 'Enter your current password to change it.');
+    if (next.length < 8 || next.length > 128) return showAlert('Weak password', 'New password must be 8–128 characters.');
+    if (next === cur) return showAlert('Weak password', 'New password must be different from the current password.');
     setBusy(true);
-    try { await api('/auth/change-password', { method: 'POST', body: { current_password: cur, new_password: next } }); setCur(''); setNext(''); showAlert('Done', 'Password changed.'); }
-    catch (e: any) { showAlert('Could not change password', safeErrorMessage(e)); }
+    try {
+      await api('/auth/change-password', { method: 'POST', body: { current_password: cur, new_password: next } });
+      const changedTo = next; setCur(''); setNext('');
+      // The server revokes every session on password change — sign
+      // straight back in, otherwise this screen keeps a dead token and
+      // every later call fails as if the change had broken the app.
+      try {
+        if (!user?.username) throw new Error('no username');
+        await login(user.username, changedTo);
+        showAlert('Done', 'Password changed.');
+      } catch {
+        showAlert('Password changed', 'Automatic sign-in failed. Tap Log out below, then sign in with your new password.');
+      }
+    } catch (e: any) {
+      const fieldMsg = e?.details?.fields?.new_password?.[0];
+      showAlert('Could not change password',
+        typeof fieldMsg === 'string' ? fieldMsg.replace(/^Value error,\s*/i, '')
+        : e?.status === 401 || e?.status === 403 || e?.status === 422 ? 'Current password is incorrect.'
+        : safeErrorMessage(e));
+    }
     finally { setBusy(false); }
   };
   const rows: { icon: IconName; label: string; href: string }[] = [
     { icon: 'wifiOff', label: 'Offline drafts & sync', href: '/offline-drafts' },
-    { icon: 'layers', label: 'Surface grade refs', href: '/grades' },
+    { icon: 'grade', label: 'Surface grade refs', href: '/grades' },
   ];
   return (
-    <Screen><ScreenHeader title="Settings" /><ScrollView contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
+    <Screen><ScreenHeader title="Settings" /><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}><ScrollView contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.md }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets>
       {/* Server API base */}
       <Group>
         <GroupLabel>Server API base</GroupLabel>
         <DarkField label="API base URL" value={url} onChangeText={setUrl} error={urlError}
-          placeholder={DEFAULT_BASE} />
+          placeholder={DEFAULT_BASE} returnKeyType="done" onSubmitEditing={saveUrl} />
         <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 19, marginBottom: S.md }}>
           Default (dev): {DEFAULT_BASE}. Production must use HTTPS — plain HTTP is rejected. Development builds only:
           {' '}http://localhost:8000/api/v1, Android emulator http://10.0.2.2:8000/api/v1, or a LAN dev server.
@@ -200,12 +220,13 @@ export default function Settings() {
                 accessibilityState={{ selected }}
                 onPress={() => setLang(code as Locale)}
                 style={({ pressed }) => ({
-                  flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+                  flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
                   paddingHorizontal: 6, backgroundColor: selected ? C.primary : 'transparent',
                   opacity: pressed && !selected ? 0.6 : 1,
                 })}>
+                {selected ? <Icon name="check" size={13} color={INK} /> : null}
                 <Text style={{ color: selected ? INK : C.muted, fontWeight: selected ? '800' : '600', fontSize: 14.5, textAlign: 'center' }}>
-                  {selected ? '✓ ' : ''}{LANG_LABEL[code] ?? code}
+                  {LANG_LABEL[code] ?? code}
                 </Text>
               </Pressable>
             );
@@ -225,8 +246,8 @@ export default function Settings() {
                 flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 60, paddingVertical: 8,
                 opacity: pressed ? 0.7 : 1, borderTopWidth: i ? 1 : 0, borderTopColor: C.border,
               })}>
-              <Icon name={icon} size={22} color={C.primary} strokeWidth={1.9} />
-              <Text style={{ color: C.text, fontWeight: '700', fontSize: 15.5, flex: 1 }} numberOfLines={1} ellipsizeMode="tail">{label}</Text>
+              <Icon name={icon} size={22} color={C.neutralIcon} />
+              <Text style={{ color: C.text, fontWeight: '700', fontSize: 15.5, flex: 1, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{label}</Text>
               <Icon name="chevronRight" size={20} color={C.muted} />
             </Pressable>
           ))}
@@ -239,7 +260,7 @@ export default function Settings() {
           <DarkField label="Current password" secure value={cur} onChangeText={setCur} placeholder="••••••••"
             autoComplete="current-password" textContentType="password" returnKeyType="next" />
           <DarkField label="New password" secure value={next} onChangeText={setNext} placeholder="Min 8 characters"
-            autoComplete="new-password" textContentType="newPassword" returnKeyType="go"
+            autoComplete="new-password" textContentType="newPassword" returnKeyType="go" onSubmitEditing={changePassword}
             rules={passwordRules(next, cur)} />
           <LimeCta title="Change password" icon="lock" onPress={changePassword} loading={busy} disabled={!cur || !next} />
         </Group>
@@ -247,7 +268,7 @@ export default function Settings() {
 
       <Group style={{ marginTop: S.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-          <Icon name="shieldCheck" size={21} color={C.primary} strokeWidth={1.9} />
+          <Icon name="lock" size={21} color={C.neutralIcon} />
           <Text accessibilityRole="header" style={{ color: C.text, fontWeight: '800', fontSize: 15.5, flex: 1 }}>Security</Text>
         </View>
         <Text style={{ color: C.muted, lineHeight: 20, fontSize: 14 }}>
@@ -267,7 +288,7 @@ export default function Settings() {
             flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
             gap: 8, paddingHorizontal: S.md, opacity: pressed ? 0.7 : 1,
           })}>
-          <Icon name="logout" size={20} color={C.ng} strokeWidth={2} />
+          <Icon name="logout" size={20} color={C.ng} />
           <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: C.ng, fontSize: 16, fontWeight: '800', flexShrink: 1 }}>
             Log out &amp; clear device
           </Text>
@@ -275,11 +296,11 @@ export default function Settings() {
       ) : (
         <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" onPress={() => router.back()}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, paddingHorizontal: 4, alignSelf: 'flex-start', opacity: pressed ? 0.65 : 1 })}>
-          <Icon name="arrowLeft" size={19} color={C.primary} strokeWidth={2.2} />
+          <Icon name="arrowLeft" size={19} color={C.neutralIcon} />
           <Text style={{ color: C.text, fontSize: 15, fontWeight: '700' }}>Back to sign in</Text>
         </Pressable>
       )}
       </StickyFooter>
-    </Screen>
+    </KeyboardAvoidingView></Screen>
   );
 }

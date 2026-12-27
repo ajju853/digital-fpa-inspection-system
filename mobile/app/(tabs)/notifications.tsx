@@ -1,4 +1,4 @@
-/** Screen 26 — Notifications (Obsidian Lime: Alerts, unread lime border/dot) */
+/** Screen 26 — Notifications (Obsidian Lime: Notifications — distinct from repeat-defect alerts, unread lime border/dot) */
 import React, { useCallback, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
@@ -25,34 +25,34 @@ export default function Notifications() {
   const hasUnread = items.some((n) => !n.is_read);
   return (
     <Screen>
-      <FlatList data={items} keyExtractor={(n) => n.id} contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: 120 }}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
+      <FlatList data={items} keyExtractor={(n) => n.id} contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: 120 + insets.bottom, width: '100%', maxWidth: 760, alignSelf: 'center' }}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
         ListHeaderComponent={<>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm, marginBottom: S.md }}>
             {/* Spacer mirrors the Mark-all pill so the title stays centred. */}
             <View style={{ width: 92 }} />
-            <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, flexShrink: 1, textAlign: 'center' }}>Alerts</Text>
+            <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, flexShrink: 1, textAlign: 'center' }}>Notifications</Text>
             <View style={{ width: 92, alignItems: 'flex-end' }}>
               {hasUnread ? (
                 <Pressable accessibilityRole="button" accessibilityLabel="Mark all read" onPress={markAll}
-                  style={({ pressed }) => ({ minHeight: 48, justifyContent: 'center', borderRadius: 999, borderWidth: 1.5, borderColor: C.primary, paddingHorizontal: 14, opacity: pressed ? 0.8 : 1 })}>
-                  <Text maxFontSizeMultiplier={1.3} style={{ color: C.primary, fontSize: 13, fontWeight: '800' }}>Mark all</Text>
+                  style={({ pressed }) => ({ minHeight: 48, justifyContent: 'center', alignItems: 'center', borderRadius: 999, borderWidth: 1.5, borderColor: C.hairline, paddingHorizontal: 14, paddingVertical: 0, opacity: pressed ? 0.8 : 1 })}>
+                  <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Mark all</Text>
                 </Pressable>) : null}
             </View>
           </View>
           {error ? <ErrorBox message={error} onRetry={load} /> : null}
         </>}
-        ListEmptyComponent={loading ? <><Skeleton /><Skeleton /></> : <EmptyState icon="bell" title="No notifications" hint="Approvals, rejections and review requests will appear here." />}
+        ListEmptyComponent={loading ? <><Skeleton /><Skeleton /></> : error ? null : <EmptyState icon="alerts" title="No notifications" hint="Approvals, rejections and review requests will appear here." />}
         renderItem={({ item }) => (
           <Pressable accessibilityRole="button" accessibilityLabel={`${item.is_read ? '' : 'Unread: '}${stripDuplicateFpaPrefix(item.title)}`} onPress={() => markRead(item.id, item.is_read)}
             style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.9 : 1 })}>
             <View style={{
               marginBottom: S.sm, borderRadius: 20, padding: S.md, minHeight: 48,
               backgroundColor: C.card, borderWidth: 1.5,
-              borderColor: item.is_read ? C.border : C.primary,
+              borderColor: item.is_read ? C.border : C.hairline,
             }}>
               <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                {!item.is_read ? <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: C.primary, marginTop: 6, flexShrink: 0 }} /> : null}
+                {!item.is_read ? <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: C.amber, marginTop: 6, flexShrink: 0 }} /> : null}
                 <Text style={{ color: C.text, fontWeight: item.is_read ? '600' : '800', fontSize: 15, lineHeight: 20, flex: 1 }} numberOfLines={2} ellipsizeMode="tail">{stripDuplicateFpaPrefix(item.title)}</Text>
                 {item.created_at ? <Text style={{ color: C.muted, fontSize: 11.5, fontWeight: '600', flexShrink: 0, marginTop: 2 }}>{formatDateTimeIST(item.created_at)}</Text> : null}
               </View>

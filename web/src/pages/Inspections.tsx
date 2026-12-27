@@ -15,15 +15,15 @@ export function InspectionTable({ rows }: { rows: Inspection[] }) {
   const navigate = useNavigate();
   return (
     <div className="table-wrap">
-      <table>
+      <table style={{ minWidth: 1020 }}>
         <thead><tr><th>Reference</th><th>Machine</th><th>Part / Revision</th><th>Inspector</th><th>Status</th><th>Submitted</th><th /></tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.id} className="clickable" onClick={() => navigate(`/inspections/${r.id}`)}>
-              <td><div className="td-main mono">{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</div><div className="td-sub">Rev {r.revision_number}{r.batch_lot ? ` · Lot ${r.batch_lot}` : ''}</div></td>
-              <td><div className="td-main mono">{r.machine?.code ?? '—'}</div><div className="td-sub">{r.machine?.name ?? ''}</div></td>
-              <td>{r.part ? <><span className="mono" style={{ fontWeight: 650 }}>{r.part.part_number}</span> <span className="tag">Rev {r.part.revision_code}</span></> : '—'}</td>
-              <td>{r.inspector?.full_name ?? '—'}</td>
+              <td style={{ minWidth: 220 }}><div className="td-main mono">{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</div><div className="td-sub">Rev {r.revision_number}{r.batch_lot ? ` · Lot ${r.batch_lot}` : ''}</div></td>
+              <td style={{ minWidth: 220 }}><div className="td-main mono">{r.machine?.code ?? '—'}</div><div className="td-sub">{r.machine?.name ?? ''}</div></td>
+              <td style={{ minWidth: 220 }}>{r.part ? <><span className="mono" style={{ fontWeight: 650 }}>{r.part.part_number}</span> <span className="tag">Rev {r.part.revision_code}</span></> : '—'}</td>
+              <td style={{ minWidth: 150 }}>{r.inspector?.full_name ?? '—'}</td>
               <td><StatusPill status={r.status} /></td>
               {/* Drafts have no submitted_at: never present created_at as a
                   submission time (the Submitted date filter excludes them). */}
@@ -34,7 +34,7 @@ export function InspectionTable({ rows }: { rows: Inspection[] }) {
               <td><button type="button" className="btn btn-sm"
                 aria-label={`View inspection ${inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}`}
                 onClick={(e) => { e.stopPropagation(); navigate(`/inspections/${r.id}`); }}>
-                View <Icon name="chevR" size={14} /></button></td>
+                View <Icon name="chevronRight" size={14} /></button></td>
             </tr>
           ))}
         </tbody>
@@ -148,7 +148,7 @@ export default function Inspections() {
       {q.isLoading ? <SkeletonRows rows={8} />
         : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
         : rows.length === 0
-          ? <EmptyState icon="clipboard" title={filtering ? 'No inspections match search / dates' : 'No inspections found'}
+          ? <EmptyState icon="inspections" title={filtering ? 'No inspections match search / dates' : 'No inspections found'}
               hint={own ? 'Submit your first FPA from the mobile app — it will appear here instantly.' : 'Try a different status filter, or wait for the next submission from the floor.'} />
           : <InspectionTable rows={rows} />}
 
@@ -158,14 +158,14 @@ export default function Inspections() {
           {/* Disabled while fetching: a double-click on Next used to push
               the same cursor twice, landing on a duplicate page. */}
           <button type="button" className="btn btn-sm" disabled={cursors.length <= 1 || q.isFetching} onClick={() => setCursors((c) => c.slice(0, -1))}>
-            <Icon name="chevL" size={14} /> Previous
+            <Icon name="chevronLeft" size={14} /> Previous
           </button>
           <button type="button" className="btn btn-sm" disabled={!q.data?.has_more || q.isFetching}
             onClick={() => {
               const next = q.data?.next_cursor;
               if (next) setCursors((c) => (c[c.length - 1] === next ? c : [...c, next]));
             }}>
-            Next <Icon name="chevR" size={14} />
+            Next <Icon name="chevronRight" size={14} />
           </button>
         </span>
       </div>

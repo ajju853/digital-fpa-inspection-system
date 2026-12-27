@@ -146,8 +146,8 @@ describe('machine list FPA status (derived, never fabricated)', () => {
 
 describe('duplicate headings / home / history clean-up', () => {
   it('"Scan machine QR" appears once (header), not repeated in-page', () => {
-    expect(read('app/_layout.tsx')).toContain("title: 'Scan machine QR'");
-    expect(read('app/scan-qr.tsx')).not.toContain('title="Scan machine QR"');
+    expect(read('app/(tabs)/_layout.tsx')).toContain("scan: 'Scan machine QR'");
+    expect(read('app/(tabs)/scan.tsx')).not.toContain('title="Scan machine QR"');
   });
   it('"Quality intelligence" appears once (header), not repeated in-page', () => {
     const s = read('app/intelligence.tsx');
@@ -158,9 +158,10 @@ describe('duplicate headings / home / history clean-up', () => {
     expect(s).not.toContain('title="Browse areas"');
     expect(s).toContain('Production areas');
   });
-  it('history filters are one horizontal scroll row, never wrapping', () => {
+  it('history filter chips flex-fit one row, never overflowing/wrapping', () => {
     const s = read('app/(tabs)/history.tsx');
-    expect(s).toContain('<ScrollView horizontal');
+    expect(s).not.toContain('<ScrollView horizontal');
+    expect(s).toContain('flex: 1, minHeight: 48');
     expect(s).not.toContain("flexWrap: 'wrap'");
   });
 });

@@ -6,6 +6,7 @@ import { can } from '../permissions';
 import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, titleCase, useToast } from '../ui';
 import type { Setting } from '../types';
 import { parseSettingValue } from '../validation';
+import { saveTheme, storedTheme, type ThemeName } from '../theme';
 
 function humanizeKey(key: string): string {
   return key.split(/[._]/).filter(Boolean)
@@ -67,7 +68,7 @@ function SettingRow({ setting, editable }: { setting: Setting; editable: boolean
       style={{ border: '1px solid var(--border)', borderRadius: 15, padding: 17, marginBottom: 12, background: 'var(--surface)' }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <span style={{ fontWeight: 700 }}>{label}</span>
-        <span className="setting-key">{setting.key}</span>
+        <span className="setting-key" style={{ overflowWrap: 'anywhere' }}>{setting.key}</span>
         <span className="tag">{setting.value_type}</span>
         {editable && dirty && (
           <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
@@ -89,7 +90,8 @@ function SettingRow({ setting, editable }: { setting: Setting; editable: boolean
           <b>{text === 'true' ? 'On' : 'Off'}</b>
         </span>
       ) : isJson ? (
-        <textarea className="input mono" style={{ minHeight: 92, fontSize: 12.5 }} disabled={!editable} value={text}
+        <textarea className="input mono" rows={Math.min(10, Math.max(2, text.split('\n').length))}
+          style={{ fontSize: 12.5, maxWidth: 'min(680px, 100%)', resize: 'vertical' }} disabled={!editable} value={text}
           onChange={(e) => { setText(e.target.value); markDirty(); }}
           aria-label={`${label} (${setting.key})`} spellCheck={false} />
       ) : selectOptions ? (
@@ -111,6 +113,32 @@ function SettingRow({ setting, editable }: { setting: Setting; editable: boolean
   );
 }
 
+/* Per-device appearance (localStorage, not a backend setting): anyone who
+   can open Settings may switch their own screen; RBAC/API untouched.
+   The shop-floor TV wallboard always stays obsidian. */
+function AppearanceCard() {
+  const [theme, setTheme] = useState<ThemeName>(() => storedTheme());
+  const choose = (t: ThemeName) => { setTheme(t); saveTheme(t); };
+  return (
+    <div className="card" style={{ marginBottom: 20 }}>
+      <div className="card-head">
+        <div><h2>Appearance</h2>
+          <div className="sub">This device only · saved automatically · shop-floor TV always stays dark</div></div>
+      </div>
+      <div className="chip-row" role="group" aria-label="Appearance theme">
+        <button type="button" className={`chip ${theme === 'obsidian' ? 'active' : ''}`}
+          aria-pressed={theme === 'obsidian'} onClick={() => choose('obsidian')}>Obsidian (dark)</button>
+        <button type="button" className={`chip ${theme === 'daylight' ? 'active' : ''}`}
+          aria-pressed={theme === 'daylight'} onClick={() => choose('daylight')}>Daylight (bright areas)</button>
+      </div>
+      <p className="small muted" style={{ margin: '12px 0 0' }}>
+        Daylight raises content contrast for bright offices and shop-floor glare.
+        Status colours (green OK · red NG · amber review · grey draft) are identical in both.
+      </p>
+    </div>
+  );
+}
+
 export default function Settings() {
   const { user } = useAuth();
   const editable = can(user, 'settings:manage');
@@ -119,6 +147,7 @@ export default function Settings() {
   return (
     <>
       <PageHead title="Settings" sub={editable ? 'System, security and quality policy configuration' : 'Read-only for Quality Manager — Admin edits'} />
+      <AppearanceCard />
       {!editable && (
         <div className="banner banner-info"><Icon name="shield" size={18} />
           <div><b>Read-only</b>Quality policy is visible here; changes need an Administrator and are audit-logged.</div>
@@ -127,7 +156,7 @@ export default function Settings() {
       {q.isLoading ? <SkeletonRows rows={6} />
         : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
         : (q.data ?? []).length === 0
-          ? <EmptyState icon="gear" title="No settings" hint="Application settings are seeded by the backend." />
+          ? <EmptyState icon="settings" title="No settings" hint="Application settings are seeded by the backend." />
           : (q.data ?? []).map((s) => <SettingRow key={s.key} setting={s} editable={editable} />)}
     </>
   );

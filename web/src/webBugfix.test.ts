@@ -38,9 +38,9 @@ describe('web bug-fix pass', () => {
     expect(auditActionTone('INSPECTION_APPROVED')).toBe('tag');
   });
   it('Grade C hero is red, Draft pill is grey/muted', () => {
-    expect(gradesSrc).toContain("C: { grad: 'linear-gradient(135deg,#4A1712,#2A100D)'");
+    expect(gradesSrc).toContain("C: { grad: '#7F1D1D'");
     expect(uiSrc).toContain("DRAFT: { label: 'Draft', cls: 'muted'");
-    expect(cssSrc).toContain('.pill-muted{background:#2A2E2A;color:#C6CEC2}');
+    expect(cssSrc).toContain('.pill-info,.pill-muted,.pill-grad{background:rgba(255,255,255,.07);color:#D8DAD8');
   });
   it('reports grid balanced; TV under-inspection distinct from under-review', () => {
     expect(reportsSrc).toContain('className="reports-grid"');

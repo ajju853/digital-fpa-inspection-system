@@ -24,7 +24,7 @@ const shot = async (n) => { await page.screenshot({ path: join(OUT, n) }); conso
 
 await page.goto(`${WEB}/login`, { waitUntil: 'networkidle' });
 await page.fill('#username', 'qe01');
-await page.fill('#password', 'ChangeMe@124');
+await page.fill('#password', 'DemoFpa@2026x');
 await page.click('button[type=submit]');
 await page.waitForTimeout(2500);
 console.log('qe url', page.url());
@@ -39,7 +39,7 @@ if (await btn.count()) { await btn.click().catch(() => {}); await settle(); awai
 await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
 await page.goto(`${WEB}/login`, { waitUntil: 'networkidle' });
 await page.fill('#username', 'admin');
-await page.fill('#password', 'ChangeMe@124');
+await page.fill('#password', 'DemoFpa@2026x');
 await page.click('button[type=submit]');
 await page.waitForTimeout(2500);
 await nav('/machines');

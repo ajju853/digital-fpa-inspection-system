@@ -134,15 +134,16 @@ export default function BulkImport() {
   const committed = result !== null;
 
   const summaryCards = preview ? [
-    { label: 'Total rows', value: preview.total, icon: 'list', color: 'var(--primary)', tint: 'var(--primary-tint)' },
+    { label: 'Total rows', value: preview.total, icon: 'clipboardList', color: 'var(--secondary)', tint: 'rgba(255,255,255,.05)' },
     { label: 'Valid', value: preview.valid_count, icon: 'check', color: 'var(--ok)', tint: 'var(--ok-bg)' },
     { label: 'Invalid', value: preview.invalid_count, icon: 'x', color: 'var(--ng)', tint: 'var(--ng-bg)' },
     { label: 'Duplicates in file', value: preview.duplicate_count, icon: 'copy', color: 'var(--warn)', tint: 'var(--warn-bg)' },
-    { label: 'Already exists', value: preview.existing_count, icon: 'eye', color: 'var(--info)', tint: 'var(--info-bg)' },
+    { label: 'Already exists', value: preview.existing_count, icon: 'eye', color: 'var(--secondary)', tint: 'rgba(255,255,255,.05)' },
   ] : [];
 
   return (
     <>
+      <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
       <PageHead title="Bulk Import"
         sub="Download the template, fill it in, validate — nothing is written until you confirm the preview"
         actions={(
@@ -226,7 +227,7 @@ export default function BulkImport() {
 
       {preview && (
         <>
-          <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))' }}>
+          <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(min(160px,100%),1fr))' }}>
             {summaryCards.map((c, i) => (
               <div className="kpi" key={c.label} style={{ animationDelay: `${i * 45}ms` }}>
                 <span className="kpi-icon" style={{ ['--kpi-color' as string]: c.color, ['--kpi-tint' as string]: c.tint }}>
@@ -255,7 +256,7 @@ export default function BulkImport() {
             </div>
           ) : blocked ? (
             <div className="banner banner-warn" role="status">
-              <Icon name="alert" size={18} /><div><b>Not ready to import</b>{blocked}</div>
+              <Icon name="alertTriangle" size={18} /><div><b>Not ready to import</b>{blocked}</div>
             </div>
           ) : (
             <div className="banner banner-info" role="status">
@@ -298,16 +299,16 @@ export default function BulkImport() {
           </div>
 
           {filteredRows.length === 0
-            ? <EmptyState icon="list" title="No rows with this status" hint="Pick another status filter above." />
+            ? <EmptyState icon="clipboardList" title="No rows with this status" hint="Pick another status filter above." />
             : (
               <>
                 {filteredRows.length > ROW_RENDER_CAP && (
-                  <div className="banner banner-warn"><Icon name="alert" size={18} />
+                  <div className="banner banner-warn"><Icon name="alertTriangle" size={18} />
                     <div><b>Showing first {ROW_RENDER_CAP} of {filteredRows.length} rows</b>
                       Counts above cover the whole file; the error report lists every problem row.</div>
                   </div>
                 )}
-                <div className="table-wrap" style={{ marginBottom: 20 }}><table>
+                <div className="table-wrap" style={{ marginBottom: 20 }}><table style={{ minWidth: 780 }}>
                   <thead><tr><th>Row</th><th>Status</th><th>Values</th><th>Errors</th></tr></thead>
                   <tbody>
                     {filteredRows.slice(0, ROW_RENDER_CAP).map((r) => (
@@ -332,7 +333,7 @@ export default function BulkImport() {
         <div className="card-head" style={{ padding: '20px 22px 0' }}>
           <div><h2>Import History</h2><div className="sub">Every validation and import job, with its error report</div></div>
           <button type="button" className="btn btn-sm right" disabled={history.isFetching} onClick={() => history.refetch()}>
-            <Icon name="refresh" size={14} /> {history.isFetching ? 'Refreshing…' : 'Refresh'}
+            <Icon name="sync" size={14} /> {history.isFetching ? 'Refreshing…' : 'Refresh'}
           </button>
         </div>
         <div style={{ padding: '0 22px 20px' }}>
@@ -342,7 +343,7 @@ export default function BulkImport() {
               ? <EmptyState icon="upload" title="No imports yet"
                   hint="Validate a template file above — the job will appear here with its counts and error report." />
               : (
-                <div className="table-wrap" style={{ boxShadow: 'none' }}><table>
+                <div className="table-wrap" style={{ boxShadow: 'none' }}><table style={{ minWidth: 1000 }}>
                   <thead><tr><th>Entity</th><th>File</th><th>Status</th><th>Counts</th><th>Uploaded by</th><th>When</th><th style={{ textAlign: 'right' }}>Error report</th></tr></thead>
                   <tbody>
                     {(history.data?.data ?? []).map((h) => (

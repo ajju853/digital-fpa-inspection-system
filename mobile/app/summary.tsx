@@ -15,13 +15,13 @@ import { barcodePhotoStatus } from '../src/lib/barcodePhotos';
 
 // Text on the explicit white checklist card / lime hero (theme-independent AA).
 const ON_LIGHT = '#14161A';
-const ON_LIGHT_MUTED = '#5A6577';
+const ON_LIGHT_MUTED = '#4A4F4A';
 
 export default function Summary() {
   const { draft } = useApp(); const router = useRouter();
   const [server, setServer] = useState<Inspection | null>(null);
   useEffect(() => { if (draft?.serverId) api<Inspection>(`/inspections/${draft.serverId}`).then(setServer).catch(() => {}); }, [draft?.serverId]);
-  if (!draft) return <Screen><EmptyState icon="clipboard" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!draft) return <Screen><EmptyState icon="inspections" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
   const ok = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'OK').length;
   const ng = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'NG').length;
   const pending = draft.checkpoints.length - ok - ng;
@@ -42,6 +42,7 @@ export default function Summary() {
     { label: 'Barcodes', value: `${draft.barcodes.length}/3 captured`, done: draft.barcodes.length >= 3 },
     { label: 'Barcode photos', value: `${bcPhotos.filter((s) => s.uploaded).length}/3 uploaded (${bcPhotos.filter((s) => s.present).length}/3 captured)`, done: bcPhotos.every((s) => s.present) },
     { label: 'Checkpoints', value: `${ok} OK · ${ng} NG · ${pending} pending`, done: pending === 0 },
+    { label: 'Surface grade', value: draft.gradeId ? 'Selected' : 'Not selected', done: !!draft.gradeId },
     { label: 'Photos', value: `${draft.photoUris.length} attached (${draft.photoUris.filter((p) => p.serverPhotoId).length} uploaded)`, done: draft.photoUris.length > 0 },
     { label: 'Inspection no.', value: server?.inspection_number || '—', done: !!server?.inspection_number },
   ];
@@ -53,7 +54,7 @@ export default function Summary() {
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
       {/* Lime stats hero — real checkpoint counts from the draft. */}
-      <View style={{ backgroundColor: C.primary, borderRadius: 28, padding: S.lg }}>
+      <View style={{ backgroundColor: C.primary, borderRadius: 28, paddingVertical: 14, paddingHorizontal: S.md }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: S.sm }}>
           <View style={{ flex: 1 }}>
             <Text style={{ color: ON_LIGHT, fontSize: 11, fontWeight: '800', letterSpacing: 1.2, opacity: 0.7 }}>READY CHECK</Text>
@@ -79,14 +80,14 @@ export default function Summary() {
                   onto their own lines instead of squeezing/ellipsising. */}
               <Text style={{ color: ON_LIGHT, fontWeight: '700', fontSize: 14, lineHeight: 19, flex: 1, fontVariant: ['tabular-nums'] }}>{item.value}</Text>
             </View>
-            <View style={{ backgroundColor: item.done ? C.primary : C.amberBg, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, marginTop: 2 }}>
-              <Text style={{ color: item.done ? ON_LIGHT : C.amberDark, fontSize: 12, fontWeight: '800' }}>{item.done ? 'Done' : 'Check'}</Text>
+            <View style={{ backgroundColor: item.done ? C.okBg : C.amberBg, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, marginTop: 2 }}>
+              <Text style={{ color: item.done ? C.okDark : C.amberDark, fontSize: 12, fontWeight: '800' }}>{item.done ? 'Done' : 'Check'}</Text>
             </View>
           </View>))}
       </View>
       {missing.length ? (
         <Card style={{ marginTop: S.md, borderColor: C.amber, backgroundColor: C.amberBg }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alert" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '700' }}>Missing before submit</Text></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alertTriangle" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '700' }}>Missing before submit</Text></View>
           {missing.map((m) => <Text key={m} style={{ color: C.amberDark, marginTop: 6, lineHeight: 19 }}>• {m}</Text>)}
         </Card>
       ) : <Card style={{ marginTop: S.md, borderColor: C.ok, backgroundColor: C.okBg, flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="checkCircle" size={20} color={C.okDark} /><Text style={{ color: C.okDark, fontWeight: '700', flex: 1 }}>Everything complete — ready to submit</Text></Card>}
@@ -95,7 +96,8 @@ export default function Summary() {
             only when complete (sync-resolvable items aside). */}
         <PrimaryButton title="Review & submit" icon="send" disabled={submitBlocked} onPress={() => router.push('/submit')} />
         {submitBlocked ? <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontWeight: '700', fontSize: 13, textAlign: 'center' }}>Complete the missing items above to submit.</Text> : null}
-        <GhostButton title="Back to checklist" icon="list" onPress={() => router.push('/checklist')} />
+        <GhostButton title="Back to checklist" icon="template" onPress={() => router.push('/checklist')} />
+        {!draft.gradeId ? <GhostButton title="Select surface grade" icon="grade" onPress={() => router.push('/grades')} /> : null}
         {bcPhotos.some((s) => !s.present) ? <GhostButton title="Capture missing barcode photos" icon="barcode" onPress={() => router.push('/barcode-photos')} /> : null}
         <GhostButton title="Capture more photos" icon="camera" onPress={() => router.push('/camera')} />
       </View>

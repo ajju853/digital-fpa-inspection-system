@@ -2,7 +2,8 @@
  * screen) with OK/NG on the right of each row, NG remark + photo inline,
  * Next-pending jump, disabled placeholders hidden. No bulk marking. */
 import React, { useRef, useState } from 'react';
-import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
@@ -27,8 +28,8 @@ export default function Checklist() {
   const [busy, setBusy] = useState(false);
   const listRef = useRef<FlatList<Checkpoint>>(null);
   const [cursor, setCursor] = useState(-1); // last marked / jumped-to row
-  const [highlight, setHighlight] = useState(-1);
-  if (!draft) return <Screen><EmptyState icon="clipboard" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
+  const [highlight, setHighlight] = useState(-1); const insets = useSafeAreaInsets();
+  if (!draft) return <Screen><EmptyState icon="inspections" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
   const cps = draft.checkpoints.filter((x) => x.is_enabled !== false); // disabled placeholders hidden
   const hasResult = (c: Checkpoint) => hasCheckpointResult(draft.results[c.checkpoint_id]);
   const done = cps.filter(hasResult).length;
@@ -100,23 +101,26 @@ export default function Checklist() {
       <View style={{ padding: S.md, paddingTop: 0, paddingBottom: 0 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: S.sm }}>
           {ngCount ? (
-            <View accessible accessibilityLabel={`${ngCount} NG marked`} style={{ backgroundColor: C.ng, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, flexShrink: 0 }}>
-              <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>× {ngCount} NG</Text>
+            <View accessible accessibilityLabel={`${ngCount} NG marked`} style={{ backgroundColor: C.ng, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Icon name="x" size={13} color={C.onPrimary} />
+              <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>{ngCount} NG</Text>
             </View>
           ) : null}
-          <View style={{ borderWidth: 1.5, borderColor: C.primary, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 5, flexShrink: 0 }}><Text style={{ color: C.primary, fontWeight: '800', fontSize: 14, fontVariant: ['tabular-nums'] }}>{t('checklist.done', { done, total: cps.length })}</Text></View>
+          <View style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 5, flexShrink: 0 }}><Text style={{ color: C.text, fontWeight: '800', fontSize: 14, fontVariant: ['tabular-nums'] }}>{t('checklist.done', { done, total: cps.length })}</Text></View>
         </View>
         <View style={{ marginVertical: 6 }}><ProgressBar done={done} total={cps.length} /></View>
         <View style={{ marginBottom: 6 }}><LanguageSelector compact /></View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: S.sm }}>
-          <Icon name={ngCount ? 'alert' : 'checkCircle'} size={17} color={ngCount ? C.ng : C.muted} />
+          <Icon name={ngCount ? 'alertTriangle' : 'checkCircle'} size={17} color={ngCount ? C.ng : C.muted} />
           <Text style={{ color: ngCount ? C.ngDark : C.muted, fontWeight: '700', flex: 1, lineHeight: 20 }}>{ngCount ? t('checklist.ngMarked', { count: ngCount }) : t('checklist.instruction')}</Text>
         </View>
       </View>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
       <FlatList ref={listRef} data={cps} keyExtractor={(c) => c.checkpoint_id}
-        contentContainerStyle={{ padding: S.md, paddingTop: 0, paddingBottom: 24 }}
+        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets
+        contentContainerStyle={{ padding: S.md, paddingTop: 0, paddingBottom: 24 + insets.bottom }}
         onScrollToIndexFailed={(info) => listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true })}
-        ListEmptyComponent={<EmptyState icon="file" title={t('checklist.emptyTitle')} hint={t('checklist.emptyHint')} />}
+        ListEmptyComponent={<EmptyState icon="template" title={t('checklist.emptyTitle')} hint={t('checklist.emptyHint')} />}
         renderItem={({ item, index }) => {
           const result = draft.results[item.checkpoint_id];
           const isNg = result?.result_value === 'NG';
@@ -133,7 +137,7 @@ export default function Checklist() {
                   accessibilityLabel={`${item.code} ${t('checklist.detailRemarkPhoto')}`}
                   onPress={() => router.push({ pathname: '/checkpoint/[id]', params: { id: item.checkpoint_id } })}
                   style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 52, justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>
-                  <Text style={{ color: C.primary, fontWeight: '800', fontSize: 10.5, letterSpacing: 1.1 }} numberOfLines={1}>
+                  <Text style={{ color: C.neutralIcon, fontWeight: '800', fontSize: 10.5, letterSpacing: 1.1, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
                     {item.code} · {index + 1}/{cps.length}{item.is_required ? ` · ${t('common.required')}` : ''}
                   </Text>
                   <Text style={{ color: C.text, fontSize: 14, fontWeight: '700', letterSpacing: -0.1, marginTop: 1, lineHeight: 17 }}
@@ -186,7 +190,7 @@ export default function Checklist() {
             </Card>
           );
         }} />
-      <View style={{ paddingHorizontal: 12, paddingVertical: 12, borderTopWidth: 1, borderColor: C.border, backgroundColor: C.obsidian }}>
+      <View style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12) + 4, borderTopWidth: 1, borderColor: C.border, backgroundColor: C.obsidian }}>
         {saveBlocked && blockedHint ? (
           <Text accessibilityLiveRegion="polite" style={{ color: C.amber, fontWeight: '700', fontSize: 13, marginBottom: S.sm, lineHeight: 18 }}>
             {blockedHint}
@@ -203,14 +207,14 @@ export default function Checklist() {
             disabled={!pending.length} onPress={jumpToNextPending}
             style={({ pressed }) => ({
               minHeight: 58, paddingHorizontal: 12, borderRadius: R.pill, borderWidth: 1.5, flexShrink: 1,
-              borderColor: pending.length ? C.primary : C.border,
+              borderColor: pending.length ? C.amber : C.border,
               backgroundColor: pressed ? C.surfaceMuted : C.card,
               flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4,
               opacity: pending.length ? 1 : 0.55,
             })}>
             <Icon name={pending.length ? 'arrowRight' : 'checkCircle'} size={16}
-              color={pending.length ? C.primary : C.okDark} strokeWidth={2.2} />
-            <Text numberOfLines={1} style={{ color: pending.length ? C.primary : C.okDark, fontWeight: '700', fontSize: 12.5 }}>
+              color={pending.length ? C.amberDark : C.okDark} />
+            <Text numberOfLines={2} style={{ color: pending.length ? C.amberDark : C.okDark, fontWeight: '700', fontSize: 12.5, flexShrink: 1, textAlign: 'center', lineHeight: 16 }}>
               {pending.length ? t('checklist.nextPending') : t('checklist.allMarked')}
             </Text>
           </Pressable>
@@ -222,6 +226,7 @@ export default function Checklist() {
           </View>
         </View>
       </View>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }

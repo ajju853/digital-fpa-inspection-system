@@ -114,26 +114,29 @@ export default function Reports() {
 
   return (
     <>
+      <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
+      <style>{':root[data-theme="daylight"] .report-generate{color:#3F6212!important;background:rgba(132,204,22,.18)!important;border-color:rgba(101,163,13,.5)!important}'}</style>
       <PageHead title="Reports Centre" sub="Ten audit-ready quality reports — Excel or PDF, every export logged" />
 
       {catalog.isLoading ? <SkeletonRows rows={4} />
         : catalog.isError ? <ErrorState error={catalog.error} onRetry={() => catalog.refetch()} />
         : (catalog.data ?? []).length === 0
-          ? <EmptyState icon="chart" title="No reports in catalog" hint="The report catalog is served by the backend; nothing is available to generate yet." />
+          ? <EmptyState icon="report" title="No reports in catalog" hint="The report catalog is served by the backend; nothing is available to generate yet." />
         : (
           <div className="reports-grid" style={{ marginBottom: 22 }}>
             {(catalog.data ?? []).map((r, i) => (
               <div className="card report-card" key={r.code} style={{ display: 'flex', flexDirection: 'column', animation: `pageIn .4s ${i * 45}ms ease both` }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-                  <span className="kpi-icon" style={{ margin: 0, width: 32, height: 32 }}><Icon name="chart" size={16} /></span>
+                  <span className="kpi-icon" style={{ margin: 0, width: 32, height: 32 }}><Icon name="report" size={16} /></span>
                   <span className="pill pill-grad mono">{r.code}</span>
                 </div>
                 <h2>{r.name}</h2>
                 <p className="small muted" style={{ margin: '4px 0 10px' }}>
                   {r.params.length ? `Filters: ${r.params.map((p) => PARAM_LABELS[p] ?? p).join(', ')}` : 'No filters — full report'}
                 </p>
-                <button type="button" className="btn btn-primary btn-sm" aria-label={`Generate ${r.code} — ${r.name}`}
-                  style={{ width: '100%', justifyContent: 'center', marginTop: 'auto' }}
+                <button type="button" className="btn report-generate" aria-label={`Generate ${r.code} — ${r.name}`}
+                  style={{ width: '100%', justifyContent: 'center', marginTop: 'auto', minHeight: 42, fontWeight: 750,
+                    background: 'rgba(220,255,0,.13)', color: 'var(--lime, #DCFF00)', borderColor: 'rgba(220,255,0,.35)' }}
                   onClick={() => { setSelected(r); setParams({}); setFormat('EXCEL'); }}>
                   <Icon name="download" size={15} /> Generate
                 </button>
@@ -145,26 +148,26 @@ export default function Reports() {
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         <div className="card-head" style={{ padding: '20px 22px 0' }}>
           <div><h2>Recent Exports</h2><div className="sub">Your latest generated reports, ready to re-download{(exportsQ.data ?? []).length > 10 ? ` · showing latest 10 of ${exportsQ.data!.length}` : ''}</div></div>
-          <button type="button" className="btn btn-sm right" onClick={() => exportsQ.refetch()}><Icon name="refresh" size={14} /> Refresh</button>
+          <button type="button" className="btn btn-sm right" onClick={() => exportsQ.refetch()}><Icon name="sync" size={14} /> Refresh</button>
         </div>
         <div style={{ padding: '0 22px 20px' }}>
           {exportsQ.isLoading ? <SkeletonRows rows={3} />
             : exportsQ.isError ? <ErrorState error={exportsQ.error} onRetry={() => exportsQ.refetch()} />
             : (exportsQ.data ?? []).length === 0
-              ? <EmptyState icon="chart" title="No exports yet" hint="Generate any report above — it will be listed here with row count and download." />
+              ? <EmptyState icon="report" title="No exports yet" hint="Generate any report above — it will be listed here with row count and download." />
               : (
-                <div className="table-wrap" style={{ boxShadow: 'none' }}><table>
+                <div className="table-wrap" style={{ boxShadow: 'none' }}><table style={{ minWidth: 1040 }}>
                   <thead><tr><th>Report</th><th>Format</th><th>Status</th><th>Rows</th><th>Size</th><th>Generated</th><th style={{ textAlign: 'right' }}>Download</th></tr></thead>
                   <tbody>
                     {(exportsQ.data ?? []).slice(0, 10).map((e) => (
                       <tr key={e.id}>
-                        <td className="td-main mono">{e.report_code}
+                        <td className="td-main mono" style={{ minWidth: 280 }}>{e.report_code}
                           <div className="td-sub" style={{ fontWeight: 400 }} title={JSON.stringify(e.parameters)}>{reportParamSummary(e.parameters)}</div></td>
                         <td><span className="tag">{e.format}</span></td>
-                        <td><StatusPill status={e.status} />{e.error_message && <div className="td-sub" style={{ color: 'var(--ng)' }}>{e.error_message}</div>}</td>
+                        <td style={{ minWidth: 230 }}><StatusPill status={e.status} />{e.error_message && <div className="td-sub" style={{ color: 'var(--ng)' }}>{e.error_message}</div>}</td>
                         <td className="num">{e.row_count ?? '—'}</td>
                         <td className="num muted">{formatExportSize(e.size_bytes)}</td>
-                        <td className="muted">{fmtDate(e.created_at)}</td>
+                        <td className="muted" style={{ whiteSpace: 'nowrap' }}>{fmtDate(e.created_at)}</td>
                         <td style={{ textAlign: 'right' }}>
                           <button type="button" className="btn btn-sm" disabled={e.status !== 'COMPLETED' || downloadingId !== null}
                             title={e.status !== 'COMPLETED' ? `Not downloadable — export is ${e.status.toLowerCase()}` : undefined}
@@ -238,7 +241,7 @@ export default function Reports() {
               disabled={generate.isPending || requiredParamsMissing(selected.code, params)}
               title={requiredParamsMissing(selected.code, params) ? 'Fill the required filter first' : undefined}
               onClick={() => generate.mutate()}>
-              {generate.isPending ? <span className="spinner" /> : <Icon name="zap" size={15} />}
+              {generate.isPending ? <span className="spinner" /> : <Icon name="report" size={15} />}
               {generate.isPending ? 'Generating…' : `Generate ${format}`}
             </button>
           </div>

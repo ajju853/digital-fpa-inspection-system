@@ -30,24 +30,47 @@ export default function CommandSearch({ user }: { user: User }) {
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const openRef = useRef(false);
+  openRef.current = open;
 
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+
+  // Close and hand focus back to whatever opened the dialog (trigger
+  // button, or the field the user was in when they pressed Ctrl+K).
+  // Navigation closes without returning — route focus takes over.
+  const close = (returnFocus = true) => {
+    setOpen(false);
+    if (returnFocus) {
+      const target = returnFocusRef.current ?? triggerRef.current;
+      requestAnimationFrame(() => target?.focus());
+    }
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setOpen((o) => !o);
+        if (openRef.current) close();
+        else setOpen(true);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (open) {
+      const prev = document.activeElement as HTMLElement | null;
+      returnFocusRef.current = prev && prev !== document.body ? prev : triggerRef.current;
       setQuery(''); setDebounced(''); setActive(0);
+      const prevOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
       requestAnimationFrame(() => inputRef.current?.focus());
+      return () => { document.body.style.overflow = prevOverflow; };
     }
   }, [open ]);
 
@@ -86,7 +109,7 @@ export default function CommandSearch({ user }: { user: User }) {
     if (!searching) return pages.slice(0, 9);
 
     const inspections: CmdItem[] = (inspQ.data?.data ?? []).map((r) => ({
-      key: `insp:${r.id}`, section: 'Inspections' as const, icon: 'clipboard',
+      key: `insp:${r.id}`, section: 'Inspections' as const, icon: 'inspections',
       title: r.inspection_number ?? r.id.slice(0, 8),
       sub: [r.machine?.code, r.part?.part_number, humanStatus(r.status)].filter(Boolean).join(' · '),
       to: `/inspections/${r.id}`,
@@ -98,7 +121,7 @@ export default function CommandSearch({ user }: { user: User }) {
         || (m.area?.name ?? '').toLowerCase().includes(needle))
       .slice(0, 6)
       .map((m) => ({
-        key: `mach:${m.id}`, section: 'Machines' as const, icon: 'factory',
+        key: `mach:${m.id}`, section: 'Machines' as const, icon: 'machine',
         title: m.code,
         sub: [m.name, m.area?.name, m.is_active ? 'Active' : 'Inactive'].filter(Boolean).join(' · '),
         to: '/machines',
@@ -110,12 +133,25 @@ export default function CommandSearch({ user }: { user: User }) {
 
   const go = (item: CmdItem | undefined) => {
     if (!item) return;
-    setOpen(false);
+    close(false);
     navigate(item.to);
   };
 
+  // Focus trap: Tab cycles input <-> result buttons inside the
+  // dialog instead of escaping to the page behind the backdrop.
+  const onDialogKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    if (e.key !== 'Tab') return;
+    const items = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
+      'input:not([disabled]), button:not([disabled])') ?? []);
+    if (items.length === 0) return;
+    const first = items[0]; const last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+
   const onInputKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') { e.preventDefault(); setOpen(false); }
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, items.length - 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
     else if (e.key === 'Enter') { e.preventDefault(); go(items[active]); }
@@ -131,7 +167,8 @@ export default function CommandSearch({ user }: { user: User }) {
 
   return (
     <>
-      <button type="button" className="cmdk-trigger" onClick={() => setOpen(true)}
+      <button type="button" ref={triggerRef} className="cmdk-trigger" onClick={() => setOpen(true)}
+        aria-haspopup="dialog" aria-expanded={open}
         aria-label="Search inspections, machines and pages" aria-keyshortcuts="Meta+K Control+K">
         <Icon name="search" size={16} />
         <span className="cmdk-trigger-text">Search…</span>
@@ -139,8 +176,9 @@ export default function CommandSearch({ user }: { user: User }) {
       </button>
 
       {open && (
-        <div className="cmdk-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
-          <div className="cmdk" role="dialog" aria-modal="true" aria-label="Command search">
+        <div className="cmdk-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+          <div ref={dialogRef} className="cmdk" role="dialog" aria-modal="true" aria-label="Command search"
+            onKeyDown={onDialogKey}>
             <div className="cmdk-input-row">
               <Icon name="search" size={18} />
               <input ref={inputRef} className="cmdk-input" value={query}
@@ -164,7 +202,7 @@ export default function CommandSearch({ user }: { user: User }) {
                       onMouseEnter={() => setActive(i)} onClick={() => go(item)}>
                       <span className="cmdk-item-icon"><Icon name={item.icon} size={16} /></span>
                       <span className="cmdk-item-text"><b>{item.title}</b><span>{item.sub}</span></span>
-                      <Icon name="chevR" size={15} />
+                      <Icon name="chevronRight" size={15} />
                     </button>
                   </div>
                 );
@@ -183,7 +221,7 @@ export default function CommandSearch({ user }: { user: User }) {
               )}
             </div>
             <div className="cmdk-foot">
-              <span><kbd className="cmdk-kbd">↑↓</kbd> Navigate</span>
+              <span><kbd className="cmdk-kbd"><Icon name="arrowUp" size={11} /><Icon name="arrowDown" size={11} /></kbd> Navigate</span>
               <span><kbd className="cmdk-kbd">Enter</kbd> Open</span>
               <span><kbd className="cmdk-kbd">Esc</kbd> Close</span>
             </div>

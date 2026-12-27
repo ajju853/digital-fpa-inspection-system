@@ -8,8 +8,7 @@ import FpaTriggersTab from './FpaTriggersTab';
 import { can } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonCards, SkeletonRows,
-  errText, fmtDate, fmtDay, timeAgo, titleCase, useToast,
-} from '../ui';
+  errText, fmtDate, fmtDay, timeAgo, titleCase, useToast, IconTile, areaIcon } from '../ui';
 import {
   ALERT_STATUSES, HEALTH_DISCLAIMER, SEVERITIES, alertActions, alertStatusPill,
   formatScore, handoverStatusPill, healthCategoryLabel, healthCategoryPill,
@@ -18,8 +17,8 @@ import {
   type AlertAction, type Handover, type HealthPeriod, type MachineHealth, type QualityAlert,
 } from '../intelligence';
 import { areaLabel, menuTop, splitAlertActions } from '../webUi';
+import { chartPalette, useThemeName } from '../theme';
 
-const tooltipStyle = { borderRadius: 12, border: '1px solid #262A26', background: '#14161A', boxShadow: '0 14px 30px -14px rgba(0,0,0,.65)', fontSize: 13, color: '#F1F2EF' };
 type Tab = 'alerts' | 'health' | 'handover' | 'change-fpa';
 
 function Kpi({ icon, label, value, sub, tint, color, delay }: {
@@ -52,18 +51,18 @@ export default function QualityIntelligence() {
         sub="Repeat-defect monitoring, machine quality-health ranking and shift handover — calculated by the backend from inspection records."
       />
       <div className="banner banner-warn" role="note">
-        <Icon name="alert" size={18} />
+        <Icon name="alertTriangle" size={18} />
         <div>
           <b>Proposed configuration — not official standards</b>
           Alert thresholds, health bands/weights and shift timings are DEMO/proposed values for Quality to
           configure. {HEALTH_DISCLAIMER}
         </div>
       </div>
-      <div className="tabs" role="tablist" aria-label="Quality intelligence sections" style={{ marginBottom: 20 }}>
-        {([['alerts', 'Repeat-Defect Monitoring', 'alert'],
-           ['health', 'Machine Health Ranking', 'factory'],
-           ['handover', 'Shift Handover', 'clock'],
-           ['change-fpa', 'Change-Trigger FPA', 'clipboard']] as const).map(([v, label, icon]) => (
+      <div className="tabs" role="tablist" aria-label="Quality intelligence sections" style={{ marginBottom: 20, borderRadius: 18 }}>
+        {([['alerts', 'Repeat-Defect Monitoring', 'alertTriangle'],
+           ['health', 'Machine Health Ranking', 'machine'],
+           ['handover', 'Shift Handover', 'handover'],
+           ['change-fpa', 'Change-Trigger FPA', 'change4m']] as const).map(([v, label, icon]) => (
           <button type="button" key={v} role="tab" aria-selected={tab === v}
             className={`tab ${tab === v ? 'active' : ''}`} onClick={() => setTab(v)}>
             <Icon name={icon} size={15} />{label}
@@ -85,6 +84,9 @@ const ACTION_LABEL: Record<AlertAction, string> = {
 };
 
 function AlertsTab({ canManage }: { canManage: boolean }) {
+  const theme = useThemeName();
+  const palette = chartPalette(theme);
+  const daylight = theme === 'daylight';
   const toast = useToast();
   const qc = useQueryClient();
   const [days, setDays] = useState(7);
@@ -167,28 +169,28 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
         {canManage && (
           <button type="button" className="btn btn-primary" disabled={runDetection.isPending}
             onClick={() => runDetection.mutate()}>
-            {runDetection.isPending ? <span className="spinner" /> : <Icon name="refresh" size={15} />}
+            {runDetection.isPending ? <span className="spinner" /> : <Icon name="sync" size={15} />}
             Run detection now
           </button>
         )}
       </div>
 
       <div className="kpi-grid" style={{ marginBottom: 0 }}>
-        <Kpi icon="alert" label="Active Alerts" value={String(d.active_alerts)} delay={0}
-          tint="#2A2110" color="#FBBF24"
+        <Kpi icon="alertTriangle" label="Active Alerts" value={String(d.active_alerts)} delay={0}
+          tint={daylight ? '#FBF0DA' : '#2A2110'} color={daylight ? '#92400E' : '#FBBF24'}
           sub={<>{sev.CRITICAL ?? 0} critical · {sev.HIGH ?? 0} high · {sev.MEDIUM ?? 0} medium · {sev.LOW ?? 0} low</>} />
-        <Kpi icon="zap" label="Escalated" value={String(d.escalated_alerts)} delay={70}
-          tint="#2A1414" color="#FF7A70" sub={<>Past escalation deadline or manually escalated</>} />
-        <Kpi icon="factory" label="Machines with Repeats" value={String(d.machine_wise_repeated_defects.length)} delay={140}
-          tint="#232A00" color="#DCFF00"
+        <Kpi icon="alertTriangle" label="Escalated" value={String(d.escalated_alerts)} delay={70}
+          tint={daylight ? '#FDE7E8' : '#2A1414'} color={daylight ? '#B4232A' : '#FF7A70'} sub={<>Past escalation deadline or manually escalated</>} />
+        <Kpi icon="machine" label="Machines with Repeats" value={String(d.machine_wise_repeated_defects.length)} delay={140}
+          tint={daylight ? '#F0F2EE' : 'rgba(255,255,255,.05)'} color={daylight ? '#4A4F4A' : '#A6ABA6'}
           sub={<>{d.machine_wise_repeated_defects.reduce((a, m) => a + m.repeat_ng_count, 0)} repeat NGs in open alerts</>} />
-        <Kpi icon="list" label="Unresolved Patterns" value={String(d.unresolved_patterns.length)} delay={210}
-          tint="#12261A" color="#3ECF6E" sub={<>Active defect patterns being tracked</>} />
+        <Kpi icon="template" label="Unresolved Patterns" value={String(d.unresolved_patterns.length)} delay={210}
+          tint={daylight ? '#DFF3E7' : '#12261A'} color={daylight ? '#166534' : '#3ECF6E'} sub={<>Active defect patterns being tracked</>} />
       </div>
 
-      <div className="grid-main">
-        <div className="stack">
-          <div className="card">
+      {/* Alerts table is full-width: inside the 2fr grid column its
+          900px table clipped the actions column at 1440px. */}
+      <div className="card">
             <div className="card-head">
               <div><h2>Open Alerts &amp; Escalations</h2>
                 <div className="sub">Repeat NG patterns from the backend detector — acknowledge or escalate, resolve with remarks, then close</div></div>
@@ -212,7 +214,7 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
                     hint="No repeat-defect alerts for this filter. Detection also runs automatically on inspection submission." />
                 : (
                   <div className="table-wrap" style={{ boxShadow: 'none' }}>
-                    <table>
+                    <table style={{ minWidth: 900 }}>
                       <thead><tr>
                         <th>Severity</th><th>Machine / Area</th><th>Checkpoint</th><th>Repeats</th>
                         <th>Status</th><th>Raised</th>{canManage && <th aria-label="Actions" />}
@@ -264,23 +266,25 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
                     </table>
                   </div>
                 )}
-          </div>
+      </div>
 
+      <div className="grid-main">
+        <div className="stack">
           <div className="card">
             <div className="card-head">
               <div><h2>Historical Trend</h2><div className="sub">Inspections with NG vs alerts raised, last {days} days</div></div>
             </div>
             {trend.every((t) => t['Inspections with NG'] === 0 && t['Alerts raised'] === 0)
-              ? <EmptyState icon="chart" title="No NG activity in this window" hint="Trend bars appear as inspections with NG verdicts are submitted." />
+              ? <EmptyState icon="analytics" title="No NG activity in this window" hint="Trend bars appear as inspections with NG verdicts are submitted." />
               : (
                 <ResponsiveContainer width="100%" height={230}>
                   <BarChart data={trend} margin={{ top: 8, right: 12, left: -14, bottom: 0 }} barCategoryGap="30%">
-                    <CartesianGrid strokeDasharray="3 6" stroke="#262A26" vertical={false} />
-                    <XAxis dataKey="date" tick={{ fontSize: 12, fill: '#8A8F8A' }} axisLine={false} tickLine={false} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#8A8F8A' }} axisLine={false} tickLine={false} />
-                    <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(220,255,0,.06)' }} />
-                    <Bar dataKey="Inspections with NG" fill="#FF3B30" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="Alerts raised" fill="#DCFF00" radius={[6, 6, 0, 0]} />
+                    <CartesianGrid strokeDasharray="3 6" stroke={palette.grid} vertical={false} />
+                    <XAxis dataKey="date" tick={{ fontSize: 12, fill: palette.axis }} axisLine={false} tickLine={false} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: palette.axis }} axisLine={false} tickLine={false} />
+                    <Tooltip contentStyle={palette.tooltip} cursor={{ fill: palette.grid }} />
+                    <Bar dataKey="Inspections with NG" fill={palette.ng} radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="Alerts raised" fill={palette.slate} radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               )}
@@ -293,12 +297,12 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
               <div><h2>Most Frequent NG Checkpoints</h2><div className="sub">Checkpoint codes as configured — last {days} days</div></div>
             </div>
             {d.most_frequent_ng_checkpoints.length === 0
-              ? <EmptyState icon="award" title="Zero NG verdicts" hint="No checkpoint failed in this window." />
+              ? <EmptyState icon="checkCircle" title="Zero NG verdicts" hint="No checkpoint failed in this window." />
               : d.most_frequent_ng_checkpoints.map((c) => (
                 <div key={c.checkpoint_code} className="mini-row">
                   <span className="tag mono">{c.checkpoint_code}</span>
                   <div className="bar-track" style={{ flex: 1 }} role="img" aria-label={`${c.ng_count} NG inspections`}>
-                    <div className="bar-fill" style={{ width: `${(c.ng_count / maxNg) * 100}%`, background: '#FF3B30' }} />
+                    <div className="bar-fill" style={{ width: `${(c.ng_count / maxNg) * 100}%`, background: palette.ng }} />
                   </div>
                   <b className="num">{c.ng_count}</b>
                 </div>
@@ -309,7 +313,7 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
               <div><h2>Machine-wise Repeated Defects</h2><div className="sub">Open alerts per machine</div></div>
             </div>
             {d.machine_wise_repeated_defects.length === 0
-              ? <EmptyState icon="factory" title="No machine repeats" hint="No machine currently has an open repeat-defect alert." />
+              ? <EmptyState icon="machine" title="No machine repeats" hint="No machine currently has an open repeat-defect alert." />
               : d.machine_wise_repeated_defects.map((m) => (
                 <div key={m.machine_code} className="mini-row">
                   <span className="td-main mono">{m.machine_code}</span>
@@ -382,6 +386,8 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
 /* ================= Machine health ranking + trend ================= */
 
 function HealthTab() {
+  const theme = useThemeName();
+  const palette = chartPalette(theme);
   const [period, setPeriod] = useState<HealthPeriod>('WEEKLY');
   const [selected, setSelected] = useState<MachineHealth | null>(null);
   const health = useQuery({
@@ -425,10 +431,10 @@ function HealthTab() {
             <div className="sub">Backend-calculated quality-health indicator — see the configuration note above.</div></div>
         </div>
         {ranking.length === 0
-          ? <EmptyState icon="factory" title="No machines to rank" hint="Machines appear here once master data exists." />
+          ? <EmptyState icon="machine" title="No machines to rank" hint="Machines appear here once master data exists." />
           : (
             <div className="table-wrap" style={{ boxShadow: 'none' }}>
-              <table>
+              <table style={{ minWidth: 900 }}>
                 <thead><tr>
                   <th>#</th><th>Machine</th><th>Area</th><th style={{ minWidth: 190 }}>Score</th>
                   <th>Category</th><th>Inspections</th><th aria-label="Trend" />
@@ -449,7 +455,7 @@ function HealthTab() {
                               <div className="bar-track" style={{ flex: 1 }} role="img"
                                 aria-label={`Health score ${formatScore(r.score)} of 100`}>
                                 <div className="bar-fill"
-                                  style={{ width: `${scoreBarWidth(r.score)}%`, background: scoreColor(r.score) }} />
+                                  style={{ width: `${scoreBarWidth(r.score)}%`, background: scoreColor(r.score, theme === 'daylight') }} />
                               </div>
                               <b className="num">{formatScore(r.score)}</b>
                             </div>
@@ -458,7 +464,7 @@ function HealthTab() {
                       <td><Pill cls={healthCategoryPill(r.category)}>{healthCategoryLabel(r.category)}</Pill></td>
                       <td className="num">{r.inspection_count}</td>
                       <td><button type="button" className="btn btn-sm" onClick={(e) => { e.stopPropagation(); setSelected(r); }}>
-                        <Icon name="chart" size={14} /> Trend</button></td>
+                        <Icon name="analytics" size={14} /> Trend</button></td>
                     </tr>
                   ))}
                 </tbody>
@@ -478,21 +484,21 @@ function HealthTab() {
               <div className="sub">{selected ? 'Recorded health scores over time (append-only history)' : 'Select a machine above to see its trend'}</div></div>
           </div>
           {!selected
-            ? <EmptyState icon="chart" title="No machine selected" hint="Click any ranking row to load its recorded score history." />
+            ? <EmptyState icon="analytics" title="No machine selected" hint="Click any ranking row to load its recorded score history." />
             : history.isLoading ? <SkeletonRows rows={3} />
             : history.isError ? <ErrorState error={history.error} onRetry={() => history.refetch()} />
             : points.length === 0
-              ? <EmptyState icon="chart" title="No scored history yet"
+              ? <EmptyState icon="analytics" title="No scored history yet"
                   hint="History points are recorded when scores are computed; insufficient-data periods have no score to plot." />
               : (
                   <ResponsiveContainer width="100%" height={220}>
                     <LineChart data={points} margin={{ top: 8, right: 12, left: -14, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 6" stroke="#262A26" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#8A8F8A' }} axisLine={false} tickLine={false} />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: '#8A8F8A' }} axisLine={false} tickLine={false} />
-                      <Tooltip contentStyle={tooltipStyle} />
-                      <Line type="monotone" dataKey="score" name="Health score" stroke="#DCFF00"
-                        strokeWidth={2.6} dot={{ r: 3.5, fill: '#DCFF00', stroke: '#0B0C0B' }} />
+                      <CartesianGrid strokeDasharray="3 6" stroke={palette.grid} vertical={false} />
+                      <XAxis dataKey="label" tick={{ fontSize: 12, fill: palette.axis }} axisLine={false} tickLine={false} />
+                      <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: palette.axis }} axisLine={false} tickLine={false} />
+                      <Tooltip contentStyle={palette.tooltip} />
+                      <Line type="monotone" dataKey="score" name="Health score" stroke={palette.primary}
+                        strokeWidth={2.6} dot={{ r: 3.5, fill: palette.primary, stroke: theme === 'daylight' ? '#FFFFFF' : '#121412' }} />
                     </LineChart>
                   </ResponsiveContainer>
               )}
@@ -510,9 +516,10 @@ function HealthTab() {
           {areas.isLoading ? <SkeletonRows rows={3} />
             : areas.isError ? <ErrorState error={areas.error} onRetry={() => areas.refetch()} />
             : (areas.data?.areas ?? []).length === 0
-              ? <EmptyState icon="factory" title="No area data" hint="Area comparison appears once machines are scored." />
+              ? <EmptyState icon="area" title="No area data" hint="Area comparison appears once machines are scored." />
               : (areas.data!.areas).map((a) => (
                 <div key={a.area_code} className="mini-row">
+                  <IconTile name={areaIcon({ code: a.area_code, name: a.area_name })} size={36} iconSize={19} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="td-main">{a.area_name ?? a.area_code}</div>
                     <div className="td-sub">{a.machines} machines · {a.insufficient_data} insufficient data ·{' '}
@@ -520,7 +527,7 @@ function HealthTab() {
                   </div>
                   {a.average_score === null
                     ? <Pill cls="pill-muted">Insufficient data</Pill>
-                    : <b className="num" style={{ color: scoreColor(a.average_score), fontSize: 17 }}>
+                    : <b className="num" style={{ color: scoreColor(a.average_score, theme === 'daylight'), fontSize: 17 }}>
                         {formatScore(a.average_score)}</b>}
                 </div>
               ))}
@@ -619,7 +626,7 @@ function HandoverTab({ canManage, meId }: { canManage: boolean; meId?: string })
                       </button>
                       <button type="button" className="btn" disabled={generateDue.isPending}
                         onClick={() => generateDue.mutate()}>
-                        {generateDue.isPending ? <span className="spinner" /> : <Icon name="refresh" size={15} />}
+                        {generateDue.isPending ? <span className="spinner" /> : <Icon name="sync" size={15} />}
                         Generate all due
                       </button>
                     </>
@@ -645,7 +652,7 @@ function HandoverTab({ canManage, meId }: { canManage: boolean; meId?: string })
             ? <EmptyState icon="clock" title="No handovers yet" hint="Generate one for a completed shift above, or use “Generate all due”." />
             : (
               <div className="table-wrap" style={{ boxShadow: 'none' }}>
-                <table>
+                <table style={{ minWidth: 900 }}>
                   <thead><tr>
                     <th>Shift</th><th>Period</th><th>Summary</th><th>Status</th><th>Acknowledged</th>
                     <th aria-label="Actions" />
@@ -742,7 +749,7 @@ function HandoverDetail({ h, onPdf, pdfBusy }: { h: Handover; onPdf: () => void;
         <b>{h.shift_name ?? 'Shift'}</b>
         {h.shift_is_demo && <Pill cls="pill-warn">DEMO timing</Pill>}
         <Pill cls={handoverStatusPill(h.status)}>{titleCase(h.status)}</Pill>
-        <span className="muted">{h.area_name ?? h.area_code ?? ''} · {fmtDate(h.period_start)} → {fmtDate(h.period_end)}</span>
+        <span className="muted">{h.area_name ?? h.area_code ?? ''} · {fmtDate(h.period_start)} <Icon name="arrowRight" size={12} /> {fmtDate(h.period_end)}</span>
         <span style={{ flex: 1 }} />
         <button type="button" className="btn btn-sm" disabled={pdfBusy} onClick={onPdf}>
           {pdfBusy ? <span className="spinner" /> : <Icon name="download" size={14} />} Download PDF

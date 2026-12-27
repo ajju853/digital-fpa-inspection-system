@@ -57,11 +57,12 @@ export default function Gauges() {
     enabled: tab === 'all' || manage,
     placeholderData: keepPreviousData, // no skeleton flash per keystroke
   });
-  // Accurate expired total for the banner (page-1 count undercounts >200).
+  // Accurate expired total for the banner for EVERY role: status filter
+  // is gauges:read (the /expired report is manage-only), and a page-1
+  // count undercounts >200 / inherits the current search+filter.
   const expiredTotal = useQuery({
     queryKey: ['gauges-expired-total'],
-    queryFn: () => api<Page<Gauge>>(`/gauges/expired${qs({ page_size: 1 })}`),
-    enabled: manage,
+    queryFn: () => api<Page<Gauge>>(`/gauges${qs({ status: 'EXPIRED', page_size: 1 })}`),
   });
   const history = useQuery({
     queryKey: ['gauge-history', detailFor?.id],
@@ -174,16 +175,23 @@ export default function Gauges() {
 
   const rows = useMemo(() => {
     const data = gauges.data?.data ?? [];
-    if (tab === 'all') return data; // q + status applied server-side
     const needle = search.trim().toLowerCase();
-    if (!needle) return data;
-    return data.filter((g) => `${g.code} ${g.name} ${g.gauge_type} ${g.serial_number ?? ''}`
-      .toLowerCase().includes(needle));
+    const filtered = tab === 'all' || !needle ? data // q + status applied server-side
+      : data.filter((g) => `${g.code} ${g.name} ${g.gauge_type} ${g.serial_number ?? ''}`
+        .toLowerCase().includes(needle));
+    // Action-needed first: expired gauges were buried last by code order
+    // even though the banner above warns about them.
+    const rank = (g: (typeof filtered)[number]) =>
+      !g.is_active ? 4 : g.calibration_status === 'EXPIRED' ? 0
+        : g.calibration_status === 'NO_CALIBRATION' ? 1 : 2;
+    return [...filtered].sort((a, b) => rank(a) - rank(b)
+      || (a.calibration_due_date ?? '9999').localeCompare(b.calibration_due_date ?? '9999')
+      || a.code.localeCompare(b.code, undefined, { numeric: true }));
   }, [gauges.data, search, tab]);
 
-  const expiredCount = manage
-    ? (expiredTotal.data?.total ?? 0)
-    : (gauges.data?.data ?? []).filter((g) => g.calibration_status === 'EXPIRED').length;
+  // Unknown is not zero: while loading / on error the banner must not
+  // silently claim "no expired gauges" (false zero).
+  const expiredCount = expiredTotal.data?.total ?? null;
   const total = gauges.data?.total ?? 0;
 
   function openForm(g: Gauge | 'new') {
@@ -213,6 +221,7 @@ export default function Gauges() {
 
   return (
     <>
+      <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
       <PageHead title="Gauge Calibration"
         sub="Gauge master · calibration validity is enforced by the server — expired gauges cannot be used in inspections"
         actions={manage ? (
@@ -221,11 +230,22 @@ export default function Gauges() {
           </button>
         ) : undefined} />
 
-      {expiredCount > 0 && (
-        <div className="banner banner-warn"><Icon name="alert" size={18} />
+      {expiredCount !== null && expiredCount > 0 && (
+        <div className="banner banner-warn" role="alert"><Icon name="alertTriangle" size={18} />
           <div><b>{expiredCount} gauge(s) calibration expired</b>
             They are blocked from inspection use until renewed.</div>
         </div>
+      )}
+      {expiredTotal.isError && (
+        <div className="banner banner-ng" role="alert"><Icon name="alertTriangle" size={18} />
+          <div><b>Expired-gauge count could not be loaded</b>
+            Do not assume zero expired gauges. {errText(expiredTotal.error)}{' '}
+            <button type="button" className="btn btn-sm" onClick={() => expiredTotal.refetch()}>Retry</button></div>
+        </div>
+      )}
+      {expiredTotal.isLoading && (
+        <p className="muted small" role="status" style={{ margin: '0 0 12px' }}>
+          Checking for expired gauges…</p>
       )}
 
       <div className="toolbar">
@@ -259,7 +279,7 @@ export default function Gauges() {
         {manage && (
           <button type="button" className="btn btn-sm" disabled={reminders.isPending}
             onClick={() => reminders.mutate()}>
-            <Icon name="bell" size={14} /> {reminders.isPending ? 'Sending…' : 'Run expiry reminders'}
+            <Icon name="alerts" size={14} /> {reminders.isPending ? 'Sending…' : 'Run expiry reminders'}
           </button>
         )}
         <div className="search-box grow" style={{ maxWidth: 300, marginLeft: 'auto' }}>
@@ -295,13 +315,13 @@ export default function Gauges() {
       {gauges.isLoading ? <SkeletonRows rows={8} />
         : gauges.isError ? <ErrorState error={gauges.error} onRetry={() => gauges.refetch()} />
         : rows.length === 0 ? (
-          <EmptyState icon="award"
+          <EmptyState icon="gauge"
             title={tab === 'expired' ? 'No expired gauges' : tab === 'upcoming' ? 'Nothing due in this window' : 'No gauges match'}
             hint={tab === 'all' && manage && !search.trim() && statusFilter === 'ALL'
               ? 'Register the first gauge with its calibration certificate and due date.'
               : 'Try another search, status or window.'} />
         ) : (
-          <div className="table-wrap"><table>
+          <div className="table-wrap"><table style={{ minWidth: 1100 }}>
             <thead><tr>
               <th>Gauge ID</th><th>Gauge</th><th>Range</th><th>Certificate</th>
               <th>Calibration due</th><th>Status</th>
@@ -336,7 +356,7 @@ export default function Gauges() {
                             setRenewForm({ certificate_number: '', calibration_date: '',
                               due_date: '', calibrated_by: '', notes: '' });
                           }}>
-                          <Icon name="refresh" size={14} /> Renew
+                          <Icon name="sync" size={14} /> Renew
                         </button>
                       )}
                       {manage && <button type="button" className="btn btn-sm" onClick={() => openForm(g)}>Edit</button>}
@@ -405,10 +425,10 @@ export default function Gauges() {
                       onChange={(e) => setForm({ ...form, calibrated_by: e.target.value })} /></div>
                   <div className="field"><label htmlFor="gauge-cal-date">Last calibration date</label>
                     <input id="gauge-cal-date" className="input" type="date" lang="en-GB" max={utcToday()} value={form.last_calibration_date}
-                      onChange={(e) => setForm({ ...form, last_calibration_date: e.target.value })} /></div>
+                      onChange={(e) => setForm({ ...form, last_calibration_date: e.target.value })} /><span className="hint">DD/MM/YYYY</span></div>
                   <div className="field"><label htmlFor="gauge-due-date">Calibration due date</label>
                     <input id="gauge-due-date" className="input" type="date" lang="en-GB" value={form.calibration_due_date}
-                      onChange={(e) => setForm({ ...form, calibration_due_date: e.target.value })} /></div>
+                      onChange={(e) => setForm({ ...form, calibration_due_date: e.target.value })} /><span className="hint">DD/MM/YYYY</span></div>
                 </>
               )}
               <div className="field full"><label htmlFor="gauge-notes">Notes (optional)</label>
@@ -446,10 +466,10 @@ export default function Gauges() {
                   onChange={(e) => setRenewForm({ ...renewForm, calibrated_by: e.target.value })} /></div>
               <div className="field"><label htmlFor="renew-date">Calibration date</label>
                 <input id="renew-date" className="input" type="date" lang="en-GB" max={utcToday()} value={renewForm.calibration_date}
-                  onChange={(e) => setRenewForm({ ...renewForm, calibration_date: e.target.value })} /></div>
+                  onChange={(e) => setRenewForm({ ...renewForm, calibration_date: e.target.value })} /><span className="hint">DD/MM/YYYY</span></div>
               <div className="field"><label htmlFor="renew-due">Due date</label>
                 <input id="renew-due" className="input" type="date" lang="en-GB" value={renewForm.due_date}
-                  onChange={(e) => setRenewForm({ ...renewForm, due_date: e.target.value })} /></div>
+                  onChange={(e) => setRenewForm({ ...renewForm, due_date: e.target.value })} /><span className="hint">DD/MM/YYYY</span></div>
               <div className="field full"><label htmlFor="renew-notes">Notes (optional)</label>
                 <input id="renew-notes" className="input" value={renewForm.notes}
                   onChange={(e) => setRenewForm({ ...renewForm, notes: e.target.value })} /></div>
@@ -477,7 +497,7 @@ export default function Gauges() {
             : (history.data ?? []).length === 0
               ? <p className="muted">No calibration records yet.</p>
               : (
-                <div className="table-wrap"><table>
+                <div className="table-wrap"><table style={{ minWidth: 680 }}>
                   <thead><tr><th>Certificate</th><th>Calibrated</th><th>Due</th>
                     <th>Agency</th><th>Attachment</th></tr></thead>
                   <tbody>
@@ -519,7 +539,7 @@ export default function Gauges() {
             : (usage.data?.data ?? []).length === 0
               ? <p className="muted">This gauge has not been used in an inspection yet.</p>
               : (
-                <div className="table-wrap"><table>
+                <div className="table-wrap"><table style={{ minWidth: 680 }}>
                   <thead><tr><th>Inspection</th><th>Checkpoint</th><th>Measurement</th>
                     <th>Validity at use</th><th>Used at</th></tr></thead>
                   <tbody>

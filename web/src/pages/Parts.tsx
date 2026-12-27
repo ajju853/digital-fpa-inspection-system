@@ -84,6 +84,7 @@ export default function Parts() {
 
   return (
     <>
+      <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
       <PageHead title="Parts" sub="Part numbers and engineering revisions inspected at First Piece Approval"
         actions={manage ? <button type="button" className="btn btn-primary" onClick={openNew}><Icon name="plus" size={15} /> Add Part</button> : undefined} />
       <div className="toolbar">
@@ -95,7 +96,7 @@ export default function Parts() {
       </div>
 
       {(q.data?.total ?? 0) > (q.data?.data.length ?? 0) && (
-        <div className="banner banner-warn"><Icon name="alert" size={18} />
+        <div className="banner banner-warn"><Icon name="alertTriangle" size={18} />
           <div><b>Showing first {q.data?.data.length} of {q.data?.total} parts</b>Search applies to this loaded set only.</div>
         </div>
       )}
@@ -105,10 +106,10 @@ export default function Parts() {
           ? (search.trim()
             ? <EmptyState icon="search" title="No parts match" hint={`Nothing matches “${search.trim()}” in the loaded parts. Check the spelling or clear the search.`}
                 action={<button type="button" className="btn" onClick={() => setSearch('')}><Icon name="x" size={14} /> Clear search</button>} />
-            : <EmptyState icon="box" title="No parts yet" hint={manage ? 'Add the first part number — inspectors pick part + revision when starting an FPA.' : 'Parts are added by Quality Engineers and Managers.'}
+            : <EmptyState icon="part" title="No parts yet" hint={manage ? 'Add the first part number — inspectors pick part + revision when starting an FPA.' : 'Parts are added by Quality Engineers and Managers.'}
                 action={manage ? <button type="button" className="btn btn-primary" onClick={openNew}><Icon name="plus" size={15} /> Add Part</button> : undefined} />)
           : (
-            <div className="table-wrap"><table>
+            <div className="table-wrap"><table style={{ minWidth: 920 }}>
               <thead><tr><th>Part Number</th><th>Name</th><th>Revisions</th><th>Status</th>{manage && <th style={{ textAlign: 'right' }}>Actions</th>}</tr></thead>
               <tbody>
                 {rows.map((p) => (
@@ -119,7 +120,7 @@ export default function Parts() {
                       const sorted = [...p.revisions].sort((a, b) =>
                         Number(b.is_current) - Number(a.is_current) || a.revision_code.localeCompare(b.revision_code));
                       return <>{sorted.slice(0, 4).map((r) => (
-                        <span key={r.id} className="tag" style={r.is_current ? { background: 'var(--ok-bg)', color: 'var(--ok)' } : undefined}>
+                        <span key={r.id} className="tag" style={{ margin: '0 6px 4px 0', ...(r.is_current ? { background: 'var(--ok-bg)', color: 'var(--ok)' } : {}) }}>
                           Rev {r.revision_code}{r.is_current ? ' · current' : ''}
                         </span>))}
                         {sorted.length > 4 && <span className="tag" title={sorted.slice(4).map((r) => `Rev ${r.revision_code}`).join(', ')}>+{sorted.length - 4} more</span>}</>;
@@ -128,9 +129,9 @@ export default function Parts() {
                     {manage && <td><div className="row-actions">
                       <button type="button" className="btn btn-sm" onClick={() => openRev(p)}><Icon name="plus" size={13} /> Revision</button>
                       <span className="menu-wrap">
-                        <button type="button" className="btn btn-sm" aria-haspopup="menu" aria-expanded={menu?.part.id === p.id}
+                        <button type="button" className="btn btn-sm" style={{ minWidth: 40, minHeight: 36, justifyContent: 'center' }} aria-haspopup="menu" aria-expanded={menu?.part.id === p.id}
                           aria-label={`More actions for ${p.part_number}`} title="More actions" onClick={(e) => toggleMenu(e, p)}>
-                          <Icon name="dots" size={15} />
+                          <Icon name="moreVertical" size={15} />
                         </button>
                       </span>
                     </div></td>}
@@ -145,7 +146,7 @@ export default function Parts() {
           style={{ top: menu.top, right: menu.right, maxWidth: 'min(320px, calc(100vw - 16px))' }}>
           <button type="button" role="menuitem" className="menu-item"
             onClick={() => { const part = menu.part; setMenu(null); openEdit(part); }}>
-            <Icon name="list" size={15} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>Edit {menu.part.part_number}</span>
+            <Icon name="pencil" size={15} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>Edit {menu.part.part_number}</span>
           </button>
           <button type="button" role="menuitem" className={`menu-item ${menu.part.is_active ? 'danger' : ''}`}
             disabled={toggle.isPending && toggle.variables?.id === menu.part.id}

@@ -2,7 +2,7 @@
  * Obsidian Lime: centred title, white-active pills, date groups of
  * charcoal rows with status pills. */
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
 import { useApp } from '../../src/lib/store';
@@ -23,7 +23,7 @@ const FILTERS: { value: string; label: string }[] = [
   { value: 'DRAFT', label: 'Draft' },
   { value: 'APPROVED', label: 'Approved' },
   { value: 'REJECTED', label: 'Rejected' },
-  { value: 'UNDER_REVIEW', label: 'Review' },
+  { value: 'UNDER_REVIEW,SUBMITTED,PENDING', label: 'Review' },
 ];
 
 type Row =
@@ -81,38 +81,37 @@ export default function History() {
   }, [items]);
   return (
     <Screen>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, paddingHorizontal: S.md, paddingTop: insets.top + 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, paddingHorizontal: S.md, paddingTop: insets.top + 8, width: '100%', maxWidth: 760, alignSelf: 'center' }}>
         <View style={{ width: 48 }} />
         <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, flexShrink: 1, textAlign: 'center' }}>History</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Reset filter to All" onPress={() => setFilter('ALL')}
           style={({ pressed }) => ({ width: 48, height: 48, minHeight: 48, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.85 : 1 })}>
-          <Icon name="sliders" size={21} color={filter === 'ALL' ? C.muted : C.primary} strokeWidth={2} />
-          {filter !== 'ALL' ? <View style={{ position: 'absolute', top: 9, right: 9, width: 8, height: 8, borderRadius: 4, backgroundColor: C.primary }} /> : null}
+          <Icon name="sliders" size={21} color={filter === 'ALL' ? C.muted : C.text} />
+          {filter !== 'ALL' ? <View style={{ position: 'absolute', top: 9, right: 9, width: 8, height: 8, borderRadius: 4, backgroundColor: C.amber }} /> : null}
         </Pressable>
       </View>
       {/* Segmented pill: fits at normal widths, scrolls horizontally
           (never wraps) when font scaling needs more room. */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }}
-        contentContainerStyle={{ paddingLeft: S.md, paddingRight: S.md + 24, paddingVertical: S.md }}>
-        <View style={{ flexDirection: 'row', gap: 8, paddingRight: 4 }}>
+      <View style={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: S.md, paddingVertical: S.md }}>
+        <View style={{ flexDirection: 'row', gap: 6 }}>
           {FILTERS.map((f) => {
             const selected = filter === f.value;
             return (
               <Pressable key={f.value} accessibilityRole="button" accessibilityLabel={`Filter ${f.label}`} accessibilityState={{ selected }} onPress={() => setFilter(f.value)}
-                style={({ pressed }) => ({ minWidth: 76, minHeight: 48, paddingHorizontal: 16, justifyContent: 'center', alignItems: 'center', borderRadius: 999, borderWidth: 1, borderColor: selected ? C.white : C.border, backgroundColor: selected ? C.white : C.card, opacity: pressed ? 0.85 : 1 })}>
-                <Text maxFontSizeMultiplier={1.3} style={{ color: selected ? C.onNested : C.muted, fontWeight: '800', fontSize: 13.5 }}>{f.label}</Text>
+                style={({ pressed }) => ({ flex: 1, minHeight: 48, paddingHorizontal: 2, justifyContent: 'center', alignItems: 'center', borderRadius: 999, borderWidth: 1, borderColor: selected ? C.white : C.border, backgroundColor: selected ? C.white : C.card, opacity: pressed ? 0.85 : 1 })}>
+                <Text maxFontSizeMultiplier={1.3} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: selected ? C.onNested : C.muted, fontWeight: '800', fontSize: 11.5, letterSpacing: -0.2 }}>{f.label}</Text>
               </Pressable>);
           })}
         </View>
-      </ScrollView>
-      {error ? <View style={{ paddingHorizontal: S.md }}><ErrorBox message={error} onRetry={() => load(filter)} /></View> : null}
-      <FlatList data={rows} keyExtractor={(r) => r.key} contentContainerStyle={{ padding: S.md, paddingTop: 0, paddingBottom: 120 }}
+      </View>
+      {error ? <View style={{ paddingHorizontal: S.md, width: '100%', maxWidth: 760, alignSelf: 'center' }}><ErrorBox message={error} onRetry={() => load(filter)} /></View> : null}
+      <FlatList data={rows} keyExtractor={(r) => r.key} contentContainerStyle={{ padding: S.md, paddingTop: 0, paddingBottom: 120 + insets.bottom, width: '100%', maxWidth: 760, alignSelf: 'center' }}
         ListHeaderComponent={drafts.length ? (
           <View style={{ marginBottom: S.md }}>
             <Card accessibilityLabel={`Drafts on this device, ${drafts.length}. Open drafts and sync queue`}
               onPress={() => router.push('/offline-drafts')}
               style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, borderColor: outbox.length ? C.amber : C.border, backgroundColor: C.card }}>
-              <IconTile name="wifiOff" size={44} iconSize={22} radius={22} bg={outbox.length ? C.amberBg : C.slateBg} color={outbox.length ? C.amber : C.muted} />
+              <IconTile name="wifiOff" size={44} iconSize={22} radius={12} bg={outbox.length ? C.amberBg : C.slateBg} color={outbox.length ? C.amber : C.muted} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2 }}>Drafts on this device ({drafts.length})</Text>
                 <Text style={{ color: outbox.length ? C.amber : C.muted, fontWeight: '700', fontSize: 13, marginTop: 2, lineHeight: 18 }}>
@@ -125,7 +124,7 @@ export default function History() {
               <Card key={d.localId} accessibilityLabel={`Resume draft ${draftLabel(d)}`}
                 onPress={() => { setDraft(d); router.push(d.part && d.revision ? '/summary' : '/part-info'); }}
                 style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
-                <IconTile name="clipboard" size={42} iconSize={21} radius={21} bg={d.queuedSubmit ? C.amberBg : C.slateBg} color={d.queuedSubmit ? C.amber : C.muted} />
+                <IconTile name="inspections" size={42} iconSize={21} radius={12} bg={d.queuedSubmit ? C.amberBg : C.slateBg} color={d.queuedSubmit ? C.amber : C.muted} />
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ color: C.text, fontWeight: '800', lineHeight: 20 }}>{draftLabel(d)}</Text>
                   <Text style={{ color: C.muted, fontWeight: '600', fontSize: 12.5, marginTop: 2, lineHeight: 17 }}>
@@ -142,9 +141,11 @@ export default function History() {
             </View>
           </View>
         ) : null}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(filter)} tintColor={C.primary} />}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(filter)} tintColor={C.muted} />}
         onEndReached={() => { if (hasMore && cursor && !loading) load(filter, cursor); }} onEndReachedThreshold={0.4}
-        ListEmptyComponent={loading ? <><Skeleton /><Skeleton /><Skeleton /></> : <EmptyState icon="history" title="Nothing here" hint={canInspect ? 'Inspections you create will appear here.' : 'No inspections match this filter.'} actionTitle={canInspect ? 'Start inspection' : undefined} onAction={canInspect ? () => router.push('/scan-qr') : undefined} />}
+        ListEmptyComponent={loading ? <><Skeleton /><Skeleton /><Skeleton /></> : error ? null : filter !== 'ALL'
+          ? <EmptyState icon="history" title={`No ${FILTERS.find((f) => f.value === filter)?.label ?? ''} inspections`} hint="Nothing matches this filter yet — pending and submitted inspections appear under Review." actionTitle="Show all" onAction={() => setFilter('ALL')} />
+          : <EmptyState icon="history" title="Nothing here" hint={canInspect ? 'Inspections you create will appear here.' : 'No inspections match this filter.'} actionTitle={canInspect ? 'Start inspection' : undefined} onAction={canInspect ? () => router.push('/(tabs)/scan') : undefined} />}
         renderItem={({ item: row }) => {
           if (row.type === 'header') {
             return <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontWeight: '800', letterSpacing: 1.1, textTransform: 'uppercase', marginTop: S.md, marginBottom: S.sm }}>{row.label}</Text>;

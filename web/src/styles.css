@@ -667,7 +667,7 @@ input[type="date"].input{min-width:158px}
    Palette: Obsidian #121412 ground · Charcoal #1C1F1C panels ·
    Acid-Lime #DCFF00 brand/active/primary (black text) ·
    Pure White nested cards ONLY (hero/login/decision) ·
-   OK #16A34A + ✓ · NG #FF3B30 + ✕ · Review amber #FBBF24.
+   OK #16A34A + check · NG #FF3B30 + x · Review amber #FBBF24.
    Factory Safety Rule: lime is brand/hero only, never a
    pass/fail signal. Tabular numerals on every count/ID/%.
    ============================================================ */
@@ -898,7 +898,7 @@ tbody tr:hover{background:#222622}
 .td-sub{color:var(--muted)}
 .pager{color:var(--muted)}
 
-/* ---------- pills & tags: dark tints, AA text, ✓ / ✕ ---------- */
+/* ---------- pills & tags: dark tints, AA text, check / x ---------- */
 .pill{font-weight:700}
 .pill-ok{background:rgba(22,163,74,.20);color:#4ADE80}
 .pill-ng{background:rgba(255,59,48,.18);color:#FF9D94}
@@ -906,9 +906,12 @@ tbody tr:hover{background:#222622}
 .pill-info{background:rgba(220,255,0,.14);color:#E8FF66}
 .pill-muted{background:#2A2E2A;color:#C6CEC2}
 .pill-grad{background:var(--lime);color:#0B0C0B}
-/* OK always ✓, NG always ✕ — never colour alone (safety rule). */
-.pill-ok::before{content:'✓';font-weight:850}
-.pill-ng::before{content:'✕';font-weight:850}
+/* OK always check, NG always x — never colour alone (safety rule).
+   Monoline SVG masks, not raw Unicode glyphs (OS font drift). */
+.pill-ok::before,.pill-ng::before{content:'';width:11px;height:11px;flex:0 0 auto;
+  background:currentColor;-webkit-mask:center/contain no-repeat;mask:center/contain no-repeat}
+.pill-ok::before{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")}
+.pill-ng::before{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E")}
 .pill-ok .pill-dot,.pill-ng .pill-dot{display:none}
 .tag{background:#2A2E2A;color:#E8FF66}
 
@@ -1087,3 +1090,828 @@ details.disclaimer summary{color:#F2F4F0}
   .sidebar .nav-item{flex:0 0 auto;width:100%}
   .user-chip{display:flex}
 }
+
+/* ============================================================
+   Obsidian Lime v2 — factory-grade restraint (supersedes v1 layers
+   above by cascade order; page sheets refine their own screens).
+   Lime budget per screen: ONE hero + primary CTA + active nav.
+   Everything secondary (icons, outlines, timestamps, neutral
+   badges, links, info states) is neutral grey. OK is always
+   green, NG red, review amber, Draft grey — lime is never a
+   status. Flat #121412 canvas (no olive tint, no fuzzy glows):
+   crisp 1px outlines, tight elevation only.
+   Fonts are local stacks only — NO external fetch (offline LAN):
+   Plus Jakarta Sans display / Roboto body / Roboto Mono numerals
+   / Noto Sans Devanagari, each with system fallbacks, used when
+   installed on the device; nothing is downloaded.
+   Daylight: [data-theme="daylight"] token swap + shell overrides
+   below (Settings toggle, per-device). TV/login stay obsidian.
+   ============================================================ */
+:root{
+  --canvas:#121412; --card:#1C1C1C; --card-2:#242424;
+  --bg:var(--canvas); --surface:var(--card); --surface2:var(--card-2);
+  --obsidian:#121412; --charcoal:#1C1C1C; --navy:#101010;
+  --ink:#FFFFFF; --text:#F2F2F0; --muted:#B0B5B0; --faint:#A6ABA6;
+  --secondary:#A6ABA6; --outline:rgba(255,255,255,.12);
+  --border:rgba(255,255,255,.12); --border-strong:rgba(255,255,255,.22);
+  --primary:#DCFF00; --primary-dark:#DCFF00; --primary-tint:rgba(255,255,255,.06);
+  --teal:#A6ABA6; --cyan:#A6ABA6; --sky:#A6ABA6; --info:#A6ABA6;
+  --info-bg:rgba(255,255,255,.07); --grad:#DCFF00;
+  --shadow-sm:0 1px 2px rgba(0,0,0,.45);
+  --shadow-md:0 4px 14px -6px rgba(0,0,0,.55);
+  --shadow-lg:0 18px 44px -16px rgba(0,0,0,.7);
+  --font-display:'Plus Jakarta Sans','Roboto',system-ui,-apple-system,'Segoe UI','Noto Sans Devanagari',sans-serif;
+  --font-body:'Roboto','Plus Jakarta Sans',system-ui,-apple-system,'Segoe UI','Noto Sans Devanagari',sans-serif;
+  --font-mono:'Roboto Mono',ui-monospace,'SF Mono',Consolas,'Noto Sans Devanagari',monospace;
+}
+html{background:var(--canvas)}
+body{background:var(--canvas);color:var(--text);font-family:var(--font-body)}
+h1,h2,h3,.brand-name,.kpi-value,.grade-hero,.page-head h1{font-family:var(--font-display)}
+.mono,.setting-key,.qr-payload,code,kbd{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+a{color:var(--text);text-decoration:underline;text-underline-offset:3px;text-decoration-color:rgba(255,255,255,.35)}
+a:hover{color:#fff;text-decoration-color:#fff}
+::selection{background:#fff;color:#121412}
+:focus-visible{outline:2px solid #fff;outline-offset:2px;box-shadow:none}
+.btn-primary:focus-visible,.nav-item.active:focus-visible,.chip.active:focus-visible,
+.tab.active:focus-visible,.white-card :focus-visible,.nested-card :focus-visible,
+.decision-card :focus-visible{outline-color:#121412}
+*{scrollbar-color:#3A3A3A #121412}
+::-webkit-scrollbar-thumb{background:#383838;border-color:#121412}
+::-webkit-scrollbar-track{background:#121412}
+
+/* density: tighter cards, consistent 16px breathing rhythm */
+.content{padding:24px 30px 48px}
+.page-head{margin-bottom:18px}
+.card{padding:18px 20px}
+.card-head{margin-bottom:14px}
+.grid-2,.grid-3,.grid-main,.stack,.reports-grid{gap:16px}
+.kpi-grid{gap:16px;margin-bottom:16px}
+.kpi{padding:16px 18px}
+.kpi-icon{margin-bottom:11px}
+.toolbar{margin-bottom:14px}
+.banner{padding:13px 16px;margin-bottom:16px}
+.empty{padding:30px 24px}
+.modal{padding:24px}
+thead th{padding:10px 16px}
+tbody td{padding:11px 16px}
+@media(max-width:1024px){.content{padding:18px 16px 40px}}
+@media(max-width:560px){.card{padding:15px}}
+
+/* sidebar: flat obsidian, lime ONLY on the active item (+ logo) */
+.sidebar{background:#101010;border-right:1px solid var(--outline);box-shadow:none;color:#D8DAD8}
+.brand{border-bottom:1px solid var(--outline)}
+.brand-sub{color:var(--secondary)}
+.nav-label{color:var(--secondary)}
+.nav-label::after{background:var(--outline)}
+.nav-item{color:#D8DAD8}
+.nav-item svg{color:var(--secondary);opacity:1}
+.nav-item:hover{background:rgba(255,255,255,.06);color:#fff}
+.nav-item:hover svg{color:#fff}
+.nav-item.active{background:var(--lime);color:#0B0C0B;box-shadow:none}
+.nav-item.active svg{color:#0B0C0B}
+/* badges: review count = red action signal; notifications = neutral */
+.nav-badge,.nav-badge.coral{background:#D92D20;color:#fff;box-shadow:none}
+.nav-badge.sky,.nav-badge.soft{background:rgba(255,255,255,.08);color:#D8DAD8;
+  box-shadow:inset 0 0 0 1px var(--outline)}
+.nav-item.active .nav-badge{background:#0B0C0B;color:#fff}
+.quality-card{border:1px solid var(--outline);background:rgba(255,255,255,.03);box-shadow:none}
+.quality-card b{color:#fff}
+.quality-card b svg{color:var(--secondary)}
+.quality-card p{color:var(--muted)}
+
+/* topbar: solid canvas, no blur/glow, neutral secondary controls */
+.topbar{background:var(--canvas);backdrop-filter:none;-webkit-backdrop-filter:none;
+  border-bottom:1px solid var(--outline);box-shadow:none}
+.topbar-title{color:#fff}
+.topbar-title span{color:var(--muted)}
+.live-pill{background:var(--card);border:1px solid var(--outline);color:#D8DAD8;box-shadow:none}
+.live-pill i{background:#22C55E;box-shadow:none;animation:none}
+.live-pill-down{color:#FCD34D}
+.live-pill-down i{background:#FBBF24;box-shadow:none;animation:none}
+.icon-btn{background:var(--card);border:1px solid var(--outline);color:var(--secondary)}
+.icon-btn:hover{color:#fff;border-color:rgba(255,255,255,.3);transform:none;box-shadow:none}
+.bell-btn .dot{background:var(--ng);border-color:var(--canvas);box-shadow:none}
+.user-chip{background:var(--card);border:1px solid var(--outline);box-shadow:none}
+.user-chip b{color:#fff}
+.user-chip span{color:var(--muted)}
+.user-chip .avatar,.avatar{background:#2A2A2A;color:#fff;box-shadow:inset 0 0 0 1px var(--outline)}
+.signout-btn{color:var(--secondary)}
+.signout-btn:hover{color:#FF9D94;border-color:rgba(255,59,48,.55)}
+
+/* command search: neutral active row, no lime, no blur */
+.cmdk-trigger{background:var(--card);border:1px solid var(--outline);color:var(--secondary);box-shadow:none}
+.cmdk-trigger:hover{background:var(--card-2);border-color:rgba(255,255,255,.28);color:#fff}
+.cmdk-trigger:focus-visible{box-shadow:none}
+.cmdk-kbd{background:#101010;border-color:var(--border-strong);color:#D8DAD8}
+.cmdk-backdrop{background:rgba(0,0,0,.66);backdrop-filter:none;-webkit-backdrop-filter:none}
+.cmdk{background:var(--card);border:1px solid var(--border-strong);backdrop-filter:none;box-shadow:var(--shadow-lg)}
+.cmdk-input-row{border-bottom:1px solid var(--outline);color:var(--secondary)}
+.cmdk-input{color:#fff}
+.cmdk-input::placeholder{color:var(--secondary)}
+.cmdk-section{color:var(--secondary)}
+.cmdk-item{color:var(--muted)}
+.cmdk-item.active{background:rgba(255,255,255,.07);color:#fff;box-shadow:inset 3px 0 0 #fff}
+.cmdk-item-icon{background:#101010;color:var(--secondary);box-shadow:inset 0 0 0 1px var(--outline)}
+.cmdk-item.active .cmdk-item-icon{background:#fff;color:#121412}
+.cmdk-item-text b{color:#fff}
+.cmdk-item-text span{color:var(--muted)}
+.cmdk-foot{border-top:1px solid var(--outline);background:#171717;color:var(--muted)}
+
+/* buttons: lime = primary CTA only; secondary/selected are neutral */
+.btn{background:var(--card-2);border:1px solid var(--border-strong);color:var(--text);box-shadow:none}
+.btn:hover{transform:none;border-color:rgba(255,255,255,.42);color:#fff;box-shadow:none}
+.btn-primary{background:var(--lime);color:#0B0C0B;border-color:transparent;box-shadow:none}
+.btn-primary:hover{color:#0B0C0B;border-color:transparent;filter:brightness(1.04)}
+.btn-ok{background:var(--ok);color:#04150A;border-color:transparent;box-shadow:none}
+.btn-ok:hover{color:#04150A;border-color:transparent}
+.btn-ng{background:#D92D20;color:#fff;border-color:transparent;box-shadow:none}
+.btn-ng:hover{color:#fff;border-color:transparent}
+.btn-warn{background:var(--warn);color:#1A1200;border-color:transparent;box-shadow:none}
+.btn-warn:hover{color:#1A1200;border-color:transparent}
+.btn-selected,.btn-white{background:#fff;color:#121412;border-color:#fff;font-weight:750}
+.btn-selected:hover,.btn-white:hover{background:#fff;color:#121412;border-color:#fff}
+.btn-ghost{background:transparent;border-color:transparent;color:#D8DAD8}
+.btn-ghost:hover{background:rgba(255,255,255,.07);color:#fff}
+.btn-arrow-circle{background:#0B0C0B;color:#fff}
+
+/* inputs & toggles: neutral focus, white switch-on */
+.input,select.input,textarea.input{background:#171717;border:1px solid rgba(255,255,255,.18);color:var(--text)}
+.input::placeholder{color:var(--secondary)}
+.input:hover{border-color:rgba(255,255,255,.3)}
+.input:focus{border-color:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.16)}
+.input:disabled{background:var(--card);color:var(--secondary)}
+select.input option{background:var(--card);color:var(--text)}
+.field label{color:#EDEDED}
+.field .hint{color:var(--muted)}
+.search-box svg{color:var(--secondary)}
+input[type="file"].input::file-selector-button{background:var(--card-2);color:#fff;
+  border:1px solid var(--border-strong)}
+.check-cell input,.row-check{accent-color:var(--secondary)}
+.switch i{background:#3A3A3A}
+.switch i::after{background:#EDEDED;box-shadow:0 1px 3px rgba(0,0,0,.5)}
+.switch input:checked + i{background:#fff}
+.switch input:checked + i::after{background:#121412}
+.switch input:focus-visible + i{box-shadow:0 0 0 3px rgba(255,255,255,.35)}
+.toggle-row{color:var(--text)}
+.password-eye{color:var(--secondary)}
+.password-eye:hover{color:#fff;background:rgba(255,255,255,.07)}
+.spinner{border-color:rgba(255,255,255,.22);border-top-color:#fff}
+.btn-primary .spinner{border-color:rgba(11,12,11,.3);border-top-color:#0B0C0B}
+.chip{background:var(--card);border:1px solid var(--border-strong);color:#D8DAD8}
+.chip:hover{border-color:rgba(255,255,255,.42);color:#fff}
+.chip.active{background:#fff;color:#121412;border-color:#fff}
+.tabs{background:#171717;border:1px solid var(--outline)}
+.tab{color:var(--muted)}
+.tab:hover{color:#fff}
+.tab.active{background:#fff;color:#121412;box-shadow:none}
+
+/* cards / KPI / tables: neutral charcoal, 1px outline, tight shadow */
+.card,.kpi,.table-wrap{background:var(--card);border:1px solid var(--outline);
+  box-shadow:var(--shadow-sm);color:var(--text)}
+.card h2{color:#fff}
+.card-head .sub{color:var(--muted)}
+.kpi:hover{transform:none;border-color:rgba(255,255,255,.24);box-shadow:var(--shadow-sm)}
+button.kpi:focus-visible{box-shadow:none}
+.kpi-icon{background:rgba(255,255,255,.05);color:var(--kpi-color,var(--secondary));
+  box-shadow:inset 0 0 0 1px var(--outline)}
+.kpi-label{color:var(--secondary)}
+.kpi-value{color:#fff}
+.kpi-sub{color:var(--muted)}
+.kpi-sub b{color:#4ADE80}
+.kpi-link-hint,.back-link,.section-link{color:var(--secondary)}
+.kpi-link-hint:hover,.back-link:hover,.section-link:hover{color:#fff}
+.bar-track{background:rgba(255,255,255,.1)}
+.bar-fill{background:#D8DAD8}
+thead th{background:#171717;color:var(--secondary);border-bottom:1px solid var(--outline);
+  box-shadow:0 1px 0 var(--outline)}
+tbody td{border-bottom:1px solid rgba(255,255,255,.07);color:#E8EAE8}
+tbody tr:hover{background:rgba(255,255,255,.03)}
+.td-main{color:#fff}
+.td-sub{color:var(--muted)}
+.pager{color:var(--muted)}
+.mini-row,.feed-item,.feed-btn{border-bottom:1px solid rgba(255,255,255,.08)}
+.feed-btn:hover{background:rgba(255,255,255,.04)}
+.feed-dot.ok{background:var(--ok-bg);color:#4ADE80}
+.feed-dot.ng{background:var(--ng-bg);color:#FF9D94}
+.feed-dot.warn{background:var(--warn-bg);color:var(--warn)}
+.feed-dot.info,.feed-dot.muted{background:rgba(255,255,255,.07);color:var(--secondary)}
+.notif-unread{background:rgba(255,255,255,.04);box-shadow:inset 3px 0 0 var(--secondary)}
+.meta-grid .k{color:var(--secondary)}
+.meta-grid .v{color:#fff}
+.photo-card{border:1px solid var(--outline);background:#171717}
+.photo-card img{background:var(--card-2)}
+.qr-payload{background:#101010;color:#EDEDED;border:1px solid var(--outline)}
+.qr-payload-cell{color:var(--muted)}
+.setting-key{color:var(--secondary)}
+.dropzone{border:1.5px dashed var(--border-strong);background:#171717}
+.dropzone.drag{border-color:#fff;background:rgba(255,255,255,.05)}
+.dropzone p{color:var(--muted)}
+
+/* white nested cards: subtitle #4A4F4A (AA on white) */
+.white-card,.nested-card,.decision-card{background:#fff;color:#121412;border:1px solid #fff}
+.white-card .muted,.nested-card .muted,.decision-card .muted{color:#4A4F4A}
+.white-card .input:focus,.nested-card .input:focus,.decision-card .input:focus{
+  border-color:#121412;box-shadow:0 0 0 3px rgba(18,20,18,.18)}
+
+/* pills/tags: semantic only; info/Draft/neutral are grey, never lime */
+.pill{border:1px solid transparent}
+.pill-ok{background:rgba(22,163,74,.18);color:#4ADE80;border-color:rgba(74,222,128,.35)}
+.pill-ng{background:rgba(255,59,48,.16);color:#FF9D94;border-color:rgba(255,157,148,.35)}
+.pill-warn{background:rgba(251,191,36,.14);color:#FCD34D;border-color:rgba(252,211,77,.35)}
+.pill-info,.pill-muted,.pill-grad{background:rgba(255,255,255,.07);color:#D8DAD8;border-color:var(--outline)}
+.tag{background:transparent;color:var(--muted);border:1px solid var(--outline)}
+.banner-info{background:var(--card);color:var(--text);border:1px solid var(--border-strong);font-weight:550}
+.banner-info b{color:#fff}
+.banner-warn{background:rgba(251,191,36,.12);color:#FCD34D;border:1px solid rgba(251,191,36,.45)}
+.banner-ok{background:rgba(22,163,74,.14);color:#4ADE80;border:1px solid rgba(74,222,128,.4)}
+.banner-ng{background:rgba(255,59,48,.12);color:#FF9D94;border:1px solid rgba(255,157,148,.4)}
+.banner-muted{background:var(--card);color:var(--muted);border:1px solid var(--outline)}
+.decision-card .banner-warn{background:#FBF0DA;color:#7A4D02;border-color:rgba(220,138,3,.45)}
+.empty{background:#171717;border:1.5px dashed rgba(255,255,255,.22);color:var(--text)}
+.empty h3{color:#fff}
+.empty p{color:var(--muted)}
+.empty-icon{background:rgba(255,255,255,.07);color:var(--secondary);
+  box-shadow:inset 0 0 0 1px var(--outline)}
+.empty-error .empty-icon{background:var(--ng-bg);color:#FF9D94;box-shadow:none}
+.skeleton-row,.skeleton-card{
+  background:linear-gradient(100deg,#1C1C1C 40%,#2A2A2A 50%,#1C1C1C 60%);background-size:200% 100%}
+.modal-backdrop{background:rgba(0,0,0,.68);backdrop-filter:none}
+.modal{background:var(--card);border:1px solid var(--border-strong);color:var(--text);box-shadow:var(--shadow-lg)}
+.modal-head h2{color:#fff}
+.menu{background:var(--card);border:1px solid var(--border-strong);box-shadow:var(--shadow-md)}
+.menu-item{color:var(--text)}
+.menu-item:hover{background:rgba(255,255,255,.07);color:#fff}
+.menu-item.danger{color:#FF9D94}
+.menu-item.danger:hover{background:rgba(255,59,48,.14);color:#FF9D94}
+.toast{background:var(--card);color:#fff;border:1px solid var(--border-strong);box-shadow:var(--shadow-md)}
+.toast-info{border-left:4px solid var(--secondary)}
+.toast-info svg{color:var(--secondary)}
+.signout-eyebrow{color:var(--secondary)}
+.btn-stay{background:transparent;color:#fff;border:1.5px solid rgba(255,255,255,.55)}
+.btn-stay:hover{background:rgba(255,255,255,.07);color:#fff}
+
+/* login base: flat canvas, lime only on hero word + sign-in CTA */
+.login-shell{background:var(--canvas)}
+.login-hero{background:var(--canvas)}
+.login-hero::after{background-image:
+  linear-gradient(rgba(255,255,255,.045) 1px,transparent 1px),
+  linear-gradient(90deg,rgba(255,255,255,.045) 1px,transparent 1px)}
+.login-hero p{color:var(--muted)}
+.hero-point{border:1px solid var(--outline);background:rgba(255,255,255,.03);color:#EDEDED;backdrop-filter:none}
+.hero-point svg,.hero-dot{color:var(--secondary)}
+.login-side{background:var(--canvas)}
+.demo-box{border:1px solid var(--outline);background:rgba(255,255,255,.03)}
+.demo-box b{color:var(--secondary)}
+.demo-user{border:1px solid var(--border-strong);background:var(--card);color:var(--text)}
+.demo-user:hover{background:#fff;border-color:#fff;color:#121412;transform:none}
+.login-link{color:var(--muted)}
+.login-link:hover{color:#fff}
+
+/* charts + TV base: neutral axes, info = white/grey (never lime) */
+.recharts-cartesian-grid line{stroke:rgba(255,255,255,.08)}
+.recharts-text{fill:#A6ABA6}
+.recharts-legend-item-text{color:#D8DAD8!important}
+.tv{background:var(--canvas);color:var(--text)}
+.tv-sub,.tv-updated,.tv-area h2 span,.tv-none{color:var(--muted)}
+.tv-count{background:var(--card);border:1px solid var(--outline)}
+.tv-count span{color:#D8DAD8}
+.tv-count.muted b{color:var(--secondary)}
+.tv-count.info b{color:#fff}
+.tv-chip{background:var(--card);color:#D8DAD8;border:1px solid var(--border-strong)}
+.tv-chip.active{background:#fff;color:#121412;border-color:#fff}
+.tv-machine{border-color:var(--border-strong);background:var(--card)}
+.tv-machine.tone-info{border-color:rgba(255,255,255,.55);background:rgba(255,255,255,.06)}
+.tv-machine.tone-info span{color:#fff}
+.tv-machine.tone-muted span{color:var(--secondary)}
+.tv-foot{border-top:1px solid var(--outline)}
+.tv-foot ul{color:#D8DAD8}
+@media(max-width:1024px){
+  .sidebar{border-right:1px solid var(--outline);box-shadow:var(--shadow-lg)}
+  .nav-backdrop{background:rgba(0,0,0,.62)}
+}
+
+/* ============================================================
+   Daylight — light content, obsidian sidebar anchor, same lime
+   budget + status semantics. Scoped to .shell so the TV
+   wallboard and login brand canvas always stay obsidian.
+   ============================================================ */
+:root[data-theme="daylight"]{
+  color-scheme:light;
+  --canvas:#F2F3F1; --card:#FFFFFF; --card-2:#ECEEEC;
+  --bg:var(--canvas); --surface:var(--card); --surface2:var(--card-2);
+  --ink:#121412; --text:#1C1F1C; --muted:#4A4F4A; --faint:#4A4F4A;
+  --secondary:#4A4F4A; --outline:rgba(18,20,18,.14);
+  --border:rgba(18,20,18,.14); --border-strong:rgba(18,20,18,.3);
+  --primary-tint:rgba(18,20,18,.05); --info-bg:rgba(18,20,18,.06);
+  --shadow-sm:0 1px 2px rgba(18,20,18,.08);
+  --shadow-md:0 4px 14px -6px rgba(18,20,18,.18);
+  --shadow-lg:0 18px 44px -16px rgba(18,20,18,.3);
+}
+:root[data-theme="daylight"] body{background:var(--canvas);color:var(--text)}
+:root[data-theme="daylight"] .shell{background:var(--canvas);color:var(--text)}
+:root[data-theme="daylight"] .shell h1,
+:root[data-theme="daylight"] .shell h2,
+:root[data-theme="daylight"] .shell h3{color:var(--ink)}
+:root[data-theme="daylight"] .shell a{color:var(--ink);text-decoration-color:rgba(18,20,18,.4)}
+:root[data-theme="daylight"] .shell a:hover{color:#000;text-decoration-color:#000}
+:root[data-theme="daylight"] .shell :focus-visible{outline-color:#121412}
+:root[data-theme="daylight"] .shell .topbar{background:var(--canvas);border-bottom:1px solid var(--outline)}
+:root[data-theme="daylight"] .shell .topbar-title{color:var(--ink)}
+:root[data-theme="daylight"] .shell .live-pill,
+:root[data-theme="daylight"] .shell .icon-btn,
+:root[data-theme="daylight"] .shell .user-chip,
+:root[data-theme="daylight"] .shell .cmdk-trigger{background:#fff;border-color:var(--outline);color:var(--secondary)}
+:root[data-theme="daylight"] .shell .icon-btn:hover,
+:root[data-theme="daylight"] .shell .cmdk-trigger:hover{background:#fff;border-color:rgba(18,20,18,.45);color:var(--ink)}
+:root[data-theme="daylight"] .shell .user-chip b{color:var(--ink)}
+:root[data-theme="daylight"] .shell .user-chip .avatar,
+:root[data-theme="daylight"] .shell .avatar{background:#232723;color:#fff;box-shadow:none}
+:root[data-theme="daylight"] .shell .cmdk-kbd{background:var(--card-2);border-color:var(--border-strong);color:var(--ink)}
+:root[data-theme="daylight"] .shell .cmdk{background:#fff;border-color:var(--border-strong)}
+:root[data-theme="daylight"] .shell .cmdk-input{color:var(--ink)}
+:root[data-theme="daylight"] .shell .cmdk-item.active{background:rgba(18,20,18,.06);color:var(--ink);box-shadow:inset 3px 0 0 #121412}
+:root[data-theme="daylight"] .shell .cmdk-item-icon{background:var(--card-2);color:var(--secondary);box-shadow:inset 0 0 0 1px var(--outline)}
+:root[data-theme="daylight"] .shell .cmdk-item.active .cmdk-item-icon{background:#121412;color:#fff}
+:root[data-theme="daylight"] .shell .cmdk-item-text b{color:var(--ink)}
+:root[data-theme="daylight"] .shell .cmdk-foot{background:#F7F8F6;border-top-color:var(--outline)}
+:root[data-theme="daylight"] .shell .btn{background:#fff;border-color:var(--border-strong);color:var(--ink)}
+:root[data-theme="daylight"] .shell .btn:hover{border-color:rgba(18,20,18,.55);color:#000}
+:root[data-theme="daylight"] .shell .btn-primary{background:var(--lime);color:#0B0C0B;border-color:transparent}
+:root[data-theme="daylight"] .shell .btn-ok{background:var(--ok);color:#04150A;border-color:transparent}
+:root[data-theme="daylight"] .shell .btn-ng{background:#D92D20;color:#fff;border-color:transparent}
+:root[data-theme="daylight"] .shell .btn-selected,
+:root[data-theme="daylight"] .shell .btn-white{background:#121412;color:#fff;border-color:#121412}
+:root[data-theme="daylight"] .shell .btn-ghost{background:transparent;border-color:transparent;color:var(--ink)}
+:root[data-theme="daylight"] .shell .btn-ghost:hover{background:rgba(18,20,18,.06);color:#000}
+:root[data-theme="daylight"] .shell .input,
+:root[data-theme="daylight"] .shell select.input,
+:root[data-theme="daylight"] .shell textarea.input{background:#fff;border-color:var(--border-strong);color:var(--ink);color-scheme:light}
+:root[data-theme="daylight"] .shell .input::placeholder{color:#5B605B}
+:root[data-theme="daylight"] .shell .input:focus{border-color:#121412;box-shadow:0 0 0 3px rgba(18,20,18,.16)}
+:root[data-theme="daylight"] .shell .input:disabled{background:var(--card-2);color:var(--muted)}
+:root[data-theme="daylight"] .shell select.input option{background:#fff;color:var(--ink)}
+:root[data-theme="daylight"] .shell .field label{color:var(--ink)}
+:root[data-theme="daylight"] .shell input[type="date"].input::-webkit-calendar-picker-indicator{filter:none}
+:root[data-theme="daylight"] .shell input[type="file"].input::file-selector-button{background:var(--card-2);color:var(--ink);border-color:var(--border-strong)}
+:root[data-theme="daylight"] .shell .check-cell input,
+:root[data-theme="daylight"] .shell .row-check{accent-color:#121412}
+:root[data-theme="daylight"] .shell .switch i{background:#C9CFC9}
+:root[data-theme="daylight"] .shell .switch i::after{background:#fff}
+:root[data-theme="daylight"] .shell .switch input:checked + i{background:#121412}
+:root[data-theme="daylight"] .shell .switch input:checked + i::after{background:#fff}
+:root[data-theme="daylight"] .shell .password-eye:hover{color:var(--ink);background:rgba(18,20,18,.06)}
+:root[data-theme="daylight"] .shell .spinner{border-color:rgba(18,20,18,.2);border-top-color:#121412}
+:root[data-theme="daylight"] .shell .btn-primary .spinner{border-color:rgba(11,12,11,.3);border-top-color:#0B0C0B}
+:root[data-theme="daylight"] .shell .chip{background:#fff;border-color:var(--border-strong);color:var(--ink)}
+:root[data-theme="daylight"] .shell .chip:hover{border-color:rgba(18,20,18,.55);color:#000}
+:root[data-theme="daylight"] .shell .chip.active{background:#121412;color:#fff;border-color:#121412}
+:root[data-theme="daylight"] .shell .tabs{background:var(--card-2);border-color:var(--outline)}
+:root[data-theme="daylight"] .shell .tab{color:var(--muted)}
+:root[data-theme="daylight"] .shell .tab:hover{color:var(--ink)}
+:root[data-theme="daylight"] .shell .tab.active{background:#121412;color:#fff}
+:root[data-theme="daylight"] .shell .card,
+:root[data-theme="daylight"] .shell .kpi,
+:root[data-theme="daylight"] .shell .table-wrap{background:#fff;border-color:var(--outline);color:var(--text)}
+:root[data-theme="daylight"] .shell .kpi:hover{border-color:rgba(18,20,18,.32)}
+:root[data-theme="daylight"] .shell .kpi-icon{background:var(--card-2);color:var(--kpi-color,var(--secondary));box-shadow:inset 0 0 0 1px var(--outline)}
+:root[data-theme="daylight"] .shell .kpi-value{color:var(--ink)}
+:root[data-theme="daylight"] .shell .kpi-sub b{color:#045C36}
+:root[data-theme="daylight"] .shell .kpi-link-hint,
+:root[data-theme="daylight"] .shell .back-link,
+:root[data-theme="daylight"] .shell .section-link{color:var(--secondary)}
+:root[data-theme="daylight"] .shell .bar-track{background:#E3E5E0}
+:root[data-theme="daylight"] .shell .bar-fill{background:#4A4F4A}
+:root[data-theme="daylight"] .shell thead th{background:#F2F3F1;color:var(--muted);border-bottom-color:var(--outline);box-shadow:0 1px 0 var(--outline)}
+:root[data-theme="daylight"] .shell tbody td{border-bottom-color:rgba(18,20,18,.08);color:#232723}
+:root[data-theme="daylight"] .shell tbody tr:hover{background:#F7F8F6}
+:root[data-theme="daylight"] .shell .td-main{color:var(--ink)}
+:root[data-theme="daylight"] .shell .mini-row,
+:root[data-theme="daylight"] .shell .feed-item,
+:root[data-theme="daylight"] .shell .feed-btn{border-bottom-color:rgba(18,20,18,.09)}
+:root[data-theme="daylight"] .shell .feed-btn:hover{background:#F7F8F6}
+:root[data-theme="daylight"] .shell .feed-dot.ok{background:#DFF3E7;color:#045C36}
+:root[data-theme="daylight"] .shell .feed-dot.ng{background:#FDE7E8;color:#9E1B22}
+:root[data-theme="daylight"] .shell .feed-dot.warn{background:#FBF0DA;color:#7A4D02}
+:root[data-theme="daylight"] .shell .feed-dot.info,
+:root[data-theme="daylight"] .shell .feed-dot.muted{background:var(--card-2);color:var(--secondary)}
+:root[data-theme="daylight"] .shell .notif-unread{background:#F2F3F1;box-shadow:inset 3px 0 0 #121412}
+:root[data-theme="daylight"] .shell .meta-grid .v{color:var(--ink)}
+:root[data-theme="daylight"] .shell .photo-card{background:#F7F8F6;border-color:var(--outline)}
+:root[data-theme="daylight"] .shell .photo-card img{background:var(--card-2)}
+:root[data-theme="daylight"] .shell .dropzone{background:#F7F8F6;border-color:var(--border-strong)}
+:root[data-theme="daylight"] .shell .dropzone.drag{border-color:#121412;background:rgba(18,20,18,.04)}
+:root[data-theme="daylight"] .shell .white-card,
+:root[data-theme="daylight"] .shell .nested-card,
+:root[data-theme="daylight"] .shell .decision-card{border-color:var(--outline)}
+:root[data-theme="daylight"] .shell .pill-ok{background:#DFF3E7;color:#045C36;border-color:rgba(4,92,54,.3)}
+:root[data-theme="daylight"] .shell .pill-ng{background:#FDE7E8;color:#9E1B22;border-color:rgba(158,27,34,.3)}
+:root[data-theme="daylight"] .shell .pill-warn{background:#FBF0DA;color:#7A4D02;border-color:rgba(122,77,2,.3)}
+:root[data-theme="daylight"] .shell .pill-info,
+:root[data-theme="daylight"] .shell .pill-muted,
+:root[data-theme="daylight"] .shell .pill-grad{background:var(--card-2);color:#3F4540;border-color:var(--outline)}
+:root[data-theme="daylight"] .shell .tag{color:var(--muted);border-color:var(--outline)}
+:root[data-theme="daylight"] .shell .banner-info{background:#fff;color:var(--text);border-color:var(--border-strong)}
+:root[data-theme="daylight"] .shell .banner-info b{color:var(--ink)}
+:root[data-theme="daylight"] .shell .banner-warn{background:#FBF0DA;color:#7A4D02}
+:root[data-theme="daylight"] .shell .banner-ok{background:#DFF3E7;color:#045C36}
+:root[data-theme="daylight"] .shell .banner-ng{background:#FDE7E8;color:#9E1B22}
+:root[data-theme="daylight"] .shell .banner-muted{background:#fff;color:var(--muted);border-color:var(--outline)}
+:root[data-theme="daylight"] .shell .empty{background:#fff;border-color:rgba(18,20,18,.28);color:var(--text)}
+:root[data-theme="daylight"] .shell .empty h3{color:var(--ink)}
+:root[data-theme="daylight"] .shell .empty-icon{background:var(--card-2);color:var(--secondary);box-shadow:inset 0 0 0 1px var(--outline)}
+:root[data-theme="daylight"] .shell .empty-error .empty-icon{background:#FDE7E8;color:#9E1B22}
+:root[data-theme="daylight"] .shell .skeleton-row,
+:root[data-theme="daylight"] .shell .skeleton-card{background:linear-gradient(100deg,#E7E9E5 40%,#F4F5F2 50%,#E7E9E5 60%);background-size:200% 100%}
+:root[data-theme="daylight"] .shell .modal{background:#fff;border-color:var(--border-strong);color:var(--text)}
+:root[data-theme="daylight"] .shell .modal-head h2{color:var(--ink)}
+:root[data-theme="daylight"] .shell .menu{background:#fff;border-color:var(--border-strong)}
+:root[data-theme="daylight"] .shell .menu-item{color:var(--ink)}
+:root[data-theme="daylight"] .shell .menu-item:hover{background:#F2F3F1;color:#000}
+:root[data-theme="daylight"] .shell .menu-item.danger{color:#9E1B22}
+:root[data-theme="daylight"] .shell .signout-modal h2{color:var(--ink)}
+:root[data-theme="daylight"] .shell .btn-stay{color:var(--ink);border-color:rgba(18,20,18,.55)}
+:root[data-theme="daylight"] .shell .btn-stay:hover{background:rgba(18,20,18,.06);color:#000}
+:root[data-theme="daylight"] .shell .recharts-cartesian-grid line{stroke:rgba(18,20,18,.1)}
+:root[data-theme="daylight"] .shell .recharts-text{fill:#4A4F4A}
+:root[data-theme="daylight"] .shell .recharts-legend-item-text{color:#232723!important}
+/* dashboard page sheet (hardcoded charcoal) under daylight */
+:root[data-theme="daylight"] .shell .dash-segmented{background:#fff;border-color:var(--outline)}
+:root[data-theme="daylight"] .shell .dash-segmented button{color:var(--muted)}
+:root[data-theme="daylight"] .shell .dash-segmented button:hover{color:var(--ink)}
+:root[data-theme="daylight"] .shell .dash-segmented button.active{background:#121412;color:#fff;box-shadow:none}
+:root[data-theme="daylight"] .shell .dash-subcard{border:1px solid rgba(18,20,18,.16)}
+:root[data-theme="daylight"] .shell .dash-card{background:#fff;border-color:var(--outline);color:var(--text)}
+:root[data-theme="daylight"] .shell .dash-card h2{color:var(--ink)}
+:root[data-theme="daylight"] .shell .dash-card .card-head .sub,
+:root[data-theme="daylight"] .shell .dash-card .muted{color:var(--muted)}
+:root[data-theme="daylight"] .shell .dash-card a{color:var(--ink)}
+:root[data-theme="daylight"] .shell .dash-card .mini-row,
+:root[data-theme="daylight"] .shell .dash-card .feed-item{border-color:rgba(18,20,18,.09);color:var(--text)}
+:root[data-theme="daylight"] .shell .dash-card .meta-grid .k{color:var(--muted)}
+:root[data-theme="daylight"] .shell .dash-card .meta-grid .v{color:var(--ink)}
+:root[data-theme="daylight"] .shell .dash-card .avatar{background:#232723;color:#fff}
+:root[data-theme="daylight"] .shell .dash-donut-center{color:var(--ink)}
+:root[data-theme="daylight"] .shell .dash-donut-label{color:var(--muted)}
+:root[data-theme="daylight"] .shell .dash-okng{background:#E3E5E0}
+
+/* v2 fix from screenshot review: control links are not text links, and
+   the obsidian sidebar keeps light nav text under Daylight. */
+.nav-item,.btn,.chip,.tab,.menu-item,.cmdk-item{text-decoration:none}
+:root[data-theme="daylight"] .shell .sidebar .nav-item{color:#D8DAD8}
+:root[data-theme="daylight"] .shell .sidebar .nav-item:hover{color:#fff}
+:root[data-theme="daylight"] .shell .sidebar .nav-item.active{color:#0B0C0B}
+:root[data-theme="daylight"] .shell .sidebar .brand-name{color:#fff}
+
+/* ============================================================
+   Scope G — shell fit: sidebar footer pinned, drawer, topbar
+   truncation, daylight sidebar contrast, Ctrl-K on touch.
+   The sidebar is a fixed-height flex column: brand and the
+   quality footer never shrink or clip, the nav list scrolls
+   internally (previously the whole sidebar scrolled and flex
+   shrink clipped nav items behind a half-visible footer at
+   900px-tall windows and in the 390px drawer). */
+.sidebar{overflow:hidden}
+.brand{flex:0 0 auto;min-width:0}
+.brand-text{flex:1 1 auto;min-width:0}
+.brand-name,.brand-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sidebar .nav{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
+  scrollbar-width:thin;scrollbar-color:#3A3A3A transparent}
+.sidebar-foot{flex:0 0 auto;margin-top:0}
+.quality-card b{min-width:0}
+.nav-item{min-width:0}
+.nav-item-label{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-badge{flex:0 0 auto}
+.nav-close{display:none;flex:0 0 auto;margin-left:auto}
+/* Desktop: slightly denser nav so all 18 QM items + footer fit a
+   900px-tall window without scrolling (drawer keeps touch targets). */
+@media(min-width:1025px){
+  .sidebar .nav-item{padding-top:5.5px;padding-bottom:5.5px}
+  .sidebar .nav-label{padding-top:8px}
+}
+/* Short windows: keep the footer fully visible, just tighter. */
+@media(max-height:780px){
+  .quality-card p{display:none}
+  .sidebar-foot{padding-top:8px}
+  .nav-label{padding-top:8px}
+}
+/* Topbar: title and user chip yield with ellipsis (full text stays in
+   the title attribute) instead of pushing search/sign-out off-screen
+   when a long name or page title arrives. */
+.topbar-title{flex:0 1 auto;min-width:0}
+.user-chip{min-width:0;max-width:264px}
+.user-chip b,.user-chip span span{max-width:176px}
+.topbar-right{min-width:0}
+@media(max-width:1280px){
+  .user-chip{max-width:216px}
+  .user-chip b,.user-chip span span{max-width:128px}
+}
+/* Daylight keeps the obsidian sidebar anchor, so its secondary text
+   and icons must stay light — the daylight --secondary/--muted tokens
+   are dark-on-light values and were near-invisible on #101010. */
+:root[data-theme="daylight"] .shell .sidebar .brand-sub,
+:root[data-theme="daylight"] .shell .sidebar .nav-label{color:#A6ABA6}
+:root[data-theme="daylight"] .shell .sidebar .nav-label::after{background:rgba(255,255,255,.14)}
+:root[data-theme="daylight"] .shell .sidebar .nav-item svg{color:#A6ABA6}
+:root[data-theme="daylight"] .shell .sidebar .nav-item:hover svg{color:#fff}
+:root[data-theme="daylight"] .shell .sidebar .nav-item.active svg{color:#0B0C0B}
+:root[data-theme="daylight"] .shell .sidebar .quality-card{border-color:rgba(255,255,255,.14)}
+:root[data-theme="daylight"] .shell .sidebar .quality-card b{color:#fff}
+:root[data-theme="daylight"] .shell .sidebar .quality-card b svg{color:#A6ABA6}
+:root[data-theme="daylight"] .shell .sidebar .quality-card p{color:#B0B5B0}
+:root[data-theme="daylight"] .shell .sidebar .nav-close{
+  background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.16);color:#D8DAD8}
+:root[data-theme="daylight"] .shell .sidebar .nav-badge.sky,
+:root[data-theme="daylight"] .shell .sidebar .nav-badge.soft{
+  background:rgba(255,255,255,.10);color:#D8DAD8;box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}
+/* Drawer (<=1024px): a closed drawer is visibility:hidden so its links
+   leave the tab order and accessibility tree (transform alone left 17
+   invisible tab stops); visibility flips after the slide-out ends. */
+@media(max-width:1024px){
+  .sidebar{visibility:hidden;transition:transform .24s var(--ease),visibility 0s linear .24s}
+  .sidebar.open{visibility:visible;transition:transform .24s var(--ease)}
+  .nav-close{display:inline-flex;align-items:center;justify-content:center;
+    background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.16);color:#D8DAD8}
+  .nav-close:hover{color:#fff;border-color:rgba(255,255,255,.35)}
+  .topbar-title{flex:1 1 auto}
+  /* Avatar-only chip on tablet/mobile: the name would only ellipsize
+     ("Demo Quality Man…"); full name/role stay in the chip title. */
+  .user-chip{padding:5px}
+  .user-chip>span:last-child{display:none}
+  /* No physical keyboard on tablet/mobile: the Ctrl-K hint is noise. */
+  .cmdk-trigger .cmdk-kbd{display:none}
+}
+@media(max-width:640px){
+  .cmdk .cmdk-kbd{display:none}
+  /* Dashboard header counts wrap instead of forcing nowrap overflow,
+     and the range segmented control fits the phone width. */
+  .page-head .nowrap{white-space:normal}
+  /* .shell prefix: dashboard.css loads after styles.css (lazy chunk),
+     so equal-specificity rules there would win over these. */
+  .shell .dash-segmented{display:flex;width:100%}
+  .shell .dash-segmented button{flex:1 1 0;min-width:0;padding:7px 6px;white-space:normal}
+}
+@media(prefers-reduced-motion:reduce){
+  .sidebar{transition:none}
+}
+
+/* ============================================================
+   Scope H — remaining-bug sweep (verified live 1440/768/390):
+   sign-out red, switch ON state, reports grid, KPI nowrap,
+   Ctrl-K on touch, audit-failed red, criteria wrap-grow.
+   ============================================================ */
+/* Sign out reads destructive at rest, not only on hover; the modal
+   confirm was overridden to charcoal by later generic .btn rules. */
+.signout-btn{color:#FF8A80;border-color:rgba(255,59,48,.45);background:rgba(255,59,48,.08)}
+.signout-btn:hover{color:#FFB3AB;border-color:rgba(255,59,48,.75);background:rgba(255,59,48,.16)}
+:root[data-theme="daylight"] .shell .signout-btn{color:#B4232A;border-color:rgba(180,35,42,.45);background:rgba(229,72,77,.07)}
+:root[data-theme="daylight"] .shell .signout-btn:hover{color:#8F1D22;border-color:rgba(180,35,42,.75);background:rgba(229,72,77,.13)}
+.signout-actions .btn-signout-confirm{background:#D92D20;color:#fff;border:1px solid #D92D20}
+.signout-actions .btn-signout-confirm:hover{background:#B4232A;color:#fff;filter:none}
+.signout-actions .btn-stay{background:transparent;color:var(--lime);border:1.5px solid var(--lime)}
+.signout-actions .btn-stay:hover{background:rgba(220,255,0,.10);color:var(--lime)}
+:root[data-theme="daylight"] .signout-actions .btn-stay{color:#3F6212;border-color:#65A30D}
+:root[data-theme="daylight"] .signout-actions .btn-stay:hover{background:rgba(132,204,22,.14);color:#365314}
+/* Switch ON = green track + white knob (white track washed to grey
+   when disabled on a published template and read as OFF). ON/OFF
+   text sits beside the track so state never relies on colour. */
+.switch input:checked + i{background:#16A34A}
+.switch input:checked + i::after{background:#fff}
+.switch input:disabled + i{opacity:.55}
+.switch input:checked:disabled + i{opacity:.85}
+.switch-state{font-size:11px;font-weight:800;letter-spacing:.06em;min-width:22px;color:var(--muted)}
+.switch-state.on{color:#4ADE80}
+:root[data-theme="daylight"] .shell .switch input:checked + i{background:#15803D}
+:root[data-theme="daylight"] .shell .switch input:checked + i::after{background:#fff}
+:root[data-theme="daylight"] .shell .switch-state.on{color:#15803D}
+/* Instruction/criteria textareas grow with wrapped content instead
+   of hiding long QE text behind an inner scrollbar at rows=2. */
+textarea[id^="cp-instruction-"],textarea[id^="cp-criteria-"]{
+  field-sizing:content;min-height:64px;max-height:240px}
+/* Reports: 10 cards tile evenly — 5x2 desktop, 2-col tablet,
+   1-col phone; equal-height rows (was 4/4/2 orphan + short row). */
+.reports-grid{grid-auto-rows:1fr}
+.report-card{height:100%}
+@media(min-width:1240px){.reports-grid{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(min-width:641px) and (max-width:1239px){.reports-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){.reports-grid{grid-template-columns:minmax(0,1fr)}}
+/* KPI text never wraps mid-card; overflow ellipsizes (full text in
+   the card aria-label / sub title). */
+.kpi-label,.kpi-value,.kpi-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Touch devices have no Ctrl key at any width (iPad landscape too). */
+@media(hover:none) and (pointer:coarse){
+  .cmdk-kbd{display:none!important}
+}
+/* Failed/denied audit actions: unmistakably red, not pale pink. */
+.pill-ng{background:rgba(255,59,48,.24);color:#FFB3AB;border-color:rgba(255,138,128,.6);font-weight:750}
+:root[data-theme="daylight"] .shell .pill-ng{background:#FBD9DB;color:#8F1D22;border-color:rgba(143,29,34,.45)}
+/* Sidebar footer pinned on every shell route, incl. short/mobile
+   browser-chrome heights (dvh, not vh). */
+.sidebar{height:100dvh}
+
+/* ---------- Iconography v1.0: tonal tiles, no neon circles ----------
+   Acid-lime stays on brand tile + one primary CTA per screen. Icon
+   containers are calm rounded squares (#1C201D / 1px #2C332E, r=12px);
+   daylight inverts the tile (#F0F2EE / #DCE1DA / #141715 stroke) while
+   semantic OK/Warn/NG colours stay identical. */
+.icon-tile{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
+  border-radius:12px;background:#1C201D;color:#F1F3EE;
+  box-shadow:inset 0 0 0 1px #2C332E}
+.empty-icon,.kpi-icon,.feed-dot,.cmdk-item-icon{border-radius:12px}
+.empty-icon{background:#1C201D;color:#9AA19C;box-shadow:inset 0 0 0 1px #2C332E}
+.empty-error .empty-icon{background:var(--ng-bg);color:#FF9D94;box-shadow:inset 0 0 0 1px rgba(255,59,48,.4)}
+.cmdk-item.active .cmdk-item-icon{background:#1C201D;color:#F1F3EE;box-shadow:inset 0 0 0 1px #2C332E}
+.btn-arrow-circle{border-radius:10px}
+.chip svg{vertical-align:-2px}
+:root[data-theme="daylight"] .shell .icon-tile,
+:root[data-theme="daylight"] .shell .empty-icon{background:#F0F2EE;color:#141715;
+  box-shadow:inset 0 0 0 1px #DCE1DA}
+:root[data-theme="daylight"] .shell .empty-error .empty-icon{background:#FDE7E8;color:#9E1B22}
+:root[data-theme="daylight"] .shell .cmdk-item.active .cmdk-item-icon{background:#141715;color:#F1F3EE}
+
+/* ============================================================
+   Scope I — a11y/responsive sweep: skip link, coarse tap
+   targets, sticky table actions + scroll shadows (<=1024),
+   QI KPI clip at 390, templates toolbar wrap. Appended only;
+   earlier layers (incl. Scope G/H) are untouched.
+   ============================================================ */
+/* Skip link: off-screen until keyboard focus, then a lime pill
+   above the topbar/drawer. Main is a programmatic focus target
+   (route change / skip), so it must not draw a focus ring. */
+.skip-link{position:fixed;top:-120px;left:12px;z-index:120;
+  background:var(--lime);color:#0B0C0B;font-weight:800;font-size:13.5px;
+  padding:11px 18px;border-radius:999px;text-decoration:none;
+  box-shadow:var(--shadow-lg);transition:top .16s var(--ease)}
+.skip-link:focus{top:12px;color:#0B0C0B}
+.content[tabindex="-1"]:focus{outline:none;box-shadow:none}
+
+/* Coarse pointers (touch): every interactive control is at
+   least a 40px target. Fine-pointer density is unchanged. */
+@media(pointer:coarse){
+  .btn,.btn-sm,.chip,.tab,.menu-item,.cmdk-item,.nav-item,
+  .cmdk-trigger,.login-link,.back-link,.kpi-link-hint,
+  .dash-segmented button,.feed-btn{min-height:40px}
+  /* min-*, not fixed: sign-out is an icon-btn with a text label. */
+  .icon-btn{min-width:40px;min-height:40px}
+  .password-eye{width:40px;height:40px}
+  input.input,select.input{min-height:40px}
+  .row-check,.check-cell input{width:24px;height:24px}
+  .check-cell{min-width:44px}
+  /* Switch: 40px-tall hit area, track stays 24px and centred. */
+  .switch{width:48px;height:40px}
+  .switch i{top:8px;bottom:8px}
+  .switch input:checked + i::after{transform:translateX(24px)}
+  .demo-user{min-height:40px}
+}
+
+/* Tables <=1024: the action column (last cell, when it holds a
+   button/link) sticks to the right edge so Review/Edit/Download
+   never scrolls away; scroll shadows on both edges hint that
+   the rest of the table scrolls horizontally. Tables without
+   row actions (Audit, BulkImport history) get the shadows only
+   — a wide ID/errors column must not pin over half the phone. */
+@media(max-width:1024px){
+  .table-wrap{
+    background-image:
+      linear-gradient(to right,var(--card) 30%,transparent),
+      linear-gradient(to left,var(--card) 30%,transparent),
+      radial-gradient(farthest-side at 0 50%,rgba(255,255,255,.18),transparent),
+      radial-gradient(farthest-side at 100% 50%,rgba(255,255,255,.18),transparent);
+    background-position:0 0,100% 0,0 0,100% 0;
+    background-size:44px 100%,44px 100%,16px 100%,16px 100%;
+    background-repeat:no-repeat;
+    background-attachment:local,local,scroll,scroll}
+  :root[data-theme="daylight"] .shell .table-wrap{
+    background-image:
+      linear-gradient(to right,#fff 30%,transparent),
+      linear-gradient(to left,#fff 30%,transparent),
+      radial-gradient(farthest-side at 0 50%,rgba(18,20,18,.22),transparent),
+      radial-gradient(farthest-side at 100% 50%,rgba(18,20,18,.22),transparent)}
+  .table-wrap table:has(tbody td:last-child :is(button,a)) thead th:last-child,
+  .table-wrap table:has(tbody td:last-child :is(button,a)) tbody td:last-child{
+    position:sticky;right:0;z-index:1;background:var(--card);
+    box-shadow:-14px 0 16px -12px rgba(0,0,0,.65)}
+  .table-wrap table:has(tbody td:last-child :is(button,a)) thead th:last-child{
+    z-index:3;background:#171717}
+  :root[data-theme="daylight"] .shell .table-wrap table:has(tbody td:last-child :is(button,a)) thead th:last-child{
+    background:#F2F3F1}
+  .table-wrap table:has(tbody td:last-child :is(button,a)) tbody tr:hover td:last-child{
+    background:#222622}
+  :root[data-theme="daylight"] .shell .table-wrap table:has(tbody td:last-child :is(button,a)) tbody tr:hover td:last-child{
+    background:#F7F8F6}
+}
+
+/* QI KPI clip at 390: the <=560px 1-column rule sits before the
+   base grid in this sheet, so the 1180px 2-column rule won and
+   nowrap label/sub ellipsized ("MACHINES WITH REPE…"). One
+   column + wrapping text at phone width; nowrap stays >=561. */
+.kpi{min-width:0}
+@media(max-width:560px){
+  .kpi-grid{grid-template-columns:minmax(0,1fr)}
+  .kpi-label,.kpi-value,.kpi-sub{white-space:normal;overflow:visible;
+    text-overflow:clip;overflow-wrap:anywhere;max-width:100%}
+}
+
+/* Templates toolbar / page-head actions wrap cleanly on phones:
+   version chips and the status pill take their own row instead
+   of squeezing the template select; head actions go full-width
+   (also gives the dashboard range pills a full row). */
+@media(max-width:640px){
+  .page-head-actions{flex:1 1 100%;margin-left:0}
+  /* Topbar stays one row + search row: a long title (Templates &
+     Checkpoints) ellipsizes instead of pushing bell/avatar/sign-out
+     onto a second row. flex-basis:0 is what lets it shrink. */
+  .topbar{gap:8px}
+  .topbar-title{flex:1 1 0;min-width:0}
+  .topbar-right{flex:0 0 auto;margin-left:auto;gap:8px}
+  .templates-toolbar .chip-row{flex:1 1 100%}
+  .templates-toolbar .templates-status{margin-left:0!important}
+  .templates-toolbar select.input{flex:1 1 100%}
+}
+
+/* ============================================================
+   Scope I — checker P1 sweep: daylight toasts/tokens/field
+   errors/live pill/spinners, grid clip, templates sticky,
+   error boundary. Toasts + centre-load live OUTSIDE .shell,
+   so daylight rules for them must not be .shell-scoped (that
+   was the invisible white-on-white toast). Login/TV keep
+   their obsidian canvas; their notices are fixed in login.css.
+   ============================================================ */
+/* Semantic tokens get daylight values: dark-theme --warn #FBBF24 /
+   --ng #FF3B30 / --ok #16A34A as text on white fail AA. */
+:root[data-theme="daylight"]{
+  --ok:#166534; --ok-bg:#DFF3E7;
+  --ng:#B4232A; --ng-bg:#FDE7E8;
+  --warn:#92400E; --warn-bg:#FBF0DA;
+  --coral:#B4232A; --coral-deep:#8F1D22; --sky:#4A4F4A;
+  --teal:#4A4F4A; --cyan:#4A4F4A; --info:#4A4F4A;
+}
+/* Buttons keep bright fills (token is now a text colour). */
+:root[data-theme="daylight"] .shell .btn-ok{background:#16A34A;color:#04150A}
+:root[data-theme="daylight"] .shell .btn-warn{background:#FBBF24;color:#1A1200}
+/* Toasts: white card, ink text, semantic icon + edge in daylight. */
+:root[data-theme="daylight"] .toast{background:#fff;color:#121412;
+  border:1px solid rgba(18,20,18,.3);box-shadow:var(--shadow-lg)}
+:root[data-theme="daylight"] .toast-success{border-left:4px solid #15803D}
+:root[data-theme="daylight"] .toast-error{border-left:4px solid #B4232A}
+:root[data-theme="daylight"] .toast-info{border-left:4px solid #4A4F4A}
+:root[data-theme="daylight"] .toast-success svg{color:#15803D}
+:root[data-theme="daylight"] .toast-error svg{color:#B4232A}
+:root[data-theme="daylight"] .toast-info svg{color:#4A4F4A}
+/* Field errors: pale #FF8A80 was dark-only. */
+:root[data-theme="daylight"] .shell .field .err,
+:root[data-theme="daylight"] .shell .err{color:#B4232A;font-weight:650}
+/* Live pill: down state must read amber in daylight, dot included. */
+:root[data-theme="daylight"] .shell .live-pill{color:#232723}
+:root[data-theme="daylight"] .shell .live-pill i{background:#15803D}
+:root[data-theme="daylight"] .shell .live-pill-down{background:#FBF0DA;
+  border-color:rgba(146,64,14,.5);color:#7A4D02}
+:root[data-theme="daylight"] .shell .live-pill-down i{background:#B45309}
+/* Spinners outside .shell (route fallback) + on filled controls. */
+:root[data-theme="daylight"] .center-load{color:#232723}
+:root[data-theme="daylight"] .center-load .spinner,
+:root[data-theme="daylight"] .shell .spinner{border-color:rgba(18,20,18,.2);border-top-color:#121412}
+:root[data-theme="daylight"] .shell .btn-primary .spinner,
+:root[data-theme="daylight"] .shell .btn-ok .spinner,
+:root[data-theme="daylight"] .shell .btn-warn .spinner{border-color:rgba(11,12,11,.3);border-top-color:#0B0C0B}
+:root[data-theme="daylight"] .shell .btn-ng .spinner,
+:root[data-theme="daylight"] .shell .btn-selected .spinner,
+:root[data-theme="daylight"] .shell .btn-white .spinner,
+:root[data-theme="daylight"] .shell .chip.active .spinner,
+:root[data-theme="daylight"] .shell .tab.active .spinner{border-color:rgba(255,255,255,.35);border-top-color:#fff}
+/* Chart chrome that CSS owns (series colours come from chartPalette). */
+:root[data-theme="daylight"] .shell .recharts-tooltip-wrapper .recharts-default-tooltip{
+  background:#fff!important;border:1px solid rgba(18,20,18,.3)!important;color:#121412!important}
+:root[data-theme="daylight"] .shell .recharts-tooltip-label,
+:root[data-theme="daylight"] .shell .recharts-tooltip-item{color:#121412!important}
+:root[data-theme="daylight"] .shell .dash-card .pill-ok .pill-dot{background:#15803D}
+:root[data-theme="daylight"] .shell .dash-card .pill-ng .pill-dot{background:#B4232A}
+:root[data-theme="daylight"] .shell .dash-card .pill-warn .pill-dot{background:#B45309}
+:root[data-theme="daylight"] .shell .dash-donut-label{color:#4A4F4A}
+/* KPI icon tiles: never pale-on-light even if a caller passes a
+   dark-theme tint; callers now pass theme colours, this is the net. */
+:root[data-theme="daylight"] .shell .kpi-icon{background:#F0F2EE}
+/* Grid tracks may shrink below table min-content: the table-wrap
+   scrolls internally instead of the grid clipping the card. */
+.grid-main{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+.grid-2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+@media(max-width:1400px){.grid-main{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1180px){.grid-2{grid-template-columns:minmax(0,1fr)}}
+.table-wrap{max-width:100%;min-width:0}
+/* Templates: right rail sticks beside the 20 checkpoints on wide
+   screens; the save bar sticks to the viewport bottom everywhere
+   so Save is reachable after editing checkpoint 20. */
+.templates-side{position:sticky;top:84px;align-self:start;
+  max-height:calc(100dvh - 104px);overflow-y:auto;scrollbar-width:thin}
+@media(max-width:1400px){.templates-side{position:static;max-height:none;overflow:visible}}
+.templates-savebar{position:sticky;bottom:12px;z-index:30;display:flex;gap:12px;
+  align-items:center;flex-wrap:wrap;margin-top:14px;padding:12px 14px;border-radius:14px;
+  background:var(--card);border:1px solid var(--border-strong);box-shadow:var(--shadow-lg)}
+.templates-savebar .save-state{font-size:13px;font-weight:650;color:var(--muted)}
+.templates-savebar .btn{margin-left:auto}
+/* Error boundary fallback (both themes; tokens do the work). */
+.error-boundary{max-width:560px;margin:12vh auto;padding:28px;border-radius:18px;
+  background:var(--card);border:1px solid var(--border-strong);color:var(--text);
+  box-shadow:var(--shadow-lg);text-align:left}
+.error-boundary h1{font-size:22px;margin:12px 0 8px;color:var(--ink)}
+.error-boundary p{color:var(--muted);margin:0 0 18px}
+.error-boundary .row-actions{display:flex;gap:10px;flex-wrap:wrap}

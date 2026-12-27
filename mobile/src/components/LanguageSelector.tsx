@@ -10,6 +10,7 @@ import { Pressable, Text, View } from 'react-native';
 import { LOCALE_OPTIONS, Locale, translate } from '../i18n';
 import { useApp } from '../lib/store';
 import { C } from '../theme';
+import { Icon } from './icons';
 
 export function LanguageSelector({ compact }: { compact?: boolean }) {
   const { lang, setLang, t } = useApp();
@@ -34,7 +35,7 @@ export function LanguageSelector({ compact }: { compact?: boolean }) {
               onPress={() => setLang(code as Locale)}
               style={({ pressed }) => ({
                 flex: 1, minHeight: compact ? 44 : 48, borderRadius: 11,
-                alignItems: 'center', justifyContent: 'center',
+                alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
                 paddingHorizontal: 6,
                 backgroundColor: selected ? C.primary : 'transparent',
                 opacity: pressed && !selected ? 0.6 : 1,
@@ -43,11 +44,12 @@ export function LanguageSelector({ compact }: { compact?: boolean }) {
                   shadowOffset: { width: 0, height: 2 }, elevation: 2,
                 } : null),
               })}>
+              {selected ? <Icon name="check" size={13} color={C.onPrimary} /> : null}
               <Text style={{
                 color: selected ? C.onPrimary : C.muted,
                 fontWeight: selected ? '800' : '600',
                 fontSize: compact ? 13 : 15, textAlign: 'center',
-              }}>{selected ? '✓ ' : ''}{compact ? ({ en: 'EN', hi: 'हिन्दी', mr: 'मराठी' } as Record<string,string>)[code] : translate(code as Locale, labelKey)}</Text>
+              }}>{compact ? ({ en: 'EN', hi: 'हिन्दी', mr: 'मराठी' } as Record<string,string>)[code] : translate(code as Locale, labelKey)}</Text>
             </Pressable>
           );
         })}

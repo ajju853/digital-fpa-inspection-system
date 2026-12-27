@@ -23,11 +23,11 @@ export interface ImportEntityMeta {
 }
 
 export const IMPORT_ENTITIES: ImportEntityMeta[] = [
-  { id: 'machines', label: 'Machines', permission: 'machines:manage', icon: 'factory',
+  { id: 'machines', label: 'Machines', permission: 'machines:manage', icon: 'machine',
     hint: 'Machine code, name and production area per row.' },
-  { id: 'parts', label: 'Parts', permission: 'parts:manage', icon: 'box',
+  { id: 'parts', label: 'Parts', permission: 'parts:manage', icon: 'part',
     hint: 'Part number, name and revision per row.' },
-  { id: 'checkpoints', label: 'Checkpoints', permission: 'templates:manage', icon: 'list',
+  { id: 'checkpoints', label: 'Checkpoints', permission: 'templates:manage', icon: 'template',
     hint: 'Checkpoint definitions for the FPA template.' },
 ];
 

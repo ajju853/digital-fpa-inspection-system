@@ -113,12 +113,13 @@ export function VoiceRemarkPanel({
               onPress={() => dispatch({ type: 'setLanguage', language: code as Locale })}
               style={{
                 flex: 1, minHeight: 48, borderRadius: 14, alignItems: 'center',
-                justifyContent: 'center', paddingHorizontal: 4,
+                justifyContent: 'center', paddingHorizontal: 4, flexDirection: 'row', gap: 5,
                 backgroundColor: selected ? C.primary : C.surfaceMuted,
                 borderWidth: 1, borderColor: selected ? C.primary : C.border,
               }}>
+              {selected ? <Icon name="check" size={13} color={C.onPrimary} /> : null}
               <Text style={{ color: selected ? C.onPrimary : C.muted, fontWeight: '800', fontSize: 13, textAlign: 'center' }}>
-                {selected ? '✓ ' : ''}{translate(code as Locale, labelKey)}
+                {translate(code as Locale, labelKey)}
               </Text>
             </Pressable>
           );

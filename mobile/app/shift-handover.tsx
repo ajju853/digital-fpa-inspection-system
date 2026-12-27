@@ -8,7 +8,7 @@ import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, Tex
 import { Stack, useFocusEffect } from 'expo-router';
 import {
   Card, EmptyState, ErrorBox, GhostButton, IconTile,
-  Screen, SectionTitle, Skeleton, StatusPill,
+  Screen, ScreenHeader, SectionTitle, Skeleton, StatusPill,
 } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, R, S } from '../src/theme';
@@ -90,10 +90,10 @@ export default function ShiftHandoverScreen() {
       <View style={{ marginBottom: S.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
           <IconTile name={slot.done ? 'checkCircle' : 'clock'} size={38} iconSize={20} radius={12}
-            bg={slot.done ? C.okBg : '#EEF1F6'} color={slot.done ? C.okDark : '#5A6577'} />
+            bg={slot.done ? C.okBg : '#EEF1F6'} color={slot.done ? C.okDark : '#4A4F4A'} />
           <View style={{ flex: 1 }}>
             <Text style={{ color: '#14161A', fontWeight: '800', fontSize: 15 }}>{title}</Text>
-            <Text style={{ color: '#5A6577', fontSize: 13, lineHeight: 18 }}>
+            <Text style={{ color: '#4A4F4A', fontSize: 13, lineHeight: 18 }}>
               {slot.done
                 ? `Acknowledged by ${slot.by ?? '—'} · ${formatDateTime(slot.at)}`
                 : hint}
@@ -105,9 +105,9 @@ export default function ShiftHandoverScreen() {
             accessibilityLabel={`Acknowledge as ${slot.role === 'OUTGOING' ? 'outgoing' : 'incoming'} shift`}
             accessibilityState={{ disabled: acking !== null }} disabled={acking !== null}
             onPress={() => doAck(slot.role)}
-            style={({ pressed }) => ({ marginTop: S.sm, minHeight: 54, borderRadius: R.pill, backgroundColor: '#14161A', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: acking !== null && acking !== slot.role ? 0.5 : pressed ? 0.85 : 1 })}>
+            style={({ pressed }) => ({ marginTop: S.sm, minHeight: 54, borderRadius: R.pill, backgroundColor: '#14161A', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, paddingHorizontal: 16, opacity: acking !== null && acking !== slot.role ? 0.5 : pressed ? 0.85 : 1 })}>
             {acking === slot.role ? <ActivityIndicator color="#FFFFFF" /> : <>
-              <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 14 }}>
+              <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 14, flexShrink: 1, textAlign: 'center', lineHeight: 19 }}>
                 {`Acknowledge Handover — ${slot.role === 'OUTGOING' ? 'outgoing' : 'incoming'} shift`}
               </Text>
               <Icon name="check" size={17} color="#FFFFFF" /></>}
@@ -121,14 +121,15 @@ export default function ShiftHandoverScreen() {
 
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Shift handover detail' }} />
-        <ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
-          refreshControl={<RefreshControl refreshing={detailLoading} onRefresh={() => openDetail(selected)} tintColor={C.primary} />}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <ScreenHeader title="Shift handover detail" />
+        <ScrollView contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
+          refreshControl={<RefreshControl refreshing={detailLoading} onRefresh={() => openDetail(selected)} tintColor={C.muted} />}>
           <View style={{ alignSelf: 'flex-start' }}><GhostButton size="small" title="Back to handovers" icon="arrowLeft" onPress={() => setSelected(null)} /></View>
           <View style={{ height: S.md }} />
           {detailError ? <ErrorBox message={detailError} onRetry={() => openDetail(selected)} /> : null}
 
-          <View style={{ backgroundColor: C.primary, borderRadius: 28, padding: S.lg, marginBottom: S.md }}>
+          <View style={{ backgroundColor: C.primary, borderRadius: 28, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.md }}>
             <Text style={{ color: '#14161A', fontSize: 11, fontWeight: '800', letterSpacing: 1.2, opacity: 0.7 }}>ASIA / KOLKATA</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap', marginTop: 4 }}>
               <Text style={{ color: '#14161A', fontSize: 22, fontWeight: '800', letterSpacing: -0.4, flexShrink: 1 }} numberOfLines={2}>
@@ -148,7 +149,7 @@ export default function ShiftHandoverScreen() {
             ) : null}
           </View>
           <Card style={{ marginBottom: S.md }}>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, justifyContent: 'space-between' }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm }}>
               <Stat label="Total inspections" value={sum.total_inspections ?? 0} />
               <Stat label="Approved" value={sum.approved ?? 0} color={C.okDark} />
               <Stat label="Rejected" value={sum.rejected ?? 0} color={(sum.rejected ?? 0) > 0 ? C.ngDark : undefined} />
@@ -193,13 +194,13 @@ export default function ShiftHandoverScreen() {
               </View>
             </View>
             {detailLoading && items.length === 0 ? <Skeleton height={64} /> : items.length === 0 ? (
-              <Text style={{ color: '#5A6577', lineHeight: 20 }}>No unresolved issues carried into this handover.</Text>
+              <Text style={{ color: '#4A4F4A', lineHeight: 20 }}>No unresolved issues carried into this handover.</Text>
             ) : items.map((item) => (
               <View key={item.id} style={{ flexDirection: 'row', gap: S.sm, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#EEF1F6' }}>
-                <Icon name="alert" size={19} color={item.item_type === 'OPEN_ESCALATION' ? '#B42318' : '#B54708'} />
+                <Icon name="alertTriangle" size={19} color={item.item_type === 'OPEN_ESCALATION' ? '#B42318' : '#B54708'} />
                 <View style={{ flex: 1 }}>
                   <Text style={{ color: '#14161A', fontWeight: '700', lineHeight: 20 }}>{item.title}</Text>
-                  <Text style={{ color: '#5A6577', fontSize: 12, marginTop: 2 }}>
+                  <Text style={{ color: '#4A4F4A', fontSize: 12, marginTop: 2 }}>
                     {prettyEnum(item.item_type)} · {prettyEnum(item.status)}
                   </Text>
                 </View>
@@ -215,7 +216,7 @@ export default function ShiftHandoverScreen() {
               </Text>
             ) : (
               <View style={{ marginBottom: S.md }}>
-                <Text style={{ color: '#5A6577', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: 6 }}>REMARKS (OPTIONAL)</Text>
+                <Text style={{ color: '#4A4F4A', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: 6 }}>REMARKS (OPTIONAL)</Text>
                 <TextInput accessibilityLabel="Remarks (optional)" value={remarks} onChangeText={setRemarks}
                   placeholder="Notes for the next shift…" placeholderTextColor="#8A94A6" multiline
                   style={{ minHeight: 84, borderRadius: 16, backgroundColor: '#EEF1F6', borderWidth: 1, borderColor: '#E5E9F2', paddingHorizontal: 14, paddingVertical: 12, color: '#14161A', fontSize: 15, textAlignVertical: 'top' }} />
@@ -232,10 +233,11 @@ export default function ShiftHandoverScreen() {
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: 'Shift handover' }} />
+      <Stack.Screen options={{ headerShown: false }} />
+      <ScreenHeader title="Shift handover" />
       <FlatList data={handovers} keyExtractor={(h) => h.id}
-        contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={C.primary} />}
+        contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={C.muted} />}
         ListHeaderComponent={<>
           {/* Header already carries the title — no in-page duplicate. */}
           <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
@@ -245,14 +247,14 @@ export default function ShiftHandoverScreen() {
         </>}
         ListEmptyComponent={loading
           ? <><Skeleton height={104} /><Skeleton height={104} /></>
-          : !error ? <EmptyState icon="send" title="No handovers yet"
+          : !error ? <EmptyState icon="handover" title="No handovers yet"
               hint="Handovers appear here after a shift period ends." actionTitle="Retry" onAction={() => load()} /> : null}
         renderItem={({ item }) => {
           const sum = item.summary ?? {};
           const ack = handoverAckState(item, user?.id);
           return (
             <Card accessibilityLabel={`${item.shift_name ?? 'Shift'} handover, ${item.area_name ?? ''}, status ${prettyEnum(item.status)}${item.shift_is_demo ? ', demo shift' : ''}. Open detail.`}
-              onPress={() => openDetail(item)} style={{ marginBottom: S.sm, borderLeftWidth: 5, borderLeftColor: C.primary }}>
+              onPress={() => openDetail(item)} style={{ marginBottom: S.sm, borderLeftWidth: 5, borderLeftColor: C.hairline }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
                 <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', flex: 1, lineHeight: 21 }} numberOfLines={2}>
                   {item.shift_name ?? 'Shift'}

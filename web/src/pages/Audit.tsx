@@ -49,6 +49,7 @@ export default function Audit() {
 
   return (
     <>
+      <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
       <PageHead title="Audit Logs" sub="Hash-chained, tamper-evident record of every significant action" />
       <div className="toolbar">
         <div className="search-box grow" style={{ maxWidth: 360 }}>
@@ -78,11 +79,11 @@ export default function Audit() {
             <Icon name="x" size={14} /> Clear
           </button>
         )}
-        <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => q.refetch()}><Icon name="refresh" size={15} /> Refresh</button>
+        <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => q.refetch()}><Icon name="sync" size={15} /> Refresh</button>
       </div>
 
       {invalidRange && (
-        <div className="banner banner-warn" role="alert"><Icon name="alert" size={18} />
+        <div className="banner banner-warn" role="alert"><Icon name="alertTriangle" size={18} />
           <div><b>From date is after To date</b> — swap or clear the dates to see audit entries.</div>
         </div>
       )}
@@ -90,9 +91,9 @@ export default function Audit() {
         : q.isLoading ? <SkeletonRows rows={8} />
         : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
         : rows.length === 0
-          ? <EmptyState icon="scroll" title={filtering ? 'No audit entries match filters' : 'No audit entries'} hint="Logins, reviews, configuration changes and exports are recorded here automatically." />
+          ? <EmptyState icon="audit" title={filtering ? 'No audit entries match filters' : 'No audit entries'} hint="Logins, reviews, configuration changes and exports are recorded here automatically." />
           : (
-            <div className="table-wrap"><table>
+            <div className="table-wrap"><table style={{ minWidth: 940 }}>
               <thead><tr><th>When</th><th>Action</th><th>Entity</th><th>Actor</th><th>Entity ID</th></tr></thead>
               <tbody>
                 {rows.map((a) => {
@@ -100,14 +101,16 @@ export default function Audit() {
                   return (
                     <tr key={a.id}>
                       <td className="muted" style={{ whiteSpace: 'nowrap' }}>{fmtDate(a.created_at)}</td>
-                      <td>{auditActionTone(a.action) === 'ng'
-                        ? <span className="pill pill-ng" title={a.action}>{auditActionLabel(a.action)}</span>
-                        : <span className="tag" title={a.action}>{auditActionLabel(a.action)}</span>}</td>
+                      {/* One pill family for actions (was pill for danger,
+                          square tag for everything else); role stays a
+                          quiet tag so the action reads first. */}
+                      <td><span className={`pill ${auditActionTone(a.action) === 'ng' ? 'pill-ng' : 'pill-info'}`}
+                        title={a.action}><i className="pill-dot" />{auditActionLabel(a.action)}</span></td>
                       <td style={{ fontWeight: 600 }} title={a.entity_type}>{auditEntityLabel(a.entity_type)}</td>
                       <td>
                         <div style={{ fontWeight: 600 }}>{actor.name}</div>
                         {actor.username && <div className="td-sub">@{actor.username}</div>}
-                        {actor.role && <span className="pill pill-info" style={{ marginTop: 3 }}>{actor.role}</span>}
+                        {actor.role && <span className="tag" style={{ marginTop: 3 }}>{actor.role}</span>}
                       </td>
                       <td className="mono small muted" title={a.entity_id ?? undefined}>{a.entity_id ? a.entity_id.slice(0, 13) + '…' : '—'}</td>
                     </tr>
@@ -121,10 +124,10 @@ export default function Audit() {
         <span>Page {cursors.length}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
           <button type="button" className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
-            <Icon name="chevL" size={14} /> Previous</button>
+            <Icon name="chevronLeft" size={14} /> Previous</button>
           <button type="button" className="btn btn-sm" disabled={invalidRange || !q.data?.has_more}
             onClick={() => q.data?.next_cursor && setCursors((c) => [...c, q.data!.next_cursor])}>
-            Next <Icon name="chevR" size={14} /></button>
+            Next <Icon name="chevronRight" size={14} /></button>
         </span>
       </div>
     </>

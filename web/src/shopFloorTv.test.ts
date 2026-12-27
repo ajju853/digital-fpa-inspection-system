@@ -6,38 +6,48 @@ import baseCss from './styles.css?raw';
 
 // Area 12/20: WEB TV DISPLAY — 16:9 one-screen fit, 41 machines
 // (29/7/5), status colours, stale indicator, no personal data.
-describe('TV 16:9 one-screen fit', () => {
+describe('TV 16:9 one-screen fit (approved wallboard design)', () => {
   it('board is exactly viewport height, no scrolling, rows flex to fill', () => {
     expect(tvCss).toContain('height:100dvh');
     expect(tvCss).toContain('overflow:hidden');
     expect(tvCss).toContain('grid-auto-rows:minmax(0,1fr)');
     expect(tvCss).toContain('.tv-areas{flex:1 1 auto;min-height:0');
-    // Type scales with viewport height so 1280x720 and 1920x1080
-    // both fit header + counts + 41 cards + footer on one screen.
+    // Type scales with viewport height so 1600x900 and 1920x1080
+    // both fit header + KPI strip + 41 tiles + telemetry on one screen.
     expect(tvCss).toMatch(/\.tv-machine b\{font-size:clamp\([^)]*vh/);
     expect(tvSrc).toContain("import './shopFloorTv.css'");
-    // Area height shared by grid rows: Moulding 29 -> 3, others -> 1.
-    expect(tvSrc).toContain('Math.ceil(area.machine_total / 10)');
-    // Footer lists capped so the footer cannot push off-screen.
+    // Balanced zone grids: machines + rate tile -> 10x3 / 4x2 / 3x2.
+    expect(tvSrc).toContain('function colsFor(cells: number, single: boolean)');
+    expect(tvSrc).toContain('if (cells > 16) return 10;');
+    expect(tvSrc).toContain('className="tv-rate"');
+    // Footer lists capped so telemetry cannot push off-screen.
     expect(tvSrc).not.toContain('.slice(0, 6)');
+    expect(tvSrc).toContain('.slice(0, 4)');
+  });
+  it('first-pass KPI strip, plant mix and zone rates are data-derived', () => {
+    expect(tvCss).toContain(
+      'grid-template-columns:1.72fr repeat(5,minmax(0,1fr)) .92fr');
+    expect(tvSrc).toContain('First-Pass Rate');
+    expect(tvSrc).toContain('function firstPass(counts: Record<string, number>)');
+    expect(tvSrc).toContain('Plant Status Mix');
+    expect(tvSrc).toContain('decided');
+    // No hard-coded approved-image figures.
+    for (const hard of ['76.7', '72.7', '66.7']) {
+      expect(tvSrc).not.toContain(hard);
+    }
   });
 });
 
 describe('DEF-012 TV tile text truncation at 1440x900', () => {
-  it('count-tile labels wrap, never nowrap/ellipsis ("Under Inspectio")', () => {
-    expect(tvCss).toContain('.tv-count span{font-size:clamp(11px,1.55vh,18px)');
-    expect(tvCss).not.toMatch(/\.tv-count span\{[^}]*nowrap/);
-    expect(tvCss).not.toMatch(/\.tv-count span\{[^}]*ellipsis/);
-    expect(baseCss).not.toMatch(/\.tv-count span\{white-space:nowrap/);
-    // Tiles can shrink below content width instead of clipping text.
-    expect(tvCss).toContain('grid-template-columns:repeat(6,minmax(0,1fr))');
-    expect(baseCss).toContain('grid-template-columns:repeat(6,minmax(0,1fr))');
+  it('KPI labels never ellipsis-truncate the value row', () => {
+    expect(tvCss).not.toMatch(/\.tv-count-main\{[^}]*nowrap/);
+    expect(tvCss).toContain('.tv-count{min-width:0');
   });
-  it('machine cards are wide enough and status labels wrap balanced', () => {
-    expect(tvCss).toContain('minmax(clamp(118px,9vw,168px),1fr)');
-    expect(tvCss).toMatch(/\.tv-machine span\{[^}]*white-space:normal/);
-    expect(tvCss).toContain('text-wrap:balance');
-    expect(tvSrc).toContain('<span>Under Inspection</span>');
+  it('machine status labels wrap balanced, never truncate', () => {
+    expect(tvCss).toMatch(/\.tv-machine-status\{[^}]*white-space:normal/);
+    expect(tvCss).not.toMatch(/\.tv-machine-status\{[^}]*ellipsis/);
+    expect(tvSrc).toContain('Under Inspection');
+    expect(tvSrc).toContain("status === 'UNDER_INSPECTION' ? 'Inspecting'");
   });
 });
 

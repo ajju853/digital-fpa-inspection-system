@@ -5,7 +5,7 @@
 // Main journey user is qm01 (Quality Manager: every page incl. review queue;
 // Administrator deliberately has no inspections:review). A second pass checks
 // inspector01 nav restriction + route guards. Demo passwords: ChangeMe@123,
-// rotated to ChangeMe@124 by the forced-change flow on a fresh seed.
+// rotated to DemoFpa@2026x by the forced-change flow on a fresh seed.
 import { chromium } from 'playwright-core';
 import { homedir } from 'os';
 import { existsSync, readdirSync, mkdirSync } from 'fs';
@@ -64,7 +64,7 @@ const spaNav = async (path) => {
 const shot = async (name) => { await page.screenshot({ path: join(OUT, name) }); console.log('  saved', name); };
 
 async function login(username) {
-  for (const pw of ['ChangeMe@123', 'ChangeMe@124']) {
+  for (const pw of ['ChangeMe@123', 'DemoFpa@2026x']) {
     await page.goto(`${WEB}/login`, { waitUntil: 'networkidle' });
     await page.fill('#username', username);
     await page.fill('#password', pw);
@@ -72,8 +72,8 @@ async function login(username) {
     await page.waitForTimeout(1500);
     if (await page.locator('#new-password').count()) {
       // Forced change on fresh seed: rotate, then sign in afresh.
-      await page.fill('#new-password', 'ChangeMe@124');
-      await page.fill('#confirm-password', 'ChangeMe@124');
+      await page.fill('#new-password', 'DemoFpa@2026x');
+      await page.fill('#confirm-password', 'DemoFpa@2026x');
       await page.click('button[type=submit]');
       await page.waitForTimeout(1500);
       continue;

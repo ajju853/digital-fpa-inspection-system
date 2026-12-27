@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
+import { Component, Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
@@ -8,6 +8,7 @@ import { Icon, Logo, initials } from './ui';
 import CommandSearch from './CommandSearch';
 import type { User } from './types';
 import { useReviewCounts } from './reviewCount';
+import { applyTheme, effectiveTheme, storedTheme } from './theme';
 
 const Login = lazy(() => import('./pages/Login'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -30,6 +31,41 @@ const QrLabels = lazy(() => import('./pages/QrLabels'));
 const Gauges = lazy(() => import('./pages/Gauges'));
 const ShopFloorTv = lazy(() => import('./pages/ShopFloorTv'));
 
+/** Last-resort render-error fallback: a crashed page must never
+ * white-screen the portal. Keyed by pathname in App so navigating
+ * away clears it; Reload re-mounts the whole app. */
+export class ErrorBoundary extends Component<
+  { children: ReactNode }, { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: unknown) { console.error('Web render error', error); }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="error-boundary" role="alert">
+        <div className="empty-icon"><Icon name="alertTriangle" size={30} /></div>
+        <h1>This page hit a problem</h1>
+        <p>The rest of the portal is unaffected. Reload the page, or go back to your home screen and try again. If it keeps happening, tell Quality IT which page you were on.</p>
+        <div className="row-actions">
+          <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
+            <Icon name="sync" size={15} /> Reload page
+          </button>
+          <a className="btn" href="/">Go to my home</a>
+        </div>
+      </div>
+    );
+  }
+}
+
+/** Every route change starts at the top (the shell keeps one window
+ * scroller; without this a long page left the next page mid-scroll). */
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+  return null;
+}
+
 function Guard({ allow, children }: { allow: (u: User) => boolean; children: ReactNode }) {
   const { user } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
@@ -39,7 +75,7 @@ function Guard({ allow, children }: { allow: (u: User) => boolean; children: Rea
   if (!allow(user)) {
     return (
       <div className="empty" role="alert">
-        <div className="empty-icon"><Icon name="shield" size={30} /></div>
+        <div className="empty-icon"><Icon name="lock" size={30} /></div>
         <h3>No access to this section</h3>
         <p>Your role ({primaryRoleLabel(user)}) does not include this area. The backend enforces the same rule — hiding is only for clarity.</p>
         <NavLink className="btn btn-primary" to={homePath(user)}>Go to my home</NavLink>
@@ -69,6 +105,10 @@ const TITLES: [string, string, string][] = [
   ['/notifications', 'Notifications', 'Your quality inbox'],
 ];
 
+// Last shell route, module-level: Shell remounts per route, so a ref
+// would reset; this survives remounts but resets on full reload.
+let lastShellPath: string | null = null;
+
 function Shell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -77,13 +117,53 @@ function Shell({ children }: { children: ReactNode }) {
   // call itself is unchanged and runs only on explicit confirm.
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
-  // Drawer (<=1024px) closes on navigation and on Escape.
+  const navToggleRef = useRef<HTMLButtonElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  // Route change: move focus to main so keyboard/screen-reader users
+  // start at the new page content, not on the (now stale) nav link.
+  // Comparing against the last shell path keeps initial load — and
+  // StrictMode's double effect — from stealing focus, so the skip
+  // link stays the first Tab stop.
+  useEffect(() => {
+    const changed = lastShellPath !== null && lastShellPath !== location.pathname;
+    lastShellPath = location.pathname;
+    if (!changed) return;
+    mainRef.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }, [location.pathname]);
+  // Drawer (<=1024px) closes on navigation and on Escape; while open the
+  // page behind it must not scroll, focus is trapped inside the drawer,
+  // and closing returns focus to the hamburger so keyboard users are
+  // not dropped at the top of the page.
   useEffect(() => { setNavOpen(false); }, [location.pathname]);
   useEffect(() => {
     if (!navOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setNavOpen(false); };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const drawer = sidebarRef.current;
+    const focusables = () => Array.from(drawer?.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? [])
+      .filter((el) => el.offsetParent !== null || el === document.activeElement);
+    // Land on the close button: first stop, obvious way out.
+    requestAnimationFrame(() => {
+      drawer?.querySelector<HTMLElement>('.nav-close')?.focus();
+    });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setNavOpen(false); navToggleRef.current?.focus(); return; }
+      if (e.key !== 'Tab') return;
+      const items = focusables();
+      if (items.length === 0) return;
+      const first = items[0]; const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      else if (!drawer?.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKey);
+    };
   }, [navOpen]);
 
   // Exact open-review total, shared cache with the queue chips
@@ -104,22 +184,31 @@ function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="shell">
-      <aside className={`sidebar ${navOpen ? 'open' : ''}`} aria-hidden={undefined}>
+      <a className="skip-link" href="#main-content"
+        onClick={(e) => { e.preventDefault(); mainRef.current?.focus(); }}>
+        Skip to main content
+      </a>
+      <aside id="primary-nav" ref={sidebarRef} className={`sidebar ${navOpen ? 'open' : ''}`}>
         <div className="brand">
           <Logo size={42} />
-          <div>
+          <div className="brand-text">
             <div className="brand-name">Digital FPA</div>
             <div className="brand-sub">Inspection System</div>
           </div>
+          <button type="button" className="icon-btn nav-close" aria-label="Close navigation"
+            onClick={() => { setNavOpen(false); navToggleRef.current?.focus(); }}>
+            <Icon name="x" size={18} />
+          </button>
         </div>
         <nav className="nav" aria-label="Primary">
           {navGroupsFor(user).map((g) => (
             <div key={g.label} className="nav-group" role="group" aria-label={g.label}>
               <div className="nav-label">{g.label}</div>
               {g.items.map((n) => (
-                <NavLink key={n.to} to={n.to} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+                <NavLink key={n.to} to={n.to} title={n.to === '/inspections' && isInspectorOnly(user) ? 'My Inspections' : n.label}
+                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
                   <Icon name={n.icon} size={18} />
-                  {n.to === '/inspections' && isInspectorOnly(user) ? 'My Inspections' : n.label}
+                  <span className="nav-item-label">{n.to === '/inspections' && isInspectorOnly(user) ? 'My Inspections' : n.label}</span>
                   {n.badge === 'review' && reviewCount > 0 && <span className="nav-badge coral" aria-label={`${reviewBadge} awaiting review`}>{reviewBadge}</span>}
                   {n.badge === 'notifications' && unread > 0 && <span className="nav-badge sky" aria-label={`${unread} unread notifications`}>{unread}</span>}
                 </NavLink>
@@ -129,21 +218,21 @@ function Shell({ children }: { children: ReactNode }) {
         </nav>
         <div className="sidebar-foot">
           <div className="quality-card">
-            <b><Icon name="shield" size={16} /> Quality First, Always</b>
+            <b><Icon name="review" size={16} /> Quality First, Always</b>
             <p>Digital First Piece Approval — zero defects reach production.</p>
           </div>
         </div>
       </aside>
 
       {navOpen && <button type="button" className="nav-backdrop" aria-label="Close navigation"
-        onClick={() => setNavOpen(false)} />}
+        onClick={() => { setNavOpen(false); navToggleRef.current?.focus(); }} />}
       <div className="main">
         <header className="topbar">
-          <button type="button" className="icon-btn nav-toggle" aria-label="Open navigation"
-            aria-expanded={navOpen} onClick={() => setNavOpen(true)}>
+          <button type="button" ref={navToggleRef} className="icon-btn nav-toggle" aria-label="Open navigation"
+            aria-expanded={navOpen} aria-controls="primary-nav" onClick={() => setNavOpen(true)}>
             <Icon name="menu" size={19} />
           </button>
-          <div className="topbar-title">{title?.[1] ?? 'Digital FPA'}<span>{title?.[2] ?? ''}</span></div>
+          <div className="topbar-title" title={title ? `${title[1]} — ${title[2]}` : 'Digital FPA'}>{title?.[1] ?? 'Digital FPA'}<span>{title?.[2] ?? ''}</span></div>
           <span className={`live-pill ${unreadQ.isError ? 'live-pill-down' : ''}`}
             title={unreadQ.isError ? 'Connection to the server is interrupted' : 'Connected — data refreshes automatically'}>
             <i aria-hidden="true" />{unreadQ.isError ? 'Reconnecting' : 'Live'}
@@ -151,7 +240,7 @@ function Shell({ children }: { children: ReactNode }) {
           <div className="topbar-search"><CommandSearch user={user} /></div>
           <div className="topbar-right">
             <button type="button" className="icon-btn bell-btn" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={() => navigate('/notifications')}>
-              <Icon name="bell" size={19} />{unread > 0 && <span className="dot" aria-hidden="true" />}
+              <Icon name="alerts" size={19} />{unread > 0 && <span className="dot" aria-hidden="true" />}
             </button>
             <div className="user-chip" title={`${user.full_name} · ${primaryRoleLabel(user)}`}>
               <span className="avatar" aria-hidden="true">{initials(user.full_name)}</span>
@@ -163,7 +252,7 @@ function Shell({ children }: { children: ReactNode }) {
             </button>
           </div>
         </header>
-        <main className="content" key={location.pathname}>{children}</main>
+        <main id="main-content" ref={mainRef} tabIndex={-1} className="content" key={location.pathname}>{children}</main>
       </div>
 
       {confirmSignOut && (
@@ -196,7 +285,22 @@ const fallback = <div className="center-load"><span className="spinner" />Loadin
 
 export default function App() {
   const { user } = useAuth();
+  const location = useLocation();
+  // Daylight is a per-device preference; the TV wallboard stays obsidian.
+  useEffect(() => {
+    applyTheme(effectiveTheme(location.pathname, storedTheme()));
+  }, [location.pathname]);
+  // Document title follows the route (tab/history/screen-reader context).
+  useEffect(() => {
+    const p = location.pathname;
+    const page = p.startsWith('/login') ? 'Sign in'
+      : p.startsWith('/tv') ? 'Shop Floor TV'
+        : TITLES.find(([path]) => p.startsWith(path))?.[1];
+    document.title = page ? `${page} · Digital FPA` : 'Digital FPA — Inspection Portal';
+  }, [location.pathname]);
   return (
+    <ErrorBoundary key={location.pathname}>
+    <ScrollToTop />
     <Suspense fallback={fallback}>
       <Routes>
         <Route path="/login" element={<Login />} />
@@ -224,5 +328,6 @@ export default function App() {
         <Route path="*" element={<Navigate to={user ? homePath(user) : '/login'} replace />} />
       </Routes>
     </Suspense>
+    </ErrorBoundary>
   );
 }

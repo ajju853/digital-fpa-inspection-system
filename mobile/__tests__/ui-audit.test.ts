@@ -73,7 +73,7 @@ describe('role visibility (UI-ROLE-MATRIX)', () => {
   it('review UI is gated by isReviewer and entry screens by canInspect', () => {
     expect(read('app/(tabs)/pending.tsx')).toContain('isReviewer &&');
     expect(read('app/(tabs)/index.tsx')).toContain('canInspect ?');
-    for (const f of ['app/scan-qr.tsx', 'app/areas.tsx', 'app/machines.tsx'])
+    for (const f of ['app/(tabs)/scan.tsx', 'app/areas.tsx', 'app/machines.tsx'])
       expect(read(f)).toContain('if (!canInspect)');
     expect(read('app/_layout.tsx')).toContain('PUBLIC_SEGMENTS'); // deep-link auth guard
   });
@@ -242,7 +242,7 @@ describe('no fake/mock data, no invented rules', () => {
   });
   it('all 28 matrix screens exist as routes', () => {
     const routes = ['app/index.tsx', 'app/login.tsx', 'app/forgot-password.tsx', 'app/(tabs)/profile.tsx',
-      'app/(tabs)/index.tsx', 'app/areas.tsx', 'app/machines.tsx', 'app/scan-qr.tsx', 'app/part-info.tsx',
+      'app/(tabs)/index.tsx', 'app/areas.tsx', 'app/machines.tsx', 'app/(tabs)/scan.tsx', 'app/part-info.tsx',
       'app/barcode/[step].tsx', 'app/barcode-verify.tsx', 'app/checklist.tsx', 'app/checkpoint/[id].tsx',
       'app/grades.tsx', 'app/camera.tsx', 'app/image-preview.tsx', 'app/summary.tsx', 'app/submit.tsx',
       'app/success.tsx', 'app/rejection.tsx', 'app/(tabs)/history.tsx', 'app/detail/[id].tsx',

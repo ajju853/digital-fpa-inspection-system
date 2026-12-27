@@ -13,10 +13,11 @@ import { C, S } from '../src/theme';
 import { missingItems } from '../src/lib/completeness';
 import { safeErrorMessage } from '../src/lib/validate';
 import { barcodePhotoStatus } from '../src/lib/barcodePhotos';
+import { blockerAction } from '../src/lib/submitBlocker';
 
 export default function Submit() {
   const { draft, queueSubmit, submitDraft } = useApp(); const router = useRouter(); const [busy, setBusy] = useState(false);
-  if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="clipboard" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="inspections" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
   // Items sync itself resolves (server creation, photo uploads) are not
   // "missing" — the complete sync sequence handles them before submit.
   const missing = missingItems(draft).filter((m) =>
@@ -24,6 +25,9 @@ export default function Submit() {
     && !m.includes('(capture + upload)'));
   const ng = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'NG');
   const okCount = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'OK').length;
+  // Unmarked checkpoints are pending — never claim "All OK" while any
+  // checkpoint has no verdict (0 OK · 0 NG is not all-OK).
+  const pendingCount = draft.checkpoints.length - okCount - ng.length;
   const confirmSubmit = () => {
     const photoSteps = barcodePhotoStatus(draft.photoUris);
     const photoMissing = photoSteps.filter((s) => !s.present);
@@ -63,8 +67,11 @@ export default function Submit() {
   };
   const photoMissing = barcodePhotoStatus(draft.photoUris).filter((s) => !s.present);
   const blockedReason = photoMissing.length
-    ? `Blocked: capture ${photoMissing.map((s) => s.title.toLowerCase()).join(', ')} barcode photo(s) first.`
+    ? `Blocked: capture ${photoMissing.map((s) => s.title.toLowerCase()).join(', ')} photo(s) first.`
     : missing.length ? `Still missing: ${missing.join(' · ')} — server may reject (422).` : '';
+  // Never a dead end: the footer leads with the direct fix for the
+  // first blocker instead of only a disabled Submit.
+  const fix = blockerAction(photoMissing.map((s) => s.title), missing);
   const detailRow = (k: string, v: string) => (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: S.md, paddingVertical: 8 }}>
       <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600' }}>{k}</Text>
@@ -72,21 +79,21 @@ export default function Submit() {
     </View>);
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 32, alignItems: 'center' }}>
-      <IconTile name="send" size={72} iconSize={34} radius={24} bg={C.primary} color="#14161A" />
+      <IconTile name="send" size={68} iconSize={32} radius={18} bg={C.surfaceMuted} color={C.text} />
       <Text style={{ color: C.text, fontSize: 28, fontWeight: '800', letterSpacing: -0.5, lineHeight: 34, marginTop: S.md, textAlign: 'center' }}>Lock &amp; Submit?</Text>
       <Text style={{ color: C.muted, marginTop: 6, lineHeight: 21, textAlign: 'center' }}>Backend calculates final status. Submitted records are audit-locked.</Text>
       <Card style={{ marginTop: S.lg, alignSelf: 'stretch' }}>
         {detailRow('Machine', draft.machine?.name || '—')}
         {detailRow('Part / lot', `${draft.part?.part_number || '—'} · Lot ${draft.batchLot || '—'}`)}
-        {detailRow('Checkpoints', `${okCount} OK · ${ng.length} NG`)}
+        {detailRow('Checkpoints', `${okCount} OK · ${ng.length} NG${pendingCount ? ` · ${pendingCount} pending` : ''}`)}
         {detailRow('Evidence', `${draft.barcodes.length} barcode(s) + ${draft.photoUris.length} photo(s)`)}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 8, borderTopWidth: 1, borderTopColor: C.border, paddingTop: 12 }}>
-          <Icon name={ng.length ? 'xCircle' : 'checkCircle'} size={18} color={ng.length ? C.ng : C.ok} />
-          <Text style={{ color: ng.length ? C.ng : C.okDark, fontWeight: '800', flex: 1, lineHeight: 20 }}>{ng.length ? `${ng.length} NG checkpoint(s) — likely rejection / review` : 'All checkpoints OK'}</Text>
+          <Icon name={ng.length ? 'xCircle' : pendingCount ? 'clock' : 'checkCircle'} size={18} color={ng.length ? C.ng : pendingCount ? C.amber : C.ok} />
+          <Text style={{ color: ng.length ? C.ngDark : pendingCount ? C.amber : C.okDark, fontWeight: '800', flex: 1, lineHeight: 20 }}>{ng.length ? `${ng.length} NG checkpoint(s) — likely rejection / review` : pendingCount ? `${pendingCount} checkpoint(s) not marked yet` : 'All checkpoints OK'}</Text>
         </View>
       </Card>
       {missing.length ? <Card style={{ marginTop: S.md, alignSelf: 'stretch', borderColor: C.amber, backgroundColor: C.amberBg }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alert" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '700', flex: 1 }}>Still missing</Text></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alertTriangle" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '700', flex: 1 }}>Still missing</Text></View>
         {missing.map((m) => <Text key={m} style={{ color: C.amberDark, marginTop: 6, lineHeight: 19 }}>• {m}</Text>)}
       </Card> : null}
     </ScrollView>
@@ -96,8 +103,9 @@ export default function Submit() {
         <Text accessibilityLiveRegion="polite" style={{ color: C.amber, fontWeight: '700', fontSize: 13, lineHeight: 18, marginBottom: 8 }}>{blockedReason}</Text>
       ) : null}
       <View style={{ gap: S.sm }}>
-        <PrimaryButton title="Submit now" icon="send" onPress={confirmSubmit} loading={busy} />
-        <GhostButton title="Back to summary" icon="arrowLeft" onPress={() => router.back()} />
+        {blockedReason && fix ? <PrimaryButton title={fix.title} icon={fix.icon as any} onPress={() => router.push(fix.route as any)} /> : null}
+        <PrimaryButton title="Submit now" icon="send" onPress={confirmSubmit} loading={busy} disabled={!!blockedReason} />
+        <GhostButton title="Back to summary" icon="arrowLeft" onPress={() => { if ((router as any).canGoBack?.()) router.back(); else router.replace('/summary' as any); }} />
       </View>
     </StickyFooter>
     </Screen>

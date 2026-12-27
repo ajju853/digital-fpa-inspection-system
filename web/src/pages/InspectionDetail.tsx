@@ -160,7 +160,7 @@ export default function InspectionDetail() {
     <>
       <div className="page-head">
         <div style={wrapAnywhere}>
-          <Link to={fromReviews ? '/reviews' : '/inspections'} className="back-link">← {fromReviews ? 'Review Queue' : 'Inspections'}</Link>
+          <Link to={fromReviews ? '/reviews' : '/inspections'} className="back-link"><Icon name="arrowLeft" size={14} /> {fromReviews ? 'Review Queue' : 'Inspections'}</Link>
           <h1 className="mono" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</h1>
           <p style={wrapAnywhere}>{r.machine?.code} · {r.part?.part_number} <span className="nowrap">Rev {r.part?.revision_code}</span> · by {r.inspector?.full_name}</p>
         </div>
@@ -200,7 +200,7 @@ export default function InspectionDetail() {
           </div>
 
           {tab === 'checkpoints' && (enabledCps.length === 0
-            ? <EmptyState icon="list" title="No checkpoints recorded" hint="Checkpoint results appear once the inspector completes the 20-point checklist." />
+            ? <EmptyState icon="template" title="No checkpoints recorded" hint="Checkpoint results appear once the inspector completes the 20-point checklist." />
             : enabledCps.map((c, i) => (
               <div className="mini-row" key={c.id}>
                 <span className="feed-dot muted" style={{ width: 34, height: 34, fontWeight: 800, fontSize: 12.5 }}>{i + 1}</span>
@@ -219,7 +219,7 @@ export default function InspectionDetail() {
             )))}
 
           {tab === 'barcodes' && (r.barcodes.length === 0
-            ? <EmptyState icon="qr" title="No barcodes recorded" hint="Internal, external and bin-card barcodes will appear here with validation status." />
+            ? <EmptyState icon="barcode" title="No barcodes recorded" hint="Internal, external and bin-card barcodes will appear here with validation status." />
             : r.barcodes.map((b) => (
               <div className="mini-row" key={b.id}>
                 <span className="feed-dot info"><Icon name="qr" size={17} /></span>
@@ -248,7 +248,7 @@ export default function InspectionDetail() {
                     <Icon name={rv.action === 'APPROVE' ? 'check' : rv.action === 'REJECT_CONFIRM' ? 'x' : 'eye'} size={16} />
                   </span>
                   <div style={{ ...wrapAnywhere, flex: 1 }}>
-                    <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{titleCase(rv.action)} <span className="muted small">{rv.from_status ? titleCase(rv.from_status) : '—'} → {rv.to_status ? titleCase(rv.to_status) : '—'}</span></div>
+                    <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{titleCase(rv.action)} <span className="muted small">{rv.from_status ? titleCase(rv.from_status) : '—'} <Icon name="arrowRight" size={12} /> {rv.to_status ? titleCase(rv.to_status) : '—'}</span></div>
                     {rv.comment && <div className="small" style={wrapAnywhere}>“{rv.comment}”</div>}
                     <div className="small muted">{fmtDate(rv.created_at)}{rv.reason_code ? ` · ${rv.reason_code}` : ''}</div>
                   </div>
@@ -277,7 +277,7 @@ export default function InspectionDetail() {
         <div className="stack sticky-panel">
           {canReview ? (
             <div className="card decision-card">
-              <div className="card-head"><div><h2>Quality Decision</h2><div className="sub">Comment is mandatory for every action except Close</div></div></div>
+              <div className="card-head"><div><h2 style={{ color: '#121412' }}>Quality Decision</h2><div className="sub" style={{ color: '#4A4F4A' }}>Comment is mandatory for every action except Close</div></div></div>
               {isOwn && (
                 <div className="banner banner-warn" style={{ marginBottom: 14 }}><Icon name="shield" size={17} />
                   <div><b>Four-eyes rule</b>You inspected this part — another reviewer must decide. Decision actions are hidden; you may only comment.</div>
@@ -300,7 +300,7 @@ export default function InspectionDetail() {
             </div>
           ) : (
             <div className="card decision-card">
-              <div className="card-head"><div><h2>Quality Decision</h2><div className="sub">Read-only for your role</div></div></div>
+              <div className="card-head"><div><h2 style={{ color: '#121412' }}>Quality Decision</h2><div className="sub" style={{ color: '#4A4F4A' }}>Read-only for your role</div></div></div>
               <p className="muted small" style={{ margin: 0 }}>Review actions are available to Quality Engineers and Managers. You can track the outcome in History.</p>
             </div>
           )}

@@ -6,7 +6,7 @@ import React, { useCallback, useState } from 'react';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
-  Card, EmptyState, ErrorBox, Field, GhostButton, Screen, Skeleton, StatusPill,
+  Card, EmptyState, ErrorBox, Field, GhostButton, Screen, ScreenHeader, Skeleton, StatusPill,
 } from '../src/components/ui';
 import { C, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
@@ -55,10 +55,11 @@ export default function DefectHistory() {
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: 'Defect history' }} />
+      <Stack.Screen options={{ headerShown: false }} />
+      <ScreenHeader title="Defect history" />
       <FlatList data={rows} keyExtractor={(r, i) => `${r.inspection_id}-${r.checkpoint_code ?? ''}-${i}`}
-        contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load({}, true)} tintColor={C.primary} />}
+        contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load({}, true)} tintColor={C.muted} />}
         ListHeaderComponent={<>
           {/* Header already carries the title — no in-page duplicate. */}
           <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
@@ -78,11 +79,11 @@ export default function DefectHistory() {
               {pareto.map(([code, n]) => (
                 <View key={code} accessible accessibilityLabel={`${code}: ${n} NG results`}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginTop: 10 }}>
-                  <Text style={{ color: C.primary, fontWeight: '800', fontSize: 12, width: 52 }} numberOfLines={1}>{code}</Text>
+                  <Text style={{ color: C.neutralIcon, fontWeight: '800', fontSize: 12, width: 64, flexShrink: 0, fontVariant: ['tabular-nums'] }} numberOfLines={1}>{code}</Text>
                   <View style={{ flex: 1, height: 9, borderRadius: 5, backgroundColor: C.surfaceMuted, overflow: 'hidden' }}>
                     <View style={{ height: 9, borderRadius: 5, width: `${Math.max(6, (n / paretoMax) * 100)}%`, backgroundColor: C.ng }} />
                   </View>
-                  <Text style={{ color: C.text, fontWeight: '800', fontSize: 12, width: 22, textAlign: 'right', fontVariant: ['tabular-nums'] }}>{n}</Text>
+                  <Text style={{ color: C.text, fontWeight: '800', fontSize: 12, width: 28, flexShrink: 0, textAlign: 'right', fontVariant: ['tabular-nums'] }}>{n}</Text>
                 </View>))}
             </Card>
           ) : null}

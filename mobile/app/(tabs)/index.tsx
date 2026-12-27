@@ -10,7 +10,7 @@ import { api, isNetworkError } from '../../src/lib/api';
 import { useApp } from '../../src/lib/store';
 import { Area, Inspection } from '../../src/lib/types';
 import { Card, EmptyState, ErrorBox, IconTile, OfflineBanner, Screen, Skeleton, StatusPill } from '../../src/components/ui';
-import { Icon, IconName } from '../../src/components/icons';
+import { Icon, IconName, areaIcon } from '../../src/components/icons';
 import { C, R, S, statusLabel } from '../../src/theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { pendingCount } from '../../src/lib/outbox';
@@ -18,6 +18,7 @@ import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateIST } from '../../src/lib/dates';
 import { formatRoles, greetingIST } from '../../src/lib/format';
 import { KEYS, getJSON, setJSON } from '../../src/lib/storage';
+import { draftLabel } from '../../src/lib/draftLabel';
 
 interface ShopFloorArea {
   area_code?: string; area_name?: string; machine_total?: number;
@@ -27,7 +28,7 @@ interface ShopFloorArea {
 const norm = (v?: string | null) => (v ?? '').trim().toUpperCase();
 
 const ORBS: { value: string; label: string; icon: IconName }[] = [
-  { value: 'ALL', label: 'All', icon: 'layers' },
+  { value: 'ALL', label: 'All', icon: 'dashboard' },
   { value: 'APPROVED', label: 'Approved', icon: 'checkCircle' },
   { value: 'UNDER_REVIEW', label: 'In Review', icon: 'clock' },
   { value: 'REJECTED', label: 'Rejected', icon: 'xCircle' },
@@ -75,7 +76,8 @@ export default function Home() {
   const queued = pendingCount(outbox);
   const isOffline = offline || !online;
   const roleLabel = formatRoles(user?.roles ?? []) || 'Role not assigned — contact Admin';
-  const filtered = filter === 'ALL' ? items : items.filter((i) => norm(i.status) === filter);
+  const filtered = filter === 'ALL' ? items : items.filter((i) => filter === 'UNDER_REVIEW'
+    ? ['UNDER_REVIEW', 'SUBMITTED', 'PENDING'].includes(norm(i.status)) : norm(i.status) === filter);
   const hero = filtered[0] ?? null;
   const rest = filtered.slice(1, 10);
   const healthFor = (a: Area) => {
@@ -108,17 +110,17 @@ export default function Home() {
   const bento: { icon: IconName; iconColor: string; label: string; value: string }[] = hero ? [
     {
       icon: (norm(hero.status) === 'APPROVED' ? 'checkCircle' : norm(hero.status) === 'REJECTED' ? 'xCircle' : 'clock') as IconName,
-      iconColor: norm(hero.status) === 'APPROVED' ? C.ok : norm(hero.status) === 'REJECTED' ? C.ng : '#B45309',
+      iconColor: norm(hero.status) === 'APPROVED' ? C.ok : norm(hero.status) === 'REJECTED' ? C.ng : norm(hero.status) === 'DRAFT' ? C.onNestedMuted : '#B45309',
       label: 'Status', value: statusLabel(hero.status),
     },
-    ...(heroMachine ? [{ icon: 'factory' as IconName, iconColor: C.onNested, label: 'Machine', value: heroMachine }] : []),
+    ...(heroMachine ? [{ icon: 'machine' as IconName, iconColor: C.onNested, label: 'Machine', value: heroMachine }] : []),
     ...(hero.area_name
-      ? [{ icon: 'layers' as IconName, iconColor: C.onNested, label: 'Area', value: hero.area_name }]
-      : hero.batch_lot ? [{ icon: 'box' as IconName, iconColor: C.onNested, label: 'Batch lot', value: hero.batch_lot }] : []),
+      ? [{ icon: 'area' as IconName, iconColor: C.onNested, label: 'Area', value: hero.area_name }]
+      : hero.batch_lot ? [{ icon: 'part' as IconName, iconColor: C.onNested, label: 'Batch lot', value: hero.batch_lot }] : []),
     ...(hero.created_at
       ? [{ icon: 'clock' as IconName, iconColor: C.onNested, label: 'Date', value: formatDateIST(hero.created_at) }]
       : hero.inspector?.full_name || hero.inspector_name
-        ? [{ icon: 'user' as IconName, iconColor: C.onNested, label: 'Inspector', value: hero.inspector?.full_name || hero.inspector_name || '' }] : []),
+        ? [{ icon: 'profile' as IconName, iconColor: C.onNested, label: 'Inspector', value: hero.inspector?.full_name || hero.inspector_name || '' }] : []),
   ].slice(0, 4) : [];
   const ringR = 22; const ringCirc = 2 * Math.PI * ringR;
   const ringPct = today.length ? Math.min(1, doneToday / today.length) : 0;
@@ -127,20 +129,21 @@ export default function Home() {
       <OfflineBanner queued={queued} />
       <FlatList
         data={rest} keyExtractor={(i) => i.id}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
-        contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: 120 }}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
+        contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: 120 + insets.bottom, width: '100%', maxWidth: 760, alignSelf: 'center' }}
         ListHeaderComponent={<>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm }}>
-            <View style={{ width: 52 }} />
+            <View style={{ width: 64 }} />
             <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, flexShrink: 1, textAlign: 'center' }}>FPA Hub</Text>
             <View accessible accessibilityLabel={`${doneToday} of ${today.length} inspections completed today`}
-              style={{ width: 52, height: 52, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              style={{ width: 64, height: 52, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
               <Svg width={52} height={52} style={{ position: 'absolute', transform: [{ rotate: '-90deg' }] }}>
                 <Circle cx={26} cy={26} r={ringR} stroke={C.card2} strokeWidth={4} fill="none" />
-                <Circle cx={26} cy={26} r={ringR} stroke={C.primary} strokeWidth={4} fill="none" strokeLinecap="round"
+                <Circle cx={26} cy={26} r={ringR} stroke={C.ok} strokeWidth={4} fill="none" strokeLinecap="round"
                   strokeDasharray={`${ringCirc}`} strokeDashoffset={ringCirc * (1 - ringPct)} />
               </Svg>
-              <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{doneToday}</Text>
+              <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 14, fontWeight: '800', fontVariant: ['tabular-nums'], lineHeight: 16 }}>{doneToday}/{today.length}</Text>
+              <Text maxFontSizeMultiplier={1.2} style={{ color: C.muted, fontSize: 8.5, fontWeight: '700', letterSpacing: 0.4, lineHeight: 10 }}>TODAY</Text>
             </View>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 4, marginBottom: S.md }}>
@@ -162,7 +165,7 @@ export default function Home() {
                   accessibilityState={{ selected }} onPress={() => setFilter(o.value)}
                   style={({ pressed }) => ({ minHeight: 48, alignItems: 'center', gap: 5, opacity: pressed ? 0.85 : 1 })}>
                   <View style={{ width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: selected ? C.primary : C.card, borderWidth: 1, borderColor: selected ? C.primary : C.border }}>
-                    <Icon name={o.icon} size={24} color={selected ? C.onPrimary : C.muted} strokeWidth={2} />
+                    <Icon name={o.icon} size={24} color={selected ? C.onPrimary : C.muted} />
                   </View>
                   <Text maxFontSizeMultiplier={1.2} style={{ color: selected ? C.text : C.muted, fontSize: 11, fontWeight: '700' }}>{o.label}</Text>
                 </Pressable>);
@@ -172,19 +175,19 @@ export default function Home() {
           {error ? <View style={{ marginBottom: S.md }}><ErrorBox message={error} onRetry={load} /></View> : null}
           {loading && !hero ? <Skeleton height={190} /> : hero ? (
             <Pressable accessibilityRole="button"
-              accessibilityLabel={`Open latest inspection ${hero.inspection_number || hero.id.slice(0, 8)}, status ${statusLabel(hero.status)}`}
+              accessibilityLabel={`Open latest inspection ${hero.inspection_number || draftLabel(hero as any)}, status ${statusLabel(hero.status)}`}
               onPress={() => router.push({ pathname: '/detail/[id]', params: { id: hero.id } })}
               style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.94 : 1 })}>
-              <View style={{ backgroundColor: C.primary, borderRadius: R.hero, padding: 18 }}>
+              <View style={{ backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md }}>
                 <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.sm }}>
                   <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={{ color: C.onPrimary, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{hero.inspection_number || hero.id.slice(0, 8)}</Text>
+                    <Text style={{ color: C.onPrimary, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{hero.inspection_number || `${statusLabel(hero.status)} inspection`}</Text>
                     <Text style={{ color: C.onPrimary, fontSize: 23, fontWeight: '800', letterSpacing: -0.5, lineHeight: 28, marginTop: 2 }} numberOfLines={2}>
                       {hero.area_name ? `${hero.area_name} Run` : heroMachine || 'Latest inspection'}
                     </Text>
                   </View>
                   <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    <Icon name="arrowRight" size={20} color={C.primary} strokeWidth={2.4} />
+                    <Icon name="arrowRight" size={20} color={C.primary} />
                   </View>
                 </View>
                 {heroStats ? (
@@ -201,38 +204,38 @@ export default function Home() {
                     <View key={r} style={{ flexDirection: 'row', gap: 10, alignItems: 'stretch' }}>
                       {row.map((cell) => (
                         <View key={cell.label} style={{ flex: 1, backgroundColor: C.nested, borderRadius: 18, padding: 12, minHeight: 76 }}>
-                          <Icon name={cell.icon} size={19} color={cell.iconColor} strokeWidth={2.1} />
+                          <Icon name={cell.icon} size={19} color={cell.iconColor} />
                           <Text style={{ color: C.onNested, fontSize: 15, fontWeight: '800', marginTop: 7, lineHeight: 19 }} numberOfLines={2}>{cell.value}</Text>
-                          <Text style={{ color: '#4B524B', fontSize: 11.5, fontWeight: '600', marginTop: 1 }}>{cell.label}</Text>
+                          <Text style={{ color: C.onNestedMuted, fontSize: 11.5, fontWeight: '600', marginTop: 1 }}>{cell.label}</Text>
                         </View>))}
                       {row.length === 1 ? <View style={{ flex: 1 }} /> : null}
                     </View>))}
                 </View>
               </View>
             </Pressable>) : null}
-          {canInspect ? <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={() => router.push('/scan-qr')}
-            style={({ pressed }) => ({ marginTop: S.md, minHeight: 60, borderRadius: 999, backgroundColor: C.primary, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 20, paddingRight: 8, opacity: pressed ? 0.9 : 1 })}>
-            <Icon name="qr" size={24} color={C.onPrimary} strokeWidth={2.1} />
+          {canInspect ? <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={() => router.push('/(tabs)/scan')}
+            style={({ pressed }) => ({ marginTop: S.md, minHeight: 60, borderRadius: 999, backgroundColor: C.white, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 20, paddingRight: 8, opacity: pressed ? 0.9 : 1 })}>
+            <Icon name="qr" size={24} color={C.onNested} />
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ color: C.onPrimary, fontSize: 16.5, fontWeight: '800' }}>Scan Machine QR</Text>
-              <Text style={{ color: C.onPrimary, fontSize: 12.5, fontWeight: '600' }}>Start a new FPA inspection</Text>
+              <Text style={{ color: C.onNested, fontSize: 16.5, fontWeight: '800' }}>Scan Machine QR</Text>
+              <Text style={{ color: C.onNestedMuted, fontSize: 12.5, fontWeight: '600' }}>Start a new FPA inspection</Text>
             </View>
             <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="arrowRight" size={19} color={C.primary} strokeWidth={2.4} />
+              <Icon name="arrowRight" size={19} color={C.white} />
             </View>
           </Pressable> : <Card style={{ marginTop: S.md, backgroundColor: C.card, borderColor: C.border }}><Text style={{ color: C.muted, lineHeight: 20 }}>Administrator account: user & system management is on the web portal. Inspection creation is for Inspector / QE / QM, and review is QE / QM only.</Text></Card>}
           {isReviewer ? (
             <Card accessibilityLabel={reviewCount != null ? `Review queue, ${reviewCount} awaiting your decision` : 'Review queue'}
               onPress={() => router.push('/(tabs)/pending')}
               style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
-              <IconTile name="shieldCheck" size={44} iconSize={22} radius={22} bg={C.surfaceMuted} color={C.primary} />
+              <IconTile name="review" size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2 }}>Review queue</Text>
                 <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18 }}>Rejected + under review awaiting your decision</Text>
               </View>
               {reviewCount != null ? (
-                <View style={{ flexShrink: 0, backgroundColor: C.primary, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
-                  <Text style={{ color: C.onPrimary, fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{reviewCount}</Text>
+                <View style={{ flexShrink: 0, backgroundColor: reviewCount ? C.amberBg : C.surfaceMuted, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
+                  <Text style={{ color: reviewCount ? C.amberDark : C.muted, fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{reviewCount}</Text>
                 </View>
               ) : null}
               <Icon name="chevronRight" size={20} color={C.faint} />
@@ -265,7 +268,7 @@ export default function Home() {
                     return (
                       <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={canInspect ? `Browse machines in ${a.name}` : a.name} accessibilityState={{ disabled: !canInspect }} disabled={!canInspect} onPress={() => router.push({ pathname: '/machines', params: { areaId: a.id, areaName: a.name } })} style={{ flex: 1, minHeight: 48 }}>
                         <Card style={{ flex: 1, minHeight: 148, backgroundColor: C.card, borderColor: C.border }}>
-                          <IconTile name="factory" size={44} iconSize={22} radius={22} bg={C.primary} color={C.onPrimary} />
+                          <IconTile name={areaIcon(a)} size={40} iconSize={20} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
                           <Text style={{ color: C.text, fontWeight: '800', fontSize: 15, lineHeight: 19, letterSpacing: -0.2, marginTop: 10, flex: 1 }} numberOfLines={3}>{a.name}</Text>
                           <Text style={{ color: C.muted, marginTop: 4 }}>{machineCount != null ? `${machineCount} machines` : a.code || ''}</Text>
                           {health ? <>
@@ -276,11 +279,11 @@ export default function Home() {
                               {health.rejected ? <View style={{ flex: health.rejected, backgroundColor: C.ng }} /> : null}
                               {health.rest ? <View style={{ flex: health.rest, backgroundColor: 'transparent' }} /> : null}
                             </View>
-                            <View style={{ flexDirection: 'row', gap: 10, marginTop: 7 }}>
-                              {([['ok', health.approved], ['amber', health.pending], ['ng', health.rejected]] as const).map(([tone, n]) => (
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 7 }}>
+                              {([['ok', 'Approved', health.approved], ['amber', 'Pending', health.pending], ['ng', 'Rejected', health.rejected]] as const).map(([tone, label, n]) => (
                                 <View key={tone} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                                   <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: C[tone] }} />
-                                  <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{n}</Text>
+                                  <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{label} {n}</Text>
                                 </View>
                               ))}
                             </View>
@@ -290,23 +293,23 @@ export default function Home() {
                   })}
                   {row.length === 1 ? <View style={{ flex: 1 }} /> : null}
                 </View>))}
-            </View> : <EmptyState icon="factory" title="No areas loaded" hint="Connect to the server or check server URL in Settings." actionTitle="Retry" onAction={load} />}
+            </View> : error ? null : <EmptyState icon="area" title="No areas loaded" hint="Connect to the server or check server URL in Settings." actionTitle="Retry" onAction={load} />}
           {/* Clearance so the last area row is never under the tab pill
               when Recent is empty/short. */}
           <View style={{ height: 8 }} />
           <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontWeight: '800', letterSpacing: 1.1, textTransform: 'uppercase', marginTop: S.lg, marginBottom: S.sm }}>Recent inspections</Text>
           {loading && !items.length ? <><Skeleton /><Skeleton /></> : null}
         </>}
-        ListEmptyComponent={!loading && !hero ? (items.length
-          ? <EmptyState icon="clipboard" title={`No ${ORBS.find((o) => o.value === filter)?.label ?? ''} inspections`} hint="Try another filter above." actionTitle="Show all" onAction={() => setFilter('ALL')} />
-          : <EmptyState icon="clipboard" title="No inspections yet" hint={canInspect ? 'Scan a machine QR to start your first FPA.' : 'Inspections created by Inspector / QE / QM will appear here.'} actionTitle={canInspect ? 'Scan Machine QR' : undefined} onAction={canInspect ? () => router.push('/scan-qr') : undefined} />) : null}
+        ListEmptyComponent={!loading && !hero && !error ? (items.length
+          ? <EmptyState icon="inspections" title={`No ${ORBS.find((o) => o.value === filter)?.label ?? ''} inspections`} hint="Try another filter above." actionTitle="Show all" onAction={() => setFilter('ALL')} />
+          : <EmptyState icon="inspections" title="No inspections yet" hint={canInspect ? 'Scan a machine QR to start your first FPA.' : 'Inspections created by Inspector / QE / QM will appear here.'} actionTitle={canInspect ? 'Scan Machine QR' : undefined} onAction={canInspect ? () => router.push('/(tabs)/scan') : undefined} />) : null}
         renderItem={({ item }) => (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Open inspection ${item.inspection_number || item.id.slice(0, 8)}, status ${statusLabel(item.status)}`}
+          <Pressable accessibilityRole="button" accessibilityLabel={`Open inspection ${item.inspection_number || draftLabel(item as any)}, status ${statusLabel(item.status)}`}
             onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })}
             style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
             <View style={{ marginBottom: S.sm, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.card, padding: S.md, minHeight: 48 }}>
               <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.sm }}>
-                <Text style={{ color: C.text, fontWeight: '800', fontVariant: ['tabular-nums'], flex: 1, lineHeight: 20 }}>{item.inspection_number || item.id.slice(0, 8)}</Text>
+                <Text style={{ color: C.text, fontWeight: '800', fontVariant: ['tabular-nums'], flex: 1, lineHeight: 20 }}>{item.inspection_number || draftLabel(item as any)}</Text>
                 <View style={{ flexShrink: 0 }}><StatusPill status={item.status} /></View>
               </View>
               <Text style={{ color: C.muted, marginTop: 3, lineHeight: 19 }} numberOfLines={2}>{[item.machine?.code || item.machine?.name || item.machine_name, item.batch_lot ? `Lot ${item.batch_lot}` : '', item.created_at ? formatDateIST(item.created_at) : ''].filter(Boolean).join(' · ')}</Text>

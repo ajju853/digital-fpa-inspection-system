@@ -8,7 +8,7 @@ import { api } from '../src/lib/api';
 import { useApp, newId, newIdempotencyKey } from '../src/lib/store';
 import { newUuid } from '../src/lib/offlineSync';
 import { Inspection, Machine } from '../src/lib/types';
-import { EmptyState, ErrorBox, Screen, Skeleton, StatusPill } from '../src/components/ui';
+import { EmptyState, ErrorBox, Screen, ScreenHeader, Skeleton, StatusPill } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
@@ -65,8 +65,8 @@ export default function Machines() {
     router.push('/part-info');
   };
   return (
-    <Screen><FlatList data={filtered} keyExtractor={(m) => m.id} contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
+    <Screen><ScreenHeader title="Machines" /><FlatList data={filtered} keyExtractor={(m) => m.id} contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
+      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
       ListHeaderComponent={<>
         {/* Stack header says "Machines" — body title is the area, with a
             lime-ring count of the real (filtered) machine list. */}
@@ -75,12 +75,12 @@ export default function Machines() {
             {areaName || 'All machines'}
           </Text>
           <View accessible accessibilityLabel={`${filtered.length} machines shown`}
-            style={{ width: 48, height: 48, borderRadius: 24, borderWidth: 2.5, borderColor: C.primary, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            style={{ width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: C.hairline, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
             <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{filtered.length}</Text>
           </View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 16, minHeight: 52, marginBottom: S.sm }}>
-          <Icon name="search" size={19} color={C.muted} strokeWidth={2} />
+          <Icon name="search" size={19} color={C.muted} />
           <TextInput accessibilityLabel="Search machines by name or code" value={q} onChangeText={setQ}
             placeholder="Search code or name…" placeholderTextColor={C.faint}
             autoCapitalize="none" autoCorrect={false} returnKeyType="search"
@@ -88,20 +88,20 @@ export default function Machines() {
           {q ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQ('')}
               style={({ pressed }) => ({ minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center', marginRight: -12, opacity: pressed ? 0.8 : 1 })}>
-              <Icon name="x" size={18} color={C.muted} strokeWidth={2.2} />
+              <Icon name="x" size={18} color={C.muted} />
             </Pressable>) : null}
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={() => router.push('/scan-qr')}
+        <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={() => router.push('/(tabs)/scan')}
           style={({ pressed }) => ({ minHeight: 56, borderRadius: 999, backgroundColor: C.primary, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 20, paddingRight: 8, marginBottom: S.md, opacity: pressed ? 0.9 : 1 })}>
-          <Icon name="qr" size={22} color={C.onPrimary} strokeWidth={2.1} />
+          <Icon name="qr" size={22} color={C.onPrimary} />
           <Text style={{ color: C.onPrimary, fontSize: 16, fontWeight: '800', flex: 1 }}>Scan machine QR</Text>
           <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="arrowRight" size={18} color={C.primary} strokeWidth={2.4} />
+            <Icon name="arrowRight" size={18} color={C.primary} />
           </View>
         </Pressable>
         {error ? <ErrorBox message={error} onRetry={load} /> : null}
       </>}
-      ListEmptyComponent={loading ? <><Skeleton height={76} /><Skeleton height={76} /></> : <EmptyState icon="factory" title="No machines found" hint="Try another search or area." actionTitle="Retry" onAction={load} />}
+      ListEmptyComponent={loading ? <><Skeleton height={76} /><Skeleton height={76} /></> : error ? null : <EmptyState icon="machine" title="No machines found" hint="Try another search or area." actionTitle="Retry" onAction={load} />}
       renderItem={({ item, index }) => {
         const fpa = machineFpaStatus(item.id, latestByMachine);
         const first = index === 0; const last = index === filtered.length - 1;
@@ -128,7 +128,7 @@ export default function Machines() {
               </View>
               <View style={{ alignItems: 'flex-end', gap: 5, flexShrink: 0 }}>
                 {fpa.status ? <StatusPill status={fpa.status} /> : null}
-                <Text style={{ color: fpa.kind === 'today' ? C.primary : C.faint, fontSize: 12, fontWeight: '800' }}>
+                <Text style={{ color: fpa.kind === 'today' ? C.text : C.faint, fontSize: 12, fontWeight: '800' }}>
                   {statusKnown ? fpa.caption : 'FPA status unavailable'}
                 </Text>
               </View>

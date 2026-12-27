@@ -15,7 +15,7 @@ const MOBILE = path.join(__dirname, '..');
 const read = (rel: string) => fs.readFileSync(path.join(MOBILE, rel), 'utf8');
 
 const SCREENS = [
-  'app/scan-qr.tsx', 'app/part-info.tsx', 'app/barcode/[step].tsx',
+  'app/(tabs)/scan.tsx', 'app/part-info.tsx', 'app/barcode/[step].tsx',
   'app/barcode-photos.tsx', 'app/barcode-verify.tsx', 'app/camera.tsx',
   'app/checklist.tsx', 'app/checkpoint/[id].tsx', 'app/grades.tsx',
   'app/golden-compare.tsx', 'app/image-preview.tsx',
@@ -57,10 +57,10 @@ describe('scanner + barcode gates', () => {
     expect(s).toContain('disabled={!reason.trim()}');
     expect(s).toContain('manualEntryNeedsReason');
   });
-  it('barcode photos: required row is lime dashed, Done pill green, checklist gate intact', () => {
+  it('barcode photos: required row is amber dashed (v2: missing=pending, never lime), Done pill green, checklist gate intact', () => {
     const s = read('app/barcode-photos.tsx');
     expect(s).toContain("borderStyle: s.present ? 'solid' : 'dashed'");
-    expect(s).toContain('borderColor: s.uploaded ? C.ok : s.present ? C.amber : C.primary');
+    expect(s).toContain('borderColor: s.uploaded ? C.ok : C.amber');
     expect(s).toContain('disabled={missing.length > 0}');
   });
   it('verify: white codes card, Valid only from server validation_status, MANUAL pill', () => {
@@ -110,9 +110,9 @@ describe('checklist + checkpoint safety semantics', () => {
     expect(s).toContain('disabled={saveBlocked}');
     expect(s).not.toMatch(/mark all/i);
   });
-  it('checkpoint: lime count pill, Prev outline / Next lime via shared buttons', () => {
+  it('checkpoint: neutral count pill (v2 lime restraint), Prev outline / Next lime via shared buttons', () => {
     const s = read('app/checkpoint/[id].tsx');
-    expect(s).toContain('borderColor: C.primary');
+    expect(s).toContain('borderColor: C.hairline');
     expect(s).toContain("t('common.previous')");
     expect(s).toContain("t('common.next')");
     expect(s).toContain('checkpointNeedsGauge');

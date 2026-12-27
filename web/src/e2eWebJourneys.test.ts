@@ -112,7 +112,7 @@ describe('role journeys with real backend permission sets', () => {
 
 describe('visual regressions found in live journey screenshots', () => {
   it('TV status label wraps, never truncates "Under Inspection"', () => {
-    const span = tvCss.match(/\.tv-machine span\{[^}]*\}/)?.[0] ?? '';
+    const span = tvCss.match(/\.tv-machine-status\{[^}]*\}/)?.[0] ?? '';
     expect(span).toContain('white-space:normal');
     expect(span).not.toContain('nowrap');
   });

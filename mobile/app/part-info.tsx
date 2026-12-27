@@ -39,7 +39,7 @@ export default function PartInfo() {
     }).finally(() => setLoading(false));
   };
   useEffect(loadParts, []);
-  if (!draft?.machine) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="gear" title="No machine selected" hint="Scan a machine QR or pick a machine first." actionTitle="Scan machine QR" onAction={() => router.replace('/scan-qr')} /></Screen>;
+  if (!draft?.machine) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="machine" title="No machine selected" hint="Scan a machine QR or pick a machine first." actionTitle="Scan machine QR" onAction={() => router.replace('/(tabs)/scan')} /></Screen>;
   const pickPart = (p: Part) => {
     const rev = p.revisions?.find((r) => r.is_current) ?? p.revisions?.[0];
     setDraft({ ...draft, part: p, revision: rev, updatedAt: Date.now() });
@@ -78,14 +78,14 @@ export default function PartInfo() {
     <Screen><FlatList data={parts} keyExtractor={(p) => p.id} contentContainerStyle={{ padding: S.md, paddingBottom: 120 }}
       ListHeaderComponent={<>
         {/* Selected-machine hero — acid-lime, black text, black check orb. */}
-        <View style={{ marginBottom: S.md, backgroundColor: C.primary, borderRadius: R.hero, padding: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+        <View style={{ marginBottom: S.md, backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 }}>SELECTED MACHINE</Text>
-            <Text style={{ color: C.onPrimary, fontSize: 21, fontWeight: '800', letterSpacing: -0.3, marginTop: 2, lineHeight: 26 }} numberOfLines={2} ellipsizeMode="tail">{draft.machine.code ? `${draft.machine.code} · ` : ''}{draft.machine.name}</Text>
+            <Text style={{ color: C.onPrimary, fontSize: 21, fontWeight: '800', letterSpacing: -0.3, marginTop: 2, lineHeight: 26 }} numberOfLines={3} ellipsizeMode="tail">{draft.machine.code ? `${draft.machine.code} · ` : ''}{draft.machine.name}</Text>
             {(draft.machine.area?.name || draft.machine.area_name) ? <Text style={{ color: C.onPrimary, opacity: 0.72, marginTop: 1, lineHeight: 20, fontWeight: '600' }} numberOfLines={2}>{draft.machine.area?.name || draft.machine.area_name}</Text> : null}
           </View>
           <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Icon name="check" size={20} color={C.primary} strokeWidth={2.6} />
+            <Icon name="check" size={20} color={C.primary} />
           </View>
         </View>
         <RepeatDefectWarningPanel machineId={draft.machine.id} machineCode={draft.machine.code}
@@ -93,7 +93,7 @@ export default function PartInfo() {
         <SectionTitle style={{ marginBottom: S.sm }}>Select part</SectionTitle>
         {error ? <ErrorBox message={error} onRetry={loadParts} /> : null}
       </>}
-      ListEmptyComponent={loading ? <><Skeleton height={72} /><Skeleton height={72} /></> : <EmptyState icon="box" title="No parts available" hint="Parts are managed by QE/QM on the web portal." />}
+      ListEmptyComponent={loading ? <><Skeleton height={72} /><Skeleton height={72} /></> : error ? null : <EmptyState icon="part" title="No parts available" hint="Parts are managed by QE/QM on the web portal." />}
       ListFooterComponent={<View style={{ marginTop: S.md, backgroundColor: C.nested, borderRadius: R.hero, padding: S.md }}>
         {/* White form card — selected part (real data) + batch/lot + lime CTA. */}
         <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontWeight: '800', letterSpacing: 1.1 }}>PART NUMBER</Text>
@@ -102,14 +102,14 @@ export default function PartInfo() {
             {draft.part ? draft.part.part_number : 'Select a part above'}
           </Text>
           {draft.revision ? <View style={{ backgroundColor: C.obsidian, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
-            <Text maxFontSizeMultiplier={1.3} style={{ color: C.primary, fontSize: 11, fontWeight: '800' }}>Rev {draft.revision.revision_code}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={{ color: C.white, fontSize: 11, fontWeight: '800' }}>Rev {draft.revision.revision_code}</Text>
           </View> : null}
         </View>
         {draft.part ? <Text style={{ color: C.onNested, opacity: 0.72, marginTop: 2, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{draft.part.name}</Text> : null}
         <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontWeight: '800', letterSpacing: 1.1, marginTop: S.md, marginBottom: 6 }}>BATCH / LOT NUMBER</Text>
         <TextInput accessibilityLabel="Batch / lot number" value={draft.batchLot}
           onChangeText={(t: string) => setDraft({ ...draft, batchLot: t })}
-          placeholder="e.g. LOT-2026-001" placeholderTextColor="rgba(18,20,18,0.45)" autoCapitalize="characters" autoCorrect={false}
+          placeholder="e.g. LOT-2026-001" placeholderTextColor={C.onNestedMuted} autoCapitalize="characters" autoCorrect={false}
           style={{ backgroundColor: C.nested, borderWidth: 1.5, borderColor: lotError ? C.ng : 'rgba(18,20,18,0.18)', borderRadius: R.ctrl, color: C.onNested, fontSize: 16, fontVariant: ['tabular-nums'], paddingHorizontal: 16, minHeight: 56 }} />
         {lotError ? <Text accessibilityLiveRegion="polite" style={{ color: C.ng, fontWeight: '700', fontSize: 13, marginTop: 5 }}>{lotError}</Text> : null}
         <View style={{ marginTop: S.md }}>
@@ -126,7 +126,7 @@ export default function PartInfo() {
                   {selected ? <View style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: C.primary }} /> : null}
                 </View>
                 <Text style={{ color: C.text, fontWeight: '800', fontSize: 16, fontVariant: ['tabular-nums'], flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{item.part_number}</Text>
-                {selected ? <Icon name="check" size={18} color={C.primary} strokeWidth={2.4} /> : null}
+                {selected ? <Icon name="check" size={18} color={C.primary} /> : null}
               </View>
               <Text style={{ color: C.muted, marginTop: 4, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{item.name}</Text>
               <View style={{ flexDirection: 'row', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>

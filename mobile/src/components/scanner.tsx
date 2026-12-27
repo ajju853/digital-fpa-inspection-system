@@ -2,7 +2,7 @@
  * scan line; manual entry always available in the dark fallback card. */
 import React, { useRef, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import { CameraView, useCameraPermissions } from './cameraView';
 import { Card, Field, IconTile, PrimaryButton } from './ui';
 import { Icon } from './icons';
 import { C, R, S } from '../theme';
@@ -36,7 +36,7 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading, manual
             }} />
           ))}
           {/* Acid-lime scan line across the frame centre. */}
-          <View pointerEvents="none" style={{ position: 'absolute', left: 44, right: 44, top: '50%', height: 2, borderRadius: 1, backgroundColor: C.primary, shadowColor: C.primary, shadowOpacity: 0.9, shadowRadius: 8, shadowOffset: { width: 0, height: 0 }, elevation: 4 }} />
+          <View pointerEvents="none" style={{ position: 'absolute', left: 44, right: 44, top: '50%', height: 2, borderRadius: 1, backgroundColor: C.primary }} />
           <View pointerEvents="none" style={{ position: 'absolute', bottom: 14, alignSelf: 'center', backgroundColor: 'rgba(18,20,18,0.78)', borderWidth: 1, borderColor: C.border, borderRadius: R.pill, paddingHorizontal: 14, paddingVertical: 6 }}>
             <Text style={{ color: C.white, fontSize: 12, fontWeight: '700' }}>Align the code inside the frame</Text>
           </View>
@@ -46,13 +46,13 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading, manual
            video; manual entry below is the web path. */
         <View accessible accessibilityLabel="Camera scanning works in the mobile app. Enter the code manually below."
           style={{ borderRadius: R.hero, height: 220, backgroundColor: C.obsidian, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.border, alignItems: 'center', justifyContent: 'center', padding: S.lg }}>
-          <IconTile name="qr" size={64} iconSize={30} radius={20} bg={C.card} color={C.muted} />
+          <IconTile name="qr" size={64} iconSize={30} radius={16} bg={C.card} color={C.muted} />
           <Text style={{ color: C.text, fontWeight: '800', fontSize: 16, marginTop: S.md, textAlign: 'center' }}>Camera scanning works in the mobile app</Text>
           <Text style={{ color: C.muted, textAlign: 'center', marginTop: 4, lineHeight: 20 }}>On web, type or paste the code manually below.</Text>
         </View>
       ) : (
         <Card style={{ alignItems: 'center', paddingVertical: S.lg }}>
-          <IconTile name="camera" size={68} iconSize={32} radius={22} />
+          <IconTile name="camera" size={68} iconSize={32} radius={16} />
           <Text style={{ color: C.text, fontWeight: '800', fontSize: 16, marginTop: S.md, textAlign: 'center' }}>Camera permission needed</Text>
           <Text style={{ color: C.muted, textAlign: 'center', marginTop: 4 }}>{perm && !perm.granted && !perm.canAskAgain ? 'Camera is blocked in device Settings — enable it there, or type the code manually below.' : 'You can always type the code manually below.'}</Text>
           {!perm?.granted ? <View style={{ marginTop: S.md, alignSelf: 'stretch' }}><PrimaryButton title="Allow camera" icon="camera" onPress={requestPerm} /></View> : null}
@@ -71,7 +71,7 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading, manual
             borderWidth: 1, borderColor: C.border, backgroundColor: pressed ? C.surfaceMuted : C.obsidian,
             flexDirection: 'row', gap: 8, paddingHorizontal: S.md,
           })}>
-          <Icon name={showManual ? 'camera' : 'keyboard'} size={19} color={C.primary} />
+          <Icon name={showManual ? 'camera' : 'keyboard'} size={19} color={C.neutralIcon} />
           <Text style={{ color: C.text, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>{showManual ? 'Use camera instead' : 'Enter code manually'}</Text>
         </Pressable> : null}
         {showManual ? <View style={{ marginTop: S.md }}>

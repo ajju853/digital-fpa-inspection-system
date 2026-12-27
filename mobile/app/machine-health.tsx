@@ -7,7 +7,7 @@ import React, { useCallback, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
 import {
-  Card, EmptyState, ErrorBox, GhostButton, IconTile, Screen, SectionTitle, Skeleton,
+  Card, EmptyState, ErrorBox, GhostButton, IconTile, Screen, ScreenHeader, SectionTitle, Skeleton,
 } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, R, S } from '../src/theme';
@@ -38,7 +38,7 @@ function CategoryPill({ category }: { category: string }) {
 function Disclaimer({ text }: { text?: string }) {
   return (
     <View style={{ flexDirection: 'row', gap: S.sm, backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, borderRadius: R.card, padding: S.md, marginBottom: S.md }}>
-      <Icon name="alert" size={19} color={C.amberDark} />
+      <Icon name="alertTriangle" size={19} color={C.amberDark} />
       <Text style={{ color: C.amberDark, fontSize: 13, lineHeight: 19, flex: 1 }}>
         {text || HEALTH_DISCLAIMER_FALLBACK}
       </Text>
@@ -84,20 +84,21 @@ export default function MachineHealthScreen() {
     const components = Object.entries(selected.components ?? {});
     return (
       <Screen>
-        <Stack.Screen options={{ title: 'Machine health detail' }} />
-        <ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
-          refreshControl={<RefreshControl refreshing={detailLoading} onRefresh={() => openDetail(selected)} tintColor={C.primary} />}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <ScreenHeader title="Machine health detail" />
+        <ScrollView contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
+          refreshControl={<RefreshControl refreshing={detailLoading} onRefresh={() => openDetail(selected)} tintColor={C.muted} />}>
           <View style={{ alignSelf: 'flex-start' }}><GhostButton size="small" title="Back to ranking" icon="arrowLeft" onPress={() => setSelected(null)} /></View>
           <View style={{ height: S.md }} />
           {detailError ? <ErrorBox message={detailError} onRetry={() => openDetail(selected)} /> : null}
           <Card style={{ marginBottom: S.md }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-              <IconTile name="factory" size={56} iconSize={28} radius={18} bg={m.bg} color={m.textColor} />
+              <IconTile name="machine" size={52} iconSize={26} radius={14} bg={m.bg} color={m.textColor} />
               <View style={{ flex: 1 }}>
                 <Text style={{ color: C.text, fontSize: 20, fontWeight: '700', letterSpacing: -0.3 }} numberOfLines={2}>
                   {selected.machine_code ?? 'Machine'}
                 </Text>
-                <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18 }} numberOfLines={2}>
+                <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18 }} numberOfLines={3}>
                   {[selected.machine_name, selected.area_code].filter(Boolean).join(' · ')}
                 </Text>
               </View>
@@ -149,7 +150,7 @@ export default function MachineHealthScreen() {
               <SectionTitle style={{ marginBottom: S.sm }}>Why this score</SectionTitle>
               {selected.explanation.map((line, i) => (
                 <View key={i} style={{ flexDirection: 'row', gap: S.sm, marginBottom: 6 }}>
-                  <Icon name="check" size={17} color={C.primary} />
+                  <Icon name="check" size={17} color={C.okDark} />
                   <Text style={{ color: C.text, flex: 1, lineHeight: 20 }}>{line}</Text>
                 </View>
               ))}
@@ -164,10 +165,11 @@ export default function MachineHealthScreen() {
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: 'Machine health' }} />
+      <Stack.Screen options={{ headerShown: false }} />
+      <ScreenHeader title="Machine health" />
       <FlatList data={ranking} keyExtractor={(r) => r.machine_id}
-        contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(period, true)} tintColor={C.primary} />}
+        contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(period, true)} tintColor={C.muted} />}
         ListHeaderComponent={<>
           {/* Header already carries the title — no in-page duplicate. */}
           <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
@@ -194,7 +196,7 @@ export default function MachineHealthScreen() {
         </>}
         ListEmptyComponent={loading
           ? <><Skeleton height={92} /><Skeleton height={92} /><Skeleton height={92} /></>
-          : !error ? <EmptyState icon="factory" title="No machine health data"
+          : !error ? <EmptyState icon="machine" title="No machine health data"
               hint="No machines were scored for this period yet." actionTitle="Retry" onAction={() => load()} /> : null}
         renderItem={({ item, index }) => {
           const m = categoryMeta(item.category);
@@ -206,21 +208,23 @@ export default function MachineHealthScreen() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
                 <Text style={{ color: C.muted, fontSize: 15, fontWeight: '700', width: 26, textAlign: 'center' }} numberOfLines={1}>{index + 1}</Text>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ color: C.text, fontSize: 19, fontWeight: '800' }} numberOfLines={1}>
+                  <Text style={{ color: C.text, fontSize: 19, fontWeight: '800', lineHeight: 24 }} numberOfLines={2}>
                     {item.machine_code ?? '—'}{item.area_code ? ` · ${item.area_code}` : ''}
                   </Text>
-                  <Text style={{ color: C.muted, fontSize: 13, marginTop: 2 }} numberOfLines={2}>
+                  <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18 }} numberOfLines={2}>
                     {insufficient
                       ? `${item.inspection_count} inspection(s) in period — insufficient data, not classified as healthy.`
                       : `${item.inspection_count} inspection(s)${item.explanation?.[0] ? ` · ${item.explanation[0]}` : ''}`}
                   </Text>
+                  <View style={{ marginTop: 8, alignSelf: 'flex-start' }}>
+                    {insufficient ? <CategoryPill category={item.category} /> : (
+                      <View accessible accessibilityLabel={`${m.label}, score ${scoreLabel(item.score)}`}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: m.bg, borderWidth: 1, borderColor: m.color + '59', borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 5 }}>
+                        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: m.color }} />
+                        <Text style={{ color: m.textColor, fontSize: 11, fontWeight: '800' }}>{m.label} · {scoreLabel(item.score)}</Text>
+                      </View>)}
+                  </View>
                 </View>
-                {insufficient ? <CategoryPill category={item.category} /> : (
-                  <View accessible accessibilityLabel={`${m.label}, score ${scoreLabel(item.score)}`}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: m.bg, borderWidth: 1, borderColor: m.color + '59', borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 5 }}>
-                    <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: m.color }} />
-                    <Text style={{ color: m.textColor, fontSize: 11, fontWeight: '800' }}>{m.label} · {scoreLabel(item.score)}</Text>
-                  </View>)}
                 <Icon name="chevronRight" size={20} color={C.muted} />
               </View>
               {/* Score bar only when a real score exists — insufficient

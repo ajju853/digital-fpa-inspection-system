@@ -45,9 +45,9 @@ await page.goto(`${WEB}/login`, { waitUntil: 'networkidle' });
 await shot('login.png', 600);
 
 // Demo admin; on a fresh seed the first login forces a password change
-// (rotated to ChangeMe@124 on the demo backend), so try both.
+// (rotated to DemoFpa@2026x on the demo backend), so try both.
 let loggedIn = false;
-for (const pw of [process.env.FPA_PASSWORD || 'ChangeMe@123', 'ChangeMe@124']) {
+for (const pw of [process.env.FPA_PASSWORD || 'ChangeMe@123', 'DemoFpa@2026x']) {
   await page.fill('#username', process.env.FPA_USER || 'qm01');
   await page.fill('#password', pw);
   await page.click('button[type=submit]');

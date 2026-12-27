@@ -1,4 +1,76 @@
-/** Centre Scan tab — same machine-QR scanner as the stack route. */
-import ScanQr from '../scan-qr';
+/** Screen 8 — Machine QR scanner (centre Scan tab; the single scan
+ * route — no duplicate stack route, no back arrow on a tab).
+ * POST /machines/qr/validate → Machine Identified sheet. Camera is
+ * native expo-camera, no CDN decoder — manual entry works fully offline. */
+import React, { useState } from 'react';
+import { Modal, ScrollView, Text, View } from 'react-native';
+import { showAlert } from '../../src/lib/alert';
+import { useRouter } from 'expo-router';
+import { api } from '../../src/lib/api';
+import { useApp, newId, newIdempotencyKey } from '../../src/lib/store';
+import { newUuid } from '../../src/lib/offlineSync';
+import { Machine } from '../../src/lib/types';
+import { Scanner } from '../../src/components/scanner';
+import { EmptyState, GhostButton, IconTile, PrimaryButton, Screen } from '../../src/components/ui';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { C, R, S } from '../../src/theme';
+import { safeErrorMessage, validateQrPayload } from '../../src/lib/validate';
 
-export default ScanQr;
+export default function ScanQr() {
+  const router = useRouter(); const { setDraft, canInspect } = useApp(); const insets = useSafeAreaInsets();
+  const [machine, setMachine] = useState<Machine | null>(null); const [busy, setBusy] = useState(false);
+  const onCode = async (raw: string) => {
+    const v = validateQrPayload(raw);
+    if (!v.ok) return showAlert('Invalid QR', v.error);
+    setBusy(true);
+    try {
+      const d = await api<any>('/machines/qr/validate', { method: 'POST', body: { qr_payload: v.value } });
+      setMachine(d.machine ?? d);
+    } catch (e: any) { showAlert('Machine not identified', e?.status === 404 || e?.status === 422 ? 'This QR is not a valid machine label. Check the label or pick the machine manually.' : safeErrorMessage(e)); }
+    finally { setBusy(false); }
+  };
+  if (!canInspect) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="lock" title="Not available for Administrator" hint="Inspection creation is for Inspector / QE / QM. Admin user & system management is on the web portal." actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  const start = () => {
+    if (!machine) return;
+    setDraft({ localId: newId('draft'), machine, batchLot: '', barcodes: [], checkpoints: [], results: {}, photoUris: [], idempotencyKey: newIdempotencyKey(), clientInspectionId: newUuid(), updatedAt: Date.now() });
+    setMachine(null); router.push('/part-info');
+  };
+  return (
+    <Screen>
+      <View style={{ paddingTop: insets.top + 8, paddingHorizontal: S.md, paddingBottom: S.sm }}>
+        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, textAlign: 'center' }}>Scan QR</Text>
+      </View>
+      {/* Scrollable with tab-bar clearance (this screen is also the
+          centre Scan tab): content never hides under the floating pill. */}
+      <ScrollView contentContainerStyle={{ paddingBottom: 115 + insets.bottom }}>
+      {/* One merged manual card: typed QR + pick-machine live together
+          inside the scanner's manual fallback, not two stacked cards. */}
+      <Scanner hint="Point the camera at the machine QR label." manualLabel="Machine QR payload" onCode={onCode}
+        manualFooter={<>
+          <Text style={{ color: C.muted, textAlign: 'center', marginBottom: S.sm, lineHeight: 19 }}>Can't scan? Pick the machine manually.</Text>
+          <GhostButton title="Pick machine manually" icon="machine" onPress={() => router.push('/areas')} />
+        </>} />
+      {busy ? <Text accessibilityLiveRegion="polite" style={{ color: C.text, textAlign: 'center', marginTop: S.sm, lineHeight: 20, fontWeight: '700' }}>Validating QR with server…</Text> : null}
+      </ScrollView>
+      <Modal visible={!!machine} transparent animationType="slide" onRequestClose={() => setMachine(null)}>
+        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' }}>
+          <View style={{ backgroundColor: C.card, borderTopLeftRadius: R.hero, borderTopRightRadius: R.hero, borderWidth: 1, borderColor: C.border, padding: S.lg, paddingBottom: S.xl, maxHeight: '92%' }}>
+            <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: C.card2, marginBottom: S.md }} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+              <IconTile name="machine" size={52} iconSize={26} radius={14} bg={C.surfaceMuted} color={C.text} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: C.okDark, fontWeight: '800', fontSize: 12, letterSpacing: 1.2 }}>MACHINE IDENTIFIED</Text>
+                <Text style={{ color: C.text, fontSize: 24, fontWeight: '700', letterSpacing: -0.4, marginTop: 3, lineHeight: 29 }} numberOfLines={2} ellipsizeMode="tail">{machine?.name}</Text>
+                <Text style={{ color: C.muted, marginTop: 2, lineHeight: 20 }} numberOfLines={2}>{machine?.code || ''}{(machine?.area?.name || machine?.area_name) ? ` · ${machine?.area?.name || machine?.area_name}` : ''}</Text>
+              </View>
+            </View>
+            <View style={{ gap: S.sm, marginTop: S.lg }}>
+              <PrimaryButton title="Start inspection" icon="arrowRight" onPress={start} />
+              <GhostButton title="Scan again" icon="qr" onPress={() => setMachine(null)} />
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </Screen>
+  );
+}

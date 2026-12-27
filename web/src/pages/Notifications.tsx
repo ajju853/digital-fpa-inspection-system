@@ -57,7 +57,7 @@ export default function Notifications() {
       {q.isLoading ? <SkeletonRows rows={5} />
         : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
         : rows.length === 0
-          ? <EmptyState icon="bell" title="No notifications" hint="Approvals, rejections and review requests that need you will appear here." />
+          ? <EmptyState icon="alerts" title="No notifications" hint="Approvals, rejections and review requests that need you will appear here." />
           : (
             <div className="card" style={{ padding: '8px 22px' }}>
               {rows.map((n) => {
@@ -73,29 +73,35 @@ export default function Notifications() {
                     }}>
                     <span className={`feed-dot ${cls}`}><Icon name={icon} size={17} /></span>
                     <span style={{ minWidth: 0, textAlign: 'left' }}>
-                      <span style={{ fontWeight: n.is_read ? 600 : 750, display: 'block' }}>{n.title}
-                        {!n.is_read && <span className="pill pill-grad" style={{ marginLeft: 9 }}>New</span>}</span>
-                      <span className="small muted" style={{ display: 'block' }}>{n.body}</span>
+                      <span style={{ fontWeight: n.is_read ? 600 : 750, display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
+                        <span style={{ overflowWrap: 'anywhere' }}>{n.title}</span>
+                        {!n.is_read && <span className="pill pill-grad">New</span>}</span>
+                      <span className="small muted" style={{ display: 'block', overflowWrap: 'anywhere' }}>{n.body}</span>
                       <span className="small muted" style={{ display: 'block' }}>{fmtDate(n.created_at)} · {timeAgo(n.created_at)}</span>
                     </span>
-                    {openable && <span style={{ marginLeft: 'auto' }}><Icon name="chevR" size={16} className="muted" /></span>}
+                    {openable && <span style={{ marginLeft: 'auto' }}><Icon name="chevronRight" size={16} className="muted" /></span>}
                   </button>
                 );
               })}
             </div>
           )}
+      {/* No pager under the empty/loading/error states — "Page 1" with
+          both buttons disabled is dead chrome. A later page that comes
+          back empty keeps the pager so Previous stays reachable. */}
+      {(rows.length > 0 || cursors.length > 1) && (
       <div className="pager">
         <span>Page {cursors.length}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
           <button type="button" className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
-            <Icon name="chevL" size={14} /> Previous
+            <Icon name="chevronLeft" size={14} /> Previous
           </button>
           <button type="button" className="btn btn-sm" disabled={!q.data?.has_more}
             onClick={() => q.data?.next_cursor && setCursors((c) => [...c, q.data!.next_cursor])}>
-            Next <Icon name="chevR" size={14} />
+            Next <Icon name="chevronRight" size={14} />
           </button>
         </span>
       </div>
+      )}
     </>
   );
 }

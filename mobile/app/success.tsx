@@ -29,7 +29,7 @@ export default function Success() {
       <ScrollView contentContainerStyle={{ flexGrow: 1, padding: S.lg, paddingVertical: S.xl, justifyContent: 'center', alignItems: 'center' }}>
       <Animated.View accessible accessibilityLabel={approved ? 'Approved' : underReview ? 'Under review' : 'Submitted'}
         style={{ width: 104, height: 104, borderRadius: 32, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', transform: [{ scale }] }}>
-        <Icon name={approved || underReview ? 'check' : 'clock'} size={52} color="#14161A" strokeWidth={2.4} />
+        <Icon name={approved || underReview ? 'check' : 'clock'} size={52} color="#14161A" />
       </Animated.View>
       <Text style={{ color: C.text, fontSize: 28, fontWeight: '800', letterSpacing: -0.5, lineHeight: 34, marginTop: S.lg, textAlign: 'center' }}>{approved ? 'Inspection approved' : underReview ? 'Inspection Submitted' : 'Inspection submitted'}</Text>
       <View style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -48,7 +48,7 @@ export default function Success() {
         </Text>
       </Card>
       <View style={{ alignSelf: 'stretch', gap: S.sm, marginTop: S.lg }}>
-        <PrimaryButton title="Start next inspection" icon="qr" onPress={() => { setDraft(null); router.replace('/scan-qr'); }} />
+        <PrimaryButton title="Start next inspection" icon="qr" onPress={() => { setDraft(null); router.replace('/(tabs)/scan'); }} />
         <GhostButton title="Go home" icon="home" onPress={() => { setDraft(null); router.replace('/(tabs)'); }} />
       </View>
       </ScrollView>

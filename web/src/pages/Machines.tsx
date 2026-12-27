@@ -4,7 +4,7 @@ import { api, apiBlob, downloadBlob, qs } from '../api';
 import { useAuth } from '../auth';
 import { can } from '../permissions';
 import {
-  EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, useToast,
+  EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, areaIcon, errText, useToast,
 } from '../ui';
 import type { Area, Machine, Page } from '../types';
 import { menuTop } from '../webUi';
@@ -108,7 +108,7 @@ export default function Machines() {
   function openForm(m: Machine | 'new') {
     setEditing(m);
     setForm(m === 'new'
-      ? { code: '', name: '', description: '', area_id: areas.data?.[0]?.id ?? '' }
+      ? { code: '', name: '', description: '', area_id: orderedAreas[0]?.id ?? '' }
       : { code: m.code, name: m.name, description: m.description ?? '', area_id: m.area?.id ?? '' });
   }
   function submit(e: FormEvent) {
@@ -134,12 +134,13 @@ export default function Machines() {
 
   return (
     <>
+      <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
       <PageHead title="Machines" sub={`${machines.data?.total ?? '—'} stations · ${active} active · QR identity for scan-to-inspect`}
         actions={manage ? <button type="button" className="btn btn-primary" onClick={() => openForm('new')}><Icon name="plus" size={15} /> Add Machine</button> : undefined} />
 
       {areas.isError && <ErrorState error={areas.error} onRetry={() => areas.refetch()} />}
       {(machines.data?.total ?? 0) > (machines.data?.data.length ?? 0) && (
-        <div className="banner banner-warn"><Icon name="alert" size={18} />
+        <div className="banner banner-warn"><Icon name="alertTriangle" size={18} />
           <div><b>Showing first {machines.data?.data.length} of {machines.data?.total} machines</b>Search and area filters apply to this loaded set only.</div>
         </div>
       )}
@@ -148,7 +149,7 @@ export default function Machines() {
           <button type="button" aria-pressed={areaId === 'ALL'} className={`chip ${areaId === 'ALL' ? 'active' : ''}`} onClick={() => setAreaId('ALL')}>All areas · {machines.data?.total ?? 0}</button>
           {orderedAreas.map((a) => (
             <button type="button" key={a.id} aria-pressed={areaId === a.id} className={`chip ${areaId === a.id ? 'active' : ''}`} onClick={() => setAreaId(a.id)}>
-              {a.name} · {a.machine_count}
+              <Icon name={areaIcon(a)} size={14} /> {a.name} · {a.machine_count}
             </button>
           ))}
         </div>
@@ -162,12 +163,12 @@ export default function Machines() {
         : machines.isError ? <ErrorState error={machines.error} onRetry={() => machines.refetch()} />
         : rows.length === 0
           ? ((machines.data?.total ?? 0) === 0 && areaId === 'ALL' && !search.trim()
-            ? <EmptyState icon="factory" title="No machines yet" hint={manage ? 'Add the first station — each machine gets a QR identity inspectors scan to start an FPA.' : 'Machines are added by Quality Managers and Admins.'}
+            ? <EmptyState icon="machine" title="No machines yet" hint={manage ? 'Add the first station — each machine gets a QR identity inspectors scan to start an FPA.' : 'Machines are added by Quality Managers and Admins.'}
                 action={manage ? <button type="button" className="btn btn-primary" onClick={() => openForm('new')}><Icon name="plus" size={15} /> Add Machine</button> : undefined} />
             : <EmptyState icon="search" title="No machines match" hint="Try another area or search term."
                 action={<button type="button" className="btn" onClick={() => { setAreaId('ALL'); setSearch(''); }}><Icon name="x" size={14} /> Clear filters</button>} />)
         : (
-          <div className="table-wrap"><table>
+          <div className="table-wrap"><table style={{ minWidth: 880 }}>
             <thead><tr><th>Code</th><th>Machine</th><th>Area</th><th>Status</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
             <tbody>
               {rows.map((m) => (
@@ -179,13 +180,13 @@ export default function Machines() {
                   <td>
                     <div className="row-actions">
                       <button type="button" className="btn btn-sm" onClick={() => openQr(m)} title="View QR"><Icon name="qr" size={14} /> QR</button>
-                      {manage && <button type="button" className="btn btn-sm" disabled={!m.qr_payload} onClick={() => copyPayload(m)} title="Copy QR payload" aria-label={`Copy QR payload for ${m.code}`}><Icon name="copy" size={14} /></button>}
+                      {manage && <button type="button" className="btn btn-sm" style={{ minWidth: 40, minHeight: 36, justifyContent: 'center' }} disabled={!m.qr_payload} onClick={() => copyPayload(m)} title="Copy QR payload" aria-label={`Copy QR payload for ${m.code}`}><Icon name="copy" size={14} /></button>}
                       {manage && <button type="button" className="btn btn-sm" disabled={!m.qr_payload || labelBusy === m.id} onClick={() => labelPdf(m)} title="Download QR label PDF"><Icon name="download" size={14} /> {labelBusy === m.id ? 'Preparing…' : 'Label'}</button>}
                       {manage && (
                         <span className="menu-wrap">
-                          <button type="button" className="btn btn-sm" aria-haspopup="menu" aria-expanded={menu?.machine.id === m.id}
+                          <button type="button" className="btn btn-sm" style={{ minWidth: 40, minHeight: 36, justifyContent: 'center' }} aria-haspopup="menu" aria-expanded={menu?.machine.id === m.id}
                             aria-label={`More actions for ${m.code}`} title="More actions" onClick={(e) => toggleMenu(e, m)}>
-                            <Icon name="dots" size={15} />
+                            <Icon name="moreVertical" size={15} />
                           </button>
                         </span>
                       )}
@@ -202,7 +203,7 @@ export default function Machines() {
           style={{ top: menu.top, right: menu.right, maxWidth: 'min(320px, calc(100vw - 16px))' }}>
           <button type="button" role="menuitem" className="menu-item"
             onClick={() => { const m = menu.machine; setMenu(null); openForm(m); }}>
-            <Icon name="list" size={15} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>Edit {menu.machine.code}</span>
+            <Icon name="pencil" size={15} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>Edit {menu.machine.code}</span>
           </button>
           <button type="button" role="menuitem" className={`menu-item ${menu.machine.is_active ? 'danger' : ''}`}
             disabled={toggleActive.isPending}
@@ -261,7 +262,7 @@ export default function Machines() {
             {manage && (
               <button type="button" className="btn btn-ng" disabled={replaceQr.isPending}
                 onClick={() => { if (window.confirm(`Replace QR for ${qrFor.code}? Every previously printed label becomes invalid.`)) replaceQr.mutate(qrFor); }}>
-                <Icon name="refresh" size={15} /> {replaceQr.isPending ? 'Issuing…' : 'Replace QR'}
+                <Icon name="sync" size={15} /> {replaceQr.isPending ? 'Issuing…' : 'Replace QR'}
               </button>
             )}
             <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto' }} onClick={() => openQr(null)}>Close</button>
