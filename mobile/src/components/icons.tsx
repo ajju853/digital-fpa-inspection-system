@@ -274,9 +274,20 @@ export function areaIcon(
   return 'area';
 }
 
+/** Pre-icon-system names still referenced by stale routes/bundles. */
+const LEGACY_ALIASES: Record<string, IconName> = {
+  alert: 'alertTriangle', bell: 'alerts', box: 'part',
+  chevronLeft: 'arrowLeft', factory: 'area', gear: 'settings',
+  layers: 'grade', list: 'template', server: 'machine',
+  shield: 'shieldCheck', star: 'checkCircle', user: 'profile',
+};
+
 export function Icon({
   name, size = 24, color = C.text, strokeWidth = ICON_STROKE_WIDTH,
 }: { name: IconName; size?: number; color?: string; strokeWidth?: number }) {
+  // Never crash on an unknown/legacy name (stale route or bundle):
+  // resolve alias, else fall back to a neutral circle.
+  const shapes = ICONS[name] ?? ICONS[LEGACY_ALIASES[name as string]] ?? ICONS.circle;
   const common = {
     stroke: color,
     strokeWidth,
@@ -286,7 +297,7 @@ export function Icon({
   };
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" {...decorativeIconA11yProps(Platform.OS)}>
-      {ICONS[name].map((s, i) => {
+      {shapes.map((s, i) => {
         if ('d' in s) return <Path key={i} d={s.d} {...common} />;
         if ('c' in s) return <Circle key={i} cx={s.c[0]} cy={s.c[1]} r={s.c[2]} {...common} />;
         return <Rect key={i} x={s.r[0]} y={s.r[1]} width={s.r[2]} height={s.r[3]} rx={s.r[4]} {...common} />;

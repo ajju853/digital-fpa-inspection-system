@@ -42,8 +42,9 @@ describe('unified icon registry', () => {
   });
 
   it('dead/legacy keys are gone (factory, alert, gear, bell, layers, box, list, shield, chevronLeft, server, star)', () => {
+    const registry = icons.split('LEGACY_ALIASES')[0];
     for (const dead of ['factory', 'alert', 'gear', 'bell', 'layers', 'box', 'list', 'shield', 'chevronLeft', 'server', 'star']) {
-      expect(icons).not.toMatch(new RegExp(`^  ${dead}:`, 'm'));
+      expect(registry).not.toMatch(new RegExp(`^  ${dead}:`, 'm'));
       expect(uiSource).not.toMatch(new RegExp(`["']${dead}["']`));
     }
   });
@@ -125,5 +126,15 @@ describe('raw glyphs replaced by Icon', () => {
     ]) {
       expect(read(rel)).toContain('<Icon name="check" size={13}');
     }
+  });
+});
+
+describe('unknown/legacy icon names never crash', () => {
+  it('Icon resolves legacy aliases and falls back instead of ICONS[name].map', () => {
+    const src = read('src/components/icons.tsx');
+    expect(src).toContain("gear: 'settings'");
+    expect(src).toContain("layers: 'grade'");
+    expect(src).toContain('?? ICONS.circle');
+    expect(src).not.toContain('ICONS[name].map');
   });
 });
