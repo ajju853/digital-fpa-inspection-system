@@ -74,3 +74,19 @@ export function formatDateShortIST(value?: string | number | Date | null): strin
   const d = toDate(value);
   return d ? shortDateFmt.format(d) : '';
 }
+
+const shortDateTimeFmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: APP_TIME_ZONE, day: 'numeric', month: 'short',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+/** Compact '17 Jan · 21:09' in IST for list meta, '' for missing/invalid. */
+export function formatDateTimeShortIST(value?: string | number | Date | null): string {
+  if (typeof value === 'string' && DATE_ONLY.test(value.trim())) {
+    return formatDateShortIST(value);
+  }
+  const d = toDate(value);
+  if (!d) return '';
+  const parts = Object.fromEntries(shortDateTimeFmt.formatToParts(d).map((x) => [x.type, x.value]));
+  return `${parts.day} ${parts.month} · ${parts.hour}:${parts.minute}`;
+}

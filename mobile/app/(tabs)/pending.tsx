@@ -1,6 +1,6 @@
 /** Screen 25 — Pending: inspector drafts / QE-QM review queue with approve/reject.
- * Reference layout: in-page title + real open-count pill, evidence strip
- * (INT/EXT/BIN), decision comment box, stacked full-width decision buttons.
+ * Reference layout: in-page title + real open-count pill, evidence chips
+ * (INT/EXT/BIN) + Detail on one row, compact comment, Approve + Revision|Reject.
  * Truthfulness: the queue payload is detail=false (photos/checkpoints are
  * empty arrays, grade is only surface_grade_id), so evidence slots fall
  * back to placeholders and Grade/NG pills render ONLY when real grade/NG
@@ -12,39 +12,39 @@ import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
 import { api, getBase } from '../../src/lib/api';
 import { useApp } from '../../src/lib/store';
 import { Inspection } from '../../src/lib/types';
-import { Card, EmptyState, ErrorBox, GhostButton, Screen, Skeleton, StatusPill } from '../../src/components/ui';
+import { Card, EmptyState, ErrorBox, Screen, Skeleton, StatusPill } from '../../src/components/ui';
 import { Icon, IconName } from '../../src/components/icons';
 import { AuthImage } from '../../src/components/AuthImage';
 import { C, FONT, R, S } from '../../src/theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTabBarInset } from '../../src/lib/layout';
 import { safeErrorMessage } from '../../src/lib/validate';
-import { formatDateTimeIST } from '../../src/lib/dates';
+import { formatDateTimeShortIST } from '../../src/lib/dates';
+import { useTheme } from '../../src/lib/themeContext';
 import { draftLabel } from '../../src/lib/draftLabel';
 import { mergeCursorPage } from '../../src/lib/pagination';
 import { goBackOrHome } from '../../src/lib/navigation';
 import { keyboardBehavior } from '../../src/lib/layout';
 import { isAdminOnly } from '../../src/lib/roles';
 
-/* Spec green #16A34A (C.ok); 15.5px/600 button text is large
-   text (3.30:1 >= 3:1 AA-large). Revision/rejection text uses darker
-   AA variants on white; borders carry the spec amber/red. */
+/* Approve is white on #15803D (AA 5.1:1). Revision/rejection text
+   uses darker AA variants on their tints; borders carry amber/red. */
 const EVIDENCE_SLOTS = [
   { key: 'INT', label: 'Internal barcode evidence', types: ['BARCODE_INTERNAL', 'INTERNAL'] },
   { key: 'EXT', label: 'External barcode evidence', types: ['BARCODE_EXTERNAL', 'EXTERNAL'] },
   { key: 'BIN', label: 'Bin card evidence', types: ['BARCODE_BIN_CARD', 'BIN_CARD'] },
 ] as const;
 
-function DecisionButton({ title, icon, bg, border, color, busy, disabled, onPress }: {
-  title: string; icon: IconName; bg: string; border: string; color: string;
-  busy?: boolean; disabled?: boolean; onPress: () => void;
+function DecisionButton({ title, accessibilityLabel, icon, bg, border, color, busy, disabled, flex, onPress }: {
+  title: string; accessibilityLabel?: string; icon: IconName; bg: string; border: string; color: string;
+  busy?: boolean; disabled?: boolean; flex?: number; onPress: () => void;
 }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={title}
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel || title}
       accessibilityState={{ disabled: !!disabled, busy: !!busy }}
-      disabled={disabled} onPress={onPress}
+      disabled={disabled} onPress={onPress} hitSlop={2}
       style={({ pressed }) => ({
-        minHeight: 52, borderRadius: R.pill, borderWidth: 1.5, borderColor: border,
+        minHeight: 44, flex, borderRadius: R.pill, borderWidth: 1.5, borderColor: border,
         backgroundColor: bg, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
         gap: 8, paddingHorizontal: S.md, opacity: disabled ? 0.5 : pressed ? 0.85 : 1,
       })}>
@@ -55,7 +55,7 @@ function DecisionButton({ title, icon, bg, border, color, busy, disabled, onPres
 }
 
 export default function Pending() {
-  const { isReviewer, canInspect, drafts, user } = useApp(); const router = useRouter(); const navigation = useNavigation(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
+  const { isReviewer, canInspect, drafts, user } = useApp(); const { isDaylight } = useTheme(); const router = useRouter(); const navigation = useNavigation(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
   const [items, setItems] = useState<Inspection[]>([]); const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(false); const [total, setTotal] = useState<number | null>(null); const [base, setBase] = useState('');
   const [error, setError] = useState(''); const [comment, setComment] = useState<Record<string, string>>({});
@@ -65,6 +65,7 @@ export default function Pending() {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false); const [moreError, setMoreError] = useState('');
   const [gradeCodes, setGradeCodes] = useState<Record<string, string>>({});
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'REJECTED' | 'REVIEW'>('ALL');
   const pageUrl = useCallback((cursor: string | null) => {
     const c = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
     return isReviewer ? `/reviews/queue?limit=25${c}` : `/inspections?status=DRAFT&limit=25${c}`;
@@ -131,44 +132,73 @@ export default function Pending() {
     } finally { inFlightRef.current.delete(id); setBusyId(null); }
   };
   const title = isReviewer ? 'Review queue' : 'Pending drafts';
-  const openCount = total != null ? `${total} total` : hasMore ? `${items.length}+ shown` : `${items.length}`;
+  const openCount = total != null ? `${total} open` : hasMore ? `${items.length}+ open` : `${items.length}`;
+  const hasOpen = total != null ? total > 0 : items.length > 0 || hasMore;
+  const visibleItems = !isReviewer || statusFilter === 'ALL' ? items
+    : items.filter((i) => statusFilter === 'REJECTED' ? i.status === 'REJECTED'
+      : ['UNDER_REVIEW', 'PENDING', 'SUBMITTED'].includes(i.status));
   return (
     <Screen><KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)} style={{ flex: 1 }}>
-      <FlatList keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets data={items} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: tabBarInset, width: '100%', maxWidth: 760, alignSelf: 'center' }}
+      <FlatList keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets data={visibleItems} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: tabBarInset, width: '100%', maxWidth: 760, alignSelf: 'center' }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
         ListHeaderComponent={<>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm }}>
-            {/* Equal flex spacers keep the title centred while letting
-                the count pill size to its text ("25+ shown" wrapped to
-                two lines inside the old fixed 56pt box). */}
-            <View style={{ flex: 1, alignItems: 'flex-start' }}>
-              <Pressable accessibilityRole="button" accessibilityLabel="Go back"
-                onPress={() => goBackOrHome(router)}
-                style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1 })}>
-                <Icon name="arrowLeft" size={21} color={C.text} />
-              </Pressable>
-            </View>
-            <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, lineHeight: 28, flexShrink: 1, textAlign: 'center' }}>{title}</Text>
-            <View style={{ flex: 1, alignItems: 'flex-end' }}>
-              <View accessible accessibilityLabel={total != null ? `${total} open in total` : hasMore ? `${items.length} shown, more available` : `${items.length} open`}
-                style={{ backgroundColor: openCount !== '0' ? C.amberBg : C.surfaceMuted, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 4, minHeight: 28, justifyContent: 'center', flexShrink: 0 }}>
-                <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: openCount !== '0' ? C.amberDark : C.muted, fontSize: 13, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{openCount}</Text>
-              </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Go back"
+              onPress={() => goBackOrHome(router)}
+              style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1 })}>
+              <Icon name="arrowLeft" size={21} color={C.text} />
+            </Pressable>
+            <Text accessibilityRole="header" numberOfLines={1} style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, lineHeight: 28, flex: 1, textAlign: 'center' }}>{title}</Text>
+            <View accessible accessibilityLabel={total != null ? `${total} open in total` : hasMore ? `${items.length} shown, more available` : `${items.length} open`}
+              style={{ backgroundColor: hasOpen ? C.amberBg : C.surfaceMuted, borderWidth: 1, borderColor: hasOpen ? C.amber : C.border, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 4, minHeight: 28, justifyContent: 'center', flexShrink: 0 }}>
+              <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: hasOpen ? C.amberDark : C.muted, fontSize: 13, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{openCount}</Text>
             </View>
           </View>
-          <Text style={{ color: C.muted, marginTop: 6, marginBottom: S.md, lineHeight: 20 }}>{isReviewer ? `REJECTED + UNDER REVIEW awaiting your decision. You cannot review your own inspection.${canInspect && drafts.length ? ` You also have ${drafts.length} local draft(s) on this device.` : ''}` : canInspect ? `${drafts.length} local draft(s) on this device.` : isAdminOnly(user) ? 'Administrator accounts do not create or review inspections. User & system management is on the web portal.' : 'Your account cannot create or review inspections. Ask Admin/QM if you need access.'}</Text>
+          {isReviewer ? (
+            <View accessible accessibilityLabel="Four-eyes active: you cannot review your own inspections."
+              style={{ flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, marginTop: S.sm }}>
+              <Icon name="review" size={18} color={C.neutralIcon} />
+              <Text style={{ color: C.muted, fontSize: 13, flex: 1, lineHeight: 18 }}><Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600' }}>Four-eyes active:</Text> you cannot review your own inspections.</Text>
+            </View>
+          ) : (
+            <Text style={{ color: C.muted, marginTop: 6, lineHeight: 20 }}>{canInspect ? `${drafts.length} local draft(s) on this device.` : isAdminOnly(user) ? 'Administrator accounts do not create or review inspections. User & system management is on the web portal.' : 'Your account cannot create or review inspections. Ask Admin/QM if you need access.'}</Text>
+          )}
+          {(canInspect || isReviewer) ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: S.sm, marginBottom: S.md, flexWrap: 'nowrap' }}>
+              {canInspect ? (
+                <Pressable accessibilityRole="button" accessibilityLabel={drafts.length ? `My drafts & sync queue (${drafts.length})` : 'Offline drafts & sync queue'}
+                  onPress={() => router.push('/offline-drafts')} hitSlop={8}
+                  style={({ pressed }) => ({ minHeight: 32, borderRadius: R.pill, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, opacity: pressed ? 0.85 : 1 })}>
+                  <Icon name="wifiOff" size={15} color={C.neutralIcon} />
+                  <Text numberOfLines={1} style={{ color: C.text, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600' }}>Drafts & sync{drafts.length ? ` (${drafts.length})` : ''}</Text>
+                </Pressable>
+              ) : null}
+              {isReviewer ? ([
+                { key: 'ALL', label: 'All' }, { key: 'REJECTED', label: 'Rejected' }, { key: 'REVIEW', label: 'Review' },
+              ] as const).map((f) => {
+                const active = statusFilter === f.key;
+                return (
+                  <Pressable key={f.key} accessibilityRole="button" accessibilityLabel={`Filter ${f.label}`}
+                    accessibilityState={{ selected: active }} onPress={() => setStatusFilter(f.key)} hitSlop={8}
+                    style={({ pressed }) => ({ height: 30, borderRadius: R.pill, borderWidth: 1, borderColor: active ? (isDaylight ? '#121412' : C.white) : C.border, backgroundColor: active ? (isDaylight ? '#121412' : C.white) : C.card, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, opacity: pressed ? 0.85 : 1 })}>
+                    <Text numberOfLines={1} style={{ color: active ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>{f.label}</Text>
+                  </Pressable>
+                );
+              }) : null}
+            </View>
+          ) : <View style={{ marginBottom: S.md }} />}
           {error ? <ErrorBox message={error} onRetry={load} /> : null}
-          {/* Reviewers who also inspect (QE/QM) keep their drafts entry here —
-              hiding it for isReviewer stranded their own local drafts. */}
-          {canInspect ? <View style={{ marginBottom: S.md, alignSelf: 'flex-start' }}><GhostButton size="small" title={drafts.length ? `My drafts & sync queue (${drafts.length})` : 'Offline drafts & sync queue'} icon="wifiOff" onPress={() => router.push('/offline-drafts')} /></View> : null}
         </>}
         // Error != empty: on error the header ErrorBox (with Retry) is
         // the only state shown — never "Queue clear" over a failure.
         ListEmptyComponent={loading ? <><Skeleton /><Skeleton /></> : error ? null
-          : <EmptyState icon="checkCircle" title={isReviewer ? 'Queue clear' : 'No pending drafts'} hint={isReviewer ? 'Nothing waiting for review.' : canInspect ? 'Start a new inspection from Home.' : isAdminOnly(user) ? 'Administrator accounts do not create or review inspections.' : 'Your account cannot create or review inspections.'} />}
+          : items.length && isReviewer && statusFilter !== 'ALL'
+            ? <EmptyState icon="review" title={`No ${statusFilter === 'REJECTED' ? 'rejected' : 'under-review'} items loaded`} hint={hasMore ? 'Load more below — the filter applies to loaded items.' : 'Try the All filter.'} />
+            : <EmptyState icon="checkCircle" title={isReviewer ? 'Queue clear' : 'No pending drafts'} hint={isReviewer ? 'Nothing waiting for review.' : canInspect ? 'Start a new inspection from Home.' : isAdminOnly(user) ? 'Administrator accounts do not create or review inspections.' : 'Your account cannot create or review inspections.'} />}
         ListFooterComponent={items.length ? (
           <View style={{ marginTop: S.sm, gap: S.sm }}>
             {moreError ? <ErrorBox message={moreError} onRetry={loadMore} /> : null}
+            {isReviewer && statusFilter !== 'ALL' && hasMore ? <Text style={{ color: C.muted, textAlign: 'center', fontSize: 12.5 }}>Filter applies to loaded items — load more to see older matches.</Text> : null}
             {hasMore ? (
               <Pressable accessibilityRole="button" accessibilityLabel="Load more" accessibilityState={{ disabled: loadingMore, busy: loadingMore }}
                 disabled={loadingMore} onPress={loadMore}
@@ -181,8 +211,10 @@ export default function Pending() {
         renderItem={({ item }) => {
           const own = !!(item.inspector?.id && user?.id && item.inspector.id === user.id);
           const machine = item.machine?.code || item.machine?.name || item.machine_name || '';
-          const inspector = item.inspector?.full_name || item.inspector_name || '';
-          const meta = [machine, inspector, item.created_at ? formatDateTimeIST(item.created_at) : ''].filter(Boolean).join(' · ');
+          const rawInspector = item.inspector?.full_name || item.inspector_name || '';
+          const isDemoInspector = /\(DEMO\)\s*$/i.test(rawInspector);
+          const inspector = rawInspector.replace(/\s*\(DEMO\)\s*$/i, '');
+          const meta = [machine, inspector, item.created_at ? formatDateTimeShortIST(item.created_at) : ''].filter(Boolean).join(' · ');
           // Grade/NG pills only from real payload fields. Today's queue
           // payload carries neither a grade code nor checkpoint results,
           // so these stay hidden rather than showing invented values.
@@ -195,20 +227,25 @@ export default function Pending() {
             ? resultRows.filter((r) => (r?.result_value || r?.verdict) === 'NG').length : null;
           return (
           <View style={{ marginBottom: S.md }}>
-          <Card style={{ backgroundColor: C.nested, borderColor: C.nested, borderRadius: 28, padding: 18 }}>
+          <Card style={{ backgroundColor: C.card, borderColor: C.border, borderRadius: 20, padding: 14 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
               {/* Draft labels carry the full machine name — wrap to two
                   lines instead of ellipsizing it away at 390pt. */}
-              <Text style={{ color: C.onNested, fontSize: 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.3, lineHeight: 25, fontVariant: ['tabular-nums'], flex: 1 }} numberOfLines={2} ellipsizeMode="tail">{item.inspection_number || draftLabel(item as any)}</Text>
+              <Text style={{ color: C.text, fontSize: 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.3, lineHeight: 25, fontVariant: ['tabular-nums'], flex: 1 }} numberOfLines={2} ellipsizeMode="tail">{item.inspection_number || draftLabel(item as any)}</Text>
               <StatusPill status={item.status} />
             </View>
-            {meta ? <Text style={{ color: C.onNestedMuted, marginTop: 5, lineHeight: 20, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{meta}</Text> : null}
-            {gradeCode || ngCount !== null ? (
+            {meta ? <Text style={{ color: C.muted, marginTop: 5, lineHeight: 20, fontVariant: ['tabular-nums'] }} numberOfLines={1} ellipsizeMode="tail">{meta}</Text> : null}
+            {gradeCode || ngCount !== null || isDemoInspector ? (
               <View style={{ flexDirection: 'row', gap: 6, marginTop: S.sm, flexWrap: 'wrap' }}>
                 {gradeCode ? (
                   <View accessible accessibilityLabel={`Surface grade ${gradeCode}`}
                     style={{ backgroundColor: gradeCode.toUpperCase() === 'C' ? C.ngBg : gradeCode.toUpperCase() === 'A' ? C.okBg : C.amberBg, borderWidth: 1, borderColor: gradeCode.toUpperCase() === 'C' ? C.ng : gradeCode.toUpperCase() === 'A' ? C.ok : C.amber, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
                     <Text maxFontSizeMultiplier={1.3} style={{ color: gradeCode.toUpperCase() === 'C' ? C.ngDark : gradeCode.toUpperCase() === 'A' ? C.okDark : C.amberDark, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.4 }}>Grade {gradeCode}</Text>
+                  </View>) : null}
+                {isDemoInspector ? (
+                  <View accessible accessibilityLabel="Demo inspector"
+                    style={{ backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
+                    <Text maxFontSizeMultiplier={1.3} style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.4 }}>DEMO</Text>
                   </View>) : null}
                 {ngCount !== null ? (
                   <View accessible accessibilityLabel={`${ngCount} NG checkpoint${ngCount === 1 ? '' : 's'}`}
@@ -219,32 +256,33 @@ export default function Pending() {
             {/* Evidence strip: real barcode photos when the payload carries
                 them (AuthImage, same URI shape as detail), else labelled
                 placeholder slots — open detail for the full evidence. */}
-            <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.md }} accessibilityLabel="Barcode evidence: internal, external, bin card">
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: S.md }} accessibilityLabel="Barcode evidence: internal, external, bin card">
               {EVIDENCE_SLOTS.map((slot) => {
                 const photo = (item.photos ?? []).find((p) => (slot.types as readonly string[]).includes(p.photo_type));
                 const uri = photo ? (photo.url ? (photo.url.startsWith('http') ? photo.url : `${base}${photo.url}`) : base ? `${base}/photos/${photo.id}/content` : '') : '';
-                const slotStyle = { width: 56, height: 56, borderRadius: 14, overflow: 'hidden' as const, backgroundColor: C.obsidian };
-                const tag = (
-                  <View style={{ position: 'absolute', left: 6, bottom: 6, backgroundColor: 'rgba(18,20,18,0.82)', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}>
-                    <Text maxFontSizeMultiplier={1.2} style={{ color: C.white, fontSize: 10, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>{slot.key}</Text>
-                  </View>
-                );
                 return uri ? (
                   <Pressable key={slot.key} accessibilityRole="button" accessibilityLabel={`Open ${slot.label} photo`}
                     onPress={() => router.push({ pathname: '/image-preview', params: { uri, title: photo!.photo_type } })}
-                    style={({ pressed }) => ({ ...slotStyle, opacity: pressed ? 0.85 : 1 })}>
+                    style={({ pressed }) => ({ width: 36, height: 36, borderRadius: 9, overflow: 'hidden', opacity: pressed ? 0.85 : 1 })}>
                     <AuthImage uri={uri} resizeMode="cover" style={{ width: '100%', height: '100%', backgroundColor: C.card2 }} />
-                    {tag}
+                    <View style={{ position: 'absolute', left: 3, bottom: 3, backgroundColor: 'rgba(18,20,18,0.82)', borderRadius: 4, paddingHorizontal: 4, paddingVertical: 1 }}>
+                      <Text maxFontSizeMultiplier={1.2} style={{ color: C.white, fontSize: 8.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.6 }}>{slot.key}</Text>
+                    </View>
                   </Pressable>
                 ) : (
                   <View key={slot.key} accessible accessibilityLabel={`${slot.label} — open detail to view`}
-                    style={{ ...slotStyle, alignItems: 'center', justifyContent: 'center' }}>
-                    <Text maxFontSizeMultiplier={1.2} style={{ color: C.white, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.8 }}>{slot.key}</Text>
+                    style={{ height: 32, paddingHorizontal: 9, borderRadius: 9, backgroundColor: C.bg, borderWidth: 1, borderStyle: 'dashed', borderColor: C.border, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                    <Icon name="image" size={14} color={C.neutralIcon} />
+                    <Text maxFontSizeMultiplier={1.2} style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.6 }}>{slot.key}</Text>
                   </View>
                 );
               })}
+              <Pressable accessibilityRole="button" accessibilityLabel="Open detail"
+                onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })} hitSlop={7}
+                style={({ pressed }) => ({ marginLeft: 'auto', minHeight: 34, borderRadius: R.pill, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 13, opacity: pressed ? 0.85 : 1 })}>
+                <Text numberOfLines={1} style={{ color: C.text, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600' }}>Detail ›</Text>
+              </Pressable>
             </View>
-            <View style={{ marginTop: S.sm, alignSelf: 'flex-start' }}><GhostButton size="small" title="Open detail" icon="inspections" onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })} /></View>
             {isReviewer && own ?
               <View accessible accessibilityLabel="Your own inspection — another QE or QM must review it. Four-eyes rule."
                 style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, borderRadius: 14, padding: 12, marginTop: S.sm }}>
@@ -253,29 +291,25 @@ export default function Pending() {
               </View> : null}
             {isReviewer && !own ? <>
               <View style={{ marginTop: S.md, marginBottom: S.sm }}>
-                <Text style={{ color: C.onNestedMuted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.6, textTransform: 'uppercase', marginBottom: 6 }}>Decision comment (required)</Text>
+                <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.6, textTransform: 'uppercase', marginBottom: 6 }}>Decision comment (required)</Text>
                 <TextInput accessibilityLabel="Decision comment (required)" value={comment[item.id] || ''}
                   onChangeText={(t: string) => setComment((prev) => ({ ...prev, [item.id]: t }))}
                   placeholder="Add required decision comment…" placeholderTextColor={C.faint}
                   multiline maxLength={4000} textAlignVertical="top" returnKeyType="default"
-                  style={{ backgroundColor: C.inputBg, borderWidth: 1, borderColor: C.border, borderRadius: 16, color: C.text, fontSize: 15.5, minHeight: 76, paddingHorizontal: 14, paddingVertical: 12, lineHeight: 21 }} />
+                  style={{ backgroundColor: C.inputBg, borderWidth: 1, borderColor: C.border, borderRadius: 12, color: C.text, fontSize: 15.5, minHeight: 54, paddingHorizontal: 14, paddingVertical: 12, lineHeight: 21 }} />
               </View>
-              <View style={{ gap: S.sm }}>
-                <DecisionButton title="Approve" icon="check" bg={C.ok} border={C.ok} color={C.onPrimary}
+              <View style={{ gap: 8 }}>
+                <DecisionButton title="Approve" accessibilityLabel="Approve" icon="check" bg="#15803D" border="#15803D" color="#FFFFFF"
                   busy={busyId === item.id} disabled={!!busyId} onPress={() => review(item, 'APPROVE')} />
-                <DecisionButton title="Request revision" icon="sync" bg={C.amberBg} border={C.amber} color={C.amberDark}
-                  disabled={!!busyId} onPress={() => review(item, 'REQUEST_REVISION')} />
-                <DecisionButton title="Confirm rejection" icon="x" bg={C.ngBg} border={C.ng} color={C.ngDark}
-                  disabled={!!busyId} onPress={() => review(item, 'REJECT_CONFIRM')} />
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <DecisionButton title="Revision" accessibilityLabel="Request revision" icon="sync" bg={C.amberBg} border={C.amber} color={C.amberDark} flex={1}
+                    disabled={!!busyId} onPress={() => review(item, 'REQUEST_REVISION')} />
+                  <DecisionButton title="Reject" accessibilityLabel="Confirm rejection" icon="x" bg={C.ngBg} border={C.ng} color={C.ngDark} flex={1}
+                    disabled={!!busyId} onPress={() => review(item, 'REJECT_CONFIRM')} />
+                </View>
               </View>
             </> : null}
           </Card>
-          {isReviewer && !own ? (
-            <View accessible accessibilityLabel="Four-eyes enforced: own inspections cannot be approved"
-              style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 12, marginTop: S.sm }}>
-              <Icon name="review" size={16} color={C.neutralIcon} />
-              <Text style={{ color: C.muted, fontSize: 12.5, flex: 1, lineHeight: 18 }}>Four-eyes enforced: own inspections cannot be approved — another QE/QM must decide those.</Text>
-            </View>) : null}
           </View>);
         }} />
     </KeyboardAvoidingView></Screen>
