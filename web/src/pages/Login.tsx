@@ -2,24 +2,30 @@ import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { homePath } from '../permissions';
-import { Icon, Logo, PasswordField, errText } from '../ui';
+import { Icon, Logo, PasswordField, areaIcon, errText } from '../ui';
 import './login.css';
 
 // Demo quick-fill exists only in dev builds: production bundles must not ship
 // demo usernames/passwords (release gate: demo credentials removed/rotated).
 const SHOW_DEMO = import.meta.env.DEV;
+const PASSWORD_MIN_LENGTH = 12;
 const DEMO = [
-  { username: 'admin', label: 'Administrator' },
-  { username: 'qm01', label: 'Quality Manager' },
-  { username: 'qe01', label: 'Quality Engineer' },
-  { username: 'inspector01', label: 'Inspector' },
+  { username: 'admin', label: 'Administrator', icon: 'settings' },
+  { username: 'qm01', label: 'Quality Manager', icon: 'shield' },
+  { username: 'qe01', label: 'Quality Engineer', icon: 'inspections' },
+  { username: 'inspector01', label: 'Inspector', icon: 'profile' },
+] as const;
+const ZONES = [
+  { code: 'MLD', name: 'Moulding', count: '29', sub: 'Injection presses' },
+  { code: 'ASM', name: 'Assembly Online', count: '07', sub: 'In-line stations' },
+  { code: 'FWL', name: 'Firewall Gate', count: '05', sub: 'Containment audit' },
 ];
 
 type Mode = 'login' | 'change' | 'forgot' | 'reset';
 
 function PasswordRules({ current, next, confirm }: { current?: string; next: string; confirm: string }) {
   const rules: [boolean, string][] = [
-    [next.length >= 8 && next.length <= 128, '8–128 characters'],
+    [next.length >= PASSWORD_MIN_LENGTH && next.length <= 128, `${PASSWORD_MIN_LENGTH}–128 characters`],
     ...(current === undefined ? [] : [[next.length > 0 && next !== current, 'Different from current password']] as [boolean, string][]),
     [confirm.length > 0 && next === confirm, 'Both new passwords match'],
   ];
@@ -75,7 +81,7 @@ export default function Login() {
 
   async function submitChange(e: FormEvent) {
     e.preventDefault();
-    if (newPw.length < 8 || newPw.length > 128) { setError('New password must be 8–128 characters.'); return; }
+    if (newPw.length < PASSWORD_MIN_LENGTH || newPw.length > 128) { setError(`New password must be ${PASSWORD_MIN_LENGTH}–128 characters.`); return; }
     if (newPw === currentPw) { setError('New password must be different from the current password.'); return; }
     if (newPw !== confirmPw) { setError('Both new passwords must match.'); return; }
     setBusy(true); setError(null);
@@ -99,7 +105,7 @@ export default function Login() {
   async function submitReset(e: FormEvent) {
     e.preventDefault();
     if (!token.trim()) { setError('Paste the reset token from your email.'); return; }
-    if (newPw.length < 8 || newPw.length > 128) { setError('New password must be 8–128 characters.'); return; }
+    if (newPw.length < PASSWORD_MIN_LENGTH || newPw.length > 128) { setError(`New password must be ${PASSWORD_MIN_LENGTH}–128 characters.`); return; }
     if (newPw !== confirmPw) { setError('Both new passwords must match.'); return; }
     setBusy(true); setError(null);
     try {
@@ -111,7 +117,7 @@ export default function Login() {
   }
 
   const headings: Record<Mode, [string, string]> = {
-    login: ['Sign in', 'Role loads automatically from server — your role decides what you see, no self-selected privileges.'],
+    login: ['Sign in', 'Role loads automatically from the server — access is enforced strictly by policy, never self-selected.'],
     change: ['Change Password', 'Your account requires a password change before you can use the system.'],
     forgot: ['Request Reset Link', 'Enter your account email and we will send a reset token. Same response for any email — prevents enumeration.'],
     reset: ['Set New Password', 'Paste the reset token from your email and choose a new password.'],
@@ -122,15 +128,38 @@ export default function Login() {
   return (
     <div className="login-shell">
       <section className="login-hero">
-        <div className="login-brand-block">
-          <Logo size={54} />
-          <h1>Digital FPA<br /><span className="lime-text">Quality Portal</span></h1>
-          <p>First Piece Approval across Moulding (29), Assembly Online (7) and Firewall (5) — zero defects reach production.</p>
-          <div className="hero-points">
-            <span className="hero-point"><i className="hero-dot" /> 41 Stations</span>
-            <span className="hero-point"><i className="hero-dot" /> 20 Checkpoints</span>
-            <span className="hero-point"><i className="hero-dot" /> IST Live</span>
+        <div className="login-hero-top">
+          <Logo size={42} />
+          <div>
+            <b>Digital FPA</b>
+            <span>FIRST PIECE APPROVAL · QUALITY SUITE</span>
           </div>
+        </div>
+        <div className="login-brand-block">
+          <span className="hero-eyebrow"><i className="hero-live-dot" /> LIVE SHOP-FLOOR GOVERNANCE</span>
+          <h1>Digital FPA<br /><span className="lime-text">Quality Portal</span></h1>
+          <p>End-to-end First Piece Approval across every production zone — verified barcodes, photo evidence, calibrated gauges, and instant manager visibility before parts reach dispatch.</p>
+          <div className="hero-zones">
+            {ZONES.map((z) => (
+              <div className="hero-zone" key={z.code}>
+                <div className="hero-zone-head">
+                  <span className="hero-zone-icon"><Icon name={areaIcon({ code: z.code, name: z.name })} size={17} /></span>
+                  <b>{z.count}</b>
+                </div>
+                <strong>{z.name}</strong>
+                <span>{z.sub}</span>
+              </div>
+            ))}
+          </div>
+          <div className="hero-points">
+            <span className="hero-point"><Icon name="check" size={13} /> <b>41</b> Stations</span>
+            <span className="hero-point"><Icon name="template" size={13} /> <b>20</b> Checkpoints</span>
+            <span className="hero-point"><Icon name="clock" size={13} /> <b>IST</b> Real-time</span>
+          </div>
+        </div>
+        <div className="login-hero-foot">
+          <span>Role-based access · Encrypted evidence · Immutable audit trail</span>
+          <span>v1.0 · Offline-Ready LAN</span>
         </div>
       </section>
 
@@ -151,7 +180,7 @@ export default function Login() {
               <div className="field">
                 <label htmlFor="username">Username</label>
                 <div className="input-icon-wrap">
-                  <Icon name="users" size={17} />
+                  <Icon name="profile" size={17} />
                   <input id="username" className="input" autoComplete="username" required aria-required="true" placeholder="e.g. qe01"
                     value={username} onChange={(e) => setUsername(e.target.value)} />
                 </div>
@@ -214,16 +243,17 @@ export default function Login() {
 
           {SHOW_DEMO && effectiveMode === 'login' && (
           <div className="demo-box">
-            <b>Dev quick-fill · tap to fill</b>
+            <div className="demo-head"><b>DEV QUICK-FILL</b><span>DEV ONLY</span></div>
             <div className="demo-users">
               {DEMO.map((d) => (
-                <button key={d.username} type="button" className="demo-user" style={{ minHeight: 40 }}
+                <button key={d.username} type="button" className="demo-user"
                   onClick={() => { setUsername(d.username); setPassword('ChangeMe@123'); setError(null); }}>
-                  {d.label} · {d.username}
+                  <span className="demo-user-icon"><Icon name={d.icon} size={15} /></span>
+                  <span className="demo-user-text"><strong>{d.label}</strong><small>@{d.username}</small></span>
                 </button>
               ))}
             </div>
-            <p className="small muted" style={{ margin: '10px 0 0' }}>Dev build only — demo password is pre-filled on tap.</p>
+            <p className="demo-foot">Tap a role to pre-fill username — never bundled in production.</p>
           </div>
           )}
         </div>

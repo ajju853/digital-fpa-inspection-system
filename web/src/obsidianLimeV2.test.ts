@@ -46,8 +46,9 @@ describe('v2 tokens', () => {
     expect(v2.replace(/radial-gradient\(farthest-side[^)]*\),?/g, '')).not.toContain('radial-gradient');
     expect(v2).toContain('--shadow-sm:0 1px 2px');
     expect(dashCss).not.toMatch(/rgba\(220,255,0/);
-    expect(loginCss).not.toContain('radial-gradient');
-    expect(loginCss).not.toMatch(/box-shadow:[^;]*220,255,0/);
+    // Approved login design: one soft ambient lime radial + focus rings only.
+    expect(loginCss.match(/radial-gradient/g)).toHaveLength(2);
+    expect(loginCss).not.toMatch(/box-shadow:[^;]*rgba\(220,255,0,\.(?!35|3\))/);
   });
 });
 

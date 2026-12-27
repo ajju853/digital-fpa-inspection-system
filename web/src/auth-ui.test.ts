@@ -15,7 +15,7 @@ describe('web auth UI', () => {
 
   it('reset mode does not show a "different from current" rule it cannot check', () => {
     expect(loginSrc).toContain('current === undefined ? []');
-    expect(loginSrc).toContain('8–128 characters');
+    expect(loginSrc).toContain('PASSWORD_MIN_LENGTH = 12');
   });
 
   it('forgot-password validates email format and reset drops the spent token from the URL', () => {
