@@ -9,11 +9,11 @@ import { useApp, newId, newIdempotencyKey } from '../src/lib/store';
 import { newUuid } from '../src/lib/offlineSync';
 import { Inspection, Machine } from '../src/lib/types';
 import { EmptyState, ErrorBox, Screen, ScreenHeader, Skeleton, StatusPill } from '../src/components/ui';
-import { Icon } from '../src/components/icons';
+import { Icon, areaIcon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { safeParamText, validUuidParam } from '../src/lib/deeplink';
-import { filterMachinesForArea, latestInspectionByMachine, machineFpaStatus } from '../src/lib/machines';
+import { cleanMachineDisplayName, filterMachinesForArea, latestInspectionByMachine, machineFpaStatus, machineFpaSummary } from '../src/lib/machines';
 import { fetchAllPages } from '../src/lib/pagination';
 import { EmptyState as BlockedState } from '../src/components/ui';
 import { inspectBlockedCopy } from '../src/lib/roles';
@@ -60,26 +60,21 @@ export default function Machines() {
   // Hooks must run before any conditional return (React #310 when canInspect
   // flips after auth loads — caught in live screenshot flow 2026-12-26).
   const filtered = useMemo(() => machines.filter((m) => `${m.name} ${m.code ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())), [machines, q]);
+  const summary = statusKnown ? machineFpaSummary(filtered, latestByMachine) : '';
+  const namesNeedConfirm = machines.some((m) => cleanMachineDisplayName(m.name).needsConfirm);
   if (!canInspect) { const blocked = inspectBlockedCopy(user); return <Screen><BlockedState icon="lock" title={blocked.title} hint={blocked.hint} actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>; }
   const pick = (m: Machine) => {
     setDraft({ localId: newId('draft'), machine: m, batchLot: '', barcodes: [], checkpoints: [], results: {}, photoUris: [], idempotencyKey: newIdempotencyKey(), clientInspectionId: newUuid(), updatedAt: Date.now() });
     router.push('/part-info');
   };
   return (
-    <Screen><ScreenHeader title="Machines" /><FlatList data={filtered} keyExtractor={(m) => m.id} contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
+    <Screen><ScreenHeader title="Machines" right={
+      <View accessible accessibilityLabel={`${filtered.length} stations shown`}
+        style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, flexShrink: 0 }}>
+        <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{filtered.length} stations</Text>
+      </View>} /><FlatList data={filtered} keyExtractor={(m) => m.id} contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
       ListHeaderComponent={<>
-        {/* Stack header says "Machines" — body title is the area, with a
-            lime-ring count of the real (filtered) machine list. */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, marginBottom: S.md }}>
-          <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, lineHeight: 27, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, flex: 1 }} numberOfLines={2}>
-            {areaName || 'All machines'}
-          </Text>
-          <View accessible accessibilityLabel={`${filtered.length} machines shown`}
-            style={{ width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: C.hairline, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{filtered.length}</Text>
-          </View>
-        </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 16, minHeight: 52, marginBottom: S.sm }}>
           <Icon name="search" size={19} color={C.muted} />
           <TextInput accessibilityLabel="Search machines by name or code" value={q} onChangeText={setQ}
@@ -93,48 +88,64 @@ export default function Machines() {
             </Pressable>) : null}
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={() => router.push('/(tabs)/scan')}
-          style={({ pressed }) => ({ minHeight: 56, borderRadius: 999, backgroundColor: C.primary, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 20, paddingRight: 8, marginBottom: S.md, opacity: pressed ? 0.9 : 1 })}>
+          style={({ pressed }) => ({ minHeight: 48, borderRadius: 999, backgroundColor: C.primary, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 20, paddingRight: 6, marginBottom: S.sm, opacity: pressed ? 0.9 : 1 })}>
           <Icon name="qr" size={22} color={C.onPrimary} />
-          <Text style={{ color: C.onPrimary, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600', flex: 1 }}>Scan machine QR</Text>
-          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: C.onPrimary, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600', flex: 1 }}>Scan machine QR</Text>
+          <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="arrowRight" size={18} color={C.lime} />
           </View>
         </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, marginBottom: S.sm, paddingHorizontal: 2 }}>
+          <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', flex: 1, minWidth: 0 }} numberOfLines={1}>{areaName || 'All areas'}</Text>
+          {summary ? <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], flexShrink: 0 }} numberOfLines={1}>{summary}</Text> : null}
+        </View>
         {error ? <ErrorBox message={error} onRetry={load} /> : null}
       </>}
+      ListFooterComponent={namesNeedConfirm && filtered.length ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderStyle: 'dashed', borderColor: C.border, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11, marginTop: S.sm }}>
+          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: C.amber, flexShrink: 0 }} />
+          <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', flex: 1 }}>Amber dot: Station names awaiting plant confirmation.</Text>
+        </View>) : null}
       ListEmptyComponent={loading ? <><Skeleton height={76} /><Skeleton height={76} /></> : error ? null : <EmptyState icon="machine" title="No machines found" hint="Try another search or area." actionTitle="Retry" onAction={load} />}
       renderItem={({ item, index }) => {
         const fpa = machineFpaStatus(item.id, latestByMachine);
         const first = index === 0; const last = index === filtered.length - 1;
+        const cleanName = cleanMachineDisplayName(item.name).name;
+        const zone = areaIcon({ code: item.area?.code ?? item.code, name: item.area?.name ?? areaName });
         return (
         <Pressable accessibilityRole="button"
-          accessibilityLabel={`Select machine ${item.name}${item.code ? `, code ${item.code}` : ''}${fpa.status ? `, ${fpa.caption} FPA ${fpa.status.replace(/_/g, ' ')}` : ''}`}
+          accessibilityLabel={`Select machine ${cleanName}${item.code ? `, code ${item.code}` : ''}${fpa.status ? `, ${fpa.caption} FPA ${fpa.status.replace(/_/g, ' ')}` : ''}`}
           onPress={() => pick(item)}
           style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
           <View style={{
             backgroundColor: C.card, borderWidth: 1, borderColor: C.border,
             borderTopWidth: first ? 1 : 0, borderBottomWidth: last ? 1 : 0,
-            borderTopLeftRadius: first ? 24 : 0, borderTopRightRadius: first ? 24 : 0,
-            borderBottomLeftRadius: last ? 24 : 0, borderBottomRightRadius: last ? 24 : 0,
-            paddingHorizontal: S.md, paddingVertical: 14, minHeight: 48,
+            borderTopLeftRadius: first ? 20 : 0, borderTopRightRadius: first ? 20 : 0,
+            borderBottomLeftRadius: last ? 20 : 0, borderBottomRightRadius: last ? 20 : 0,
+            paddingHorizontal: 12, paddingVertical: 10.5, minHeight: 48,
           }}>
-            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.md }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon name={zone === 'area' ? 'machine' : zone} size={18} color={C.neutralIcon} />
+              </View>
               <View style={{ flex: 1, minWidth: 0 }}>
-                {/* Code prominent; full machine name wraps below it
-                    (never 1-line truncated) with the whole row width. */}
-                <Text style={{ color: C.text, fontSize: 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.3, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{item.code || item.name}</Text>
-                <Text style={{ color: C.muted, fontSize: 13.5, lineHeight: 18, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 2 }} numberOfLines={2}>
-                  {item.code ? item.name : (item.area?.name || item.area_name || '')}
+                <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }} numberOfLines={1} ellipsizeMode="tail">{item.code || cleanName}</Text>
+                <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', marginTop: 1 }} numberOfLines={1} ellipsizeMode="tail">
+                  {item.code ? cleanName : (item.area?.name || item.area_name || '')}
                 </Text>
               </View>
-              <View style={{ alignItems: 'flex-end', gap: 5, flexShrink: 0 }}>
-                {fpa.status ? <StatusPill status={fpa.status} /> : null}
-                <Text style={{ color: fpa.kind === 'today' ? C.text : C.faint, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>
-                  {statusKnown ? fpa.caption : 'FPA status unavailable'}
-                </Text>
+              <View style={{ alignItems: 'flex-end', gap: 2.5, flexShrink: 0 }}>
+                {fpa.status ? <>
+                  <StatusPill status={fpa.status} />
+                  <Text style={{ color: fpa.kind === 'today' ? C.text : C.faint, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{fpa.caption}</Text>
+                </> : (
+                  <View style={{ backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2.5 }}>
+                    <Text maxFontSizeMultiplier={1.25} style={{ color: C.faint, fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600' }}>{statusKnown ? 'No recent FPA' : 'Unavailable'}</Text>
+                  </View>)}
               </View>
+              <Icon name="chevronRight" size={16} color={C.faint} />
             </View>
-            {!last ? <View style={{ position: 'absolute', bottom: 0, left: S.md, right: S.md, height: 1, backgroundColor: C.border }} /> : null}
+            {!last ? <View style={{ position: 'absolute', bottom: 0, left: 12, right: 12, height: 1, backgroundColor: C.border }} /> : null}
           </View>
         </Pressable>);
       }} /></Screen>

@@ -36,26 +36,28 @@ function Group({ children, style }: { children: React.ReactNode; style?: object 
 function GroupLabel({ children }: { children: string }) {
   return (
     <Text accessibilityRole="header"
-      style={{ color: C.muted, fontSize: 11.5, fontFamily: /[\u0900-\u097F]/.test(children) ? FONT.devanagariSemibold : FONT.medium, fontWeight: '500', letterSpacing: 1.2, textTransform: 'uppercase', marginBottom: 12 }}>
+      style={{ color: C.muted, fontSize: 11.5, fontFamily: /[\u0900-\u097F]/.test(children) ? FONT.devanagariSemibold : FONT.medium, fontWeight: '500', letterSpacing: /[\u0900-\u097F]/.test(children) ? 0 : 1.2, textTransform: 'uppercase', marginBottom: 12 }}>
       {children}
     </Text>
   );
 }
 
 /** Dark pill field inside a charcoal group; optional eye + live rules. */
-function DarkField({ label, error, secure, rules, ...props }: {
-  label: string; error?: string; secure?: boolean; rules?: PasswordRule[];
+function DarkField({ label, error, secure, rules, mono, hideLabel, ...props }: {
+  label: string; error?: string; secure?: boolean; rules?: PasswordRule[]; mono?: boolean; hideLabel?: boolean;
 } & Record<string, any>) {
   const [show, setShow] = useState(false);
   const [focused, setFocused] = useState(false);
   return (
     <View style={{ marginBottom: S.md }}>
-      <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2, marginBottom: 8, lineHeight: 16 }}>
-        {label.toUpperCase()}
-      </Text>
+      {!hideLabel ? (
+        <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2, marginBottom: 8, lineHeight: 16 }}>
+          {label.toUpperCase()}
+        </Text>
+      ) : null}
       <View style={{
-        flexDirection: 'row', alignItems: 'center', minHeight: 56,
-        backgroundColor: C.bg, borderRadius: 999, paddingLeft: 18, paddingRight: secure ? 6 : 18,
+        flexDirection: 'row', alignItems: 'center', minHeight: 48,
+        backgroundColor: C.bg, borderRadius: 14, paddingLeft: 14, paddingRight: secure ? 4 : 14,
         borderWidth: focused || error ? 1.5 : 1,
         borderColor: error ? C.ng : focused ? C.text : C.border,
       }}>
@@ -63,7 +65,7 @@ function DarkField({ label, error, secure, rules, ...props }: {
           secureTextEntry={secure ? !show : undefined} autoCapitalize="none" autoCorrect={false}
           onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
           onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
-          style={{ flex: 1, minWidth: 0, color: C.text, fontSize: 15.5, paddingVertical: 14, backgroundColor: 'transparent' }}
+          style={{ flex: 1, minWidth: 0, color: C.text, fontSize: mono ? 13 : 15.5, fontFamily: mono ? FONT.mono : undefined, paddingVertical: 12, backgroundColor: 'transparent', includeFontPadding: false }}
           {...props} />
         {secure ? (
           <Pressable accessibilityRole="button"
@@ -103,14 +105,14 @@ function LimeCta({ title, icon, onPress, loading, disabled }: {
       style={({ pressed }) => ({
         minHeight: 58, borderRadius: 999,
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-        paddingLeft: 22, paddingRight: 7, opacity: loading ? 0.65 : pressed && !disabled ? 0.9 : 1, backgroundColor: disabled ? C.card2 : C.primary,
+        paddingLeft: 22, paddingRight: 7, opacity: loading ? 0.65 : pressed && !disabled ? 0.9 : 1, backgroundColor: disabled ? C.card2 : C.primary, borderWidth: disabled ? 1 : 0, borderColor: C.border,
         transform: [{ scale: pressed ? 0.988 : 1 }],
       })}>
       {loading ? <ActivityIndicator color={C.onPrimary} style={{ flex: 1 }} /> : (
         <>
           <Text numberOfLines={1} style={{ color: disabled ? C.muted : C.onPrimary, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }}>{title}</Text>
-          <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Icon name={icon} size={21} color={C.lime} />
+          <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: disabled ? C.border : C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Icon name={icon} size={21} color={disabled ? C.muted : C.lime} />
           </View>
         </>
       )}
@@ -120,9 +122,10 @@ function LimeCta({ title, icon, onPress, loading, disabled }: {
 
 export default function Settings() {
   const { user, t, lang, setLang, logout, login, pendingSync } = useApp();
-  const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  const { mode: themeMode, setMode: setThemeMode, isDaylight } = useTheme();
   const router = useRouter(); const confirmLogout = useLogoutFlow();
   const [url, setUrl] = useState(''); const [urlError, setUrlError] = useState('');
+  const [devHelpOpen, setDevHelpOpen] = useState(false);
   const [cur, setCur] = useState(''); const [next, setNext] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => { getBase().then(setUrl); }, []);
   const saveUrl = async () => {
@@ -195,39 +198,24 @@ export default function Settings() {
   ];
   return (
     <Screen><ScreenHeader title="Settings" /><KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)} style={{ flex: 1 }}><ScrollView contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.md }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets>
-      {/* Server API base */}
-      <Group>
-        <GroupLabel>Server API base</GroupLabel>
-        <DarkField label="API base URL" value={url} onChangeText={setUrl} error={urlError}
-          placeholder={DEFAULT_BASE} returnKeyType="done" onSubmitEditing={saveUrl} />
-        <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 19, marginBottom: S.md }}>
-          Default (dev): {DEFAULT_BASE}. Production must use HTTPS — plain HTTP is rejected. Development builds only:
-          {' '}http://localhost:8000/api/v1, Android emulator http://10.0.2.2:8000/api/v1, or a LAN dev server.
-          {' '}Backend running on your Windows PC: use http://127.0.0.1:8000/api/v1 only with USB
-          {' '}adb reverse (127.0.0.1 on a physical phone is the phone itself) — otherwise enter the
-          {' '}PC's LAN IP, e.g. http://192.168.1.20:8000/api/v1, on the same Wi-Fi.
-        </Text>
-        <LimeCta title="Save Server URL" icon="check" onPress={saveUrl} />
-      </Group>
-
       {/* Appearance — per-device Obsidian / Daylight */}
-      <Group style={{ marginTop: S.md }}>
+      <Group>
         <GroupLabel>Appearance</GroupLabel>
         <Text style={{ color: C.muted, fontSize: 12, marginBottom: 10 }}>This device only · saved automatically</Text>
-        <View style={{ flexDirection: 'row', backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 4 }}
+        <View style={{ flexDirection: 'row', backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 3 }}
           accessibilityRole="radiogroup" accessibilityLabel="Appearance">
-          {([['obsidian', 'Obsidian (dark)'], ['daylight', 'Daylight (bright areas)']] as const).map(([value, label]) => {
+          {([['obsidian', 'Obsidian', 'Obsidian (dark)'], ['daylight', 'Daylight', 'Daylight (bright areas)']] as const).map(([value, label, a11yLabel]) => {
             const selected = themeMode === value;
             return (
-              <Pressable key={value} accessibilityRole="radio" accessibilityLabel={label}
-                accessibilityState={{ selected }} onPress={() => setThemeMode(value)}
+              <Pressable key={value} accessibilityRole="radio" accessibilityLabel={a11yLabel}
+                accessibilityState={{ selected }} onPress={() => setThemeMode(value)} hitSlop={4}
                 style={({ pressed }) => ({
-                  flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
-                  paddingHorizontal: 6, backgroundColor: selected ? C.primary : 'transparent',
+                  flex: 1, minHeight: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
+                  paddingHorizontal: 6, backgroundColor: selected ? (isDaylight ? '#121412' : C.white) : 'transparent',
                   opacity: pressed && !selected ? 0.6 : 1,
                 })}>
-                {selected ? <Icon name="check" size={13} color={C.onPrimary} /> : null}
-                <Text style={{ color: selected ? C.onPrimary : C.muted, fontWeight: selected ? '700' : '600', fontSize: 13.5, textAlign: 'center' }}>{label}</Text>
+                {selected ? <Icon name="check" size={13} color={isDaylight ? '#FFFFFF' : '#121412'} /> : null}
+                <Text numberOfLines={1} style={{ color: selected ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontWeight: selected ? '700' : '600', fontSize: 13.5, textAlign: 'center', includeFontPadding: false }}>{label}</Text>
               </Pressable>
             );
           })}
@@ -237,10 +225,10 @@ export default function Settings() {
         </Text>
       </Group>
 
-      {/* Language — lime-active segmented */}
+      {/* Language — obsidian-active segmented */}
       <Group style={{ marginTop: S.md }}>
-        <GroupLabel>{`${t('language.title')} / भाषा`}</GroupLabel>
-        <View style={{ flexDirection: 'row', backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 4 }}
+        <GroupLabel>{t('language.title')}</GroupLabel>
+        <View style={{ flexDirection: 'row', backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 3 }}
           accessibilityRole="radiogroup" accessibilityLabel={t('language.title')}>
           {LOCALE_OPTIONS.map(({ code, labelKey }) => {
             const selected = lang === code;
@@ -248,14 +236,14 @@ export default function Settings() {
               <Pressable key={code} accessibilityRole="radio"
                 accessibilityLabel={translate(code as Locale, labelKey)}
                 accessibilityState={{ selected }}
-                onPress={() => setLang(code as Locale)}
+                onPress={() => setLang(code as Locale)} hitSlop={4}
                 style={({ pressed }) => ({
-                  flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
-                  paddingHorizontal: 6, backgroundColor: selected ? C.primary : 'transparent',
+                  flex: 1, minHeight: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
+                  paddingHorizontal: 6, backgroundColor: selected ? (isDaylight ? '#121412' : C.white) : 'transparent',
                   opacity: pressed && !selected ? 0.6 : 1,
                 })}>
-                {selected ? <Icon name="check" size={13} color={C.onPrimary} /> : null}
-                <Text style={{ color: selected ? C.onPrimary : C.muted, fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold, fontWeight: selected ? '700' : '600', fontSize: 14.5, textAlign: 'center' }}>
+                {selected ? <Icon name="check" size={13} color={isDaylight ? '#FFFFFF' : '#121412'} /> : null}
+                <Text style={{ color: selected ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold, fontWeight: selected ? '700' : '600', fontSize: 14.5, textAlign: 'center', includeFontPadding: false }}>
                   {LANG_LABEL[code] ?? code}
                 </Text>
               </Pressable>
@@ -267,17 +255,42 @@ export default function Settings() {
         </Text>
       </Group>
 
+      {/* Server API base */}
+      <Group style={{ marginTop: S.md }}>
+        <GroupLabel>Server API base</GroupLabel>
+        <DarkField label="API base URL" mono hideLabel value={url} onChangeText={setUrl} error={urlError}
+          placeholder={DEFAULT_BASE} returnKeyType="done" onSubmitEditing={saveUrl} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: S.md }}>
+          <Text style={{ color: C.muted, fontSize: 11.5, flex: 1 }}>HTTPS required in production</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={devHelpOpen ? 'Hide setup help' : 'Show setup help'}
+            accessibilityState={{ expanded: devHelpOpen }} onPress={() => setDevHelpOpen(!devHelpOpen)} hitSlop={6}
+            style={({ pressed }) => ({ backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, opacity: pressed ? 0.65 : 1 })}>
+            <Text style={{ color: C.text, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{devHelpOpen ? 'Hide help \u25b4' : 'Setup help \u25be'}</Text>
+          </Pressable>
+        </View>
+        {devHelpOpen ? (
+        <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 19, marginBottom: S.md }}>
+          Default (dev): {DEFAULT_BASE}. Production must use HTTPS — plain HTTP is rejected. Development builds only:
+          {' '}http://localhost:8000/api/v1, Android emulator http://10.0.2.2:8000/api/v1, or a LAN dev server.
+          {' '}Backend running on your Windows PC: use http://127.0.0.1:8000/api/v1 only with USB
+          {' '}adb reverse (127.0.0.1 on a physical phone is the phone itself) — otherwise enter the
+          {' '}PC's LAN IP, e.g. http://192.168.1.20:8000/api/v1, on the same Wi-Fi.
+        </Text>
+        ) : null}
+        <LimeCta title="Save Server URL" icon="check" onPress={saveUrl} />
+      </Group>
+
       {/* Grouped navigation rows (signed-in only: both need auth) */}
       {user ? (
         <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 24, paddingHorizontal: 18, paddingVertical: 4, marginTop: S.md }}>
           {rows.map(({ icon, label, href }, i) => (
             <Pressable key={href} accessibilityRole="button" accessibilityLabel={label} onPress={() => router.push(href as any)}
               style={({ pressed }) => ({
-                flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 60, paddingVertical: 8,
+                flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 50, paddingVertical: 6,
                 opacity: pressed ? 0.7 : 1, borderTopWidth: i ? 1 : 0, borderTopColor: C.border,
               })}>
               <Icon name={icon} size={22} color={C.neutralIcon} />
-              <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 15.5, flex: 1, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{label}</Text>
+              <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 15.5, flex: 1, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{label}</Text>
               <Icon name="chevronRight" size={20} color={C.muted} />
             </Pressable>
           ))}
@@ -312,9 +325,9 @@ export default function Settings() {
           at the end of the scroll. */}
       <StickyFooter>
       {user ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Log out and clear local data" onPress={confirmLogout}
+        <Pressable accessibilityRole="button" accessibilityLabel="Log out and clear local data" onPress={confirmLogout} hitSlop={4}
           style={({ pressed }) => ({
-            minHeight: 56, borderRadius: 999, borderWidth: 1.5, borderColor: C.ng,
+            minHeight: 46, borderRadius: 999, borderWidth: 1.5, borderColor: C.ng, backgroundColor: isDaylight ? 'rgba(217,45,32,0.06)' : 'transparent',
             flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
             gap: 8, paddingHorizontal: S.md, opacity: pressed ? 0.7 : 1,
           })}>

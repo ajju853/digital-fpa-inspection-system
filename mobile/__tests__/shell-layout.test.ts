@@ -58,7 +58,7 @@ describe('always-visible back buttons', () => {
   ])('%s renders ScreenHeader %s', (f, title) => {
     const s = read(f);
     expect(s).toContain('ScreenHeader');
-    expect(s).toContain(`<ScreenHeader ${title} />`);
+    expect(s).toContain(`<ScreenHeader ${title}`);
   });
   it('stack headers hidden so the in-page header is the only one', () => {
     const s = read('app/_layout.tsx');

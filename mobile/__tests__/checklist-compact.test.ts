@@ -138,9 +138,9 @@ describe('machine list FPA status (derived, never fabricated)', () => {
   });
   it('machine code is prominent and status pill sits beside it', () => {
     const s = read('app/machines.tsx');
-    expect(s).toContain('fontSize: 20');
+    expect(s).toContain('fontSize: 15');
     expect(s).toContain('<StatusPill status={fpa.status} />');
-    expect(s).toContain('FPA status unavailable');
+    expect(s).toContain("'No recent FPA' : 'Unavailable'");
   });
 });
 
