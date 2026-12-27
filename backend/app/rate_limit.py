@@ -117,10 +117,26 @@ class SlidingWindowLimiter:
 # Process-wide instance used by the middleware (see module docstring).
 limiter = SlidingWindowLimiter()
 
+# DEF-009: buckets that live outside this module (the login-attempt
+# limiter in routers_auth, which imports client_ip from here — a
+# direct import back would be circular) register a clear callback so
+# reset_rate_limits() really clears *all* rate-limit state.
+_reset_callbacks: list = []
+
+
+def register_rate_limit_reset(callback) -> None:
+    """Register an extra bucket-clearing callback for
+    reset_rate_limits(). Idempotent per callback object."""
+    if callback not in _reset_callbacks:
+        _reset_callbacks.append(callback)
+
 
 def reset_rate_limits() -> None:
-    """Clear all buckets (tests / operator tooling)."""
+    """Clear all buckets (tests / operator tooling), including the
+    login-attempt buckets registered by routers_auth (DEF-009)."""
     limiter.reset()
+    for callback in list(_reset_callbacks):
+        callback()
 
 
 def _jwt_subject(request: Request):

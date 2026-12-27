@@ -1,11 +1,13 @@
-import { Suspense, lazy, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
 import { api } from './api';
 import { can, canBulkImport, canQrLabels, canViewGauges, canViewGoldenSamples, canViewGrades, canViewIntelligence, homePath, isInspectorOnly, navGroupsFor, primaryRoleLabel } from './permissions';
 import { Icon, Logo, initials } from './ui';
-import type { CursorPage, Inspection, User } from './types';
+import CommandSearch from './CommandSearch';
+import type { User } from './types';
+import { useReviewCounts } from './reviewCount';
 
 const Login = lazy(() => import('./pages/Login'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -71,13 +73,22 @@ function Shell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  // Sign-out confirm modal (PDF p.16) — UI state only; the logout
+  // call itself is unchanged and runs only on explicit confirm.
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
+  // Drawer (<=1024px) closes on navigation and on Escape.
+  useEffect(() => { setNavOpen(false); }, [location.pathname]);
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setNavOpen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [navOpen]);
 
-  const reviewQ = useQuery({
-    queryKey: ['review-queue-count'],
-    queryFn: () => api<CursorPage<Inspection>>('/reviews/queue?limit=100'),
-    enabled: !!user && can(user, 'inspections:review'),
-    staleTime: 30_000,
-  });
+  // Exact open-review total, shared cache with the queue chips
+  // (see reviewCount.ts). Admin has no inspections:review -> off.
+  const reviewQ = useReviewCounts(!!user && can(user, 'inspections:review'));
   const unreadQ = useQuery({
     queryKey: ['unread-count'],
     queryFn: () => api<{ unread_count: number }>('/notifications/unread-count'),
@@ -87,13 +98,13 @@ function Shell({ children }: { children: ReactNode }) {
 
   if (!user) return <Navigate to="/login" replace />;
   const title = TITLES.find(([p]) => location.pathname.startsWith(p));
-  const reviewCount = reviewQ.data?.data.length ?? 0;
-  const reviewBadge = reviewQ.data?.has_more ? `${reviewCount}+` : reviewCount;
+  const reviewCount = reviewQ.data?.all ?? 0;
+  const reviewBadge = reviewCount;
   const unread = unreadQ.data?.unread_count ?? 0;
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <aside className={`sidebar ${navOpen ? 'open' : ''}`} aria-hidden={undefined}>
         <div className="brand">
           <Logo size={42} />
           <div>
@@ -109,8 +120,8 @@ function Shell({ children }: { children: ReactNode }) {
                 <NavLink key={n.to} to={n.to} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
                   <Icon name={n.icon} size={18} />
                   {n.to === '/inspections' && isInspectorOnly(user) ? 'My Inspections' : n.label}
-                  {n.badge === 'review' && reviewCount > 0 && <span className="nav-badge" aria-label={`${reviewBadge} awaiting review`}>{reviewBadge}</span>}
-                  {n.badge === 'notifications' && unread > 0 && <span className="nav-badge soft">{unread}</span>}
+                  {n.badge === 'review' && reviewCount > 0 && <span className="nav-badge coral" aria-label={`${reviewBadge} awaiting review`}>{reviewBadge}</span>}
+                  {n.badge === 'notifications' && unread > 0 && <span className="nav-badge sky" aria-label={`${unread} unread notifications`}>{unread}</span>}
                 </NavLink>
               ))}
             </div>
@@ -124,25 +135,59 @@ function Shell({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
+      {navOpen && <button type="button" className="nav-backdrop" aria-label="Close navigation"
+        onClick={() => setNavOpen(false)} />}
       <div className="main">
         <header className="topbar">
+          <button type="button" className="icon-btn nav-toggle" aria-label="Open navigation"
+            aria-expanded={navOpen} onClick={() => setNavOpen(true)}>
+            <Icon name="menu" size={19} />
+          </button>
           <div className="topbar-title">{title?.[1] ?? 'Digital FPA'}<span>{title?.[2] ?? ''}</span></div>
+          <span className={`live-pill ${unreadQ.isError ? 'live-pill-down' : ''}`}
+            title={unreadQ.isError ? 'Connection to the server is interrupted' : 'Connected — data refreshes automatically'}>
+            <i aria-hidden="true" />{unreadQ.isError ? 'Reconnecting' : 'Live'}
+          </span>
+          <div className="topbar-search"><CommandSearch user={user} /></div>
           <div className="topbar-right">
-            <button type="button" className="icon-btn" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={() => navigate('/notifications')}>
-              <Icon name="bell" size={19} />{unread > 0 && <span className="dot" />}
+            <button type="button" className="icon-btn bell-btn" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={() => navigate('/notifications')}>
+              <Icon name="bell" size={19} />{unread > 0 && <span className="dot" aria-hidden="true" />}
             </button>
-            <div className="user-chip">
+            <div className="user-chip" title={`${user.full_name} · ${primaryRoleLabel(user)}`}>
               <span className="avatar" aria-hidden="true">{initials(user.full_name)}</span>
-              <span><b>{user.full_name}</b><span>{primaryRoleLabel(user)} · {user.username}</span></span>
+              <span><b>{user.full_name}</b><span>{primaryRoleLabel(user)}</span></span>
             </div>
-            <button type="button" className="icon-btn" aria-label="Sign out" title="Sign out"
-              onClick={async () => { await logout(); navigate('/login', { replace: true }); }}>
-              <Icon name="logout" size={18} />
+            <button type="button" className="icon-btn signout-btn" aria-label="Sign out" title="Sign out"
+              aria-haspopup="dialog" onClick={() => setConfirmSignOut(true)}>
+              <Icon name="logout" size={18} /><span className="signout-label">Sign out</span>
             </button>
           </div>
         </header>
         <main className="content" key={location.pathname}>{children}</main>
       </div>
+
+      {confirmSignOut && (
+        <div className="modal-backdrop" role="presentation"
+          onClick={() => setConfirmSignOut(false)}
+          onKeyDown={(e) => { if (e.key === 'Escape') setConfirmSignOut(false); }}>
+          <div className="modal signout-modal" role="dialog" aria-modal="true"
+            aria-labelledby="signout-title" onClick={(e) => e.stopPropagation()}>
+            <div className="signout-eyebrow">Session</div>
+            <h2 id="signout-title">Sign out of Digital FPA?</h2>
+            <p>Your session on this device will end. Unsaved work in open forms may be lost.</p>
+            <div className="signout-actions">
+              <button type="button" className="btn btn-signout-confirm"
+                onClick={async () => { await logout(); navigate('/login', { replace: true }); }}>
+                Sign out
+              </button>
+              <button type="button" className="btn btn-stay" autoFocus
+                onClick={() => setConfirmSignOut(false)}>
+                Stay signed in
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -25,10 +25,10 @@ import {
   overlayStyle,
 } from '../src/lib/golden';
 import { Card, EmptyState, ErrorBox, GhostButton, PrimaryButton, Screen, Skeleton } from '../src/components/ui';
-import { C, S } from '../src/theme';
+import { C, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { formatDateIST } from '../src/lib/dates';
-import { persistCapturedPhoto } from '../src/lib/photoVault';
+import { deleteRawPhotoCache, persistCapturedPhoto } from '../src/lib/photoVault';
 import { newUuid } from '../src/lib/offlineSync';
 
 function Stepper({ label, value, onMinus, onPlus, minusLabel, plusLabel }: {
@@ -37,7 +37,7 @@ function Stepper({ label, value, onMinus, onPlus, minusLabel, plusLabel }: {
   minusLabel: string; plusLabel: string;
 }) {
   const btn = {
-    minWidth: 48, minHeight: 48, borderRadius: 12, alignItems: 'center' as const,
+    minWidth: 48, minHeight: 48, borderRadius: 24, alignItems: 'center' as const,
     justifyContent: 'center' as const, backgroundColor: C.card2,
     borderWidth: 1, borderColor: C.border,
   };
@@ -130,13 +130,26 @@ export default function GoldenCompare() {
     return data;
   };
 
+  // SEC-FPA-015: the captured-but-not-yet-accepted photo is a plaintext
+  // cache file. Replacing it or leaving the screen must delete it;
+  // accepting vaults it (persistCapturedPhoto deletes the source).
+  const capturedRef = useRef<string | null>(null);
+  const replaceCaptured = (uri: string | null) => {
+    const prev = capturedRef.current;
+    capturedRef.current = uri;
+    setCapturedUri(uri);
+    if (prev && prev !== uri) void deleteRawPhotoCache(prev);
+  };
+  useEffect(() => () => {
+    if (capturedRef.current) void deleteRawPhotoCache(capturedRef.current);
+  }, []);
   const shoot = async () => {
     const pic = await cam.current?.takePictureAsync({ quality: 0.85 });
-    if (pic?.uri) setCapturedUri(pic.uri);
+    if (pic?.uri) replaceCaptured(pic.uri);
   };
   const pick = async () => {
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.9 });
-    if (!r.canceled && r.assets[0]) setCapturedUri(r.assets[0].uri);
+    if (!r.canceled && r.assets[0]) replaceCaptured(r.assets[0].uri);
   };
   const accept = async () => {
     if (!capturedUri || !sample) return;
@@ -161,6 +174,7 @@ export default function GoldenCompare() {
         });
         showAlert('Evidence saved',
           `Original photo saved against golden sample revision ${result.goldenRevisionNumber} (${sample.view_label}).`);
+        capturedRef.current = null; // vaulted + source deleted above
         setCapturedUri(null);
       }
     } catch (e: any) {
@@ -176,8 +190,9 @@ export default function GoldenCompare() {
           {draft.part.part_number} · Rev {draft.revision.revision_code}
           {draft.machine ? ` · ${draft.machine.code || draft.machine.name}` : ''}
         </Text>
-        <Card>
-          <Text style={{ color: C.text, fontWeight: '800' }}>Visual aid only</Text>
+        <Card style={{ backgroundColor: C.card }}>
+          <Text style={{ color: C.primary, fontWeight: '800', fontSize: 11, letterSpacing: 1.2 }}>VISUAL AID ONLY</Text>
+          <Text style={{ color: C.text, fontWeight: '800', marginTop: 4 }}>Golden sample comparison</Text>
           <Text style={{ color: C.muted, marginTop: 4 }}>
             Align the part with the approved master photo by eye. This does not
             detect defects, measure dimensions, or decide pass/fail — your
@@ -198,14 +213,14 @@ export default function GoldenCompare() {
                   <Pressable key={s.id} accessibilityRole="button"
                     accessibilityLabel={`View ${s.view_label}, golden revision ${s.revision_number}`}
                     accessibilityState={{ selected: s.id === sample.id }}
-                    onPress={() => { setSelectedId(s.id); setCapturedUri(null); }}
+                    onPress={() => { setSelectedId(s.id); replaceCaptured(null); }}
                     style={{
                       minHeight: 48, justifyContent: 'center', paddingHorizontal: S.md, maxWidth: '100%',
                       borderRadius: 999, borderWidth: 1,
                       borderColor: s.id === sample.id ? C.primary : C.border,
-                      backgroundColor: s.id === sample.id ? C.card2 : C.card,
+                      backgroundColor: s.id === sample.id ? C.primary : C.card,
                     }}>
-                    <Text style={{ color: C.text, fontWeight: '800', flexShrink: 1, lineHeight: 20 }} numberOfLines={2}>
+                    <Text style={{ color: s.id === sample.id ? C.onPrimary : C.text, fontWeight: '800', flexShrink: 1, lineHeight: 20 }} numberOfLines={2}>
                       {s.view_label} · GS rev {s.revision_number}
                     </Text>
                   </Pressable>
@@ -219,23 +234,38 @@ export default function GoldenCompare() {
 
               {capturedUri ? (
                 <View style={{ gap: S.sm }}>
-                  <Text style={{ color: C.text, fontWeight: '800', lineHeight: 21 }}>Captured photo (original, unmodified)</Text>
-                  <Image source={{ uri: capturedUri }} resizeMode="contain"
-                    style={{ height: 340, borderRadius: 20, backgroundColor: '#07182E' }} />
-                  {refSource ? (
-                    <>
-                      <Text style={{ color: C.text, fontWeight: '800' }}>Golden sample — {sample.view_label} rev {sample.revision_number}</Text>
-                      <Image source={refSource} resizeMode="contain"
-                        style={{ height: 220, borderRadius: 20, backgroundColor: '#07182E' }} />
-                    </>
-                  ) : null}
+                  {/* Side-by-side: GOLDEN lime outline vs LIVE capture. */}
+                  <View style={{ flexDirection: 'row', gap: S.sm }}>
+                    <View style={{ flex: 1, borderWidth: 2, borderColor: C.primary, borderRadius: R.card, backgroundColor: C.card, padding: 8 }}>
+                      <View style={{ alignSelf: 'flex-start', backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
+                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8 }}>GOLDEN</Text>
+                      </View>
+                      {refSource ? <Image source={refSource} resizeMode="contain"
+                        accessibilityLabel={`Golden sample — ${sample.view_label} rev ${sample.revision_number}`}
+                        style={{ height: 220, borderRadius: 16, backgroundColor: C.obsidian }} /> : null}
+                      <Text style={{ color: C.muted, fontSize: 12, marginTop: 8, lineHeight: 17 }} numberOfLines={2}>
+                        Approved master · {sample.view_label} rev {sample.revision_number}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1, borderWidth: 1, borderColor: C.border, borderRadius: R.card, backgroundColor: C.card, padding: 8 }}>
+                      <View style={{ alignSelf: 'flex-start', backgroundColor: C.nested, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
+                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onNested, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8 }}>LIVE</Text>
+                      </View>
+                      <Image source={{ uri: capturedUri }} resizeMode="contain"
+                        accessibilityLabel="Captured photo (original, unmodified)"
+                        style={{ height: 220, borderRadius: 16, backgroundColor: C.obsidian }} />
+                      <Text style={{ color: C.muted, fontSize: 12, marginTop: 8, lineHeight: 17 }} numberOfLines={2}>
+                        Captured photo (original, unmodified)
+                      </Text>
+                    </View>
+                  </View>
                   <PrimaryButton title={busy ? 'Saving…' : 'Use photo as evidence'} icon="check"
                     onPress={accept} loading={busy} />
-                  <GhostButton title="Retake" icon="camera" onPress={() => setCapturedUri(null)} />
+                  <GhostButton title="Retake" icon="camera" onPress={() => replaceCaptured(null)} />
                 </View>
               ) : native && perm?.granted ? (
                 <View style={{ gap: S.sm }}>
-                  <View style={{ height: 420, borderRadius: 24, overflow: 'hidden', backgroundColor: '#07182E', borderWidth: 1, borderColor: C.border }}>
+                  <View style={{ height: 420, borderRadius: R.hero, overflow: 'hidden', backgroundColor: C.obsidian, borderWidth: 2, borderColor: C.primary }}>
                     <CameraView ref={cam} style={{ flex: 1 }} facing="back">
                       {refSource ? (
                         <View pointerEvents="none" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
@@ -244,8 +274,14 @@ export default function GoldenCompare() {
                         </View>
                       ) : null}
                     </CameraView>
+                    <View pointerEvents="none" style={{ position: 'absolute', top: 14, left: 14, backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
+                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8 }}>GOLDEN</Text>
+                    </View>
+                    <View pointerEvents="none" style={{ position: 'absolute', top: 14, right: 14, backgroundColor: C.nested, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
+                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.onNested, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8 }}>LIVE</Text>
+                    </View>
                   </View>
-                  <Card style={{ gap: S.sm }}>
+                  <Card style={{ gap: S.sm, backgroundColor: C.card }}>
                     <Stepper label="Reference opacity" value={`${overlay.opacityPercent}%`}
                       minusLabel="Decrease reference opacity" plusLabel="Increase reference opacity"
                       onMinus={() => dispatch({ type: 'adjustOpacity', delta: -10 })}
@@ -276,8 +312,14 @@ export default function GoldenCompare() {
               ) : (
                 <View style={{ gap: S.sm }}>
                   {refSource ? (
-                    <Image source={refSource} resizeMode="contain"
-                      style={{ height: 300, borderRadius: 20, backgroundColor: '#07182E' }} />
+                    <View style={{ borderWidth: 2, borderColor: C.primary, borderRadius: R.card, backgroundColor: C.card, padding: 8 }}>
+                      <View style={{ alignSelf: 'flex-start', backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
+                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8 }}>GOLDEN</Text>
+                      </View>
+                      <Image source={refSource} resizeMode="contain"
+                        accessibilityLabel={`Golden sample — ${sample.view_label} rev ${sample.revision_number}`}
+                        style={{ height: 300, borderRadius: 16, backgroundColor: C.obsidian }} />
+                    </View>
                   ) : null}
                   <Text style={{ color: C.muted }}>
                     {native

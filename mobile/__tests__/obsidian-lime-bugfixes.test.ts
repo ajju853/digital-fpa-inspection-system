@@ -1,0 +1,91 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { C, statusBg, statusColor, statusTextColor } from '../src/theme';
+import { GRADE_COLORS, GRADE_COLORS_ON_DARK } from '../src/lib/grades';
+import { stripDuplicateFpaPrefix } from '../src/lib/format';
+
+const read = (f: string) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+
+describe('cross-cutting colour semantics', () => {
+  it('Grade C is red #FF3B30 everywhere', () => {
+    expect(GRADE_COLORS.C).toBe('#FF3B30');
+    expect(GRADE_COLORS_ON_DARK.C).toBe(C.ngDark);
+    expect(read('app/(tabs)/pending.tsx')).toContain("'#FF3B30'");
+    expect(read('app/(tabs)/pending.tsx')).not.toContain('#5925DC');
+  });
+  it('Draft is neutral grey, never lime', () => {
+    expect(statusColor('DRAFT')).toBe(C.slate);
+    expect(statusTextColor('DRAFT')).toBe(C.muted);
+    expect(statusBg('DRAFT')).toBe(C.slateBg);
+    expect(statusColor('DRAFT')).not.toBe(C.primary);
+  });
+  it('duplicate FPA prefix collapses for display', () => {
+    expect(stripDuplicateFpaPrefix('FPA FPA-2026-000001 approved')).toBe('FPA-2026-000001 approved');
+    expect(stripDuplicateFpaPrefix('FPA-2026-000001 approved')).toBe('FPA-2026-000001 approved');
+    expect(stripDuplicateFpaPrefix(null)).toBe('');
+  });
+});
+
+describe('tab clearance + headers', () => {
+  it('every tab screen keeps 110-120 bottom padding', () => {
+    for (const f of ['app/(tabs)/index.tsx', 'app/(tabs)/history.tsx', 'app/(tabs)/notifications.tsx', 'app/(tabs)/pending.tsx']) {
+      expect(read(f)).toContain('paddingBottom: 120');
+    }
+    expect(read('app/(tabs)/profile.tsx')).toContain('paddingBottom: 120');
+    expect(read('app/scan-qr.tsx')).toContain('paddingBottom: 115');
+  });
+  it('checklist/settings/areas/grades/alerts use safe-area back header', () => {
+    for (const f of ['app/checklist.tsx', 'app/settings.tsx', 'app/areas.tsx', 'app/grades.tsx', 'app/alerts.tsx']) {
+      expect(read(f)).toContain('<ScreenHeader');
+    }
+    expect(read('src/components/ui.tsx')).toContain('insets.top + 8');
+    expect(read('src/components/ui.tsx')).toContain('accessibilityLabel="Go back"');
+  });
+});
+
+describe('scanner / voice / language', () => {
+  it('web scanner: no CameraView, no Use camera toggle, merged manual footer', () => {
+    const s = read('src/components/scanner.tsx');
+    expect(s).toContain("Platform.OS !== 'web' && !showManual");
+    expect(s).toContain('manualFooter');
+    expect(read('app/scan-qr.tsx')).toContain('manualFooter=');
+  });
+  it('language switchers labelled + lime highlight; voice record initial', () => {
+    expect(read('src/components/LanguageSelector.tsx')).toContain('भाषा');
+    expect(read('src/components/LanguageSelector.tsx')).toContain('backgroundColor: selected ? C.primary');
+    expect(read('src/components/VoiceRemarkPanel.tsx')).toContain("t('voice.record')");
+    expect(read('src/components/VoiceRemarkPanel.tsx')).not.toContain("selected ? '#fff'");
+    expect(read('src/i18n/locales/en.ts')).toContain("'voice.record': 'Record voice remark'");
+  });
+});
+
+describe('sticky footers + truthful counts', () => {
+  it('barcode-photos/checkpoint/submit/settings use StickyFooter', () => {
+    for (const f of ['app/barcode-photos.tsx', 'app/checkpoint/[id].tsx', 'app/submit.tsx', 'app/settings.tsx']) {
+      expect(read(f)).toContain('<StickyFooter>');
+    }
+    expect(read('app/submit.tsx')).toContain('blockedReason');
+  });
+  it('review count uses backend total else shown label; evidence pills present', () => {
+    const s = read('app/(tabs)/pending.tsx');
+    expect(s).toContain('d?.total');
+    expect(s).toContain('shown');
+    expect(s).toContain('EVIDENCE_SLOTS.map');
+  });
+  it('hub has one filter row + TODAY; offline separates queued/drafts with missing pills', () => {
+    const hub = read('app/(tabs)/index.tsx');
+    expect(hub).not.toContain('PILLS');
+    expect(hub).toContain('>TODAY</Text>');
+    const off = read('app/offline-drafts.tsx');
+    expect(off).toContain('Queued for sync (');
+    expect(off).toContain('not queued');
+    expect(off).toContain('Missing: {m}');
+  });
+  it('barcode verify has visible Edit label + pencil; dev URL consistent', () => {
+    const s = read('app/barcode-verify.tsx');
+    expect(s).toContain('>Edit</Text>');
+    expect(s).toContain('name="pencil"');
+    expect(read('app/settings.tsx')).toContain('192.168.1.20');
+    expect(read('app/settings.tsx')).not.toContain('192.168.1.10');
+  });
+});

@@ -4,7 +4,8 @@ idempotency, barcode rules."""
 import io
 import uuid
 
-from tests.conftest import (attach_barcode_photos, auth,
+from tests.conftest import (attach_barcode_photos,
+                            attach_checkpoint_photo, auth,
                             fill_unset_checkpoints, login)
 
 PNG_1PX = bytes.fromhex(
@@ -20,7 +21,11 @@ def test_health_and_seed_counts(client, tokens):
     machines = client.get("/api/v1/machines?page_size=200",
                           headers=auth(tokens, "inspector01")).json()
     assert machines["total"] == 41
-    assert all(m["qr_payload"].startswith("FPA1:") for m in machines["data"])
+    # SEC-FPA-021: read-only inspector gets no QR payloads.
+    assert all(m["qr_payload"] is None for m in machines["data"])
+    managed = client.get("/api/v1/machines?page_size=200",
+                         headers=auth(tokens, "admin")).json()
+    assert all(m["qr_payload"].startswith("FPA1:") for m in managed["data"])
     grades = client.get("/api/v1/surface-grades", headers=auth(tokens, "inspector01")).json()
     assert [g["code"] for g in grades] == ["A", "B", "C"]
 
@@ -66,8 +71,9 @@ def _setup_part(client, tokens):
 
 
 def _machine(client, tokens, code="MLD-01"):
+    # admin (machines:manage) so qr_payload is present (SEC-FPA-021)
     machines = client.get("/api/v1/machines?page_size=200",
-                          headers=auth(tokens, "inspector01")).json()["data"]
+                          headers=auth(tokens, "admin")).json()["data"]
     return next(m for m in machines if m["code"] == code)
 
 
@@ -122,6 +128,13 @@ def _complete_and_submit(client, tokens, insp, grade="A", barcode_suffix=None):
     headers = auth(tokens, "inspector01")
     version = fill_unset_checkpoints(client, headers, insp["id"], version)
     attach_barcode_photos(client, headers, insp["id"])
+    # DEF-002: every NG checkpoint needs a READY CHECKPOINT photo.
+    detail = client.get(f"/api/v1/inspections/{insp['id']}",
+                        headers=headers).json()
+    for c in detail["checkpoints"]:
+        if c["verdict"] == "NG" or c["result_value"] == "NG":
+            attach_checkpoint_photo(client, headers, insp["id"],
+                                    c["checkpoint_id"])
     r = client.post(f"/api/v1/inspections/{insp['id']}/submit",
                     headers=auth(tokens, "inspector01"),
                     json={"expected_version": version})
@@ -187,7 +200,8 @@ def test_duplicate_barcode_warning_and_lookup(client, tokens):
     insp2 = _create_draft(client, tokens, "FWL-02")
     r = client.put(f"/api/v1/inspections/{insp2['id']}/barcodes",
                    headers=auth(tokens, "inspector01"),
-                   json={"barcodes": [{"barcode_type": "INTERNAL", "value": f"INT-{suffix}"}]})
+                   json={"barcodes": [{"barcode_type": "INTERNAL", "value": f"INT-{suffix}"}],
+                         "expected_version": insp2["version"]})
     assert r.status_code == 200
     assert r.json()["barcodes"][0]["validation_status"] == "DUPLICATE_WARNING"
     lookup = client.post(f"/api/v1/inspections/barcode-lookup?value=INT-{suffix}",

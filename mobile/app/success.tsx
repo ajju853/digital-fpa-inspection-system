@@ -1,16 +1,23 @@
-/** Screen 21 — Inspection success (APPROVED / UNDER_REVIEW from server only) */
+/** Screen 21 — Inspection success (APPROVED / UNDER_REVIEW from server only).
+ * Obsidian & Acid-Lime: lime check squircle, real server status pill,
+ * dark note card, lime CTA. Unknown status is never shown as approved. */
 import React, { useEffect, useRef } from 'react';
 import { Animated, ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Card, GhostButton, PrimaryButton, StatusPill } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
-import { C, GRAD_HERO, S } from '../src/theme';
+import { C, S } from '../src/theme';
 import { useApp } from '../src/lib/store';
+import { safeParamText, validResultStatus } from '../src/lib/deeplink';
 
 export default function Success() {
-  const { number, status, reasons } = useLocalSearchParams<{ number?: string; status?: string; reasons?: string }>();
+  const params = useLocalSearchParams<{ number?: string; status?: string; reasons?: string }>();
+  // SEC-FPA-030: a deep link must not fake an approval — status is
+  // allowlisted (unknown is never APPROVED) and text is bounded.
+  const number = safeParamText(params.number, 64);
+  const status = validResultStatus(params.status);
+  const reasons = safeParamText(params.reasons, 500);
   const router = useRouter(); const { setDraft } = useApp();
   const scale = useRef(new Animated.Value(0.4)).current;
   useEffect(() => { Animated.spring(scale, { toValue: 1, friction: 5, useNativeDriver: true }).start(); }, [scale]);
@@ -18,23 +25,33 @@ export default function Success() {
   const underReview = st === 'UNDER_REVIEW';
   const approved = st === 'APPROVED'; // unknown/missing status is NEVER shown as approved
   return (
-    <><StatusBar style="light" /><LinearGradient colors={[...GRAD_HERO]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1 }}>
+    <><StatusBar style="light" /><View style={{ flex: 1, backgroundColor: C.bg }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1, padding: S.lg, paddingVertical: S.xl, justifyContent: 'center', alignItems: 'center' }}>
-      <Animated.View style={{ width: 118, height: 118, borderRadius: 59, backgroundColor: approved ? 'rgba(0,168,143,0.18)' : 'rgba(220,138,3,0.18)', borderWidth: 2, borderColor: approved ? '#2DD4BF' : '#FDBA74', alignItems: 'center', justifyContent: 'center', transform: [{ scale }] }}>
-        <Icon name={approved ? 'check' : 'clock'} size={54} color={approved ? '#2DD4BF' : '#FDBA74'} strokeWidth={2.2} />
+      <Animated.View accessible accessibilityLabel={approved ? 'Approved' : underReview ? 'Under review' : 'Submitted'}
+        style={{ width: 104, height: 104, borderRadius: 32, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', transform: [{ scale }] }}>
+        <Icon name={approved || underReview ? 'check' : 'clock'} size={52} color="#14161A" strokeWidth={2.4} />
       </Animated.View>
-      <Text style={{ color: '#fff', fontSize: 28, fontWeight: '900', letterSpacing: -0.5, lineHeight: 34, marginTop: S.lg, textAlign: 'center' }}>{approved ? 'Inspection approved' : underReview ? 'Submitted — under review' : 'Inspection submitted'}</Text>
-      <View style={{ marginTop: S.sm, backgroundColor: C.card, borderRadius: 999, paddingHorizontal: 2, paddingVertical: 2 }}><StatusPill status={status || 'UNKNOWN'} /></View>
-      <Card style={{ marginTop: S.lg, alignSelf: 'stretch', alignItems: 'center' }}>
+      <Text style={{ color: C.text, fontSize: 28, fontWeight: '800', letterSpacing: -0.5, lineHeight: 34, marginTop: S.lg, textAlign: 'center' }}>{approved ? 'Inspection approved' : underReview ? 'Inspection Submitted' : 'Inspection submitted'}</Text>
+      <View style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+        <StatusPill status={status || 'UNKNOWN'} />
+        {number ? <Text style={{ color: C.muted, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{number}</Text> : null}
+      </View>
+      <Card style={{ marginTop: S.lg, alignSelf: 'stretch' }}>
         <Text style={{ color: C.muted, fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>REFERENCE NUMBER</Text>
-        <Text style={{ color: C.text, fontSize: 20, fontWeight: '900', marginTop: 4, lineHeight: 25, textAlign: 'center', fontVariant: ['tabular-nums'] }} numberOfLines={2}>{number || '—'}</Text>
-        {reasons ? <Text style={{ color: C.muted, marginTop: 8, textAlign: 'center', lineHeight: 20 }}>{reasons}</Text> : null}
+        <Text style={{ color: C.text, fontSize: 20, fontWeight: '800', marginTop: 4, lineHeight: 25, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{number || '—'}</Text>
+        <Text style={{ color: C.muted, marginTop: 8, lineHeight: 20 }}>
+          {reasons || (approved
+            ? 'Server calculated the final status: approved.'
+            : underReview
+              ? 'Server decision: routed for Quality Engineer review before final sign-off.'
+              : 'Submitted. The final status is calculated by the server — check History for the confirmed result.')}
+        </Text>
       </Card>
       <View style={{ alignSelf: 'stretch', gap: S.sm, marginTop: S.lg }}>
         <PrimaryButton title="Start next inspection" icon="qr" onPress={() => { setDraft(null); router.replace('/scan-qr'); }} />
         <GhostButton title="Go home" icon="home" onPress={() => { setDraft(null); router.replace('/(tabs)'); }} />
       </View>
       </ScrollView>
-    </LinearGradient></>
+    </View></>
   );
 }

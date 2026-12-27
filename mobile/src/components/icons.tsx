@@ -1,10 +1,14 @@
 /**
  * Custom SVG stroke icon set (24×24 grid, 1.8 stroke, round caps/joins).
  * Replaces every emoji/glyph icon in the app. No icon font, no emoji.
+ * Default colour is C.text (white on obsidian); on a lime fill pass
+ * C.onPrimary (black) — lime only ever carries black glyphs.
  */
 import React from 'react';
+import { Platform } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { C } from '../theme';
+import { decorativeIconA11yProps } from '../lib/iconA11y';
 
 type Shape =
   | { d: string }
@@ -58,6 +62,7 @@ const ICONS = {
   search: [{ c: [11, 11, 6.8] }, { d: 'm20.4 20.4-4.3-4.3' }],
   arrowLeft: [{ d: 'M20 12H4.4M10.2 5.8 4 12l6.2 6.2' }],
   arrowRight: [{ d: 'M4 12h15.6M13.8 5.8 20 12l-6.2 6.2' }],
+  arrowUpRight: [{ d: 'M6 18 18 6M9.5 6H18v8.5' }],
   lock: [{ r: [5, 10.8, 14, 9.6, 2] }, { d: 'M8.2 10.8V8a3.8 3.8 0 0 1 7.6 0v2.8' }, { c: [12, 15.6, 1.1] }],
   image: [{ r: [3.2, 5, 17.6, 14, 2] }, { c: [8.6, 10, 1.7] }, { d: 'm20.8 15.6-4.8-4.8-8.4 8.2' }],
   sync: [{ d: 'M20.2 12a8.2 8.2 0 1 1-2.4-5.8' }, { d: 'M20.4 3.4v4.2h-4.2' }],
@@ -81,6 +86,7 @@ const ICONS = {
   server: [{ r: [3.6, 4, 16.8, 6.4, 1.8] }, { r: [3.6, 13.6, 16.8, 6.4, 1.8] }, { d: 'M6.8 7.2h.01M6.8 16.8h.01' }],
   logout: [{ d: 'M14.5 4h3A1.7 1.7 0 0 1 19.2 5.7v12.6a1.7 1.7 0 0 1-1.7 1.7h-3' }, { d: 'M10.4 8.2 6.6 12l3.8 3.8M6.8 12h10' }],
   star: [{ d: 'm12 3.6 2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8L12 3.6Z' }],
+  pencil: [{ d: 'M4.5 19.5 5.6 15.9 16.8 4.7a2.1 2.1 0 0 1 3 3L8.6 18.9 4.5 19.5Z' }, { d: 'm14.8 6.7 3 3' }],
   mic: [
     { r: [9, 3, 6, 11, 3] },
     { d: 'M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7' },
@@ -100,7 +106,7 @@ export function Icon({
     fill: 'none' as const,
   };
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" accessibilityElementsHidden importantForAccessibility="no">
+    <Svg width={size} height={size} viewBox="0 0 24 24" {...decorativeIconA11yProps(Platform.OS)}>
       {ICONS[name].map((s, i) => {
         if ('d' in s) return <Path key={i} d={s.d} {...common} />;
         if ('c' in s) return <Circle key={i} cx={s.c[0]} cy={s.c[1]} r={s.c[2]} {...common} />;

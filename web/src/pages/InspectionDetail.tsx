@@ -6,7 +6,7 @@ import { useAuth } from '../auth';
 import { can } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, SkeletonRows, StatusPill, VerdictPill,
-  errText, fmtDate, inspectionRefLabel, useToast,
+  errText, fmtDate, inspectionRefLabel, titleCase, useToast,
 } from '../ui';
 import type { CursorPage, Inspection, InspectionPhoto } from '../types';
 import { nextReviewOutcome, shouldAutoNextReview, statusBannerClass, statusExplanation } from '../webUi';
@@ -34,7 +34,7 @@ function PhotoCard({ photo }: { photo: InspectionPhoto }) {
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; if (revoke) URL.revokeObjectURL(revoke); };
   }, [photo.id]);
-  const label = photo.photo_type.replace(/_/g, ' ');
+  const label = titleCase(photo.photo_type);
   const size = photo.size_bytes < 1024 ? `${photo.size_bytes} B` : `${Math.round(photo.size_bytes / 1024)} KB`;
   return (
     <div className="photo-card">
@@ -47,7 +47,7 @@ function PhotoCard({ photo }: { photo: InspectionPhoto }) {
           </div>}
       <div className="cap" style={wrapAnywhere}>
         <b>{label}</b>
-        <div className="muted">{photo.caption?.trim() || 'No caption'} · {size} · {photo.upload_status.replace(/_/g, ' ')}</div>
+        <div className="muted">{photo.caption?.trim() || 'No caption'} · {size} · {titleCase(photo.upload_status)}</div>
       </div>
     </div>
   );
@@ -85,7 +85,7 @@ export default function InspectionDetail() {
   const review = useMutation({
     mutationFn: (action: string) => api(`/inspections/${id}/reviews`, { method: 'POST', body: { action, comment: comment.trim() || null } }),
     onSuccess: async (_d, action) => {
-      toast('success', `Review recorded: ${action.replace(/_/g, ' ')}`);
+      toast('success', `Review recorded: ${titleCase(action)}`);
       setComment(''); setPendingAction(null);
       qc.invalidateQueries({ queryKey: ['inspection', id] });
       qc.invalidateQueries({ queryKey: ['review-queue'] });
@@ -162,7 +162,7 @@ export default function InspectionDetail() {
         <div style={wrapAnywhere}>
           <Link to={fromReviews ? '/reviews' : '/inspections'} className="back-link">← {fromReviews ? 'Review Queue' : 'Inspections'}</Link>
           <h1 className="mono" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</h1>
-          <p style={wrapAnywhere}>{r.machine?.code} · {r.part?.part_number} Rev {r.part?.revision_code} · by {r.inspector?.full_name}</p>
+          <p style={wrapAnywhere}>{r.machine?.code} · {r.part?.part_number} <span className="nowrap">Rev {r.part?.revision_code}</span> · by {r.inspector?.full_name}</p>
         </div>
         <div className="page-head-actions"><StatusPill status={r.status} /></div>
       </div>
@@ -171,7 +171,7 @@ export default function InspectionDetail() {
         <span style={{ flex: '0 0 auto', display: 'inline-flex' }}>
           <Icon name={r.status === 'APPROVED' ? 'check' : r.status === 'REJECTED' ? 'x' : 'alert'} size={18} />
         </span>
-        <div style={wrapAnywhere}><b>Why this status? — {r.status.replace(/_/g, ' ')}</b>
+        <div style={wrapAnywhere}><b>Why this status? — {titleCase(r.status)}</b>
           {reasons.length > 0
             ? reasons.join(' · ')
             : statusExplanation(r.status, { ok: okCount, ng: ngCount, total: enabledCps.length })}
@@ -181,7 +181,7 @@ export default function InspectionDetail() {
       <div className="card" style={{ marginBottom: 20 }}>
         <div className="meta-grid">
           <div><div className="k">Machine</div><div className="v mono">{r.machine?.code ?? '—'}</div><div className="small muted" style={wrapAnywhere}>{r.machine?.name}</div></div>
-          <div><div className="k">Part / Revision</div><div className="v mono">{r.part?.part_number ?? '—'} · Rev {r.part?.revision_code ?? '—'}</div><div className="small muted" style={wrapAnywhere}>{r.part?.name}</div></div>
+          <div><div className="k">Part / Revision</div><div className="v mono">{r.part?.part_number ?? '—'} · <span className="nowrap">Rev {r.part?.revision_code ?? '—'}</span></div><div className="small muted" style={wrapAnywhere}>{r.part?.name}</div></div>
           <div><div className="k">Inspector</div><div className="v">{r.inspector?.full_name ?? '—'}</div><div className="small muted" style={wrapAnywhere}>@{r.inspector?.username}</div></div>
           <div><div className="k">Batch / Lot</div><div className="v mono">{r.batch_lot ?? '—'}</div></div>
           <div><div className="k">Checkpoints</div><div className="v num"><span style={{ color: 'var(--ok)' }}>{okCount} OK</span> · <span style={{ color: 'var(--ng)' }}>{ngCount} NG</span> <span className="muted">/ {enabledCps.length}</span></div></div>
@@ -224,13 +224,13 @@ export default function InspectionDetail() {
               <div className="mini-row" key={b.id}>
                 <span className="feed-dot info"><Icon name="qr" size={17} /></span>
                 <div style={{ ...wrapAnywhere, flex: 1 }}>
-                  <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{b.barcode_type.replace(/_/g, ' ')} <span className="tag">{b.scan_source.replace(/_/g, ' ')}</span></div>
+                  <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{titleCase(b.barcode_type)} <span className="tag">{titleCase(b.scan_source)}</span></div>
                   <div className="mono small" style={{ overflowWrap: 'anywhere' }}>{b.value}</div>
                   {b.manual_reason && <div className="small muted" style={wrapAnywhere}>Manual entry reason: {b.manual_reason}</div>}
                   {b.scanned_at && <div className="small muted">Scanned {fmtDate(b.scanned_at)}</div>}
                 </div>
                 <span style={{ marginLeft: 'auto', flex: '0 0 auto' }}>
-                  <span className={`pill ${b.validation_status === 'VALID' ? 'pill-ok' : b.validation_status === 'INVALID' ? 'pill-ng' : 'pill-warn'}`}>{b.validation_status.replace(/_/g, ' ')}</span>
+                  <span className={`pill ${b.validation_status === 'VALID' ? 'pill-ok' : b.validation_status === 'INVALID' ? 'pill-ng' : 'pill-warn'}`}><i className="pill-dot" />{titleCase(b.validation_status)}</span>
                 </span>
               </div>
             )))}
@@ -248,7 +248,7 @@ export default function InspectionDetail() {
                     <Icon name={rv.action === 'APPROVE' ? 'check' : rv.action === 'REJECT_CONFIRM' ? 'x' : 'eye'} size={16} />
                   </span>
                   <div style={{ ...wrapAnywhere, flex: 1 }}>
-                    <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{rv.action.replace(/_/g, ' ')} <span className="muted small">{rv.from_status} → {rv.to_status}</span></div>
+                    <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{titleCase(rv.action)} <span className="muted small">{rv.from_status ? titleCase(rv.from_status) : '—'} → {rv.to_status ? titleCase(rv.to_status) : '—'}</span></div>
                     {rv.comment && <div className="small" style={wrapAnywhere}>“{rv.comment}”</div>}
                     <div className="small muted">{fmtDate(rv.created_at)}{rv.reason_code ? ` · ${rv.reason_code}` : ''}</div>
                   </div>
@@ -276,7 +276,7 @@ export default function InspectionDetail() {
             checkpoint evidence column scrolls. */}
         <div className="stack sticky-panel">
           {canReview ? (
-            <div className="card">
+            <div className="card decision-card">
               <div className="card-head"><div><h2>Quality Decision</h2><div className="sub">Comment is mandatory for every action except Close</div></div></div>
               {isOwn && (
                 <div className="banner banner-warn" style={{ marginBottom: 14 }}><Icon name="shield" size={17} />
@@ -288,9 +288,9 @@ export default function InspectionDetail() {
                 <textarea id="review-comment" className="input" placeholder="Evidence-based reason for your decision…"
                   value={comment} onChange={(e) => setComment(e.target.value)} />
               </div>
-              <div className="review-actions" style={{ marginTop: 16 }}>
+              <div className="review-actions decision-actions" style={{ marginTop: 16 }}>
                 {allowedReviewActions(r.status, isOwn).map((a) => (
-                  <button type="button" key={a.action} className={`btn ${a.cls}`} disabled={review.isPending}
+                  <button type="button" key={a.action} className={`btn ${a.cls}${a.action === 'REQUEST_REVISION' ? ' btn-warn' : ''}`} disabled={review.isPending}
                     onClick={() => act(a.action)}>
                     {pendingAction === a.action && review.isPending ? <span className="spinner" /> : <Icon name={a.icon} size={15} />}
                     {a.label}
@@ -299,7 +299,7 @@ export default function InspectionDetail() {
               </div>
             </div>
           ) : (
-            <div className="card">
+            <div className="card decision-card">
               <div className="card-head"><div><h2>Quality Decision</h2><div className="sub">Read-only for your role</div></div></div>
               <p className="muted small" style={{ margin: 0 }}>Review actions are available to Quality Engineers and Managers. You can track the outcome in History.</p>
             </div>

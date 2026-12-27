@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { can } from '../permissions';
-import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, useToast } from '../ui';
+import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, titleCase, useToast } from '../ui';
 import type { Setting } from '../types';
 import { parseSettingValue } from '../validation';
 
@@ -93,13 +93,13 @@ function SettingRow({ setting, editable }: { setting: Setting; editable: boolean
           onChange={(e) => { setText(e.target.value); markDirty(); }}
           aria-label={`${label} (${setting.key})`} spellCheck={false} />
       ) : selectOptions ? (
-        <select className="input" style={{ maxWidth: 420 }} disabled={!editable} value={text}
+        <select className="input" style={{ maxWidth: 'min(420px, 100%)' }} disabled={!editable} value={text}
           aria-label={`${label} (${setting.key})`}
           onChange={(e) => { setText(e.target.value); markDirty(); }}>
-          {selectOptions.map((o) => <option key={o} value={o}>{o}</option>)}
+          {selectOptions.map((o) => <option key={o} value={o}>{titleCase(o)}</option>)}
         </select>
       ) : (
-        <input className="input" style={{ maxWidth: 420 }} disabled={!editable} value={text}
+        <input className="input" style={{ maxWidth: 'min(420px, 100%)' }} disabled={!editable} value={text}
           type={setting.value_type === 'INT' || setting.value_type === 'FLOAT' ? 'number' : 'text'}
           min={setting.value_type === 'INT' ? 0 : undefined}
           step={setting.value_type === 'INT' ? 1 : undefined}

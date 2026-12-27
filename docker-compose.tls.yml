@@ -1,0 +1,19 @@
+# SEC-FPA-008: direct public HTTPS for the web nginx.
+#
+# Usage (requires Docker Compose >= 2.24 for `!override`):
+#   TLS_CERT_DIR=/etc/fpa-certs \
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+#
+# $TLS_CERT_DIR must contain fullchain.pem + privkey.pem (key chmod 600,
+# outside the repo; renew by replacing the files + `restart web`). Set
+# CORS_ORIGINS=https://<your-host> in .env. Port 80 only redirects to
+# HTTPS; HSTS is set by web/nginx-tls.conf. The loopback HTTP bind from
+# the base file is REPLACED (!override), not added to.
+services:
+  web:
+    ports: !override
+      - "80:8080"
+      - "443:8443"
+    volumes:
+      - ${TLS_CERT_DIR:-/etc/fpa-certs}:/etc/nginx/certs:ro
+      - ./web/nginx-tls.conf:/etc/nginx/conf.d/default.conf:ro

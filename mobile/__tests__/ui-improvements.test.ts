@@ -1,6 +1,6 @@
 /**
  * Expo UI improvements (Ajju 2026-12-26): bottom tabs with centre Scan,
- * drafts inside History, distinct Grade C, amber MANUAL badge, icon-only
+ * drafts inside History, distinct Grade C, amber MANUAL badge, labelled Edit
  * re-scan, eye-inside password fields + visible rules, smaller buttons
  * on alerts/empty states. No API or theme change; no bulk marking.
  */
@@ -59,9 +59,11 @@ describe('grade colours / MANUAL badge / re-scan', () => {
     expect(read('app/barcode-verify.tsx')).toContain('<ManualBadge />');
     expect(read('app/barcode/[step].tsx')).toContain('<ManualBadge />');
   });
-  it('re-scan is icon-only with an accessibility label, no text button', () => {
+  it('re-scan has a visible Edit label + pencil icon and accessibility label', () => {
     const s = read('app/barcode-verify.tsx');
-    expect(s).toContain('accessibilityLabel={b ? `Re-scan ${s.title}`');
+    expect(s).toContain('accessibilityLabel={b ? `Edit ${s.title} barcode`');
+    expect(s).toContain('>Edit</Text>');
+    expect(s).toContain('name="pencil"');
     expect(s).not.toContain("title={b ? 'Re-scan'");
     expect(s).not.toContain("title={b ? 'Re-scan' : 'Scan now'}");
   });
@@ -102,10 +104,12 @@ describe('smaller buttons on alerts and empty states', () => {
     expect(ui).toContain('primarySmall: { minHeight: 44');
     expect(ui).toContain('ghostSmall: { minHeight: 44');
   });
-  it('empty-state action and alert actions use the small variant', () => {
+  it('empty-state action uses the small variant; alert ack is the black Obsidian CTA', () => {
     expect(read('src/components/ui.tsx')).toContain('<PrimaryButton size="small" title={actionTitle}');
     const alerts = read('app/alerts.tsx');
-    expect(alerts).toContain('<PrimaryButton size="small" title="Acknowledge alert"');
+    // Obsidian & Acid-Lime: black Acknowledge on the white severity card.
+    expect(alerts).toContain('accessibilityLabel="Acknowledge alert"');
+    expect(alerts).toContain("backgroundColor: '#14161A'");
     expect(alerts).toContain('<GhostButton size="small" title="Cancel"');
   });
 });

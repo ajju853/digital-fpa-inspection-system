@@ -1,19 +1,28 @@
 /**
- * Language selector (en/hi/mr). Switching is display-only: it calls
- * setLang and never touches the active draft, so it is safe to use
- * mid-inspection without losing progress or changing results.
+ * Language selector (en/hi/mr) — iOS segmented control: grey track,
+ * white thumb on the selected segment, no borders.
+ * Switching is display-only: it calls setLang and never touches the
+ * active draft, so it is safe to use mid-inspection without losing
+ * progress or changing results.
  */
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { LOCALE_OPTIONS, Locale, translate } from '../i18n';
 import { useApp } from '../lib/store';
-import { C, S } from '../theme';
+import { C } from '../theme';
 
 export function LanguageSelector({ compact }: { compact?: boolean }) {
   const { lang, setLang, t } = useApp();
   return (
     <View>
-      <View style={{ flexDirection: 'row', gap: S.sm }}
+      {/* Visible label so the switcher is never three mystery pills. */}
+      <Text style={{ color: C.muted, fontWeight: '800', fontSize: 11.5, letterSpacing: 1, marginBottom: 6 }}>
+        {t('language.title').toUpperCase()} / भाषा
+      </Text>
+      <View style={{
+        flexDirection: 'row', backgroundColor: C.card2,
+        borderRadius: 14, padding: 3,
+      }}
         accessibilityRole="radiogroup"
         accessibilityLabel={t('language.title')}>
         {LOCALE_OPTIONS.map(({ code, labelKey }) => {
@@ -23,18 +32,22 @@ export function LanguageSelector({ compact }: { compact?: boolean }) {
               accessibilityLabel={translate(code as Locale, labelKey)}
               accessibilityState={{ selected }}
               onPress={() => setLang(code as Locale)}
-              style={{
-                flex: 1, minHeight: compact ? 44 : 52, borderRadius: 16,
+              style={({ pressed }) => ({
+                flex: 1, minHeight: compact ? 44 : 48, borderRadius: 11,
                 alignItems: 'center', justifyContent: 'center',
                 paddingHorizontal: 6,
-                backgroundColor: selected ? C.primary : C.surfaceMuted,
-                borderWidth: 1,
-                borderColor: selected ? C.primary : C.border,
-              }}>
+                backgroundColor: selected ? C.primary : 'transparent',
+                opacity: pressed && !selected ? 0.6 : 1,
+                ...(selected ? {
+                  shadowColor: '#0A1B33', shadowOpacity: 0.12, shadowRadius: 6,
+                  shadowOffset: { width: 0, height: 2 }, elevation: 2,
+                } : null),
+              })}>
               <Text style={{
-                color: selected ? '#fff' : C.muted, fontWeight: '800',
+                color: selected ? C.onPrimary : C.muted,
+                fontWeight: selected ? '800' : '600',
                 fontSize: compact ? 13 : 15, textAlign: 'center',
-              }}>{translate(code as Locale, labelKey)}</Text>
+              }}>{selected ? '✓ ' : ''}{compact ? ({ en: 'EN', hi: 'हिन्दी', mr: 'मराठी' } as Record<string,string>)[code] : translate(code as Locale, labelKey)}</Text>
             </Pressable>
           );
         })}

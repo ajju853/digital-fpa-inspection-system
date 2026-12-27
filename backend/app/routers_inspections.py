@@ -7,6 +7,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Header, Query, Request, Response, UploadFile
 from sqlalchemy import func, or_, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from . import models, schemas
@@ -14,9 +15,12 @@ from .config import get_settings
 from .database import get_db
 from .deps import (ApiError, created_id_cursor, cursor_page, decode_cursor,
                    decode_created_id_cursor, encode_cursor, get_current_user,
-                   require_permission, user_permissions)
+                   get_current_user_optional, require_permission,
+                   user_permissions)
+from .security import (DOWNLOAD_URL_TTL_SECONDS, sign_download_url,
+                       verify_download_signature)
 from .routers_master import storage_path
-from .upload_validation import InvalidImageError, validate_image_bytes
+from .upload_validation import InvalidImageError, sanitize_image_bytes
 from .schemas import as_utc, utc_iso
 from .serializers import (get_setting, inspection_out, resolve_template_version)
 from .gauge_models import Gauge, GaugeUsage
@@ -43,9 +47,11 @@ def _approval_missing(db: Session, insp: models.Inspection) -> list[str]:
     a verdict, never a stale PASS over a cleared/garbage result), NG
     checkpoints need remarks, all 3 barcodes must exist (manual entry
     with its reason), a surface grade must be set, READY INTERNAL /
-    EXTERNAL / BIN_CARD barcode photos must exist, every photo_required
-    checkpoint must carry a READY CHECKPOINT photo (when the template's
-    required-photo policy blocks, mirroring submit), and every
+    EXTERNAL / BIN_CARD barcode photos must exist, every NG checkpoint
+    must carry a READY CHECKPOINT photo regardless of its
+    photo_required flag (DEF-002: NG remark + photo are mandatory),
+    every photo_required checkpoint must carry one too (when the
+    template's required-photo policy blocks, mirroring submit), and every
     gauge-required checkpoint with a result must carry a gauge usage
     snapshot that was VALID when accepted. Legacy/seeded/
     imported records that reached UNDER_REVIEW/REJECTED without passing
@@ -105,19 +111,28 @@ def _approval_missing(db: Session, insp: models.Inspection) -> list[str]:
     # switches as submit apply (required_photo_policy + the
     # allow-submit-with-pending setting), so a record that legitimately
     # submitted under a non-blocking policy stays approvable.
+    # DEF-002: an NG checkpoint needs that photo regardless of its
+    # photo_required flag and regardless of those policy switches —
+    # NG remark + photo are mandatory, like the remark gate above.
     rule_set = tv.rule_set if tv else dict(models.DEFAULT_RULE_SET)
-    if rule_set.get("required_photo_policy", "BLOCK") == "BLOCK" \
-            and not get_setting(db, "photos.allow_submit_with_pending",
-                                False):
-        ready_checkpoint_photos = {
-            p.checkpoint_id for p in insp.photos
-            if p.upload_status == "READY" and p.photo_type == "CHECKPOINT"}
-        for r in insp.checkpoint_results:
-            snapshot = r.snapshot or {}
-            if (snapshot.get("is_enabled") or snapshot.get("is_required")) \
-                    and snapshot.get("photo_required") \
-                    and r.checkpoint_id not in ready_checkpoint_photos:
-                missing.append(f"checkpoint_photo:{r.checkpoint.code}")
+    photo_policy_blocks = \
+        rule_set.get("required_photo_policy", "BLOCK") == "BLOCK" \
+        and not get_setting(db, "photos.allow_submit_with_pending", False)
+    ready_checkpoint_photos = {
+        p.checkpoint_id for p in insp.photos
+        if p.upload_status == "READY" and p.photo_type == "CHECKPOINT"}
+    for r in insp.checkpoint_results:
+        snapshot = r.snapshot or {}
+        if not (snapshot.get("is_enabled") or snapshot.get("is_required")):
+            continue
+        verdict = evaluate_checkpoint(
+            snapshot, r.result_value,
+            float(r.numeric_value) if r.numeric_value is not None else None)
+        is_ng = verdict == "NG" or r.verdict == "NG"
+        if (is_ng or (photo_policy_blocks
+                      and snapshot.get("photo_required"))) \
+                and r.checkpoint_id not in ready_checkpoint_photos:
+            missing.append(f"checkpoint_photo:{r.checkpoint.code}")
     # Gauge mirror of the submit gate: validity is judged from the
     # frozen usage snapshot, never from the gauge's current state.
     usage_by_cp = {u.inspection_checkpoint_id: u for u in
@@ -231,6 +246,93 @@ def _get_editable_draft(db, user, inspection_id, expected_version=None) -> model
     return insp
 
 
+def _require_expected_version(expected_version) -> None:
+    """SEC-FPA-003: expected_version is mandatory for a draft
+    mutation/submit. It used to be optional, so a client that simply
+    omitted it bypassed optimistic locking and could silently
+    overwrite a newer draft. Mobile always sends the version it
+    loaded (offlineSync/screens/store) and web never calls these
+    routes, so requiring it breaks no current client. Called after
+    state/ownership/field validation so those errors keep their
+    precedence, but always before any mutation."""
+    if expected_version is None:
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            "expected_version is required; reload the inspection and "
+            "send its current version",
+            {"fields": {"expected_version": ["required"]}})
+
+
+def _claim_draft_mutation(db, user, insp) -> None:
+    """SEC-FPA-016: atomic optimistic-lock claim for a draft mutation.
+
+    The expected_version comparison in _get_editable_draft is
+    check-then-act: two concurrent writers both passed it and the
+    later commit silently overwrote the earlier one. A conditional
+    UPDATE on (status=DRAFT, version=loaded) makes exactly one writer
+    win; the loser blocks on the row/SQLite writer lock until the
+    winner commits, then matches 0 rows and gets a clean 409 with the
+    current state. Call AFTER all validation that can 422, BEFORE
+    mutating any row; the claim bumps the version (replacing the old
+    ``insp.version += 1`` at the end of each handler)."""
+    loaded_version = insp.version
+    claimed = db.execute(
+        update(models.Inspection)
+        .where(models.Inspection.id == insp.id,
+               models.Inspection.status == "DRAFT",
+               models.Inspection.version == loaded_version)
+        .values(version=loaded_version + 1, updated_at=utcnow()))
+    if claimed.rowcount != 1:
+        db.rollback()
+        fresh = _load_inspection(db, insp.id)
+        if not fresh or not _visible(user, fresh):
+            raise ApiError(404, "NOT_FOUND", "Inspection not found")
+        if fresh.status != "DRAFT":
+            raise ApiError(
+                409, "INVALID_STATE_TRANSITION",
+                f"Inspection is {fresh.status}; submitted records are "
+                "immutable — use revision flow")
+        raise ApiError(409, "CONFLICT", "Version conflict; reload latest",
+                       {"current": inspection_out(db, fresh)})
+    insp.version = loaded_version + 1
+
+
+def _claim_evidence_change(db, user, insp) -> None:
+    """SEC-FPA-002: atomic claim for a photo create/upload/finalize/
+    delete on a DRAFT.
+
+    Photo mutations used to check ``status == DRAFT`` in Python and
+    commit later, so a delete could land after submit had computed
+    its completeness gate (READY photos present) but before/without
+    invalidating that gate — submitting a record whose mandatory
+    evidence was just deleted. This conditional UPDATE touches the
+    inspection row only while it is still DRAFT and stamps a fresh
+    updated_at: it serialises against the submit claim (which is
+    conditional on version AND the updated_at submit loaded), so
+    either the evidence change wins and submit's claim fails with a
+    409 (gate re-evaluated on retry), or submit wins and this matches
+    0 rows -> 409. Version is deliberately NOT bumped: photo ops are
+    not draft-content edits and mobile submits with the version from
+    its last content mutation (offlineSync photo step runs after the
+    versioned steps). Call before mutating the photo row; the row/
+    writer lock is then held until commit."""
+    claimed = db.execute(
+        update(models.Inspection)
+        .where(models.Inspection.id == insp.id,
+               models.Inspection.status == "DRAFT")
+        .values(updated_at=utcnow()))
+    if claimed.rowcount != 1:
+        db.rollback()
+        fresh = (db.query(models.Inspection)
+                 .filter(models.Inspection.id == insp.id)
+                 .populate_existing().first())
+        if not fresh or not _visible(user, fresh):
+            raise ApiError(404, "NOT_FOUND", "Inspection not found")
+        raise ApiError(409, "INVALID_STATE_TRANSITION",
+                       f"Inspection is {fresh.status}; photos of "
+                       "submitted inspections cannot be changed")
+
+
 def _snapshot(cv: models.CheckpointVersion) -> dict:
     return {"label": cv.label, "instruction": cv.instruction,
             "acceptance_criteria": cv.acceptance_criteria,
@@ -253,7 +355,27 @@ def _replay_response(row, headers=None):
                     media_type="application/json", headers=headers)
 
 
+# idempotency_keys.key is String(128): a longer key is a client 422,
+# never a PostgreSQL truncation 500 at insert (SEC-FPA-019).
+MAX_IDEMPOTENCY_KEY_LENGTH = 128
+
+
+def _validated_idempotency_key(key):
+    if key is None or not key.strip():
+        return None
+    if len(key) > MAX_IDEMPOTENCY_KEY_LENGTH or any(
+            ord(ch) < 32 or ord(ch) == 127 for ch in key):
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            f"Idempotency-Key must be at most "
+            f"{MAX_IDEMPOTENCY_KEY_LENGTH} characters",
+            {"fields": {"Idempotency-Key": [
+                f"max {MAX_IDEMPOTENCY_KEY_LENGTH} characters"]}})
+    return key
+
+
 def _idempotency_replay(db, user, key, endpoint, body_dict):
+    key = _validated_idempotency_key(key)
     if not key:
         return None
     request_hash = hashlib.sha256(json.dumps(body_dict, sort_keys=True, default=str).encode()).hexdigest()
@@ -278,6 +400,16 @@ def _idempotency_replay(db, user, key, endpoint, body_dict):
         if row.request_hash != request_hash:
             raise ApiError(422, "IDEMPOTENCY_KEY_REUSE",
                            "Idempotency-Key already used with a different payload")
+        if row.resource_id is not None and not db.query(
+                models.Inspection.id).filter_by(id=row.resource_id).first():
+            # SEC-FPA-035 ghost replay: the resource the stored
+            # response points at is gone (draft deleted after create).
+            # Replaying the stored 201 would tell the offline client a
+            # record exists that does not; purge the key and let the
+            # request execute fresh instead.
+            db.delete(row)
+            db.commit()
+            return ("new", request_hash)
         return row
     return ("new", request_hash)
 
@@ -297,9 +429,21 @@ def create_inspection(body: schemas.InspectionCreate, response: Response,
                       idempotency_key: str | None = Header(default=None),
                       user: models.User = Depends(require_permission("inspections:create")),
                       db: Session = Depends(get_db)):
+    idempotency_key = _validated_idempotency_key(idempotency_key)
     replay = _idempotency_replay(db, user, idempotency_key, "POST /inspections",
                                  body.model_dump(mode="json"))
     if isinstance(replay, models.IdempotencyKey):
+        # SEC-FPA-035 stale replay: return the record's CURRENT state,
+        # not the stored create-time snapshot. A retry after the draft
+        # was edited/submitted must not hand the offline client a stale
+        # version/status to sync against. (Ghost resources are purged
+        # in _idempotency_replay and never reach here.)
+        current = _load_inspection(db, replay.resource_id) \
+            if replay.resource_id else None
+        if current is not None and current.inspector_id == user.id:
+            response.headers["Location"] = \
+                f"/api/v1/inspections/{current.id}"
+            return inspection_out(db, current)
         return _replay_response(
             replay, headers={"Location": f"/api/v1/inspections/{replay.resource_id}"})
     machine = (db.query(models.Machine).options(joinedload(models.Machine.area))
@@ -318,8 +462,11 @@ def create_inspection(body: schemas.InspectionCreate, response: Response,
         raise ApiError(422, "VALIDATION_ERROR", "No published inspection template applies",
                        {"fields": {"machine_id": ["no applicable template"]}})
     insp_id = body.id or uuid.uuid4()
-    existing = _load_inspection(db, insp_id)
-    if existing:  # offline retry with same client UUID
+
+    def _existing_or_none():
+        existing = _load_inspection(db, insp_id)
+        if not existing:
+            return None
         if existing.inspector_id != user.id:
             raise ApiError(409, "CONFLICT", "Inspection id already exists")
         if (existing.machine_id != machine.id
@@ -327,31 +474,77 @@ def create_inspection(body: schemas.InspectionCreate, response: Response,
             # BH-19: same client UUID, different payload != retry.
             raise ApiError(409, "CONFLICT",
                            "Inspection id already exists with different machine/part")
+        return existing
+
+    existing = _existing_or_none()
+    if existing:  # offline retry with same client UUID
+        out = inspection_out(db, existing)
+        if isinstance(replay, tuple):
+            # Bind the key to this record too, so a later reuse with a
+            # different payload is refused instead of silently ignored.
+            _idempotency_store(
+                db, user, idempotency_key, "POST /inspections", replay[1],
+                201, schemas.InspectionOut.model_validate(out)
+                .model_dump(mode="json"), existing.id)
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()  # a racing twin stored the key first
         response.headers["Location"] = f"/api/v1/inspections/{existing.id}"
-        return inspection_out(db, existing)
+        return out
     insp = models.Inspection(
         id=insp_id, machine_id=machine.id, area_id=machine.area_id,
         part_revision_id=part_rev.id, template_version_id=tv.id,
         inspector_id=user.id, status="DRAFT", batch_lot=body.batch_lot,
         client_created_at=body.client_created_at, device_id=body.device_id)
-    db.add(insp)
-    db.flush()
-    for cv in tv.checkpoint_versions:
-        db.add(models.InspectionCheckpoint(
-            inspection_id=insp.id, checkpoint_id=cv.checkpoint_id,
-            checkpoint_version_id=cv.id, snapshot=_snapshot(cv), verdict="UNSET"))
-    audit(db, user, "INSPECTION_CREATED", "inspection", insp.id,
-          after={"machine": machine.code, "part": part_rev.part.part_number})
-    db.flush()
-    out = inspection_out(db, _load_inspection(db, insp.id))
-    if isinstance(replay, tuple):
-        # Store the exact serialized wire body (Z timestamps, GAP-C5)
-        # so an idempotency replay is byte-identical to the live 201.
-        _idempotency_store(
-            db, user, idempotency_key, "POST /inspections", replay[1], 201,
-            schemas.InspectionOut.model_validate(out).model_dump(mode="json"),
-            insp.id)
-    db.commit()
+    try:
+        db.add(insp)
+        db.flush()
+        for cv in tv.checkpoint_versions:
+            db.add(models.InspectionCheckpoint(
+                inspection_id=insp.id, checkpoint_id=cv.checkpoint_id,
+                checkpoint_version_id=cv.id, snapshot=_snapshot(cv),
+                verdict="UNSET"))
+        audit(db, user, "INSPECTION_CREATED", "inspection", insp.id,
+              after={"machine": machine.code,
+                     "part": part_rev.part.part_number})
+        db.flush()
+        out = inspection_out(db, _load_inspection(db, insp.id))
+        if isinstance(replay, tuple):
+            # Store the exact serialized wire body (Z timestamps,
+            # GAP-C5) so an idempotency replay is byte-identical to
+            # the live 201 when nothing has changed since.
+            _idempotency_store(
+                db, user, idempotency_key, "POST /inspections", replay[1],
+                201, schemas.InspectionOut.model_validate(out)
+                .model_dump(mode="json"), insp.id)
+        db.commit()
+    except IntegrityError:
+        # SEC-FPA-019: concurrent identical creates raced past the
+        # replay/existing checks. The loser used to surface a 409 (or
+        # 500) even though it asked for exactly what the winner made;
+        # roll back and answer as the idempotent retry it is.
+        db.rollback()
+        replay = _idempotency_replay(
+            db, user, idempotency_key, "POST /inspections",
+            body.model_dump(mode="json"))
+        if isinstance(replay, models.IdempotencyKey):
+            current = _load_inspection(db, replay.resource_id) \
+                if replay.resource_id else None
+            if current is not None and current.inspector_id == user.id:
+                response.headers["Location"] = \
+                    f"/api/v1/inspections/{current.id}"
+                return inspection_out(db, current)
+            return _replay_response(
+                replay, headers={
+                    "Location": f"/api/v1/inspections/{replay.resource_id}"})
+        existing = _existing_or_none()
+        if existing is not None:
+            response.headers["Location"] = \
+                f"/api/v1/inspections/{existing.id}"
+            return inspection_out(db, existing)
+        raise ApiError(409, "CONFLICT",
+                       "Inspection creation conflicted; retry")
     response.headers["Location"] = f"/api/v1/inspections/{insp.id}"
     return out
 
@@ -485,10 +678,11 @@ def patch_inspection(inspection_id: uuid.UUID, body: schemas.InspectionPatch,
                        {"fields": {"surface_grade_id": ["not found"]}})
     # Explicit null clears (FPA-QA-006); omitted fields are untouched.
     # _get_editable_draft above guarantees DRAFT-only mutation.
+    _require_expected_version(body.expected_version)
+    _claim_draft_mutation(db, user, insp)  # SEC-FPA-016 atomic claim
     for field in ("batch_lot", "surface_grade_id", "grade_note"):
         if field in body.model_fields_set:
             setattr(insp, field, getattr(body, field))
-    insp.version += 1
     audit(db, user, "INSPECTION_UPDATED", "inspection", insp.id)
     db.commit()
     return inspection_out(db, _load_inspection(db, insp.id))
@@ -583,6 +777,8 @@ def put_checkpoints(inspection_id: uuid.UUID, body: schemas.CheckpointResultsReq
                     measurement_unit=unit)
             gauge = kept_gauge
         planned.append((item, row, gauge, clear_usage))
+    _require_expected_version(body.expected_version)
+    _claim_draft_mutation(db, user, insp)  # SEC-FPA-016 atomic claim
     for item, row, gauge, clear_usage in planned:
         row.result_value = item.result_value
         row.numeric_value = item.numeric_value
@@ -606,7 +802,6 @@ def put_checkpoints(inspection_id: uuid.UUID, body: schemas.CheckpointResultsReq
         elif clear_usage:
             db.query(GaugeUsage).filter_by(
                 inspection_checkpoint_id=row.id).delete()
-    insp.version += 1
     audit(db, user, "INSPECTION_CHECKPOINTS_UPDATED", "inspection", insp.id,
           after={"count": len(body.results)})
     db.commit()
@@ -668,6 +863,8 @@ def put_barcodes(inspection_id: uuid.UUID, body: schemas.BarcodesRequest,
             raise ApiError(422, "VALIDATION_ERROR",
                            "Same barcode value used for two barcode types",
                            {"fields": {"value": ["duplicate within inspection"]}})
+    _require_expected_version(body.expected_version)
+    _claim_draft_mutation(db, user, insp)  # SEC-FPA-016 atomic claim
     cleared_types = []
     for item in body.barcodes:
         if item.value is None:
@@ -702,7 +899,6 @@ def put_barcodes(inspection_id: uuid.UUID, body: schemas.BarcodesRequest,
         row.scanned_at = item.scanned_at or utcnow()
         row.validation_status = validation
         row.validated_at = utcnow()
-    insp.version += 1
     audit(db, user, "INSPECTION_BARCODES_UPDATED", "inspection", insp.id,
           after={"types": [b.barcode_type for b in body.barcodes
                            if b.value is not None],
@@ -774,8 +970,10 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
         # in production.
         allow_unapproved_demo=not is_production_env())
     # PRD FR-061 / AC-06 / BR-04 (QA-02): an NG checkpoint without remarks
-    # blocks submit. Draft checkpoint saves stay permissive (offline
-    # drafts may be half-filled); the submit gate is where it is enforced.
+    # blocks submit, and (DEF-002) without a READY CHECKPOINT photo too,
+    # regardless of photo_required. Draft checkpoint saves stay
+    # permissive (offline drafts may be half-filled); the submit gate
+    # is where both are enforced.
     missing = list(result["missing"])
     # Every required checkpoint of the template version must have a result
     # row (a missing row is as blocking as an UNSET verdict).
@@ -801,6 +999,17 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
             float(r.numeric_value) if r.numeric_value is not None else None)
         if verdict == "NG" and not (r.remark or "").strip():
             missing.append(f"remark:{r.checkpoint.code}")
+        # DEF-002: NG remark + photo are both mandatory. An NG
+        # checkpoint needs its own READY CHECKPOINT photo regardless
+        # of the snapshot's photo_required flag — and regardless of
+        # required_photo_policy / allow-submit-with-pending, which
+        # only govern configured required photos (photos_ready above),
+        # exactly as the NG remark gate has no policy bypass. A
+        # BARCODE_* / SURFACE / GENERAL photo linked to the checkpoint
+        # is not checkpoint evidence (ready_photo_cp is CHECKPOINT-only).
+        if (verdict == "NG" or r.verdict == "NG") \
+                and r.checkpoint_id not in ready_photo_cp:
+            missing.append(f"checkpoint_photo:{r.checkpoint.code}")
     for b in insp.barcodes:
         if b.scan_source == "MANUAL" and not (b.manual_reason or "").strip():
             missing.append(f"manual_reason:{b.barcode_type}")
@@ -825,6 +1034,7 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
         raise ApiError(422, "INCOMPLETE_INSPECTION",
                        "Inspection is incomplete; complete missing items before submit",
                        {"missing": missing})
+    _require_expected_version(body.expected_version)
 
     # Atomic DRAFT claim (area-2 lifecycle race): the editable-draft
     # check above is check-then-act, so parallel submits of the SAME
@@ -837,12 +1047,20 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
     # stored response; other losers get a clean 409 (404 if a racing
     # draft-delete won). The claim also bumps the version, replacing
     # the later ``insp.version += 1``.
+    # SEC-FPA-002: the claim is ALSO conditional on the updated_at
+    # loaded before the completeness gate ran. Photo create/upload/
+    # finalize/delete stamp a fresh updated_at under their own atomic
+    # DRAFT claim (without bumping version), so evidence changed
+    # after the gate was computed invalidates this claim instead of
+    # submitting against a stale gate.
     claim_version = insp.version
+    claim_updated_at = insp.updated_at
     claimed = db.execute(
         update(models.Inspection)
         .where(models.Inspection.id == insp.id,
                models.Inspection.status == "DRAFT",
-               models.Inspection.version == claim_version)
+               models.Inspection.version == claim_version,
+               models.Inspection.updated_at == claim_updated_at)
         .values(version=claim_version + 1, updated_at=utcnow()))
     if claimed.rowcount != 1:
         db.rollback()
@@ -857,6 +1075,13 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
                  .populate_existing().first())
         if not fresh or not _visible(user, fresh):
             raise ApiError(404, "NOT_FOUND", "Inspection not found")
+        if fresh.status == "DRAFT":
+            # Evidence/draft changed after the gate ran (SEC-FPA-002):
+            # retry re-evaluates completeness against current state.
+            raise ApiError(409, "CONFLICT",
+                           "Inspection changed concurrently; reload "
+                           "and retry submit",
+                           {"current_version": fresh.version})
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        f"Inspection is {fresh.status}; submitted records "
                        "are immutable — use revision flow")
@@ -949,7 +1174,23 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
     # submits). It also swallowed the submission flush's IntegrityError
     # in a bare except, leaving PendingRollbackError at commit -> 500
     # instead of a clean 409.
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # SEC-FPA-019: the same Idempotency-Key raced on a DIFFERENT
+        # inspection/operation and won the unique constraint. Roll
+        # this submission back and surface the reuse/replay verdict
+        # instead of a 500; the draft stays submittable under a
+        # fresh key.
+        db.rollback()
+        replay = _idempotency_replay(
+            db, user, idempotency_key,
+            f"POST /inspections/{inspection_id}/submit",
+            body.model_dump(mode="json"))
+        if isinstance(replay, models.IdempotencyKey):
+            return _replay_response(replay)
+        raise ApiError(409, "CONFLICT",
+                       "Submit conflicted concurrently; retry")
     try:
         from .intelligence.defect_detection import run_detection
         run_detection(db, machine_id=insp.machine_id, actor=user)
@@ -1113,6 +1354,7 @@ def create_photo(inspection_id: uuid.UUID, body: schemas.PhotoCreateRequest,
                            "photo_type/content_type/checkpoint_id")
         response.headers["Location"] = f"/api/v1/photos/{existing.id}"
         return _photo_out(existing)
+    _claim_evidence_change(db, user, insp)  # SEC-FPA-002 atomic claim
     ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[body.content_type]
     photo = models.InspectionPhoto(
         id=photo_id, inspection_id=insp.id, checkpoint_id=body.checkpoint_id,
@@ -1156,18 +1398,26 @@ def upload_photo(photo_id: uuid.UUID, file: UploadFile = File(...),
     if len(content) > settings.max_photo_bytes:
         raise ApiError(422, "VALIDATION_ERROR", "Photo too large (max 10 MB)",
                        {"fields": {"file": ["exceeds max size"]}})
-    digest = hashlib.sha256(content).hexdigest()
     if photo.upload_status == "READY":
-        # READY evidence is immutable in place (checked before image
-        # validation so a bad re-upload cannot quarantine good
-        # evidence): identical retry is idempotent, different bytes
-        # must go through delete + create (audited), never a silent
-        # byte/sha swap.
-        if photo.sha256 == digest:
+        # READY evidence is immutable in place (a bad re-upload cannot
+        # quarantine good evidence): identical retry is idempotent,
+        # different bytes must go through delete + create (audited),
+        # never a silent byte/sha swap. Stored bytes are the
+        # metadata-stripped ones (SEC-FPA-014), so compare against the
+        # sanitized digest (raw digest kept for pre-strip evidence).
+        try:
+            retry_digest = hashlib.sha256(sanitize_image_bytes(
+                content, photo.content_type)).hexdigest() \
+                if file.content_type == photo.content_type else None
+        except InvalidImageError:
+            retry_digest = None
+        if photo.sha256 in (retry_digest,
+                            hashlib.sha256(content).hexdigest()):
             return _photo_out(photo)
         raise ApiError(409, "CONFLICT",
                        "Photo already uploaded; delete it before "
                        "replacing the evidence")
+    _claim_evidence_change(db, user, insp)  # SEC-FPA-002 atomic claim
     if file.content_type not in ("image/jpeg", "image/png", "image/webp"):
         raise ApiError(422, "VALIDATION_ERROR", "Only JPEG/PNG/WebP images allowed",
                        {"fields": {"file": ["invalid content type"]}})
@@ -1176,12 +1426,14 @@ def upload_photo(photo_id: uuid.UUID, file: UploadFile = File(...),
     # photo record was created with (object key/extension + served
     # content type come from the record), and the bytes must fully
     # decode — a corrupt header-only file must never reach READY.
+    # SEC-FPA-014: store the EXIF/GPS-stripped bytes; sha256/size
+    # below describe exactly what is stored.
     try:
         if file.content_type != photo.content_type:
             raise InvalidImageError(
                 "uploaded file type does not match the photo record's "
                 f"declared type {photo.content_type}")
-        validate_image_bytes(content, file.content_type)
+        content = sanitize_image_bytes(content, file.content_type)
     except InvalidImageError as exc:
         photo.upload_status = "QUARANTINED"
         audit(db, user, "PHOTO_QUARANTINED", "inspection", insp.id,
@@ -1192,7 +1444,7 @@ def upload_photo(photo_id: uuid.UUID, file: UploadFile = File(...),
     with open(storage_path(photo.object_key), "wb") as fh:
         fh.write(content)
     photo.size_bytes = len(content)
-    photo.sha256 = digest
+    photo.sha256 = hashlib.sha256(content).hexdigest()
     photo.upload_status = "READY"
     photo.finalized_at = utcnow()
     audit(db, user, "PHOTO_UPLOADED", "inspection", insp.id,
@@ -1218,6 +1470,7 @@ def finalize_photo(photo_id: uuid.UUID,
                        "Photos of submitted inspections cannot be finalized")
     path = os.path.join(settings.storage_dir, photo.object_key)
     if photo.upload_status == "PENDING_UPLOAD" and os.path.exists(path):
+        _claim_evidence_change(db, user, insp)  # SEC-FPA-002 atomic claim
         # FPA-QA-011: finalize is not a validation bypass — bytes that
         # reached storage without the upload route (or were corrupted
         # there) must pass the same declared-type + decode check
@@ -1227,7 +1480,9 @@ def finalize_photo(photo_id: uuid.UUID,
         try:
             if len(content) > settings.max_photo_bytes:
                 raise InvalidImageError("stored photo exceeds max size")
-            validate_image_bytes(content, photo.content_type)
+            # SEC-FPA-014: finalize must not promote unstripped
+            # EXIF/GPS bytes to READY either; rewrite sanitized.
+            content = sanitize_image_bytes(content, photo.content_type)
         except InvalidImageError as exc:
             photo.upload_status = "QUARANTINED"
             audit(db, user, "PHOTO_QUARANTINED", "inspection", insp.id,
@@ -1237,6 +1492,8 @@ def finalize_photo(photo_id: uuid.UUID,
             raise ApiError(422, "VALIDATION_ERROR",
                            "Stored file is not a valid image",
                            {"fields": {"file": ["invalid image content"]}})
+        with open(storage_path(photo.object_key), "wb") as fh:
+            fh.write(content)
         photo.size_bytes = len(content)
         photo.sha256 = hashlib.sha256(content).hexdigest()
         photo.upload_status = "READY"
@@ -1256,17 +1513,29 @@ def photo_download_url(photo_id: uuid.UUID,
         # used to hand out only ever 404ed at /content.
         raise ApiError(404, "NOT_FOUND", "Photo not available")
     _get_visible(db, user, photo.inspection_id)
-    return {"url": f"/api/v1/photos/{photo.id}/content", "expires_in_seconds": 900}
+    # SEC-FPA-026: genuinely signed + expiring (was a fictional claim).
+    return {"url": sign_download_url(f"/api/v1/photos/{photo.id}/content",
+                                     f"photo:{photo.id}"),
+            "expires_in_seconds": DOWNLOAD_URL_TTL_SECONDS}
 
 
 @router.get("/photos/{photo_id}/content")
 def photo_content(photo_id: uuid.UUID,
-                  user: models.User = Depends(require_permission("inspections:read")),
+                  exp: int | None = None, sig: str | None = None,
+                  user: models.User | None = Depends(
+                      get_current_user_optional),
                   db: Session = Depends(get_db)):
     photo = db.query(models.InspectionPhoto).filter_by(id=photo_id).first()
     if not photo or photo.upload_status != "READY":
         raise ApiError(404, "NOT_FOUND", "Photo not available")
-    _get_visible(db, user, photo.inspection_id)
+    # SEC-FPA-026: authenticated+visible owner/reviewer, or a valid
+    # unexpired signed URL for exactly this photo.
+    if not verify_download_signature(f"photo:{photo.id}", exp, sig):
+        if user is None or "inspections:read" not in user_permissions(user):
+            raise ApiError(401, "UNAUTHENTICATED",
+                           "Authentication or a valid signed download "
+                           "URL is required")
+        _get_visible(db, user, photo.inspection_id)
     path = os.path.join(settings.storage_dir, photo.object_key)
     if not os.path.exists(path):
         raise ApiError(404, "NOT_FOUND", "Photo file missing")
@@ -1290,6 +1559,10 @@ def delete_photo(photo_id: uuid.UUID,
     if insp.status != "DRAFT":
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        "Photos of submitted inspections cannot be deleted")
+    # SEC-FPA-002: claim before deleting so a racing submit either
+    # loses its gate claim (evidence changed) or wins first and this
+    # delete 409s — never a submitted record missing mandatory photos.
+    _claim_evidence_change(db, user, insp)
     audit(db, user, "PHOTO_DELETED", "inspection", insp.id,
           after={"photo_id": str(photo_id)})
     object_key = photo.object_key
@@ -1368,8 +1641,20 @@ def review_queue(status: str = "REJECTED,UNDER_REVIEW",
 
 @router.post("/inspections/{inspection_id}/reviews", response_model=schemas.ReviewResponse)
 def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
+                      idempotency_key: str | None = Header(default=None),
                       user: models.User = Depends(require_permission("inspections:review")),
                       db: Session = Depends(get_db)):
+    # SEC-FPA-020: optional Idempotency-Key (current web/mobile review
+    # clients don't send one; the atomic claim below still applies).
+    # A same-key retry replays the original decision instead of
+    # hitting the now-invalid transition or double-applying.
+    idempotency_key = _validated_idempotency_key(idempotency_key)
+    replay = _idempotency_replay(
+        db, user, idempotency_key,
+        f"POST /inspections/{inspection_id}/reviews",
+        body.model_dump(mode="json"))
+    if isinstance(replay, models.IdempotencyKey):
+        return _replay_response(replay)
     insp = _load_inspection(db, inspection_id)
     if not insp:
         raise ApiError(404, "NOT_FOUND", "Inspection not found")
@@ -1388,6 +1673,11 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
                      "reason": reason})
         db.commit()
 
+    if body.expected_version is not None \
+            and body.expected_version != insp.version:
+        _reject_attempt("version_conflict")
+        raise ApiError(409, "CONFLICT", "Version conflict; reload latest",
+                       {"current_version": insp.version})
     four_eyes = get_setting(db, "review.four_eyes", True)
     if four_eyes and insp.inspector_id == user.id and action != "COMMENT":
         _reject_attempt("four_eyes")
@@ -1437,6 +1727,70 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
                            "Inspection is incomplete; it cannot be approved "
                            "until missing items are completed",
                            {"missing": missing})
+
+    if action in ("APPROVE", "REJECT_CONFIRM", "CLOSE", "ESCALATE"):
+        # SEC-FPA-017: no disposition of the original while a
+        # correction revision is open — the corrected record is the
+        # one Quality must decide on; approving/closing the original
+        # mid-correction forks the record's fate. COMMENT stays
+        # allowed; REQUEST_REVISION has its own one-open check below.
+        open_revision = (db.query(models.InspectionRevision)
+                         .filter_by(inspection_id=insp.id,
+                                    status="IN_PROGRESS").first())
+        if open_revision:
+            _reject_attempt("revision_in_progress")
+            raise ApiError(
+                409, "CONFLICT",
+                "A correction revision is in progress; disposition of "
+                "the original is blocked until it completes")
+
+    # SEC-FPA-020 atomic claim: the transition/expected_version checks
+    # above are check-then-act, so concurrent reviews (approve vs
+    # close, duplicate revision requests) could both pass and both
+    # apply. Conditional UPDATE on (status=from_status,
+    # version=loaded) makes exactly one win; losers replay their
+    # same-key winner or get a clean audited 409. The claim bumps the
+    # version for every action (replacing the disposition branch's
+    # ``insp.version += 1``).
+    claim_version = insp.version
+    # COMMENT and REQUEST_REVISION are not dispositions of the
+    # original and must not bump its version (version means
+    # disposition/draft content); their claim only stamps
+    # updated_at. Every claim is conditional on (status, version,
+    # updated_at) as loaded, so a revision-open stamp invalidates a
+    # racing disposition claim and vice versa (SEC-FPA-017 race),
+    # and duplicate revision requests cannot both claim.
+    claim_values = ({"updated_at": utcnow()}
+                    if action in ("COMMENT", "REQUEST_REVISION")
+                    else {"version": claim_version + 1,
+                          "updated_at": utcnow()})
+    claimed = db.execute(
+        update(models.Inspection)
+        .where(models.Inspection.id == insp.id,
+               models.Inspection.status == from_status,
+               models.Inspection.version == claim_version,
+               models.Inspection.updated_at == insp.updated_at)
+        .values(**claim_values))
+    if claimed.rowcount != 1:
+        db.rollback()
+        replay = _idempotency_replay(
+            db, user, idempotency_key,
+            f"POST /inspections/{inspection_id}/reviews",
+            body.model_dump(mode="json"))
+        if isinstance(replay, models.IdempotencyKey):
+            return _replay_response(replay)
+        fresh = (db.query(models.Inspection)
+                 .filter(models.Inspection.id == inspection_id)
+                 .populate_existing().first())
+        if not fresh:
+            raise ApiError(404, "NOT_FOUND", "Inspection not found")
+        _reject_attempt("concurrent_review")
+        raise ApiError(
+            409, "CONFLICT",
+            f"Inspection changed concurrently (now {fresh.status}); "
+            "reload and retry the review")
+    if action not in ("COMMENT", "REQUEST_REVISION"):
+        insp.version = claim_version + 1
 
     if action == "REQUEST_REVISION":
         open_revision = (db.query(models.InspectionRevision)
@@ -1528,7 +1882,7 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
         insp.status = to_status
         if to_status == "CLOSED":
             insp.closed_at = utcnow()
-        insp.version += 1
+        # Version already bumped by the atomic claim above.
         notify(db, insp.inspector_id,
                "INSPECTION_APPROVED" if to_status == "APPROVED"
                else "INSPECTION_REJECTED" if to_status == "REJECTED"
@@ -1568,15 +1922,38 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
                  "review_id": str(review.id),
                  "revision_inspection_id": (str(revision_id)
                                             if revision_id else None)})
-    db.commit()
-    return {"inspection_id": insp.id, "from_status": from_status,
-            "to_status": to_status, "review_id": review.id,
-            "revision_inspection_id": revision_id}
+    out = {"inspection_id": insp.id, "from_status": from_status,
+           "to_status": to_status, "review_id": review.id,
+           "revision_inspection_id": revision_id}
+    if isinstance(replay, tuple):
+        _idempotency_store(
+            db, user, idempotency_key,
+            f"POST /inspections/{inspection_id}/reviews", replay[1], 200,
+            schemas.ReviewResponse.model_validate(out)
+            .model_dump(mode="json"), insp.id)
+    try:
+        db.commit()
+    except IntegrityError:
+        # Same key raced on another operation/inspection (SEC-FPA-019
+        # pattern): roll back, surface replay/reuse, never a 500. A
+        # REQUEST_REVISION loser's copied photo files may linger in
+        # storage unreferenced; no DB row points at them.
+        db.rollback()
+        replay = _idempotency_replay(
+            db, user, idempotency_key,
+            f"POST /inspections/{inspection_id}/reviews",
+            body.model_dump(mode="json"))
+        if isinstance(replay, models.IdempotencyKey):
+            return _replay_response(replay)
+        raise ApiError(409, "CONFLICT",
+                       "Review conflicted concurrently; retry")
+    return out
 
 
 @router.post("/inspections/{inspection_id}/close", response_model=schemas.ReviewResponse)
 def close_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
+                     idempotency_key: str | None = Header(default=None),
                      user: models.User = Depends(require_permission("inspections:review")),
                      db: Session = Depends(get_db)):
     body.action = "CLOSE"
-    return review_inspection(inspection_id, body, user, db)
+    return review_inspection(inspection_id, body, idempotency_key, user, db)

@@ -34,6 +34,7 @@ const PATHS: Record<string, ReactNode> = {
   eye: <><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
   zap: <path d="M13 2L4 14h6l-1 8 9-12h-6z" />,
   award: <><circle cx="12" cy="9" r="6" /><path d="M8.5 14L7 22l5-3 5 3-1.5-8" /></>,
+  menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   dots: <><circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" /><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none" /></>,
 };
 export function Icon({ name, size = 18, className }: { name: string; size?: number; className?: string }) {
@@ -43,11 +44,13 @@ export function Icon({ name, size = 18, className }: { name: string; size?: numb
   );
 }
 export function Logo({ size = 38 }: { size?: number }) {
+  // Obsidian Lime: acid-lime tile, black shield + check.
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#0B5CE6" /><stop offset=".6" stopColor="#0096C7" /><stop offset="1" stopColor="#00A88F" /></linearGradient></defs>
-      <path fill="url(#lg)" d="M16 1.5l11.5 4.2V15c0 7.8-5 13.2-11.5 15.5C9.5 28.2 4.5 22.8 4.5 15V5.7z" />
-      <path fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" d="M10.5 16.2l4 4 7-8.4" />
+      <rect width="32" height="32" rx="9" fill="#DCFF00" />
+      <path fill="none" stroke="#0B0C0B" strokeWidth="2.2" strokeLinejoin="round"
+        d="M16 5.5l7.5 2.7V15c0 5-3.2 8.6-7.5 10.6C11.7 23.6 8.5 20 8.5 15V8.2z" />
+      <path fill="none" stroke="#0B0C0B" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" d="M12.3 15.8l2.7 2.7 4.8-5.6" />
     </svg>
   );
 }
@@ -128,15 +131,25 @@ const STATUS_META: Record<string, { label: string; cls: string; icon: string }> 
   RUNNING: { label: 'Running', cls: 'info', icon: 'refresh' },
   QUEUED: { label: 'Queued', cls: 'warn', icon: 'clock' },
 };
+/** Backend enum -> Title Case label ("UNDER_INSPECTION" -> "Under
+ * Inspection"); known acronyms stay upper-case. Display only — values
+ * sent back to the API are never derived from this. */
+const ACRONYMS = new Set(['FPA', 'NG', 'OK', 'QR', 'ID']);
+export function titleCase(value: string | null | undefined): string {
+  return (value ?? '').replace(/_/g, ' ').split(' ').filter(Boolean)
+    .map((w) => (ACRONYMS.has(w.toUpperCase()) && w === w.toUpperCase()
+      ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()))
+    .join(' ');
+}
 export function StatusPill({ status }: { status: string }) {
-  const m = STATUS_META[status] ?? { label: status.replace(/_/g, ' '), cls: 'muted', icon: 'clock' };
+  const m = STATUS_META[status] ?? { label: titleCase(status), cls: 'muted', icon: 'clock' };
   return <span className={`pill pill-${m.cls}`}><i className="pill-dot" />{m.label}</span>;
 }
 export function VerdictPill({ verdict }: { verdict: string | null }) {
   if (!verdict) return <span className="pill pill-muted"><i className="pill-dot" />Not recorded</span>;
   if (verdict === 'PASS' || verdict === 'OK') return <span className="pill pill-ok"><i className="pill-dot" />OK</span>;
   if (verdict === 'NG' || verdict === 'FAIL') return <span className="pill pill-ng"><i className="pill-dot" />NG</span>;
-  return <span className="pill pill-info"><i className="pill-dot" />{verdict}</span>;
+  return <span className="pill pill-info"><i className="pill-dot" />{titleCase(verdict)}</span>;
 }
 
 /* ---------- states ---------- */

@@ -33,25 +33,25 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: C.bg }}>
      <SafeAreaProvider>
       <AppProvider>
-        <StatusBar style="dark" />
+        <StatusBar style="light" />
         <AuthGuard />
         <StorageErrorBanner />
-        <Stack screenOptions={{ headerStyle: { backgroundColor: C.card }, headerTintColor: C.text, headerTitleStyle: { fontWeight: '800', color: C.text, letterSpacing: -0.2 }, headerShadowVisible: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
+        <Stack screenOptions={{ headerStyle: { backgroundColor: C.bg }, headerTintColor: C.text, headerTitleStyle: { fontWeight: '800', color: C.text, letterSpacing: -0.2 }, headerShadowVisible: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="login" options={{ headerShown: false }} />
           <Stack.Screen name="forgot-password" options={{ title: 'Forgot password' }} />
           <Stack.Screen name="change-password" options={{ title: 'Change password', headerBackVisible: false, gestureEnabled: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="areas" options={{ title: 'Production areas' }} />
+          <Stack.Screen name="areas" options={{ title: 'Production areas', headerShown: false }} />
           <Stack.Screen name="machines" options={{ title: 'Machines' }} />
           <Stack.Screen name="scan-qr" options={{ title: 'Scan machine QR' }} />
           <Stack.Screen name="part-info" options={{ title: 'Part information' }} />
           <Stack.Screen name="barcode/[step]" options={{ title: 'Barcode scan' }} />
           <Stack.Screen name="barcode-verify" options={{ title: 'Barcode verification' }} />
           <Stack.Screen name="barcode-photos" options={{ title: 'Barcode photos' }} />
-          <Stack.Screen name="checklist" options={{ title: 'Inspection checklist' }} />
+          <Stack.Screen name="checklist" options={{ title: 'Inspection checklist', headerShown: false }} />
           <Stack.Screen name="checkpoint/[id]" options={{ title: 'Checkpoint' }} />
-          <Stack.Screen name="grades" options={{ title: 'Surface grade references' }} />
+          <Stack.Screen name="grades" options={{ title: 'Surface grade references', headerShown: false }} />
           <Stack.Screen name="camera" options={{ title: 'Capture photo' }} />
           <Stack.Screen name="image-preview" options={{ title: 'Photo preview' }} />
           <Stack.Screen name="summary" options={{ title: 'Inspection summary' }} />
@@ -60,9 +60,11 @@ export default function RootLayout() {
           <Stack.Screen name="rejection" options={{ headerShown: false, gestureEnabled: false }} />
           <Stack.Screen name="detail/[id]" options={{ title: 'Inspection detail' }} />
           <Stack.Screen name="offline-drafts" options={{ title: 'Offline drafts & sync' }} />
-          <Stack.Screen name="profile" options={{ title: 'Profile' }} />
-          <Stack.Screen name="settings" options={{ title: 'Settings' }} />
-          <Stack.Screen name="alerts" options={{ title: 'Repeat-defect alerts' }} />
+          {/* No root "profile" screen: Profile is a bottom tab only
+              (app/(tabs)/profile.tsx) so /profile keeps the tab bar
+              (DEF-014). */}
+          <Stack.Screen name="settings" options={{ title: 'Settings', headerShown: false }} />
+          <Stack.Screen name="alerts" options={{ title: 'Repeat-defect alerts', headerShown: false }} />
           <Stack.Screen name="intelligence" options={{ title: 'Quality intelligence' }} />
           <Stack.Screen name="machine-health" options={{ title: 'Machine health' }} />
           <Stack.Screen name="shift-handover" options={{ title: 'Shift handover' }} />

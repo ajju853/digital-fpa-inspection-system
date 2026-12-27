@@ -53,10 +53,10 @@ describe('machine health helpers', () => {
     expect(scoreBarWidth(null)).toBe(0);
     expect(scoreBarWidth(150)).toBe(100);
     expect(scoreBarWidth(-5)).toBe(0);
-    expect(scoreColor(null)).toBe('#8496AD');
-    expect(scoreColor(90)).toBe('#079455');
-    expect(scoreColor(65)).toBe('#DC8A03');
-    expect(scoreColor(30)).toBe('#E5484D');
+    expect(scoreColor(null)).toBe('#8A8F8A');
+    expect(scoreColor(90)).toBe('#16A34A');
+    expect(scoreColor(65)).toBe('#FBBF24');
+    expect(scoreColor(30)).toBe('#FF3B30');
   });
   it('isInsufficient from score, category or sufficiency flag', () => {
     expect(isInsufficient({ score: null, category: 'GOOD', data_sufficiency: 'SUFFICIENT' })).toBe(true);

@@ -88,7 +88,7 @@ def test_full_reset_flow_revokes_sessions_and_token_is_single_use(client, monkey
 
     # Reused token rejected with the generic error.
     r = client.post("/api/v1/auth/reset-password",
-                    json={"token": raw_token, "new_password": "Another@3"})
+                    json={"token": raw_token, "new_password": "Another@3456"})
     assert r.status_code == 422
     # Old access token revoked immediately (token_version), old refresh
     # family revoked, old password dead, new password works.
@@ -306,6 +306,6 @@ def test_change_password_revokes_access_token(client):
                     change_password_if_required=False)
     headers = {"Authorization": f"Bearer {session['access_token']}"}
     r = client.post("/api/v1/auth/change-password", headers=headers, json={
-        "current_password": "OldPassword@1", "new_password": "Changed@123"})
+        "current_password": "OldPassword@1", "new_password": "Changed@1234"})
     assert r.status_code == 200, r.text
     assert client.get("/api/v1/auth/me", headers=headers).status_code == 401

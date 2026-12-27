@@ -346,10 +346,10 @@ def assert_grade_out(g, ctx="grade"):
     assert_bool(g["is_active"], ctx)
     assert isinstance(g["reference_photos"], list)
     for p in g["reference_photos"]:
-        assert_keys(p, {"id", "object_key", "caption", "content_type",
+        assert_keys(p, {"id", "download_url", "caption", "content_type",
                         "part_id", "area_id"}, f"{ctx}.reference_photo")
         assert_uuid(p["id"], ctx)
-        assert isinstance(p["object_key"], str)
+        assert isinstance(p["download_url"], str)
         assert isinstance(p["content_type"], str)
 
 
@@ -629,7 +629,12 @@ _PROTECTED = sorted(openapi_operations() - PUBLIC_ROUTES)
                          ids=[f"{m} {p}" for m, p in _PROTECTED])
 def test_unauthenticated_returns_401_envelope(client, method, path):
     resp = client.request(method, concrete(path))
-    assert_error(resp, 401, "UNAUTHENTICATED")
+    if path == "/api/v1/photos/{photo_id}/content":
+        # SEC-FPA-026: signed-URL route; unsigned + unauthenticated +
+        # nonexistent photo -> 404 envelope (no existence oracle).
+        assert_error(resp, 404, "NOT_FOUND")
+    else:
+        assert_error(resp, 401, "UNAUTHENTICATED")
 
 
 @pytest.mark.parametrize("method,path", sorted(PUBLIC_ROUTES),
@@ -921,7 +926,7 @@ def test_password_reset_and_push_unregister_shape(client, tokens):
                  422, "VALIDATION_ERROR")
     # Reset with an unknown token: generic 422, no oracle.
     assert_error(client.post("/api/v1/auth/reset-password", json={
-        "token": "contract-unknown-token", "new_password": "NewPass@456"}),
+        "token": "contract-unknown-token", "new_password": "NewPass@4567"}),
         422, "VALIDATION_ERROR")
     # Reset success shape: seed a reset token row directly (email delivery
     # is out of contract scope; flow is pinned in test_password_reset_push).
@@ -974,11 +979,11 @@ def test_change_password_shape(client, tokens):
         "/api/v1/auth/change-password",
         headers={"Authorization": f"Bearer {session['access_token']}"},
         json={"current_password": "ChangeMe@123",
-              "new_password": "NewPass@456"}))
+              "new_password": "NewPass@4567"}))
     # Old password dead, new password works.
     assert_error(client.post("/api/v1/auth/login", json={
         "username": username, "password": "ChangeMe@123"}), 401)
-    assert_token_response(login(client, username, "NewPass@456"))
+    assert_token_response(login(client, username, "NewPass@4567"))
 
 
 # ============================================================ users / RBAC
@@ -1084,7 +1089,7 @@ def test_machines_crud_and_qr_label_shape(client, tokens):
     assert page["total"] >= 41
     for m in page["data"]:
         assert_machine_out(m, "machines[]")
-        assert m["qr_payload"], "list view carries QR payload for scanning"
+        assert m["qr_payload"] is None, "SEC-FPA-021: inspector list hides QR"
 
     created = make_machine(client, tokens)
     assert_machine_out(created, "POST /machines")
@@ -1515,6 +1520,21 @@ def test_review_queue_review_close_revisions_shape(client, tokens):
                                  "CANCELLED"}
         assert_iso(rev["created_at"], "revision.created_at")
 
+    # SEC-FPA-019: disposition of the original is blocked while its
+    # correction revision is open.
+    assert_error(client.post(
+        f"/api/v1/inspections/{insp['id']}/reviews",
+        headers=auth(tokens, "qe01"),
+        json={"action": "APPROVE", "comment": "contract: too soon"}),
+        409, "CONFLICT")
+
+    # Approve + close shape on a fresh submitted inspection.
+    insp = make_draft(client, tokens)
+    version, _ = complete_draft(client, tokens, insp, grade_code="B")
+    assert_ok(client.post(
+        f"/api/v1/inspections/{insp['id']}/submit",
+        headers=auth(tokens, "inspector01"),
+        json={"expected_version": version}))
     approved = assert_ok(client.post(
         f"/api/v1/inspections/{insp['id']}/reviews",
         headers=auth(tokens, "qe01"),
@@ -1536,7 +1556,7 @@ def test_review_queue_review_close_revisions_shape(client, tokens):
     assert_inspection_out(detail, "closed inspection")
     assert detail["status"] == "CLOSED"
     assert {r["action"] for r in detail["reviews"]} >= {
-        "REQUEST_REVISION", "APPROVE", "CLOSE"}
+        "APPROVE", "CLOSE"}
 
 
 @contract_case("POST", "/api/v1/inspections/{inspection_id}/photos")
@@ -1584,7 +1604,17 @@ def test_photo_lifecycle_shape(client, tokens):
         f"/api/v1/photos/{created['id']}/download-url",
         headers=auth(tokens, "qe01"))).json()
     assert_download_url(url_body, "photo download-url")
-    assert url_body["url"] == f"/api/v1/photos/{created['id']}/content"
+    # SEC-FPA-026: genuinely signed + expiring URL, not the bare path.
+    assert re.fullmatch(
+        rf"/api/v1/photos/{created['id']}/content\?exp=\d+&sig=[0-9a-f]{{64}}",
+        url_body["url"]), url_body["url"]
+    # The signed URL serves the bytes without an auth header...
+    signed = assert_ok(client.get(url_body["url"]))
+    assert signed.content == PNG_1PX
+    # ...while a tampered signature does not.
+    assert_error(client.get(url_body["url"][:-1] + (
+        "0" if url_body["url"][-1] != "0" else "1")), 401,
+        "UNAUTHENTICATED")
 
     content = assert_ok(client.get(f"/api/v1/photos/{created['id']}/content",
                                    headers=auth(tokens, "qe01")))
@@ -1920,9 +1950,9 @@ def test_sync_shape(client, tokens):
     assert len(ref["machines"]) >= 41
     for m in ref["machines"]:
         assert_machine_out(m, "ref.machines[]")
-    # Offline sync needs QR payloads for the seeded fleet; a machine whose
-    # QR was revoked earlier in this module legitimately has none.
-    assert sum(1 for m in ref["machines"] if m["qr_payload"]) >= 41
+    # SEC-FPA-021: offline sync does not carry QR payloads to
+    # read-only roles (scan validates against the printed label).
+    assert all(m["qr_payload"] is None for m in ref["machines"])
     for p in ref["parts"]:
         assert_part_out(p, "ref.parts[]")
     assert [g["code"] for g in ref["grades"]] == ["A", "B", "C"]
@@ -1970,8 +2000,10 @@ def test_unknown_request_fields_rejected(client, tokens):
                       headers=auth(tokens, "inspector01"), json={
                           "barcodes": [{"barcode_type": "INTERNAL",
                                         "value": uniq("BC"),
-                                        "bogus": True}]})
-    assert_error(resp, 422, "VALIDATION_ERROR")
+                                        "bogus": True}],
+                          "expected_version": insp["version"]})
+    err = assert_error(resp, 422, "VALIDATION_ERROR")
+    assert "bogus" in str(err["details"]["fields"])
     # ...but the mobile round-trip field validation_status (merged into
     # draft.barcodes by barcode-verify, re-sent at submit) is a declared
     # field: accepted, ignored, and recomputed by the server.
@@ -1980,7 +2012,8 @@ def test_unknown_request_fields_rejected(client, tokens):
                           "barcodes": [{"barcode_type": "INTERNAL",
                                         "value": uniq("BC"),
                                         "scan_source": "SCAN",
-                                        "validation_status": "VALID"}]})
+                                        "validation_status": "VALID"}],
+                          "expected_version": insp["version"]})
     body = assert_ok(resp).json()
     assert body["barcodes"][0]["validation_status"] in {
         "VALID", "INVALID_FORMAT", "DUPLICATE_WARNING"}
@@ -2084,7 +2117,8 @@ def test_cursor_pages_report_has_more_truthfully(client, tokens):
         assert_ok(client.put(f"/api/v1/inspections/{insp['id']}/barcodes",
                              headers=auth(tokens, "inspector01"), json={
                                  "barcodes": [{"barcode_type": "INTERNAL",
-                                               "value": shared}]}))
+                                               "value": shared}],
+                                 "expected_version": insp["version"]}))
         ids.append(insp["id"])
     b1 = assert_ok(client.post(
         f"/api/v1/inspections/barcode-lookup?value={shared}&limit=1",
@@ -2608,7 +2642,12 @@ def test_gauge_lifecycle_shape(client, tokens):
     assert renewal["gauge"]["calibration_status"] == "VALID"
     assert renewal["gauge"]["certificate_number"] == renewal["certificate_number"]
 
-    pdf = b"%PDF-1.4\n% contract certificate\n"
+    from reportlab.pdfgen import canvas
+    _buf = io.BytesIO()
+    _c = canvas.Canvas(_buf)
+    _c.drawString(72, 720, "contract certificate")
+    _c.save()
+    pdf = _buf.getvalue()
     cert_url = (f"/api/v1/gauges/{created['id']}"
                 f"/calibrations/{renewal['id']}/certificate")
     uploaded = assert_ok(client.post(
@@ -2617,7 +2656,8 @@ def test_gauge_lifecycle_shape(client, tokens):
     assert uploaded["id"] == renewal["id"]
     cert = uploaded["certificate"]
     assert_keys(cert, {"file_name", "content_type", "size_bytes", "sha256",
-                       "download_url"}, "certificate")
+                       "version", "download_url"}, "certificate")
+    assert cert["version"] == 1  # SEC-FPA-029 certificate versioning
     assert cert["content_type"] == "application/pdf"
     assert cert["size_bytes"] == len(pdf)
     assert re.fullmatch(r"[0-9a-f]{64}", cert["sha256"])

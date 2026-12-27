@@ -310,28 +310,69 @@ export function aes256CtrCrypt(key: Uint8Array, iv: Uint8Array, data: Uint8Array
   return out;
 }
 
-// ------------------------------------------------------- record envelope v2
-export interface EncryptedEnvelope { v: 2; iv: string; ct: string; mac: string; }
+// ------------------------------------------------------- record envelope
+// v3 (SEC-FPA-031): the MAC is bound to the record identity (AAD — the
+// storage key, e.g. 'fpa_drafts_v1'), so a ciphertext copied/swapped
+// into a different record slot fails verification instead of being
+// trusted as that record. v2 envelopes (no AAD) are still readable for
+// migration: storage.ts re-writes them as v3 on first read. New writes
+// are always v3.
+export interface EncryptedEnvelope {
+  v: 2 | 3; iv: string; ct: string; mac: string; aad?: string;
+}
 export const isEnvelope = (x: unknown): x is EncryptedEnvelope => {
   const e = x as Partial<EncryptedEnvelope> | null;
-  return !!e && typeof e === 'object' && e.v === 2 &&
-    typeof e.iv === 'string' && typeof e.ct === 'string' && typeof e.mac === 'string';
+  return !!e && typeof e === 'object' && (e.v === 2 || e.v === 3) &&
+    typeof e.iv === 'string' && typeof e.ct === 'string' &&
+    typeof e.mac === 'string' &&
+    (e.v === 2 || typeof e.aad === 'string');
 };
 const DOMAIN = utf8Encode('fpa-offline-v2');
+const DOMAIN_V3 = utf8Encode('fpa-offline-v3');
 const derive = (master: Uint8Array, label: string) => hmacSha256(master, utf8Encode(label));
+/** Length-prefixed AAD so field boundaries can never be smuggled. */
+const aadBytes = (aad: string): Uint8Array => {
+  const b = utf8Encode(aad);
+  const len = new Uint8Array(4);
+  new DataView(len.buffer).setUint32(0, b.length);
+  return concat(len, b);
+};
 
-export function encryptToEnvelope(masterKey: Uint8Array, plaintext: string): EncryptedEnvelope {
+export function encryptToEnvelope(
+  masterKey: Uint8Array, plaintext: string, aad = '',
+): EncryptedEnvelope {
   if (masterKey.length !== 32) throw new Error('master key must be 32 bytes');
   const iv = randomBytes(16); // throws (fail closed) without a CSPRNG
   const ct = aes256CtrCrypt(derive(masterKey, 'fpa-offline-enc-v2'), iv, utf8Encode(plaintext));
-  const mac = hmacSha256(derive(masterKey, 'fpa-offline-mac-v2'), concat(DOMAIN, iv, ct));
-  return { v: 2, iv: base64Encode(iv), ct: base64Encode(ct), mac: base64Encode(mac) };
+  const mac = hmacSha256(
+    derive(masterKey, 'fpa-offline-mac-v2'),
+    concat(DOMAIN_V3, aadBytes(aad), iv, ct));
+  return {
+    v: 3, aad, iv: base64Encode(iv), ct: base64Encode(ct),
+    mac: base64Encode(mac),
+  };
 }
-export function decryptEnvelope(masterKey: Uint8Array, env: EncryptedEnvelope): string {
+/** Decrypt an envelope. When `expectedAad` is given, a v3 envelope
+ * bound to any other identity is rejected (SEC-FPA-031 record swap).
+ * Legacy v2 envelopes carry no identity and verify the old way; the
+ * caller (storage.ts) migrates them to v3 immediately after reading. */
+export function decryptEnvelope(
+  masterKey: Uint8Array, env: EncryptedEnvelope, expectedAad?: string,
+): string {
   if (masterKey.length !== 32) throw new Error('master key must be 32 bytes');
   const iv = base64Decode(env.iv); const ct = base64Decode(env.ct); const mac = base64Decode(env.mac);
   if (iv.length !== 16) throw new IntegrityError();
-  const expected = hmacSha256(derive(masterKey, 'fpa-offline-mac-v2'), concat(DOMAIN, iv, ct));
+  let expected: Uint8Array;
+  if (env.v === 3) {
+    if (expectedAad !== undefined && env.aad !== expectedAad) {
+      throw new IntegrityError();
+    }
+    expected = hmacSha256(
+      derive(masterKey, 'fpa-offline-mac-v2'),
+      concat(DOMAIN_V3, aadBytes(env.aad ?? ''), iv, ct));
+  } else {
+    expected = hmacSha256(derive(masterKey, 'fpa-offline-mac-v2'), concat(DOMAIN, iv, ct));
+  }
   if (!timingSafeEqual(expected, mac)) throw new IntegrityError();
   return utf8Decode(aes256CtrCrypt(derive(masterKey, 'fpa-offline-enc-v2'), iv, ct));
 }

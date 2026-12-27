@@ -23,6 +23,24 @@ describe('TV 16:9 one-screen fit', () => {
   });
 });
 
+describe('DEF-012 TV tile text truncation at 1440x900', () => {
+  it('count-tile labels wrap, never nowrap/ellipsis ("Under Inspectio")', () => {
+    expect(tvCss).toContain('.tv-count span{font-size:clamp(11px,1.55vh,18px)');
+    expect(tvCss).not.toMatch(/\.tv-count span\{[^}]*nowrap/);
+    expect(tvCss).not.toMatch(/\.tv-count span\{[^}]*ellipsis/);
+    expect(baseCss).not.toMatch(/\.tv-count span\{white-space:nowrap/);
+    // Tiles can shrink below content width instead of clipping text.
+    expect(tvCss).toContain('grid-template-columns:repeat(6,minmax(0,1fr))');
+    expect(baseCss).toContain('grid-template-columns:repeat(6,minmax(0,1fr))');
+  });
+  it('machine cards are wide enough and status labels wrap balanced', () => {
+    expect(tvCss).toContain('minmax(clamp(118px,9vw,168px),1fr)');
+    expect(tvCss).toMatch(/\.tv-machine span\{[^}]*white-space:normal/);
+    expect(tvCss).toContain('text-wrap:balance');
+    expect(tvSrc).toContain('<span>Under Inspection</span>');
+  });
+});
+
 describe('TV machine counts 29/7/5 = 41', () => {
   const payload = {
     machine_total: 41,

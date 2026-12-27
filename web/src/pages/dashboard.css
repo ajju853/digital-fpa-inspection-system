@@ -1,0 +1,103 @@
+/* Dashboard — Obsidian Lime (part B, PDF p-04). Scoped under .dash-*;
+   charcoal cards here so the page is correct with or without the
+   global obsidian tokens (agent A). */
+
+/* ---------- segmented range toggle: charcoal track, white active pill ---------- */
+.dash-segmented{display:inline-flex;gap:2px;padding:3px;border-radius:999px;max-width:100%;
+  background:#171717;border:1px solid #2A2A2A}
+.dash-segmented button{appearance:none;border:none;background:transparent;cursor:pointer;
+  padding:7px 16px;border-radius:999px;font:inherit;font-size:13px;font-weight:650;
+  color:#A3A3A3;white-space:nowrap;font-variant-numeric:tabular-nums;
+  transition:background .18s ease,color .18s ease}
+.dash-segmented button:hover{color:#F5F5F0}
+.dash-segmented button.active{background:#fff;color:#0A0A0A;
+  box-shadow:0 2px 8px -2px rgba(0,0,0,.6)}
+.dash-segmented button:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(220,255,0,.55)}
+
+/* ---------- acid-lime hero bento ---------- */
+.dash-hero{background:#DCFF00;color:#0A0A0A;border-radius:28px;
+  padding:22px 22px 18px;margin-bottom:18px;font-variant-numeric:tabular-nums;
+  box-shadow:0 24px 48px -24px rgba(220,255,0,.28)}
+.dash-hero-head{display:flex;align-items:flex-start;justify-content:space-between;
+  gap:16px;flex-wrap:wrap;margin-bottom:16px}
+.dash-hero-eyebrow{font-size:11.5px;font-weight:800;letter-spacing:.14em;
+  text-transform:uppercase;color:rgba(10,10,10,.72)}
+.dash-hero-total{appearance:none;border:none;background:none;cursor:pointer;
+  font:inherit;padding:0;margin-top:2px;color:#0A0A0A;text-align:left;
+  font-size:56px;font-weight:850;letter-spacing:-.04em;line-height:1;
+  font-variant-numeric:tabular-nums}
+.dash-hero-total:focus-visible{outline:none;border-radius:12px;
+  box-shadow:0 0 0 3px rgba(10,10,10,.7)}
+.dash-hero-pass{display:flex;align-items:center;gap:14px;margin-left:auto}
+.dash-hero-pass-text{display:flex;flex-direction:column;align-items:flex-end;gap:1px}
+.dash-hero-pass-label{font-size:13px;font-weight:750;color:rgba(10,10,10,.78)}
+.dash-hero-pass-value{font-size:30px;font-weight:850;letter-spacing:-.03em;line-height:1.05}
+.dash-hero-pass-sub{font-size:12px;font-weight:600;color:rgba(10,10,10,.66)}
+.dash-hero-arrow{appearance:none;border:none;cursor:pointer;flex:0 0 auto;
+  width:46px;height:46px;border-radius:50%;background:#0A0A0A;color:#DCFF00;
+  display:grid;place-items:center;transition:transform .18s ease}
+.dash-hero-arrow:hover{transform:translate(2px,-2px)}
+.dash-hero-arrow:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(10,10,10,.55)}
+
+/* pure-white subcards */
+.dash-subcards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.dash-subcard{appearance:none;border:none;cursor:pointer;font:inherit;text-align:left;
+  background:#fff;color:#0A0A0A;border-radius:18px;padding:16px 18px 14px;
+  display:flex;flex-direction:column;gap:4px;min-width:0;height:100%;
+  font-variant-numeric:tabular-nums;box-shadow:0 10px 24px -16px rgba(10,10,10,.45);
+  transition:transform .18s ease,box-shadow .18s ease}
+.dash-subcard:hover{transform:translateY(-2px);
+  box-shadow:0 16px 30px -16px rgba(10,10,10,.5)}
+.dash-subcard:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(10,10,10,.75)}
+.dash-subcard-label{display:flex;align-items:center;gap:7px;font-size:13px;
+  font-weight:700;color:var(--kpi-color,#0A0A0A);min-width:0;overflow-wrap:anywhere}
+.dash-subcard-icon{display:grid;place-items:center;flex:0 0 auto}
+.dash-subcard-value{font-size:36px;font-weight:850;letter-spacing:-.035em;line-height:1.1;
+  font-variant-numeric:tabular-nums}
+.dash-subcard-sub{font-size:12.5px;font-weight:550;color:#737373;
+  overflow-wrap:anywhere;margin-top:auto}
+.dash-subcard-sub .dash-rate{color:#079455;font-weight:750}
+
+/* ---------- charcoal bento cards / charts ---------- */
+.dash-bento{min-width:0}
+.dash-card{background:#141414;border:1px solid #262626;color:#F5F5F0;
+  border-radius:24px;min-width:0;overflow:hidden;box-shadow:none}
+.dash-card h2{color:#F5F5F0}
+.dash-card .card-head{flex-wrap:wrap}
+.dash-card .card-head .sub,.dash-card .muted{color:#A3A3A3}
+.dash-card a{color:#DCFF00}
+.dash-card .mini-row{border-color:#262626}
+.dash-card .feed-item{color:#F5F5F0;border-color:#262626;background:transparent}
+.dash-card .meta-grid .k{color:#A3A3A3}
+.dash-card .meta-grid .v{color:#F5F5F0}
+.dash-card .avatar{background:#DCFF00;color:#0A0A0A}
+.dash-legend{display:flex;gap:6px;flex-wrap:wrap}
+.dash-card .pill{background:#1F1F1F;border:1px solid #2E2E2E;color:#D4D4D4}
+.dash-card .pill-ok .pill-dot{background:#DCFF00}
+.dash-card .pill-ng .pill-dot{background:#FF3B30}
+.dash-card .pill-warn .pill-dot{background:#FFB020}
+.dash-donut-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;pointer-events:none;text-align:center;padding:0 34px;color:#F5F5F0}
+.dash-donut-value{font-size:30px;font-weight:850;letter-spacing:-.03em;line-height:1.1;
+  font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.dash-donut-label{font-size:12px;font-weight:700;letter-spacing:.09em;color:#A3A3A3}
+.dash-breakdown-pct{min-width:52px;text-align:right;font-variant-numeric:tabular-nums}
+.dash-okng{display:flex;height:10px;border-radius:999px;overflow:hidden;background:#262626}
+.dash-okng>div{min-width:0;transition:width .7s ease}
+.dash-num{font-variant-numeric:tabular-nums}
+
+/* ---------- responsive: no overflow at any width ---------- */
+@media(max-width:1180px){.dash-subcards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){
+  .dash-hero{border-radius:24px;padding:18px 16px 14px}
+  .dash-hero-total{font-size:42px}
+  .dash-subcards{gap:10px}
+  .dash-subcard{padding:14px}
+  .dash-subcard-value{font-size:28px}
+  .dash-segmented{display:flex;width:100%}
+  .dash-segmented button{flex:1 1 0;padding:7px 6px}
+}
+@media(max-width:400px){.dash-subcards{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){
+  .dash-segmented button,.dash-okng>div,.dash-subcard,.dash-hero-arrow{transition:none}
+}

@@ -17,6 +17,16 @@ npm run export:web   # web bundle (size evidence)
 ```
 Default API base: `http://localhost:8000/api/v1` (override `EXPO_PUBLIC_API_URL`
 or in-app Settings; Android emulator use `http://10.0.2.2:8000/api/v1`).
+**Dev LAN workflow (SEC-FPA-001):** pointing a phone at a backend on your
+PC over Wi-Fi (e.g. `http://192.168.1.20:8000/api/v1`) works only in
+development builds (`__DEV__`: Expo Go / dev client), where
+`validateServerUrl` allows http to LAN addresses. Production builds are
+HTTPS-only (loopback/emulator alias excepted), Android cleartext traffic
+is disabled (`usesCleartextTraffic: false`) and iOS ATS arbitrary loads
+are off — a production build pointed at an http LAN server will refuse
+it by design; use an HTTPS endpoint (reverse proxy / tunnel with TLS)
+for staging. Changing the server host in Settings always requires an
+explicit confirmation naming the old/new hosts, including before login.
 Demo users (backend seed): admin / inspector01 / qe01 / qm01 · `ChangeMe@123`.
 
 ## Offline-first
@@ -30,8 +40,19 @@ APPROVED"; status comes only from server response. Photos compress to
 ## Security (Ajju instruction 2026-12-26)
 - Tokens ONLY in SecureStore (Keychain/Keystore, `WHEN_UNLOCKED_THIS_DEVICE_ONLY`);
   never AsyncStorage. Web fallback: tab-scoped `sessionStorage`.
-- No secrets/API keys hardcoded; server URL is config. HTTPS enforced for
-  non-local servers (`validateServerUrl`); credential-bearing URLs rejected.
+- No secrets/API keys hardcoded; server URL is config. HTTPS enforced in
+  production (`validateServerUrl`, SEC-FPA-001; http LAN is dev-build
+  only); credential-bearing URLs rejected; host changes need explicit
+  confirmation even pre-login.
+- Offline records: AES-256-CTR + HMAC envelope v3 with the MAC bound to
+  the storage key (AAD, SEC-FPA-031); plaintext sensitive records are
+  rejected, never trusted (SEC-FPA-013); legacy v2 envelopes migrate.
+- Photo evidence: encrypted vault files are MAC-bound to the photo id;
+  raw camera/picker/manipulator cache copies are deleted after vaulting
+  (SEC-FPA-015). Server photos load with Bearer auth only on the API
+  origin (SEC-FPA-027). Deep-link params are allowlisted
+  (`src/lib/deeplink.ts`, SEC-FPA-030). Sync never blind-retries a 409
+  over a concurrent server edit (SEC-FPA-003).
 - TLS: relies on OS trust store + server TLS (backend CSP/HSTS). Certificate
   pinning is NOT implemented — future ADR if plant requires it (needs cert
   rotation process first).

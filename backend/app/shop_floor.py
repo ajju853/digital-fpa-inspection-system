@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 from . import models
 from .database import Base, get_db
 from .deps import get_current_user
+from .gauge_service import today_ist
 from .schemas import utc_iso
 
 router = APIRouter(tags=["shop-floor"])
@@ -109,14 +110,17 @@ def _unavailable_section() -> dict:
 
 def _expired_gauge_section(db: Session) -> dict:
     """Active gauges past calibration due date (expired from day after
-    due date, matching app/gauge_service.py). Defensive if absent."""
+    due date, matching app/gauge_service.py). The date is plant-local
+    Asia/Kolkata (DEF-001): during Shift C 00:00-05:30 IST the UTC
+    date still lags a day and would hide newly-expired gauges.
+    Defensive if absent."""
     try:
         from .gauge_models import Gauge
     except Exception:
         return _unavailable_section()
     if "gauges" not in Base.metadata.tables:
         return _unavailable_section()
-    today = datetime.now(timezone.utc).date()
+    today = today_ist()
     query = (db.query(Gauge)
              .filter(Gauge.is_active.is_(True),
                      Gauge.calibration_due_date.isnot(None),

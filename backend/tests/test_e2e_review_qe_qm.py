@@ -293,24 +293,20 @@ def test_four_eyes_qe_and_qm_own_records(client, tokens):
 
 
 def test_four_eyes_setting_off_allows_self_review(client, tokens):
+    # SEC-FPA-006: an Administrator alone can no longer disable
+    # four-eyes (that was a plant-wide self-approval bypass); QM
+    # cannot either (settings:read only). Self-review stays blocked.
     insp, _ = _submitted(client, tokens, "ASM-03", user="qe01", grade="B")
-    # Only Administrator (settings:manage) may flip the rule; QM cannot.
     assert client.patch("/api/v1/settings/review.four_eyes",
                         headers=auth(tokens, "qm01"),
                         json={"value": False}).status_code == 403
-    try:
-        r = client.patch("/api/v1/settings/review.four_eyes",
-                         headers=auth(tokens, "admin"),
-                         json={"value": False})
-        assert r.status_code == 200, r.text
-        resp = _review(client, tokens, insp["id"], "APPROVE", user="qe01",
-                       comment="four-eyes disabled by admin policy")
-        assert resp.status_code == 200, resp.text
-    finally:
-        r = client.patch("/api/v1/settings/review.four_eyes",
-                         headers=auth(tokens, "admin"),
-                         json={"value": True})
-        assert r.status_code == 200, r.text
+    r = client.patch("/api/v1/settings/review.four_eyes",
+                     headers=auth(tokens, "admin"),
+                     json={"value": False})
+    assert r.status_code == 403, r.text
+    resp = _review(client, tokens, insp["id"], "APPROVE", user="qe01",
+                   comment="self review attempt")
+    assert resp.status_code == 403, resp.text
 
 
 # ------------------------------------------------------------------ comment

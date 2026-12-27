@@ -11,13 +11,13 @@ from . import models, schemas
 from .config import get_settings
 from .database import get_db
 from .deps import ApiError, get_current_user, require_permission
-from .security import parse_qr_payload, qr_payload
+from .security import escape_like, parse_qr_payload, qr_payload
 from .schemas import utc_iso
 from .serializers import (area_out, checkpoint_version_out, grade_out,
                           machine_out, part_out, resolve_template_version,
                           template_version_out)
 from .services import audit, is_placeholder_label, is_production_env, utcnow
-from .upload_validation import InvalidImageError, validate_image_bytes
+from .upload_validation import InvalidImageError, sanitize_image_bytes
 
 router = APIRouter(tags=["master"])
 settings = get_settings()
@@ -56,14 +56,15 @@ def list_machines(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, l
     if is_active is not None:
         query = query.filter(models.Machine.is_active.is_(is_active))
     if q:
-        like = f"%{q}%"
-        query = query.filter((models.Machine.code.ilike(like)) | (models.Machine.name.ilike(like)))
+        like = f"%{escape_like(q)}%"
+        query = query.filter((models.Machine.code.ilike(like, escape="\\")) |
+                             (models.Machine.name.ilike(like, escape="\\")))
     if limit is not None:  # alias, see docs/API-PAGINATION.md
         page_size = limit
     total = query.count()
     rows = (query.order_by(models.Machine.code)
             .offset((page - 1) * page_size).limit(page_size).all())
-    return {"data": [machine_out(db, m, include_qr=True) for m in rows],
+    return {"data": [machine_out(db, m, include_qr=True, viewer=user) for m in rows],
             "total": total, "page": page, "page_size": page_size}
 
 
@@ -87,7 +88,7 @@ def create_machine(body: schemas.MachineCreate, response: Response,
     db.commit()
     db.refresh(m)
     response.headers["Location"] = f"/api/v1/machines/{m.id}"
-    return machine_out(db, m, include_qr=True)
+    return machine_out(db, m, include_qr=True, viewer=user)
 
 
 @router.get("/machines/{machine_id}", response_model=schemas.MachineOut)
@@ -98,7 +99,7 @@ def get_machine(machine_id: uuid.UUID,
          .filter(models.Machine.id == machine_id, models.Machine.deleted_at.is_(None)).first())
     if not m:
         raise ApiError(404, "NOT_FOUND", "Machine not found")
-    return machine_out(db, m, include_qr=True)
+    return machine_out(db, m, include_qr=True, viewer=user)
 
 
 @router.patch("/machines/{machine_id}", response_model=schemas.MachineOut)
@@ -125,7 +126,7 @@ def patch_machine(machine_id: uuid.UUID, body: schemas.MachinePatch,
           after=body.model_dump(exclude_unset=True, mode="json"))
     db.commit()
     db.refresh(m)
-    return machine_out(db, m, include_qr=True)
+    return machine_out(db, m, include_qr=True, viewer=user)
 
 
 @router.delete("/machines/{machine_id}", response_model=schemas.MachineOut)
@@ -142,7 +143,7 @@ def delete_machine(machine_id: uuid.UUID,
     db.refresh(m)
     # Standardized with user deactivate: return the updated object
     # (message kept for backward compatibility).
-    return {**machine_out(db, m, include_qr=True),
+    return {**machine_out(db, m, include_qr=True, viewer=user),
             "message": "Machine deactivated (soft delete; history preserved)"}
 
 
@@ -161,7 +162,7 @@ def replace_qr(machine_id: uuid.UUID,
     audit(db, user, "MACHINE_QR_REPLACED", "machine", m.id)
     db.commit()
     db.refresh(m)
-    return machine_out(db, m, include_qr=True)
+    return machine_out(db, m, include_qr=True, viewer=user)
 
 
 @router.post("/machines/{machine_id}/qr-codes/{qr_id}/revoke", response_model=schemas.MessageOut)
@@ -207,7 +208,7 @@ def validate_qr(body: schemas.QrValidateRequest,
             .filter(models.Inspection.machine_id == machine.id,
                     models.Inspection.submitted_at.is_not(None))
             .order_by(models.Inspection.submitted_at.desc()).first())
-    return {"machine": machine_out(db, machine, include_qr=True),
+    return {"machine": machine_out(db, machine, include_qr=True, viewer=user),
             "applicable_template": ({"template_id": str(tv.template_id),
                                      "template_version_id": str(tv.id),
                                      "version_number": tv.version_number} if tv else None),
@@ -246,8 +247,9 @@ def list_parts(page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=2
     query = (db.query(models.Part).options(joinedload(models.Part.revisions))
              .filter(models.Part.deleted_at.is_(None)))
     if q:
-        like = f"%{q}%"
-        query = query.filter((models.Part.part_number.ilike(like)) | (models.Part.name.ilike(like)))
+        like = f"%{escape_like(q)}%"
+        query = query.filter((models.Part.part_number.ilike(like, escape="\\")) |
+                             (models.Part.name.ilike(like, escape="\\")))
     total = query.count()
     rows = query.order_by(models.Part.part_number).offset((page - 1) * page_size).limit(page_size).all()
     return {"data": [part_out(p) for p in rows], "total": total,
@@ -617,8 +619,10 @@ def upload_reference_photo(grade_id: uuid.UUID, response: Response,
         raise ApiError(422, "VALIDATION_ERROR", "Only JPEG/PNG/WebP images allowed",
                        {"fields": {"file": ["invalid content type"]}})
     # FPA-QA-011: magic must match the declared type + full decode.
+    # SEC-FPA-014: EXIF/GPS/metadata stripped on ingest; the stored
+    # bytes (and sha256 below) are the sanitized ones.
     try:
-        validate_image_bytes(content, file.content_type)
+        content = sanitize_image_bytes(content, file.content_type)
     except InvalidImageError:
         raise ApiError(422, "VALIDATION_ERROR", "File content is not a valid image",
                        {"fields": {"file": ["invalid image content"]}})
@@ -642,7 +646,7 @@ def upload_reference_photo(grade_id: uuid.UUID, response: Response,
     db.add(photo)
     db.flush()
     audit(db, user, "REFERENCE_PHOTO_UPLOADED", "surface_grade", g.id,
-          after={"object_key": object_key})
+          after={"photo_id": str(photo.id)})
     db.commit()
     db.refresh(g)
     response.headers["Location"] = (
@@ -686,5 +690,17 @@ def delete_reference_photo(grade_id: uuid.UUID, photo_id: uuid.UUID,
     p.is_active = False
     audit(db, user, "REFERENCE_PHOTO_DEACTIVATED", "surface_grade", grade_id,
           after={"photo_id": str(photo_id)})
+    object_key = p.object_key
     db.commit()
+    # SEC-FPA-028: delete the bytes too, not just the row flag — a
+    # deactivated reference must not linger in storage. Object keys are
+    # content-addressed (sha256) and may be shared by another grade's
+    # still-active photo; only remove when no active row references it.
+    still_used = (db.query(models.ReferencePhoto)
+                  .filter_by(object_key=object_key, is_active=True).first())
+    if not still_used:
+        try:
+            os.remove(os.path.join(settings.storage_dir, object_key))
+        except FileNotFoundError:
+            pass
     return {"message": "Reference photo deactivated"}

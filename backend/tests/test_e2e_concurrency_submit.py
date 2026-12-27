@@ -111,7 +111,8 @@ def test_concurrent_idempotent_creates_exactly_one(client, tokens):
                              json=payload) for _ in range(N)]
     responses = _parallel(jobs)
     codes = [r.status_code for r in responses]
-    assert all(code in (201, 409) for code in codes), codes
-    created_ids = {r.json()["id"] for r in responses
-                   if r.status_code == 201}
+    # SEC-FPA-019: losers replay the winner — all 201, one record,
+    # never a 409 for asking for exactly what the winner created.
+    assert codes == [201] * N, codes
+    created_ids = {r.json()["id"] for r in responses}
     assert len(created_ids) == 1, created_ids

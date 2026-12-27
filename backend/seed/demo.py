@@ -37,7 +37,7 @@ from app import models
 from app.database import Base
 from app.security import hash_password
 from app.seed import seed as base_seed
-from app.services import calculate_status, inputs_hash
+from app.services import calculate_status, evaluate_checkpoint, inputs_hash
 
 RNG_SEED = 20261226
 DEMO_PASSWORD = "Demo@12345"  # synthetic test credential, demo DB only
@@ -215,6 +215,29 @@ def generate(db, target_inspections=5000, storage_dir="./storage-demo", now=None
     inspectors = users["INSPECTOR"]
     qes = users["QUALITY_ENGINEER"]
 
+    # Repair pass: generate() called through the app SessionLocal
+    # (autoflush=False) used to leave submitted demo checkpoints at
+    # verdict=UNSET (relationship lazy-load saw no unflushed rows), so
+    # dashboard OK/NG + NG pareto undercounted the demo dataset.
+    # Recompute verdicts for already-seeded submitted demo rows only.
+    verdicts_repaired = 0
+    stale = (db.query(models.InspectionCheckpoint)
+             .join(models.Inspection,
+                   models.Inspection.id
+                   == models.InspectionCheckpoint.inspection_id)
+             .filter(models.Inspection.template_version_id == tv.id,
+                     models.Inspection.submitted_at.isnot(None),
+                     models.InspectionCheckpoint.verdict == "UNSET",
+                     models.InspectionCheckpoint.result_value.isnot(None))
+             .all())
+    for row in stale:
+        verdict = evaluate_checkpoint(row.snapshot or {}, row.result_value,
+                                      row.numeric_value)
+        if verdict != "UNSET":
+            row.verdict = verdict
+            verdicts_repaired += 1
+    if verdicts_repaired:
+        db.commit()
     existing = (db.query(models.Inspection)
                 .filter(models.Inspection.template_version_id == tv.id).count())
     to_create = max(0, target_inspections - existing)
@@ -288,6 +311,7 @@ def generate(db, target_inspections=5000, storage_dir="./storage-demo", now=None
             k = 1 if rng.random() < 0.7 else rng.randint(2, 4)
             ng_codes = set(rng.sample([c.checkpoint.code for c in cp_versions], k))
         cp_inputs = []
+        cp_rows = []
         for cv in cp_versions:
             code = cv.checkpoint.code
             if scenario in ("DRAFT", "PENDING") and rng.random() < 0.4:
@@ -299,12 +323,14 @@ def generate(db, target_inspections=5000, storage_dir="./storage-demo", now=None
             else:
                 result = "OK"
             snap = snapshot_of(cv)
-            db.add(models.InspectionCheckpoint(
+            cp_row = models.InspectionCheckpoint(
                 inspection_id=insp.id, checkpoint_id=cv.checkpoint_id,
                 checkpoint_version_id=cv.id, snapshot=snap,
                 result_value=result, verdict="UNSET",
                 remark="DEMO NG remark" if result == "NG" else None,
-                created_at=created_at, updated_at=created_at))
+                created_at=created_at, updated_at=created_at)
+            db.add(cp_row)
+            cp_rows.append((code, cp_row))
             cp_inputs.append({"code": code, "snapshot": snap,
                               "result_value": result, "numeric_value": None})
 
@@ -394,8 +420,11 @@ def generate(db, target_inspections=5000, storage_dir="./storage-demo", now=None
                                                   grade_code, 1)
             insp.submitted_at = created_at + timedelta(minutes=rng.randint(5, 90))
             insp.inspection_number = f"FPA-DEMO-{n + 1:06d}"
-            for row in insp.checkpoint_results:
-                row.verdict = result["verdicts"].get(row.checkpoint.code, "UNSET")
+            # Set verdicts on the row objects directly: insp.checkpoint_results
+            # lazy-loads from the DB and misses unflushed rows when the
+            # caller's session has autoflush=False (app SessionLocal).
+            for code, row in cp_rows:
+                row.verdict = result["verdicts"].get(code, "UNSET")
             # Reviews + notifications for review/rejected subset
             if insp.status in ("UNDER_REVIEW", "REJECTED") and rng.random() < 0.6:
                 reviewer = rng.choice(qes)
@@ -428,6 +457,7 @@ def generate(db, target_inspections=5000, storage_dir="./storage-demo", now=None
             "freshness_topup": freshness_topup,
             "latest_inspection_at": latest.isoformat() if latest else None,
             "status_counts_created": status_counts,
+            "verdicts_repaired": verdicts_repaired,
             "users": {k: len(v) for k, v in users.items()},
             "parts": len(revisions), "machines": len(machines)}
 

@@ -86,7 +86,7 @@ export function RepeatDefectWarningPanel({
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
         <Icon name="alert" size={24} color={C.amberDark} />
         <View style={{ flex: 1 }}>
-          <Text style={{ color: C.text, fontWeight: '900', fontSize: 16 }}>
+          <Text style={{ color: C.text, fontWeight: '700', fontSize: 16 }}>
             Previous NG — check carefully
           </Text>
           <Text style={{ color: C.amberDark, fontWeight: '700', marginTop: 1 }}>

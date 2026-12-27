@@ -14,7 +14,7 @@ describe('colour mapping', () => {
     expect(statusTone('REJECTED')).toBe('ng');
     expect(statusTone('PENDING')).toBe('warn');
     expect(statusTone('UNDER_REVIEW')).toBe('warn');
-    expect(statusTone('UNDER_INSPECTION')).toBe('warn');
+    expect(statusTone('UNDER_INSPECTION')).toBe('info'); // distinct from Under Review amber
     expect(statusTone('NONE')).toBe('muted');
     expect(statusTone('INACTIVE')).toBe('muted');
     expect(statusTone('CLOSED')).toBe('muted');
@@ -114,7 +114,7 @@ describe('area counts reconcile + view fallback', () => {
     const counts = { APPROVED: 10, REJECTED: 2, PENDING: 1, UNDER_REVIEW: 3,
       UNDER_INSPECTION: 4, NONE: 5, CLOSED: 1, INACTIVE: 2 };
     expect(areaCountSummary(counts, 28)).toBe(
-      '10 approved · 2 rejected · 4 pending · 4 under inspection · '
+      '10 approved · 2 rejected · 4 pending/under review · 4 under inspection · '
       + '8 no/closed/inactive · 28 machines');
     expect(areaCountSummary({}, 0)).toContain('0 machines');
   });

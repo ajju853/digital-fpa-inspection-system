@@ -26,9 +26,14 @@ Quality configuration (see "Company inputs still needed").
 - **Append-only calibration history.** Certificate number/dates change only
   via `POST /gauges/{id}/calibrations`; gauge PATCH rejects those fields.
   Gauges are soft-deactivated, never hard-deleted.
-- **Certificates** attach per calibration record (PDF/JPEG/PNG, magic-byte
-  validated, ≤10 MB, server-generated object key, SHA-256 kept), following
-  the existing photo-evidence pattern.
+- **Certificates** attach per calibration record (PDF/JPEG/PNG, ≤10 MB,
+  server-generated object key, SHA-256 kept). PDFs are structurally
+  validated (trailer/xref/catalog; active content and encryption
+  rejected), image certificates are decode-verified and EXIF/GPS-stripped.
+  Re-uploading different bytes creates a new certificate **version**
+  (prior file retained; audit log carries before/after SHA-256);
+  re-uploading identical bytes is idempotent. Downloads verify the
+  stored SHA-256 before serving (SEC-FPA-029).
 
 ## Checkpoint configuration (Quality Engineer)
 

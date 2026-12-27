@@ -1,4 +1,6 @@
-/** Screen 19 — Inspection summary with missing-items list */
+/** Screen 19 — Inspection summary with missing-items list.
+ * Obsidian & Acid-Lime: lime stats hero (real counts), white checklist
+ * card with Done/Check pills derived from the draft, lime CTA. */
 import React, { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -7,10 +9,14 @@ import { useApp } from '../src/lib/store';
 import { Inspection } from '../src/lib/types';
 import { Card, EmptyState, GhostButton, PrimaryButton, Screen, StatusPill } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
-import { C, S } from '../src/theme';
-
+import { C, R, S } from '../src/theme';
 import { missingItems } from '../src/lib/completeness';
 import { barcodePhotoStatus } from '../src/lib/barcodePhotos';
+
+// Text on the explicit white checklist card / lime hero (theme-independent AA).
+const ON_LIGHT = '#14161A';
+const ON_LIGHT_MUTED = '#5A6577';
+
 export default function Summary() {
   const { draft } = useApp(); const router = useRouter();
   const [server, setServer] = useState<Inspection | null>(null);
@@ -18,6 +24,7 @@ export default function Summary() {
   if (!draft) return <Screen><EmptyState icon="clipboard" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
   const ok = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'OK').length;
   const ng = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'NG').length;
+  const pending = draft.checkpoints.length - ok - ng;
   const missing = missingItems(draft);
   // Only items that actually block submit disable the button. Sync itself
   // resolves server creation / photo uploads (same filter as submit.tsx),
@@ -27,42 +34,69 @@ export default function Summary() {
     !m.includes('Not created on server') && !m.includes('not uploaded yet')
     && !m.includes('(capture + upload)'));
   const submitBlocked = submitBlockers.length > 0;
-  const row = (k: string, v?: string) => (
-    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.md, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: C.surfaceMuted }}>
-      <Text style={{ color: C.muted, fontWeight: '600', fontSize: 14, flexShrink: 0 }}>{k}</Text>
-      {/* Smaller value font + flex:1 so long machine names wrap cleanly
-          onto their own lines instead of squeezing/ellipsising. */}
-      <Text style={{ color: C.text, fontWeight: '700', fontSize: 14, lineHeight: 19, flex: 1, minWidth: 0, textAlign: 'right', fontVariant: ['tabular-nums'] }}>{v || '—'}</Text>
+  const bcPhotos = barcodePhotoStatus(draft.photoUris);
+  const checklist: { label: string; value: string; done: boolean }[] = [
+    { label: 'Machine', value: draft.machine?.name || '—', done: !!draft.machine },
+    { label: 'Part', value: draft.part ? `${draft.part.part_number} · Rev ${draft.revision?.revision_code}` : '—', done: !!draft.part },
+    { label: 'Batch / lot', value: draft.batchLot || '—', done: !!draft.batchLot },
+    { label: 'Barcodes', value: `${draft.barcodes.length}/3 captured`, done: draft.barcodes.length >= 3 },
+    { label: 'Barcode photos', value: `${bcPhotos.filter((s) => s.uploaded).length}/3 uploaded (${bcPhotos.filter((s) => s.present).length}/3 captured)`, done: bcPhotos.every((s) => s.present) },
+    { label: 'Checkpoints', value: `${ok} OK · ${ng} NG · ${pending} pending`, done: pending === 0 },
+    { label: 'Photos', value: `${draft.photoUris.length} attached (${draft.photoUris.filter((p) => p.serverPhotoId).length} uploaded)`, done: draft.photoUris.length > 0 },
+    { label: 'Inspection no.', value: server?.inspection_number || '—', done: !!server?.inspection_number },
+  ];
+  const stat = (label: string, value: number) => (
+    <View accessible accessibilityLabel={`${label}: ${value}`} style={{ flex: 1 }}>
+      <Text style={{ color: ON_LIGHT, fontSize: 30, fontWeight: '800', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>{value}</Text>
+      <Text style={{ color: ON_LIGHT, fontSize: 12, fontWeight: '700', opacity: 0.75 }}>{label}</Text>
     </View>);
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
-      {/* No in-page heading: the nav header already says
-          "Inspection summary". Only the status chip row stays. */}
-      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' }}>
-        <StatusPill status={draft.queuedSubmit ? 'QUEUED' : server?.status || 'DRAFT'} />
+      {/* Lime stats hero — real checkpoint counts from the draft. */}
+      <View style={{ backgroundColor: C.primary, borderRadius: 28, padding: S.lg }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: S.sm }}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: ON_LIGHT, fontSize: 11, fontWeight: '800', letterSpacing: 1.2, opacity: 0.7 }}>READY CHECK</Text>
+            <Text style={{ color: ON_LIGHT, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, lineHeight: 27, marginTop: 4 }} numberOfLines={3} ellipsizeMode="tail">
+              {draft.machine?.name || 'Machine'}
+            </Text>
+          </View>
+          <StatusPill status={draft.queuedSubmit ? 'QUEUED' : server?.status || 'DRAFT'} />
+        </View>
+        <View style={{ flexDirection: 'row', gap: S.md, marginTop: S.md }}>
+          {stat('OK passed', ok)}{stat('NG found', ng)}{stat('Pending', pending)}
+        </View>
       </View>
-      {draft.queuedSubmit ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 8 }}><Icon name="clock" size={17} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '800', flex: 1 }}>Queued for sync — NOT approved until server confirms.</Text></View> : null}
-      <Card style={{ marginTop: 12 }}>
-        {row('Machine', draft.machine?.name)}{row('Part', draft.part ? `${draft.part.part_number} · Rev ${draft.revision?.revision_code}` : undefined)}
-        {row('Batch / lot', draft.batchLot)}{row('Barcodes', `${draft.barcodes.length}/3 captured`)}
-        {row('Barcode photos', `${barcodePhotoStatus(draft.photoUris).filter((s) => s.uploaded).length}/3 uploaded (${barcodePhotoStatus(draft.photoUris).filter((s) => s.present).length}/3 captured)`)}
-        {row('Checkpoints', `${ok} OK · ${ng} NG · ${draft.checkpoints.length - ok - ng} pending`)}
-        {row('Photos', `${draft.photoUris.length} attached (${draft.photoUris.filter((p) => p.serverPhotoId).length} uploaded)`)}
-        {row('Inspection no.', server?.inspection_number)}
-      </Card>
+      {draft.queuedSubmit ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 12, backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, borderRadius: R.ctrl, padding: S.md }}><Icon name="clock" size={17} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '800', flex: 1, lineHeight: 20 }}>Queued for sync — NOT approved until server confirms.</Text></View> : null}
+      {/* White checklist card — Done/Check pills from real draft state. */}
+      <View style={{ marginTop: S.md, backgroundColor: '#FFFFFF', borderRadius: 28, padding: S.lg }}>
+        {checklist.map((item, i) => (
+          <View key={item.label} accessible accessibilityLabel={`${item.label}: ${item.value}, ${item.done ? 'done' : 'needs check'}`}
+            style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.md, paddingVertical: 10, borderBottomWidth: i === checklist.length - 1 ? 0 : 1, borderBottomColor: '#EEF1F6' }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={{ color: ON_LIGHT_MUTED, fontWeight: '600', fontSize: 13 }}>{item.label}</Text>
+              {/* Smaller value font + flex:1 so long machine names wrap cleanly
+                  onto their own lines instead of squeezing/ellipsising. */}
+              <Text style={{ color: ON_LIGHT, fontWeight: '700', fontSize: 14, lineHeight: 19, flex: 1, fontVariant: ['tabular-nums'] }}>{item.value}</Text>
+            </View>
+            <View style={{ backgroundColor: item.done ? C.primary : C.amberBg, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, marginTop: 2 }}>
+              <Text style={{ color: item.done ? ON_LIGHT : C.amberDark, fontSize: 12, fontWeight: '800' }}>{item.done ? 'Done' : 'Check'}</Text>
+            </View>
+          </View>))}
+      </View>
       {missing.length ? (
-        <Card style={{ marginTop: S.md, borderColor: '#FEDF89', backgroundColor: C.amberBg }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alert" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '900' }}>Missing before submit</Text></View>
-          {missing.map((m) => <Text key={m} style={{ color: C.muted, marginTop: 6, lineHeight: 19 }}>• {m}</Text>)}
+        <Card style={{ marginTop: S.md, borderColor: C.amber, backgroundColor: C.amberBg }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alert" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '700' }}>Missing before submit</Text></View>
+          {missing.map((m) => <Text key={m} style={{ color: C.amberDark, marginTop: 6, lineHeight: 19 }}>• {m}</Text>)}
         </Card>
-      ) : <Card style={{ marginTop: S.md, borderColor: '#A6F4C5', backgroundColor: C.okBg, flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="checkCircle" size={20} color={C.ok} /><Text style={{ color: C.okDark, fontWeight: '900', flex: 1 }}>Everything complete — ready to submit</Text></Card>}
+      ) : <Card style={{ marginTop: S.md, borderColor: C.ok, backgroundColor: C.okBg, flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="checkCircle" size={20} color={C.okDark} /><Text style={{ color: C.okDark, fontWeight: '700', flex: 1 }}>Everything complete — ready to submit</Text></Card>}
       <View style={{ gap: S.sm, marginTop: S.lg }}>
         {/* Greyed + disabled while missing items block submit; enabled
             only when complete (sync-resolvable items aside). */}
         <PrimaryButton title="Review & submit" icon="send" disabled={submitBlocked} onPress={() => router.push('/submit')} />
         {submitBlocked ? <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontWeight: '700', fontSize: 13, textAlign: 'center' }}>Complete the missing items above to submit.</Text> : null}
         <GhostButton title="Back to checklist" icon="list" onPress={() => router.push('/checklist')} />
-        {barcodePhotoStatus(draft.photoUris).some((s) => !s.present) ? <GhostButton title="Capture missing barcode photos" icon="barcode" onPress={() => router.push('/barcode-photos')} /> : null}
+        {bcPhotos.some((s) => !s.present) ? <GhostButton title="Capture missing barcode photos" icon="barcode" onPress={() => router.push('/barcode-photos')} /> : null}
         <GhostButton title="Capture more photos" icon="camera" onPress={() => router.push('/camera')} />
       </View>
     </ScrollView></Screen>

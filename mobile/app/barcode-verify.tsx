@@ -1,15 +1,15 @@
 /** Screen 13 — Barcode verification → PUT /inspections/{id}/barcodes */
 import React, { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
 import { BARCODE_STEPS } from '../src/lib/barcodes';
 import { buildBarcodesPayload } from '../src/lib/offlineSync';
-import { Card, EmptyState, IconTile, ManualBadge, PrimaryButton, Screen, StatusPill } from '../src/components/ui';
+import { EmptyState, ManualBadge, PrimaryButton, Screen, StatusPill } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
-import { C, S } from '../src/theme';
+import { C, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 
 export default function BarcodeVerify() {
@@ -41,38 +41,58 @@ export default function BarcodeVerify() {
     } finally { setBusy(false); }
   };
   return (
-    <Screen><View style={{ padding: S.md }}>
+    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
       {/* No in-page heading: the nav header already says
-          "Barcode verification". */}
-      <Text style={{ color: C.muted, marginTop: 2, marginBottom: 6, lineHeight: 19 }}>All 3 labels must be captured, then photographed, before the checklist.</Text>
-      {BARCODE_STEPS.map((s, i) => {
-        const b = draft.barcodes.find((x) => x.barcode_type === s.type);
-        return (
-          <Card key={s.type} style={{ marginBottom: S.sm, borderColor: b ? '#A6F4C5' : '#FECDCA' }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-              <IconTile name={b ? 'checkCircle' : 'barcode'} size={46} iconSize={23} bg={b ? C.okBg : C.ngBg} color={b ? C.ok : C.ng} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: C.text, fontWeight: '800', fontSize: 15 }}>{s.title}</Text>
-                <Text style={{ color: C.muted, marginTop: 2, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{b ? b.value : 'Not scanned yet'}</Text>
-                {b?.scan_source === 'MANUAL' ? <View style={{ marginTop: 5 }}><ManualBadge /></View> : null}
-                {b?.manual_reason ? <Text style={{ color: C.muted, fontSize: 12, marginTop: 4 }} numberOfLines={2} ellipsizeMode="tail">Reason: {b.manual_reason}</Text> : null}
+          "Barcode verification". White codes card (design p.08): real
+          captured values, MANUAL amber pill, server Valid pill when the
+          backend has validated — never a faked "Valid". */}
+      <View style={{ backgroundColor: C.nested, borderRadius: R.hero, padding: S.md, marginBottom: S.md }}>
+        {BARCODE_STEPS.map((s, i) => {
+          const b = draft.barcodes.find((x) => x.barcode_type === s.type);
+          const valid = !!b?.validation_status && /VALID/i.test(b.validation_status) && !/INVALID/i.test(b.validation_status);
+          return (
+            <View key={s.type} style={{ paddingVertical: i === 0 ? 2 : S.sm, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: 'rgba(18,20,18,0.10)' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontWeight: '800', letterSpacing: 1.1 }}>{s.title.toUpperCase()}</Text>
+                  <Text style={{ color: C.onNested, fontSize: 19, fontWeight: '800', marginTop: 2, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{b ? b.value : 'Not scanned yet'}</Text>
+                  {b?.manual_reason ? <Text style={{ color: C.onNested, opacity: 0.72, fontSize: 12, marginTop: 3, lineHeight: 17 }} numberOfLines={2} ellipsizeMode="tail">Reason: {b.manual_reason}</Text> : null}
+                </View>
+                {b?.scan_source === 'MANUAL' ? <ManualBadge />
+                  : valid ? <View style={{ backgroundColor: C.okBg, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
+                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.okDark, fontSize: 11, fontWeight: '800' }}>Valid</Text>
+                    </View>
+                  : b ? <View style={{ backgroundColor: C.okBg, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
+                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.okDark, fontSize: 11, fontWeight: '800' }}>Captured</Text>
+                    </View>
+                  : <View style={{ backgroundColor: C.ngBg, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
+                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 11, fontWeight: '800' }}>Missing</Text>
+                    </View>}
+                {/* Visible Edit label + pencil icon (never icon-only). */}
+                <Pressable accessibilityRole="button"
+                  accessibilityLabel={b ? `Edit ${s.title} barcode` : `Scan ${s.title} barcode`}
+                  onPress={() => router.push({ pathname: '/barcode/[step]', params: { step: String(i + 1) } })}
+                  style={({ pressed }) => ({
+                    minHeight: 48, borderRadius: 24, borderWidth: 1, paddingHorizontal: 14,
+                    borderColor: 'rgba(18,20,18,0.22)', flexShrink: 0,
+                    backgroundColor: pressed ? 'rgba(18,20,18,0.06)' : C.nested,
+                    flexDirection: 'row', gap: 6,
+                    alignItems: 'center', justifyContent: 'center',
+                  })}>
+                  <Icon name="pencil" size={17} color={C.onNested} strokeWidth={2} />
+                  <Text style={{ color: C.onNested, fontWeight: '800', fontSize: 13.5 }}>Edit</Text>
+                </Pressable>
               </View>
-              {/* Icon-only re-scan (label lives in accessibilityLabel). */}
-              <Pressable accessibilityRole="button"
-                accessibilityLabel={b ? `Re-scan ${s.title}` : `Scan ${s.title}`}
-                onPress={() => router.push({ pathname: '/barcode/[step]', params: { step: String(i + 1) } })}
-                style={({ pressed }) => ({
-                  width: 46, height: 46, borderRadius: 14, borderWidth: 1, borderColor: C.border,
-                  backgroundColor: pressed ? C.surfaceMuted : C.card,
-                  alignItems: 'center', justifyContent: 'center',
-                })}>
-                <Icon name={b ? 'sync' : 'barcode'} size={21} color={C.primary} strokeWidth={2} />
-              </Pressable>
-            </View>
-            {b?.validation_status ? <View style={{ marginTop: 6 }}><StatusPill status={b.validation_status} /></View> : null}
-          </Card>);
-      })}
+              {b?.validation_status && !valid ? <View style={{ marginTop: 6 }}><StatusPill status={b.validation_status} /></View> : null}
+            </View>);
+        })}
+      </View>
+      <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.card, padding: S.md, marginBottom: S.md, flexDirection: 'row', gap: S.sm, alignItems: 'flex-start' }}>
+        <Icon name="shieldCheck" size={19} color={C.primary} />
+        <Text style={{ color: C.muted, flex: 1, lineHeight: 19 }}>All 3 labels must be captured, then photographed, before the checklist. The server validates duplicates and format on submit.</Text>
+      </View>
       <PrimaryButton title="Continue to barcode photos" icon="arrowRight" onPress={proceed} loading={busy} disabled={!allDone} />
-    </View></Screen>
+      {!allDone ? <Text accessibilityLiveRegion="polite" style={{ color: C.amber, fontWeight: '700', textAlign: 'center', marginTop: 8, lineHeight: 19 }}>Scan all 3 barcodes to continue — use Edit on a missing row.</Text> : null}
+    </ScrollView></Screen>
   );
 }

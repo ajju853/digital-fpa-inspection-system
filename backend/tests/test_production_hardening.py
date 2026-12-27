@@ -56,9 +56,13 @@ def test_prod_short_jwt_secret_fails():
         validate_production_settings(settings)
 
 
+# SEC-FPA-032: production also requires explicit CORS_ORIGINS.
+PROD_CORS = {"CORS_ORIGINS": "https://fpa.example.com"}
+
+
 def test_prod_strong_jwt_secret_ok():
     settings = Settings({"APP_ENV": "production",
-                         "JWT_SECRET": STRONG_SECRET})
+                         "JWT_SECRET": STRONG_SECRET, **PROD_CORS})
     assert settings.is_production
     assert validate_production_settings(settings) is settings
 
@@ -68,7 +72,8 @@ def test_environment_alias_and_prod_spelling():
     assert missing.is_production
     with pytest.raises(RuntimeError, match="JWT_SECRET"):
         validate_production_settings(missing)
-    ok = Settings({"ENVIRONMENT": "prod", "JWT_SECRET": STRONG_SECRET})
+    ok = Settings({"ENVIRONMENT": "prod", "JWT_SECRET": STRONG_SECRET,
+                   **PROD_CORS})
     assert ok.is_production
     validate_production_settings(ok)
 
@@ -237,7 +242,7 @@ def test_dev_without_flag_still_requires_alembic(tmp_path):
 def test_app_startup_refuses_prod_on_unmigrated_db(tmp_path):
     """Wiring proof: strong secret + production + empty DB -> schema gate."""
     result = _run_app_startup_subprocess(
-        tmp_path, {"JWT_SECRET": STRONG_SECRET})
+        tmp_path, {"JWT_SECRET": STRONG_SECRET, **PROD_CORS})
     assert result.returncode != 0
     assert "alembic upgrade head" in (result.stdout + result.stderr)
 

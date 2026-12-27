@@ -5,6 +5,7 @@ import { api } from '../api';
 import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, StatusPill, ageLabel, fmtDate, inspectionRefLabel } from '../ui';
 import type { Area, CursorPage, Inspection } from '../types';
 import { areaOptions, filterReviewRows, queueMachineOptions } from '../listFilters';
+import { useReviewCounts } from '../reviewCount';
 
 export default function ReviewQueue() {
   const navigate = useNavigate();
@@ -36,21 +37,21 @@ export default function ReviewQueue() {
   );
   const machineOpts = useMemo(() => queueMachineOptions(q.data?.data ?? []), [q.data]);
   const filtering = filter !== 'ALL' || !!areaId || !!machineId || !!search.trim();
-  const counts = useMemo(() => {
-    const d = q.data?.data ?? [];
-    return { all: d.length, rejected: d.filter((r) => r.status === 'REJECTED').length, review: d.filter((r) => r.status === 'UNDER_REVIEW').length };
-  }, [q.data]);
+  // Exact totals from the shared count query (same cache as the
+  // sidebar badge) — never this page's row count.
+  const countsQ = useReviewCounts(true);
+  const counts = countsQ.data;
 
   return (
     <>
       <PageHead title="Quality Review Queue" sub="Rejected and under-review FPAs awaiting a quality decision — oldest first. Four-eyes rule applies: you cannot approve your own inspection." />
       <div className="toolbar">
         <div className="chip-row">
-          <button type="button" aria-pressed={filter === 'ALL'} className={`chip ${filter === 'ALL' ? 'active' : ''}`} onClick={() => setFilter('ALL')}>All open · {counts.all}{q.data?.has_more ? '+' : ''}</button>
-          <button type="button" aria-pressed={filter === 'REJECTED'} className={`chip ${filter === 'REJECTED' ? 'active' : ''}`} onClick={() => setFilter('REJECTED')}>Rejected · {counts.rejected}{q.data?.has_more ? '+' : ''}</button>
-          <button type="button" aria-pressed={filter === 'UNDER_REVIEW'} className={`chip ${filter === 'UNDER_REVIEW' ? 'active' : ''}`} onClick={() => setFilter('UNDER_REVIEW')}>Under Review · {counts.review}{q.data?.has_more ? '+' : ''}</button>
+          <button type="button" aria-pressed={filter === 'ALL'} className={`chip ${filter === 'ALL' ? 'active' : ''}`} onClick={() => setFilter('ALL')}>All open · {counts ? counts.all : '…'}</button>
+          <button type="button" aria-pressed={filter === 'REJECTED'} className={`chip ${filter === 'REJECTED' ? 'active' : ''}`} onClick={() => setFilter('REJECTED')}>Rejected · {counts ? counts.rejected : '…'}</button>
+          <button type="button" aria-pressed={filter === 'UNDER_REVIEW'} className={`chip ${filter === 'UNDER_REVIEW' ? 'active' : ''}`} onClick={() => setFilter('UNDER_REVIEW')}>Under Review · {counts ? counts.review : '…'}</button>
         </div>
-        <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => q.refetch()}><Icon name="refresh" size={15} /> Refresh</button>
+        <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => { q.refetch(); countsQ.refetch(); }}><Icon name="refresh" size={15} /> Refresh</button>
       </div>
       <div className="toolbar">
         <label className="small muted" htmlFor="review-area-filter" style={{ fontWeight: 650 }}>Area</label>
@@ -104,7 +105,7 @@ export default function ReviewQueue() {
                       <td className="mono">{r.part?.part_number ?? '—'}{r.part ? <span className="tag">Rev {r.part.revision_code}</span> : null}</td>
                       <td title={r.inspector?.full_name ?? undefined}>{r.inspector?.full_name ?? '—'}</td>
                       <td><StatusPill status={r.status} /></td>
-                      <td><span className={`pill ${ageH !== null && ageH > 24 ? 'pill-ng' : ageH !== null && ageH > 8 ? 'pill-warn' : 'pill-muted'}`}>
+                      <td><span className={`pill ${ageH !== null && ageH > 8 ? 'pill-warn' : 'pill-muted'}`} title="Waiting time">
                         <Icon name="clock" size={12} />{ageLabel(ageH)}</span></td>
                       <td className="muted">{fmtDate(r.submitted_at ?? r.created_at)}</td>
                       <td><button type="button" className="btn btn-sm btn-primary"

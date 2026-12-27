@@ -24,15 +24,15 @@ const cp = (id: string, required = true): any => ({
 const cps = [cp('c1'), cp('c2'), cp('c3'), cp('c4', false)];
 
 describe('OK/NG selection states', () => {
-  it('selected OK is solid green with white text; NG side stays tinted', () => {
+  it('selected OK is solid green with black AA text; NG side stays tinted', () => {
     const ok = okNgSelectionStyle('OK', 'OK');
-    expect(ok).toMatchObject({ selected: true, backgroundColor: C.ok, textColor: '#FFFFFF' });
+    expect(ok).toMatchObject({ selected: true, backgroundColor: C.ok, textColor: '#121412' });
     const ng = okNgSelectionStyle('OK', 'NG');
     expect(ng).toMatchObject({ selected: false, backgroundColor: C.ngBg, textColor: C.ngDark });
   });
-  it('selected NG is solid red with white text; OK side stays tinted', () => {
+  it('selected NG is solid red with black AA text; OK side stays tinted', () => {
     const ng = okNgSelectionStyle('NG', 'NG');
-    expect(ng).toMatchObject({ selected: true, backgroundColor: C.ng, textColor: '#FFFFFF' });
+    expect(ng).toMatchObject({ selected: true, backgroundColor: C.ng, textColor: '#121412' });
     const ok = okNgSelectionStyle('NG', 'OK');
     expect(ok).toMatchObject({ selected: false, backgroundColor: C.okBg, textColor: C.okDark });
   });

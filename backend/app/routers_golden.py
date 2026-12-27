@@ -1,7 +1,8 @@
 """Golden Sample photo comparison API.
 
 QE-managed master (reference) photos per part + part revision + view/angle,
-with a draft -> approve -> supersede workflow. Only an APPROVED sample whose
+with a draft -> approve -> supersede workflow and a four-eyes rule: the
+uploader cannot approve their own sample (DEF-005). Only an APPROVED sample whose
 effective_date has arrived is served for comparison. Inspectors may view the
 effective reference and capture comparison evidence, but can never create,
 edit, approve or supersede a golden sample (enforced here, not just in UI).
@@ -35,7 +36,7 @@ from .golden_sample_models import GoldenComparisonEvidence, GoldenSample
 from .routers_master import storage_path
 from .schemas import utc_iso
 from .services import audit, utcnow
-from .upload_validation import InvalidImageError, validate_image_bytes
+from .upload_validation import InvalidImageError, sanitize_image_bytes
 
 router = APIRouter(tags=["golden-samples"])
 settings = get_settings()
@@ -139,9 +140,10 @@ def _validate_image(file: UploadFile) -> tuple[bytes, str]:
         raise ApiError(422, "VALIDATION_ERROR", "Photo file is empty",
                        {"fields": {"file": ["empty"]}})
     # FPA-QA-011: magic matched to declared type + Pillow decode-verify
-    # (header-only/corrupt files no longer pass).
+    # (header-only/corrupt files no longer pass). SEC-FPA-014: return
+    # the metadata-stripped bytes so EXIF/GPS never reaches storage.
     try:
-        validate_image_bytes(content, file.content_type)
+        content = sanitize_image_bytes(content, file.content_type)
     except InvalidImageError:
         raise ApiError(422, "VALIDATION_ERROR",
                        "File content is not a valid image of the declared type",
@@ -456,6 +458,15 @@ def approve_golden_sample(
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        f"Only a DRAFT golden sample can be approved; this "
                        f"one is {s.status}")
+    # DEF-005 four-eyes: the uploader can never approve their own
+    # master reference — a different Quality Engineer / Manager must.
+    # No setting bypasses this, mirroring separation of duties for
+    # quality master data.
+    if s.created_by == user.id:
+        raise ApiError(403, "FORBIDDEN",
+                       "Four-eyes rule: the uploader cannot approve their "
+                       "own golden sample; a different Quality Engineer / "
+                       "Quality Manager must approve it")
     effective = (body.effective_date if body and body.effective_date
                  else s.effective_date) or date.today()
     if effective > date.today():
@@ -582,7 +593,8 @@ def create_comparison_evidence(
         db: Session = Depends(get_db)):
     """Save the ORIGINAL captured photo as inspection evidence and record
     which golden revision was overlaid. The reference is never composited
-    into the capture and the capture bytes are stored unmodified."""
+    into the capture; capture bytes are stored with EXIF/GPS/metadata
+    stripped on ingest (SEC-FPA-014), pixels otherwise unmodified."""
     insp = _visible_inspection(db, user, inspection_id)
     if insp.inspector_id != user.id:
         raise ApiError(403, "FORBIDDEN", "Only the owner can upload evidence")

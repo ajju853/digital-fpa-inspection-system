@@ -7,9 +7,11 @@
  * decides the rule outcome itself and never claims an approval.
  * The pending-requirements work queue (with reasons) is shown below the
  * form; QE/QM can confirm or waive from here.
+ * Obsidian & Acid-Lime: white form card, black/lime change-type pills,
+ * lime CTA, dark pending-requirements queue.
  */
 import React, { useCallback, useRef, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { Stack, useFocusEffect } from 'expo-router';
 import { api } from '../src/lib/api';
@@ -47,6 +49,21 @@ const VALUE_FIELDS: Partial<Record<ChangeType, {
   SHIFT: { prev: 'previous_shift', next: 'new_shift',
            prevLabel: 'Previous shift', nextLabel: 'New shift *' },
 };
+
+/** Light-surface field for the white form card (same state/validation). */
+function WhiteField({ label, error, ...props }: any) {
+  return (
+    <View style={{ marginBottom: S.md }}>
+      <Text style={{ color: '#5A6577', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: 6 }}>{label.toUpperCase()}</Text>
+      <TextInput placeholderTextColor="#8A94A6" accessibilityLabel={label}
+        style={{ minHeight: 52, borderRadius: 16, backgroundColor: '#EEF1F6', borderWidth: 1,
+          borderColor: error ? C.ng : '#E5E9F2', paddingHorizontal: 14, paddingVertical: 12,
+          color: '#14161A', fontSize: 15, ...(props.multiline ? { minHeight: 84, textAlignVertical: 'top' as const } : null) }}
+        {...props} />
+      {error ? <Text accessibilityLiveRegion="polite" style={{ color: '#B42318', fontSize: 13, fontWeight: '600', marginTop: 5 }}>{error}</Text> : null}
+    </View>
+  );
+}
 
 export default function ProductionChange() {
   const { user } = useApp();
@@ -155,8 +172,8 @@ export default function ProductionChange() {
   const chip = (selected: boolean) => ({
     borderRadius: R.pill, borderWidth: 1, paddingHorizontal: 14, maxWidth: '100%' as const,
     paddingVertical: 10, minHeight: 48, justifyContent: 'center' as const,
-    backgroundColor: selected ? C.primary : C.card,
-    borderColor: selected ? C.primary : C.border,
+    backgroundColor: selected ? '#14161A' : '#EEF1F6',
+    borderColor: selected ? '#14161A' : '#E5E9F2',
   });
 
   return (
@@ -174,13 +191,14 @@ export default function ProductionChange() {
         </Text>
         {error ? <ErrorBox message={error} onRetry={() => load()} /> : null}
         {outcome ? (
-          <Card style={{ marginBottom: S.md, borderLeftWidth: 5, borderLeftColor: C.teal,
+          <Card style={{ marginBottom: S.md, borderLeftWidth: 5, borderLeftColor: C.ok,
                          backgroundColor: '#E6F7F3' }}>
-            <Text style={{ color: C.text, fontWeight: '700', lineHeight: 20 }}>{outcome}</Text>
+            <Text style={{ color: '#14161A', fontWeight: '700', lineHeight: 20 }}>{outcome}</Text>
           </Card>
         ) : null}
 
-        <SectionTitle style={{ marginBottom: S.sm }}>Machine *</SectionTitle>
+        <View style={{ backgroundColor: '#FFFFFF', borderRadius: 28, padding: S.lg }}>
+        <Text style={{ color: '#5A6577', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>MACHINE *</Text>
         {loading && !machines.length ? <Skeleton height={56} /> : (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginBottom: S.md }}>
             {machines.map((m) => (
@@ -188,7 +206,7 @@ export default function ProductionChange() {
                 accessibilityLabel={`Select machine ${m.code ?? m.name}`}
                 accessibilityState={{ selected: machine?.id === m.id }}
                 onPress={() => setMachine(m)} style={({ pressed }) => [chip(machine?.id === m.id), { opacity: pressed ? 0.8 : 1 }]}>
-                <Text style={{ color: machine?.id === m.id ? C.white : C.text,
+                <Text style={{ color: machine?.id === m.id ? C.primary : '#14161A',
                                fontWeight: '700', fontSize: 13 }}>
                   {m.code || m.name}
                 </Text>
@@ -197,15 +215,15 @@ export default function ProductionChange() {
           </View>
         )}
         {errors.machine_id ? (
-          <Text style={{ color: C.ngDark, marginBottom: S.md }}>{errors.machine_id}</Text>
+          <Text style={{ color: '#B42318', fontWeight: '600', marginBottom: S.md }}>{errors.machine_id}</Text>
         ) : null}
 
-        <SectionTitle style={{ marginBottom: S.sm }}>Part (optional)</SectionTitle>
+        <Text style={{ color: '#5A6577', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>PART (OPTIONAL)</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginBottom: S.md }}>
           <Pressable accessibilityRole="button" accessibilityLabel="No specific part"
             accessibilityState={{ selected: !part }} onPress={() => setPart(null)}
             style={chip(!part)}>
-            <Text style={{ color: !part ? C.white : C.text, fontWeight: '700', fontSize: 13 }}>
+            <Text style={{ color: !part ? C.primary : '#14161A', fontWeight: '700', fontSize: 13 }}>
               No specific part
             </Text>
           </Pressable>
@@ -214,7 +232,7 @@ export default function ProductionChange() {
               accessibilityLabel={`Select part ${p.part_number}`}
               accessibilityState={{ selected: part?.id === p.id }}
               onPress={() => setPart(p)} style={chip(part?.id === p.id)}>
-              <Text style={{ color: part?.id === p.id ? C.white : C.text,
+              <Text style={{ color: part?.id === p.id ? C.primary : '#14161A',
                              fontWeight: '700', fontSize: 13 }}>
                 {p.part_number}
               </Text>
@@ -222,14 +240,14 @@ export default function ProductionChange() {
           ))}
         </View>
 
-        <SectionTitle style={{ marginBottom: S.sm }}>What changed? *</SectionTitle>
+        <Text style={{ color: '#5A6577', fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>CHANGE TYPE *</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginBottom: S.md }}>
           {CHANGE_TYPES.map((type) => (
             <Pressable key={type} accessibilityRole="button"
               accessibilityLabel={CHANGE_TYPE_LABEL[type]}
               accessibilityState={{ selected: types.includes(type) }}
               onPress={() => toggleType(type)} style={chip(types.includes(type))}>
-              <Text style={{ color: types.includes(type) ? C.white : C.text,
+              <Text style={{ color: types.includes(type) ? C.primary : '#14161A',
                              fontWeight: '700', fontSize: 13 }}>
                 {CHANGE_TYPE_LABEL[type]}
               </Text>
@@ -237,7 +255,7 @@ export default function ProductionChange() {
           ))}
         </View>
         {errors.change_types ? (
-          <Text style={{ color: C.ngDark, marginBottom: S.md }}>{errors.change_types}</Text>
+          <Text style={{ color: '#B42318', fontWeight: '600', marginBottom: S.md }}>{errors.change_types}</Text>
         ) : null}
 
         {types.map((type) => {
@@ -245,26 +263,28 @@ export default function ProductionChange() {
           if (!fields) return null;
           return (
             <View key={type}>
-              <Field label={fields.prevLabel} value={values[fields.prev] ?? ''}
+              <WhiteField label={fields.prevLabel} value={values[fields.prev] ?? ''}
                 onChangeText={(t: string) => setValue(fields.prev, t)}
                 autoCapitalize="characters" autoCorrect={false} />
-              <Field label={fields.nextLabel} value={values[fields.next] ?? ''}
+              <WhiteField label={fields.nextLabel} value={values[fields.next] ?? ''}
                 error={errors[fields.next]}
                 onChangeText={(t: string) => setValue(fields.next, t)}
                 autoCapitalize="characters" autoCorrect={false} />
             </View>
           );
         })}
-        <Field label="Operator name" value={values.operator_name ?? ''}
+        <WhiteField label="Operator name" value={values.operator_name ?? ''}
           onChangeText={(t: string) => setValue('operator_name', t)} autoCorrect={false} />
-        <Field label="Shift" value={values.shift_name ?? ''}
+        <WhiteField label="Shift" value={values.shift_name ?? ''}
           onChangeText={(t: string) => setValue('shift_name', t)} autoCorrect={false} />
-        <Field label="Reason *" value={values.reason ?? ''} error={errors.reason}
+        <WhiteField label="Reason *" value={values.reason ?? ''} error={errors.reason}
           onChangeText={(t: string) => setValue('reason', t)} multiline />
-        <Field label="Notes" value={values.notes ?? ''}
+        <WhiteField label="Notes" value={values.notes ?? ''}
           onChangeText={(t: string) => setValue('notes', t)} multiline />
         <PrimaryButton title="Record production change" icon="send"
           onPress={submit} loading={busy} />
+        </View>
+        <Text style={{ color: C.muted, fontSize: 13, lineHeight: 19, marginTop: S.md }}>Waiving a triggered FPA requirement needs mandatory QE/QM remarks.</Text>
 
         <SectionTitle style={{ marginTop: S.lg, marginBottom: S.sm }}>
           Pending FPA requirements

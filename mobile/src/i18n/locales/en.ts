@@ -118,6 +118,7 @@ export const en = {
   // Voice remarks
   'voice.title': 'Voice remark',
   'voice.add': 'Add voice remark',
+  'voice.record': 'Record voice remark',
   'voice.start': 'Start speaking',
   'voice.stop': 'Stop',
   'voice.listening': 'Listening… speak now',

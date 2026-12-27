@@ -1,184 +1,187 @@
 # Deployment — Digital FPA Inspection System
 
-Production deployment guide: network topology, required environment, TLS
-termination, and the local-debugging override. Backup/restore, upgrade and
-rollback procedures live in [DEVOPS.md](DEVOPS.md). No production deploy has
-been performed from this repo yet.
+Production deployment guide: network topology, DB least privilege
+(SEC-FPA-007), TLS (SEC-FPA-008), first-admin bootstrap (SEC-FPA-011),
+container/CI hardening (SEC-FPA-034). Backup/restore, upgrade and rollback
+live in [DEVOPS.md](DEVOPS.md). No production deploy has been performed
+from this repo yet; Docker runtime verification is **Blocked** on the
+authoring machine (no Docker) — the commands below are the verification
+path on the target host.
 
-## Network topology (only `web` is public)
+## Network topology (loopback HTTP by default; HTTPS explicit)
 
 ```
-                        host
-  browser / mobile ──►  web (nginx) :80 published  ──► static SPA
-                              │  /api/ reverse proxy (web/nginx.conf)
+  browser / mobile ──►  host TLS proxy ──► web (nginx, non-root) 127.0.0.1:8080
+                        OR docker-compose.tls.yml: web 80→redirect, 443→8443
+                              │  /api/ reverse proxy (web/nginx*.conf)
                               ▼
-                        api (uvicorn) :8000  expose only, NOT published
-                              │
+                        api (uvicorn, non-root) :8000  expose only, NOT published
+                              │  fpa_app (DML only)
                               ▼
                         db (postgres) :5432  NOT published
+                        migrate (one-shot, fpa_migrator) runs before api
 ```
 
-| Service | Host port | Reachable from |
+| Service | Host port (base compose) | Reachable from |
 |---|---|---|
-| `web` | `80:80` published | anyone who can reach the host |
+| `web` | `127.0.0.1:8080` → container 8080 | host loopback only (TLS proxy in front) |
+| `web` + TLS override | `80` (redirect) + `443` | anyone who can reach the host, HTTPS only |
 | `api` | none (`expose: 8000`) | Compose network only, as `api:8000` |
-| `db` | none | Compose network only, as `db:5432` |
+| `db`, `migrate` | none | Compose network only |
 
-Rules that keep this true:
+Rules: never publish plain HTTP on a public interface, never add `ports:`
+to `api`/`db`/`migrate`, and point the mobile app at the HTTPS web origin
+(`EXPO_PUBLIC_API_URL=https://fpa.example.com/api/v1`). Firewall: inbound
+443 (+80 redirect) only with the TLS override; verify with `ss -tlnp`.
 
-- `docker-compose.yml` must never gain a `ports:` mapping for `api` or `db`.
-  The API is reached exclusively through the nginx `/api/` reverse proxy, so
-  every request passes the nginx security headers and the 12 MB body-size cap,
-  and TLS (below) terminates in exactly one place.
-- The mobile app must call the **web origin**, e.g.
-  `EXPO_PUBLIC_API_URL=https://fpa.example.com/api/v1` — there is no public
-  `:8000` to point at, by design.
-- To serve the portal on a different host port, change only the left side of
-  the `web` mapping (e.g. `"8080:80"`) and set `CORS_ORIGINS` to the matching
-  public origin.
-- Firewall: allow inbound 80 (and 443 with TLS) only. 8000/5432 should have
-  nothing listening on the host at all — verify after deploy with
-  `ss -tlnp` (or `netstat -tlnp`): only `:80` (and `:443`) from this stack.
+## Database least privilege (SEC-FPA-007)
+
+| Role | Used by | Rights |
+|---|---|---|
+| `fpa` (bootstrap superuser) | init + break-glass only | everything — nothing at runtime connects as it |
+| `fpa_migrator` | one-shot `migrate` service | DDL, owns schema objects |
+| `fpa_app` | `api` | DML on all tables; **`audit_logs` INSERT/SELECT only** (append-only) |
+| `fpa_backup` | `scripts/backup.sh` | read-only (`pg_read_all_data`) |
+
+Roles/default-privileges are created by `scripts/db-init/01-roles.sh`
+(auto-runs on first init of an **empty** volume). For an **existing**
+volume (created before this change, tables owned by the superuser), run it
+once manually — it is idempotent and transfers table/sequence/view
+ownership to `fpa_migrator`:
+
+```bash
+docker compose up -d db
+docker compose exec db sh /docker-entrypoint-initdb.d/01-roles.sh
+```
+
+Every deploy, `migrate` runs `alembic upgrade head` as `fpa_migrator`,
+then `scripts/apply_db_grants.py` re-applies grants (covers new tables;
+re-revokes UPDATE/DELETE/TRUNCATE on `audit_logs` for `fpa_app`). `api`
+waits for `migrate` to complete and itself has no DDL rights. Verify on
+the host after first deploy:
+
+```bash
+docker compose exec db psql -U fpa -d fpa -c "\du" \
+  -c "SELECT has_table_privilege('fpa_app','audit_logs','UPDATE') AS app_can_update_audit, has_table_privilege('fpa_app','audit_logs','INSERT') AS app_can_insert_audit;"
+# expect: app_can_update_audit = f, app_can_insert_audit = t
+```
 
 ## Required environment variables
 
-Copy `.env.example` to `.env`, `chmod 600 .env`, and replace every
-`change-me` value. Compose fails fast if the required secrets are unset.
+Copy `.env.example` to `.env`, `chmod 600 .env`, replace every `change-me`
+value (including the three least-privilege role passwords).
+Compose fails fast if any required secret is unset. Generate each with
+`openssl rand -hex 32`; never reuse one password across roles.
 
 | Var | Required | Notes |
 |---|---|---|
-| `POSTGRES_PASSWORD` | yes | Strong random password for the `fpa` DB role. Also interpolated into the API's `DATABASE_URL` by Compose. |
-| `JWT_SECRET` | yes | ≥32 random characters (e.g. `openssl rand -hex 32`). Rotating it invalidates all access tokens; users must log in again. |
-| `APP_ENV` | yes, `production` | Passed to the API container; Compose defaults it to `production` if unset. Set it explicitly so the deployment intent is unambiguous. |
-| `CORS_ORIGINS` | yes in prod | Comma-separated public origin(s) of the portal, exactly as users reach it, e.g. `https://fpa.example.com`. Default `http://localhost` is for local runs only. Same-origin browser traffic through nginx does not need CORS, but the API still enforces this allow-list for cross-origin callers. |
-| `SEED_DEMO_USERS` | **must be unset/0** | `1` creates demo accounts. Never set in production; create the real admin and disable/rotate any demo users. |
-
-Generate secrets with `openssl rand -hex 32`. Never commit `.env` (it is
-gitignored) and never reuse the example values.
+| `POSTGRES_PASSWORD` | yes | Bootstrap superuser `fpa` (init/break-glass only). |
+| `FPA_MIGRATOR_PASSWORD` | yes | `migrate` service (DDL). |
+| `FPA_APP_PASSWORD` | yes | `api` runtime role (DML, audit append-only). |
+| `FPA_BACKUP_PASSWORD` | yes | Read-only backup role; also used by `scripts/backup.sh` on the host. |
+| `JWT_SECRET` | yes | ≥32 random chars. Rotating invalidates all access tokens. |
+| `APP_ENV` | yes, `production` | Compose defaults to `production`; set explicitly. |
+| `CORS_ORIGINS` | yes in prod | Public HTTPS origin, e.g. `https://fpa.example.com`. Base-compose default is the loopback origin for local evaluation only. |
+| `SEED_DEMO_USERS` | **must be unset/0** | Demo accounts are refused in production by the app and by the bootstrap CLI. |
+| `TLS_CERT_DIR` | TLS override only | Dir with `fullchain.pem` + `privkey.pem` (key 600, outside repo). Default `/etc/fpa-certs`. |
+| `WEB_HTTP_PORT` | optional | Loopback host port for `web` (default 8080). |
 
 ## Deploy
 
 ```bash
 git clone <repo> && cd digital-fpa-inspection-system
-cp .env.example .env        # fill POSTGRES_PASSWORD + JWT_SECRET, chmod 600 .env
-docker compose config       # validate YAML + interpolation (fails if secrets unset)
+cp .env.example .env   # fill all secrets above, chmod 600 .env
+docker compose config  # validate YAML + interpolation (fails if secrets unset)
 docker compose up -d --build
-docker compose ps           # db/api healthy, web up
-curl -f http://localhost/api/v1/health   # full path: nginx -> api
-curl -I http://localhost/                # SPA shell
+docker compose ps      # db/api/web healthy; migrate exited (0)
+curl -f http://127.0.0.1:8080/api/v1/health   # nginx -> api, loopback
 ```
 
-Migrations run automatically on API start (`alembic upgrade head` in the
-image CMD) — take a backup before every upgrade (see DEVOPS.md). The backend
-image installs the pinned `backend/requirements.runtime.lock.txt` (exact
-versions, runtime deps only — no pytest/httpx), so the deployed dependency
-set is exactly the tested one.
+## First Administrator (SEC-FPA-011)
 
-## TLS termination
+No default admin exists and demo users are refused in production. After
+the first `api` start (roles seeded), create the one-time Administrator —
+the CLI refuses if any Administrator already exists, refuses demo
+usernames, requires a ≥14-char password (env/prompt, never argv), and
+forces a password change at first login:
 
-Plain HTTP on port 80 is acceptable only on a trusted, isolated network.
-For anything else terminate TLS in one of these two ways:
+```bash
+export BOOTSTRAP_ADMIN_PASSWORD='...'   # from your password manager
+docker compose run --rm -v "$PWD/scripts:/scripts:ro" \
+  -e BOOTSTRAP_ADMIN_USERNAME=<name> -e BOOTSTRAP_ADMIN_FULL_NAME="<name>" \
+  -e BOOTSTRAP_ADMIN_PASSWORD api python /scripts/bootstrap_admin.py
+unset BOOTSTRAP_ADMIN_PASSWORD
+```
+
+Further admins are created in-app by that Administrator.
+
+## TLS termination (SEC-FPA-008)
 
 ### Option A — external reverse proxy (recommended)
 
-Put Caddy / nginx / Traefik on the host (or a load balancer) in front of the
-stack, terminating HTTPS and proxying to the `web` service. Keep the stack
-itself bound to loopback so the proxy is the only way in: change the `web`
-mapping to `"127.0.0.1:80:80"`. Example Caddyfile (automatic Let's Encrypt):
+Caddy/nginx/Traefik on the host terminates HTTPS and proxies to the
+loopback bind (base compose already binds `127.0.0.1:8080`):
 
 ```
 fpa.example.com {
-    reverse_proxy 127.0.0.1:80
+    reverse_proxy 127.0.0.1:8080
 }
 ```
 
-Then set `CORS_ORIGINS=https://fpa.example.com` and point the mobile app at
-`https://fpa.example.com/api/v1`.
+The proxy **must** set HSTS (`Strict-Transport-Security: max-age=31536000;
+includeSubDomains`) — the plain-HTTP nginx config deliberately does not.
+Set `CORS_ORIGINS=https://fpa.example.com`.
 
-### Option B — certificates mounted into the web nginx
+### Option B — certificates in the web nginx (shipped override)
 
-Mount your certificate/key into the `web` container and add a 443 server
-block. Create `web/nginx-tls.conf` (mirrors `web/nginx.conf`, plus TLS,
-HSTS, and an HTTP→HTTPS redirect):
+`web/nginx-tls.conf` (TLS 1.2+, HSTS on every location, HTTP→HTTPS
+redirect, same CSP/headers as `nginx.conf`) + `docker-compose.tls.yml`
+(replaces the loopback bind with public 80/443; requires Compose ≥ 2.24
+for `!override`):
 
-```nginx
-server {
-    listen 80;
-    server_name _;
-    return 301 https://$host$request_uri;
-}
-
-server {
-    listen 443 ssl;
-    server_name _;
-    ssl_certificate     /etc/nginx/certs/fullchain.pem;
-    ssl_certificate_key /etc/nginx/certs/privkey.pem;
-    ssl_protocols TLSv1.2 TLSv1.3;
-
-    root /usr/share/nginx/html;
-    index index.html;
-
-    add_header X-Content-Type-Options nosniff always;
-    add_header X-Frame-Options DENY always;
-    add_header Referrer-Policy no-referrer always;
-    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
-    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
-
-    location /api/ {
-        proxy_pass http://api:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        client_max_body_size 12m;
-    }
-
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-
-    location /assets/ {
-        expires 1y;
-        add_header Cache-Control "public, immutable";
-    }
-    location = /index.html {
-        add_header Cache-Control "no-store";
-    }
-}
+```bash
+TLS_CERT_DIR=/etc/fpa-certs \
+docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+curl -I https://fpa.example.com/        # HSTS + CSP present
+curl -I http://fpa.example.com/         # 301 -> https
 ```
 
-And a `docker-compose.tls.yml` next to `docker-compose.yml` that mounts the
-certs + TLS config and publishes 443 (keep the key file `chmod 600`, owned by
-root, outside the repo — e.g. `/etc/fpa-certs/`):
+Renewal: replace the mounted cert files, `docker compose ... restart web`.
 
-```yaml
-services:
-  web:
-    ports:
-      - "443:443"
-    volumes:
-      - /etc/fpa-certs/fullchain.pem:/etc/nginx/certs/fullchain.pem:ro
-      - /etc/fpa-certs/privkey.pem:/etc/nginx/certs/privkey.pem:ro
-      - ./web/nginx-tls.conf:/etc/nginx/conf.d/default.conf:ro
-```
+## Security headers / CSP (SEC-FPA-009)
 
-Deploy with both files:
-`docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build`
-and set `CORS_ORIGINS=https://<your-host>`. Renewing the certificate means
-replacing the mounted files and `docker compose ... restart web`.
+`web/nginx.conf` and `web/nginx-tls.conf` set CSP + nosniff/frame/referrer/
+permissions/COOP headers, repeated in **every** location (nginx
+`add_header` inheritance: a location with any `add_header` inherits none
+from the server block). CSP is SPA-compatible: same-origin scripts only,
+`style-src 'unsafe-inline'` for React style attributes, `img-src data:
+blob:` for favicon/photo previews, no external origins. Keep the two
+files in sync when headers change.
+
+## Container / CI hardening (SEC-FPA-034)
+
+- `api`/`web` run non-root (`appuser`/`nginx`, high ports), `read_only`
+  rootfs + tmpfs, `cap_drop: ALL`, `no-new-privileges`. `db` keeps the
+  postgres entrypoint (volume ownership) with `no-new-privileges`.
+- Base images are exact-version pinned. **Digest pinning** (do on a
+  networked machine before production, record the result in the release
+  notes): `docker buildx imagetools inspect python:3.12.7-slim` (likewise
+  node/nginx/postgres/alpine), then change `FROM`/`image:` to
+  `name:tag@sha256:<digest>`. Dependabot (`.github/dependabot.yml`)
+  proposes pip/npm/docker/github-actions updates weekly as PRs — CI must
+  pass, lockfiles reviewed, never auto-merge.
+- **Action SHA pinning**: CI actions are major-tag pinned; before a
+  production release pin each to a full commit SHA
+  (`uses: actions/checkout@<sha> # v4.x.y`).
+- CI (`.github/workflows/ci.yml`, local copy — pushing workflow changes
+  needs a token with `workflow` scope): backend/web/mobile tests + audits,
+  Docker builds + non-root/port gates + Trivy, and a `security` job
+  (gitleaks, bandit, script syntax/dry-runs). Audit/SAST steps are
+  non-blocking until their first baseline is triaged; then remove
+  `|| true`/`continue-on-error` to gate.
 
 ## Local debugging override (loopback API access)
 
-For debugging on your own machine only, `docker-compose.local.yml` binds the
-API to host loopback so you can reach `http://127.0.0.1:8000/api/v1/health`
-or `/docs` directly:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
-```
-
-The file is deliberately **not** named `docker-compose.override.yml`, so
-Compose never auto-loads it — you must opt in with `-f` every time. The bind
-is `127.0.0.1:8000:8000` (loopback only, unreachable from other machines).
-Never copy this file to a production/shared host and never change the bind to
-`0.0.0.0` — that re-exposes the API publicly, bypassing nginx.
+`docker-compose.local.yml` binds the API to `127.0.0.1:8000` for same-host
+debugging only. It is deliberately not named `docker-compose.override.yml`
+(never auto-loaded). Never use it on a production/shared host.

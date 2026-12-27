@@ -11,7 +11,8 @@ import uuid
 
 from app import models
 from app.database import SessionLocal
-from tests.conftest import PNG_1PX, attach_barcode_photos, auth
+from tests.conftest import (PNG_1PX, attach_barcode_photos,
+                            attach_checkpoint_photo, auth)
 
 
 # ---------------------------------------------------------------- helpers
@@ -101,15 +102,29 @@ def _grade_barcodes(client, tokens, insp, version, user="inspector01",
     return r.json()["version"]
 
 
-def _complete(client, tokens, insp, user="inspector01", photos=True, **kw):
+def _complete(client, tokens, insp, user="inspector01", photos=True,
+              ng_photo=True, **kw):
+    ng_code = kw.pop("ng_code", None)
+    overrides = kw.pop("overrides", None)
     version = _fill(client, tokens, insp, user=user,
-                    ng_code=kw.pop("ng_code", None),
+                    ng_code=ng_code,
                     ng_remark=kw.pop("ng_remark", "lifecycle NG defect"),
                     skip_code=kw.pop("skip_code", None),
-                    overrides=kw.pop("overrides", None))
+                    overrides=overrides)
     version = _grade_barcodes(client, tokens, insp, version, user=user, **kw)
     if photos:
         attach_barcode_photos(client, auth(tokens, user), insp["id"])
+        if ng_photo:
+            # DEF-002: every NG checkpoint needs a READY CHECKPOINT
+            # photo at submit, regardless of photo_required.
+            ng_codes = {ng_code} if ng_code else set()
+            ng_codes |= {code for code, item in (overrides or {}).items()
+                         if item.get("result_value") == "NG"}
+            for c in insp["checkpoints"]:
+                if c["code"] in ng_codes:
+                    attach_checkpoint_photo(
+                        client, auth(tokens, user), insp["id"],
+                        c["checkpoint_id"])
     return version
 
 
@@ -160,7 +175,11 @@ def _notifs(client, tokens, user, entity_id):
 # ------------------------------------------------------- entry: QR / manual
 
 def test_qr_and_manual_machine_entry_full_journey_to_approve(client, tokens):
-    machine = _machine(client, tokens, "MLD-22")
+    # SEC-FPA-021: qr_payload is only exposed to machines:manage users,
+    # so fetch it as admin; the inspector list must hide it.
+    assert _machine(client, tokens, "MLD-22")["qr_payload"] is None
+    machine = _machine(client, tokens, "MLD-22", user="admin")
+    assert machine["qr_payload"]
     qr = client.post("/api/v1/machines/qr/validate",
                      headers=auth(tokens, "inspector01"),
                      json={"qr_payload": machine["qr_payload"]})
@@ -236,7 +255,8 @@ def test_manual_barcode_reason_required_and_correction_audited(client, tokens):
     r = client.put(f"/api/v1/inspections/{insp['id']}/barcodes",
                    headers=headers, json={"barcodes": [
                        {"barcode_type": "INTERNAL",
-                        "value": f"LC-OLD-{suffix}"}]})
+                        "value": f"LC-OLD-{suffix}"}],
+                       "expected_version": insp["version"]})
     assert r.status_code == 200, r.text
     # Correcting the value is allowed in DRAFT but always audited.
     r = client.put(f"/api/v1/inspections/{insp['id']}/barcodes",
@@ -599,7 +619,8 @@ def test_submitted_record_not_overwritable_by_any_route(client, tokens):
             for c in before["checkpoints"]]
     assert sorted(b["value"] for b in after["barcodes"]) == \
         sorted(b["value"] for b in before["barcodes"])
-    assert len(after["photos"]) == len(before["photos"]) == 3
+    # 3 barcode photos + 1 mandatory NG checkpoint photo (DEF-002).
+    assert len(after["photos"]) == len(before["photos"]) == 4
 
 
 # ---------------------------------------------------------------- four-eyes
@@ -635,7 +656,8 @@ def test_request_revision_full_cycle_original_preserved(client, tokens):
     assert body["status"] == "REJECTED"
     original = _detail(client, tokens, insp["id"])
     original_photo_ids = {p["id"] for p in original["photos"]}
-    assert len(original_photo_ids) == 3
+    # 3 barcode photos + 1 mandatory NG checkpoint photo (DEF-002).
+    assert len(original_photo_ids) == 4
 
     resp = _review(client, tokens, insp["id"], "REQUEST_REVISION",
                    comment="re-inspect after trimming flash")
@@ -659,7 +681,8 @@ def test_request_revision_full_cycle_original_preserved(client, tokens):
     # barcode photos and the original photo set is untouched.
     assert {p["photo_type"] for p in revision["photos"]
             if p["upload_status"] == "READY"} == {
-        "BARCODE_INTERNAL", "BARCODE_EXTERNAL", "BARCODE_BIN_CARD"}
+        "BARCODE_INTERNAL", "BARCODE_EXTERNAL", "BARCODE_BIN_CARD",
+        "CHECKPOINT"}
     assert not ({p["id"] for p in revision["photos"]} & original_photo_ids)
     for p in revision["photos"]:
         content = client.get(f"/api/v1/photos/{p['id']}/content",

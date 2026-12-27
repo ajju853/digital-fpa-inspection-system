@@ -95,7 +95,7 @@ export function VoiceRemarkPanel({
     <Card style={{ marginTop: S.md, borderColor: C.ng + '55' }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
         <Icon name="mic" size={20} color={C.ngDark} />
-        <Text style={{ color: C.text, fontWeight: '900', fontSize: 15, flex: 1 }}>
+        <Text style={{ color: C.text, fontWeight: '700', fontSize: 15, flex: 1 }}>
           {t('voice.title')} · {checkpointCode}
         </Text>
       </View>
@@ -117,8 +117,8 @@ export function VoiceRemarkPanel({
                 backgroundColor: selected ? C.primary : C.surfaceMuted,
                 borderWidth: 1, borderColor: selected ? C.primary : C.border,
               }}>
-              <Text style={{ color: selected ? '#fff' : C.muted, fontWeight: '800', fontSize: 13, textAlign: 'center' }}>
-                {translate(code as Locale, labelKey)}
+              <Text style={{ color: selected ? C.onPrimary : C.muted, fontWeight: '800', fontSize: 13, textAlign: 'center' }}>
+                {selected ? '✓ ' : ''}{translate(code as Locale, labelKey)}
               </Text>
             </Pressable>
           );
@@ -131,7 +131,7 @@ export function VoiceRemarkPanel({
             <PrimaryButton title={t('voice.stop')} icon="mic" danger onPress={stop} />
           ) : (
             <GhostButton
-              title={state.errorCode ? t('voice.retry') : t('voice.start')}
+              title={state.errorCode ? t('voice.retry') : state.transcript ? t('voice.start') : t('voice.record')}
               icon="mic" onPress={start} />
           )}
         </View>

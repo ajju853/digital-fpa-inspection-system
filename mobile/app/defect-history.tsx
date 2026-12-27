@@ -1,22 +1,26 @@
 /** Defect history — past NG results, optionally filtered by machine and/or
- * checkpoint code (codes come from the API / navigation params only). */
+ * checkpoint code (codes come from the API / navigation params only).
+ * Obsidian & Acid-Lime: dark Pareto card (red bars, aggregated from the
+ * real rows) + dark rows with NG pills. */
 import React, { useCallback, useState } from 'react';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   Card, EmptyState, ErrorBox, Field, GhostButton, Screen, Skeleton, StatusPill,
 } from '../src/components/ui';
-import { C, S } from '../src/theme';
+import { C, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
+import { validCodeParam, validUuidParam } from '../src/lib/deeplink';
 import {
   DefectHistoryRow, fetchDefectHistory, formatDateTime,
 } from '../src/lib/intelligence';
 
 export default function DefectHistory() {
   const params = useLocalSearchParams<{ machine_id?: string; machine_code?: string; checkpoint_code?: string }>();
-  const [machineId, setMachineId] = useState(params.machine_id ?? '');
-  const [checkpoint, setCheckpoint] = useState(params.checkpoint_code ?? '');
-  const [appliedCheckpoint, setAppliedCheckpoint] = useState(params.checkpoint_code ?? '');
+  // SEC-FPA-030: deep-link filters are UUID / bounded-code only.
+  const [machineId, setMachineId] = useState(validUuidParam(params.machine_id) ?? '');
+  const [checkpoint, setCheckpoint] = useState(validCodeParam(params.checkpoint_code));
+  const [appliedCheckpoint, setAppliedCheckpoint] = useState(validCodeParam(params.checkpoint_code));
   const [rows, setRows] = useState<DefectHistoryRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -43,6 +47,11 @@ export default function DefectHistory() {
     load({ machineId: '', checkpointCode: '' });
   };
   const hasFilter = !!machineId || !!appliedCheckpoint;
+  // Pareto aggregated from the actual rows on screen — never invented.
+  const pareto = Object.entries(rows.reduce<Record<string, number>>((acc, r) => {
+    const code = r.checkpoint_code ?? '—'; acc[code] = (acc[code] ?? 0) + 1; return acc;
+  }, {})).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const paretoMax = Math.max(1, ...pareto.map(([, n]) => n));
 
   return (
     <Screen>
@@ -63,6 +72,20 @@ export default function DefectHistory() {
             {hasFilter ? <View style={{ flex: 1 }}><GhostButton size="small" title="Clear filters" icon="x" onPress={clearFilters} /></View> : null}
           </View>
           {error ? <ErrorBox message={error} onRetry={() => load()} /> : null}
+          {pareto.length ? (
+            <Card style={{ marginBottom: S.md }}>
+              <Text style={{ color: C.muted, fontSize: 11, fontWeight: '800', letterSpacing: 1 }}>TOP FAILING CHECKPOINTS</Text>
+              {pareto.map(([code, n]) => (
+                <View key={code} accessible accessibilityLabel={`${code}: ${n} NG results`}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginTop: 10 }}>
+                  <Text style={{ color: C.primary, fontWeight: '800', fontSize: 12, width: 52 }} numberOfLines={1}>{code}</Text>
+                  <View style={{ flex: 1, height: 9, borderRadius: 5, backgroundColor: C.surfaceMuted, overflow: 'hidden' }}>
+                    <View style={{ height: 9, borderRadius: 5, width: `${Math.max(6, (n / paretoMax) * 100)}%`, backgroundColor: C.ng }} />
+                  </View>
+                  <Text style={{ color: C.text, fontWeight: '800', fontSize: 12, width: 22, textAlign: 'right', fontVariant: ['tabular-nums'] }}>{n}</Text>
+                </View>))}
+            </Card>
+          ) : null}
         </>}
         ListEmptyComponent={loading
           ? <><Skeleton height={84} /><Skeleton height={84} /><Skeleton height={84} /></>
@@ -71,18 +94,22 @@ export default function DefectHistory() {
               actionTitle={hasFilter ? 'Clear filters' : 'Retry'}
               onAction={hasFilter ? clearFilters : () => load()} /> : null}
         renderItem={({ item }) => (
-          <Card style={{ marginBottom: S.sm, borderLeftWidth: 5, borderLeftColor: C.ng }}>
+          <Card style={{ marginBottom: S.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
               <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', flexShrink: 1, lineHeight: 21 }} numberOfLines={2}>
-                Checkpoint {item.checkpoint_code ?? '—'}
+                {item.checkpoint_code ?? '—'}{item.machine_code ? ` · ${item.machine_code}` : ''}
               </Text>
+              <View style={{ flex: 1 }} />
+              <View accessible accessibilityLabel="Result NG"
+                style={{ backgroundColor: C.ngBg, borderWidth: 1, borderColor: C.ng, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
+                <Text style={{ color: C.ngDark, fontSize: 11, fontWeight: '800', letterSpacing: 0.5 }}>NG</Text>
+              </View>
               <StatusPill status={item.status} />
             </View>
             <Text style={{ color: C.muted, fontSize: 13, marginTop: 4, lineHeight: 19 }}>
               Inspection {item.inspection_number ?? '—'}
-              {item.machine_code ? ` · ${item.machine_code}` : ''}
               {item.area_code ? ` · ${item.area_code}` : ''}
-              {'\n'}Submitted {formatDateTime(item.submitted_at)}
+              {'\n'}{formatDateTime(item.submitted_at)}
             </Text>
             {item.remark ? (
               <Text style={{ color: C.text, fontSize: 14, marginTop: 6, lineHeight: 20 }}>“{item.remark}”</Text>

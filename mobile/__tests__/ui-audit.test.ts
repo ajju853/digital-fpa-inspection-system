@@ -156,10 +156,10 @@ describe('theme contrast (WCAG AA, normal text >= 4.5)', () => {
     ['muted on card', C.muted, C.card], ['muted on bg', C.muted, C.bg],
     ['faint on card', C.faint, C.card], ['faint on bg', C.faint, C.bg],
     ['primary on card', C.primary, C.card],
-    ['white on gradient start', '#FFFFFF', GRAD[0]], ['white on gradient end', '#FFFFFF', GRAD[1]],
+    ['black on gradient start', C.onPrimary, GRAD[0]], ['black on gradient end', C.onPrimary, GRAD[1]],
     ['okDark on okBg', C.okDark, C.okBg], ['ngDark on ngBg', C.ngDark, C.ngBg],
     ['amberDark on amberBg', C.amberDark, C.amberBg], ['orangeDark on card', C.orangeDark, C.card],
-    ['amberDark on card (grade B)', C.amberDark, C.card], ['teal on tint', C.teal, '#E6F7F3'],
+    ['amberDark on card (grade B)', C.amberDark, C.card], ['teal on card', C.teal, C.card],
   ])('%s', (_name, fg, bg) => expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5));
 });
 
@@ -224,7 +224,7 @@ describe('no fake/mock data, no invented rules', () => {
     expect(g).toContain('Select Grade ${tab} for this inspection');
   });
   it('barcode step param cannot crash on NaN', () => {
-    expect(read('app/barcode/[step].tsx')).toContain('Number.isNaN(parsed)');
+    expect(read('app/barcode/[step].tsx')).toContain('validBarcodeStep(step)'); // SEC-FPA-030 allowlist (NaN-safe)
   });
   it('no hook runs after a conditional early return (React #310 regression)', () => {
     // Live flow caught machines.tsx useMemo after `if (!canInspect) return`,
@@ -241,7 +241,7 @@ describe('no fake/mock data, no invented rules', () => {
     }
   });
   it('all 28 matrix screens exist as routes', () => {
-    const routes = ['app/index.tsx', 'app/login.tsx', 'app/forgot-password.tsx', 'app/profile.tsx',
+    const routes = ['app/index.tsx', 'app/login.tsx', 'app/forgot-password.tsx', 'app/(tabs)/profile.tsx',
       'app/(tabs)/index.tsx', 'app/areas.tsx', 'app/machines.tsx', 'app/scan-qr.tsx', 'app/part-info.tsx',
       'app/barcode/[step].tsx', 'app/barcode-verify.tsx', 'app/checklist.tsx', 'app/checkpoint/[id].tsx',
       'app/grades.tsx', 'app/camera.tsx', 'app/image-preview.tsx', 'app/summary.tsx', 'app/submit.tsx',

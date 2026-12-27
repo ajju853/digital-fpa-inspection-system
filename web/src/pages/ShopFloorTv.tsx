@@ -80,9 +80,10 @@ export default function ShopFloorTv() {
     <div className="tv" data-testid="shop-floor-tv">
       <header className="tv-head">
         <div>
-          <h1>Shop Floor — First Piece Approval</h1>
+          <h1>Digital FPA · Shop-Floor Wallboard</h1>
           <p className="tv-sub">
-            {data ? `${data.machine_total} machines · live status by area`
+            {data ? `All ${data.machine_total} stations · ` + data.areas.map((a) =>
+                `${a.area_name.replace(' – Online Inspection', ' Online').replace(' Inspection', '')} (${a.machine_total})`).join(' · ')
               : 'Connecting to live feed…'}
           </p>
         </div>
@@ -126,8 +127,8 @@ export default function ShopFloorTv() {
           <section className="tv-counts" aria-label="Machine status counts">
             <div className="tv-count ok"><b>{counts.APPROVED ?? 0}</b><span>Approved</span></div>
             <div className="tv-count ng"><b>{counts.REJECTED ?? 0}</b><span>Rejected</span></div>
-            <div className="tv-count warn"><b>{pending}</b><span>Pending / Review</span></div>
-            <div className="tv-count warn"><b>{counts.UNDER_INSPECTION ?? 0}</b><span>Under Inspection</span></div>
+            <div className="tv-count warn"><b>{pending}</b><span>Pending / Under Review</span></div>
+            <div className="tv-count info"><b>{counts.UNDER_INSPECTION ?? 0}</b><span>Under Inspection</span></div>
             <div className="tv-count muted">
               <b>{(counts.NONE ?? 0) + (counts.CLOSED ?? 0) + (counts.INACTIVE ?? 0)}</b>
               <span>No / Closed / Inactive</span>
@@ -171,6 +172,7 @@ export default function ShopFloorTv() {
                     ? 'tv-grid tv-grid-single' : 'tv-grid'}>
                   {area.machines.map((m) => (
                     <div key={m.machine_code}
+                      title={`${m.machine_code} — ${statusLabel(m.display_status)}`}
                       className={`tv-machine tone-${statusTone(m.display_status)}`}>
                       <b>{m.machine_code}</b>
                       <span>{statusLabel(m.display_status)}</span>
@@ -237,7 +239,7 @@ export default function ShopFloorTv() {
                     : 'source not available yet'}
                   {data.pending_change_triggered_fpa.items.slice(0, 3).map((r, i) => (
                     <span key={`${r.machine_code}-${i}`}>
-                      {' · '}<b>{r.machine_code}</b> {r.status}
+                      {' · '}<b>{r.machine_code}</b> {statusLabel(r.status)}
                     </span>
                   ))}
                 </li>

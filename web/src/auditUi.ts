@@ -69,3 +69,10 @@ export function auditActorDisplay(
 export function auditDateRangeInvalid(dateFrom: string, dateTo: string): boolean {
   return !!dateFrom && !!dateTo && dateFrom > dateTo;
 }
+
+/** Failed/denied auth & security actions read as a red pill, not the
+ *  neutral lime tag — e.g. AUTH_LOGIN_FAILED -> "Auth login failed". */
+export function auditActionTone(action: string): 'ng' | 'tag' {
+  return /(^|_)(FAILED|FAILURE|DENIED|REJECTED|LOCKED)($|_)/.test(action.toUpperCase())
+    ? 'ng' : 'tag';
+}

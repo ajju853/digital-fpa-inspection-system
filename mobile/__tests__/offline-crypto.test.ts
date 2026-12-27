@@ -23,6 +23,7 @@ jest.mock('@react-native-async-storage/async-storage', () => {
       getItem: async (k: string) => store.get(k) ?? null,
       setItem: async (k: string, v: string) => { store.set(k, v); },
       multiRemove: async (ks: string[]) => { ks.forEach((k) => store.delete(k)); },
+      removeItem: async (k: string) => { store.delete(k); },
       __store: store,
     },
   };
@@ -113,14 +114,15 @@ describe('envelope encrypt/decrypt', () => {
 });
 
 describe('storage.ts encrypted sensitive keys', () => {
-  it('drafts/outbox/voiceQueue/userCache stored as v2 envelope, no plaintext marker', async () => {
+  it('drafts/outbox/voiceQueue/userCache stored as v3 AAD-bound envelope, no plaintext marker', async () => {
     const { storage, secure, asyncStore } = freshStorage();
     for (const k of [storage.KEYS.drafts, storage.KEYS.outbox, storage.KEYS.voiceQueue, storage.KEYS.userCache]) {
       await storage.setJSON(k, [{ remark: MARKER }]);
       const raw: string = asyncStore.__store.get(k);
       expect(raw).not.toContain(MARKER);
       const env = JSON.parse(raw);
-      expect(env.v).toBe(2); expect(typeof env.iv).toBe('string');
+      expect(env.v).toBe(3); expect(env.aad).toBe(k);
+      expect(typeof env.iv).toBe('string');
       expect(typeof env.ct).toBe('string'); expect(typeof env.mac).toBe('string');
       await expect(storage.getJSON(k, null)).resolves.toEqual([{ remark: MARKER }]);
     }
@@ -137,14 +139,12 @@ describe('storage.ts encrypted sensitive keys', () => {
     expect(asyncStore.__store.get(storage.KEYS.lang)).toBe('"hi"');
     await expect(storage.getJSON(storage.KEYS.lang, 'en')).resolves.toBe('hi');
   });
-  it('legacy plaintext v1 sensitive record migrates to encrypted on read', async () => {
+  it('SEC-FPA-013: plaintext sensitive record is rejected (downgrade), never trusted', async () => {
     const { storage, asyncStore } = freshStorage();
     asyncStore.__store.set(storage.KEYS.drafts, JSON.stringify([{ remark: MARKER }]));
-    await expect(storage.getJSON(storage.KEYS.drafts, [])).resolves.toEqual([{ remark: MARKER }]);
-    const raw: string = asyncStore.__store.get(storage.KEYS.drafts);
-    expect(raw).not.toContain(MARKER);
-    expect(JSON.parse(raw).v).toBe(2);
-    await expect(storage.getJSON(storage.KEYS.drafts, [])).resolves.toEqual([{ remark: MARKER }]);
+    // Attacker-planted plaintext must not be read as drafts, and is removed.
+    await expect(storage.getJSON(storage.KEYS.drafts, [])).resolves.toEqual([]);
+    expect(asyncStore.__store.has(storage.KEYS.drafts)).toBe(false);
   });
   it('tampered stored record yields fallback, not partial data', async () => {
     const { storage, asyncStore } = freshStorage();

@@ -50,10 +50,12 @@ def test_malformed_bodies_envelope(client):
 
 
 def test_huge_credentials_no_500(client):
+    # SEC-FPA-025: oversized credentials are capped at schema level
+    # (422) before Argon2 ever sees them — still never a 500.
     assert_envelope(client.post("/api/v1/auth/login",
-                    json={"username": "x" * 200_000, "password": "y"}), 401)
+                    json={"username": "x" * 200_000, "password": "y"}), 422)
     assert_envelope(client.post("/api/v1/auth/login",
-                    json={"username": "admin", "password": "y" * 200_000}), 401)
+                    json={"username": "admin", "password": "y" * 200_000}), 422)
 
 
 # --- envelope on unknown route / wrong method -------------------------
@@ -158,10 +160,10 @@ def test_deactivated_user_tokens_dead_and_self_deactivate_blocked(client, tokens
     uname = "deep_" + uuid.uuid4().hex[:8]
     r = client.post("/api/v1/users", headers=auth(tokens, "admin"),
                     json={"username": uname, "full_name": "Deep",
-                          "password": "Probe@12345", "roles": ["INSPECTOR"]})
+                          "password": "Probe@123456", "roles": ["INSPECTOR"]})
     assert r.status_code == 201, r.text
     uid = r.json()["id"]
-    mine = login(client, uname, "Probe@12345",
+    mine = login(client, uname, "Probe@123456",
                  change_password_if_required=False)
     h = {"Authorization": f"Bearer {mine['access_token']}"}
     # must_change_password blocks every data route (incl. /auth/me).
@@ -174,7 +176,7 @@ def test_deactivated_user_tokens_dead_and_self_deactivate_blocked(client, tokens
     assert_envelope(client.post("/api/v1/auth/refresh",
                     json={"refresh_token": mine["refresh_token"]}), 401)
     assert_envelope(client.post("/api/v1/auth/login",
-                    json={"username": uname, "password": "Probe@12345"}), 401)
+                    json={"username": uname, "password": "Probe@123456"}), 401)
     admin_id = client.get("/api/v1/auth/me", headers=auth(tokens, "admin")).json()["id"]
     assert_envelope(client.post(f"/api/v1/users/{admin_id}/deactivate",
                     headers=auth(tokens, "admin")), 409)
@@ -235,8 +237,8 @@ def test_other_inspector_cannot_touch_draft(client, tokens):
     uname = "deep2_" + uuid.uuid4().hex[:8]
     client.post("/api/v1/users", headers=auth(tokens, "admin"),
                 json={"username": uname, "full_name": "Deep2",
-                      "password": "Probe@12345", "roles": ["INSPECTOR"]})
-    other = login(client, uname, "Probe@12345")
+                      "password": "Probe@123456", "roles": ["INSPECTOR"]})
+    other = login(client, uname, "Probe@123456")
     h = {"Authorization": f"Bearer {other['access_token']}"}
     assert_envelope(client.get(f"/api/v1/inspections/{iid}", headers=h), 404)
     assert_envelope(client.delete(f"/api/v1/inspections/{iid}", headers=h), 404)

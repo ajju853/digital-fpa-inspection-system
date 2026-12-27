@@ -1,1 +1,218 @@
-export { default } from '../profile';
+/** Screen 5 — Machine Pass / Profile (GET /auth/me, Obsidian Lime).
+ * DEF-014: this screen lives ONLY under (tabs) so /profile always
+ * renders inside the tab navigator with the tab bar.
+ * Stacked white identity card + lime Machine QR card. There is no
+ * machine linked to the user profile, so the lime card shows the real
+ * user/role with an honest placeholder and a Scan CTA — never a fake
+ * machine, template, area or QR code. Stat blocks are real on-device
+ * pending-sync counts. Menu, language and guarded logout preserved. */
+import React, { useEffect, useState } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { api } from '../../src/lib/api';
+import { useApp } from '../../src/lib/store';
+import { User } from '../../src/lib/types';
+import { formatRoles } from '../../src/lib/format';
+import { Screen, Skeleton } from '../../src/components/ui';
+import { Icon, IconName } from '../../src/components/icons';
+import { LOCALE_OPTIONS, Locale, translate } from '../../src/i18n';
+import { C, S } from '../../src/theme';
+import { useLogoutFlow } from '../../src/components/useLogoutFlow';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+const INK = '#121412'; // black text/icon on lime & white
+const ON_WHITE_MUTED = '#4A4F4A';
+
+const MENU: { icon: IconName; label: string; href: string }[] = [
+  { icon: 'gear', label: 'Settings', href: '/settings' },
+  { icon: 'wifiOff', label: 'Offline drafts & sync', href: '/offline-drafts' },
+  { icon: 'layers', label: 'Grade references', href: '/grades' },
+];
+
+const LANG_LABEL: Record<string, string> = { en: 'EN', hi: 'हिन्दी', mr: 'मराठी' };
+
+export default function Profile() {
+  const { user, pendingSync, lang, setLang, t } = useApp();
+  const router = useRouter(); const confirmLogout = useLogoutFlow(); const insets = useSafeAreaInsets();
+  const [me, setMe] = useState<User | null>(user); const [loading, setLoading] = useState(!user);
+  useEffect(() => { api<User>('/auth/me').then(setMe).catch(() => {}).finally(() => setLoading(false)); }, []);
+  const doLogout = confirmLogout; // pending-sync aware: warns with counts, sync-or-discard
+  if (loading) return <Screen><View style={{ padding: S.md }}><Skeleton height={140} /><Skeleton /></View></Screen>;
+  const rawName = me?.full_name || me?.username || '—';
+  const isDemo = /\(DEMO\)\s*$/i.test(rawName) || (me?.username ?? '').startsWith('demo.');
+  const displayName = rawName.replace(/\s*\(DEMO\)\s*$/i, '').trim() || rawName;
+  const monogram = displayName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+  const roleLabel = formatRoles(me?.roles ?? []);
+  const stats = [
+    { label: 'Pending sync', value: pendingSync.total },
+    { label: 'Drafts', value: pendingSync.drafts },
+    { label: 'Queued ops', value: pendingSync.outbox + pendingSync.voice },
+  ];
+  return (
+    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: 120 }}>
+      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, lineHeight: 26, textAlign: 'center' }}>
+        Machine Pass
+      </Text>
+
+      {/* White identity card */}
+      <View style={{
+        backgroundColor: C.white, borderRadius: 28, padding: 14, paddingBottom: 24, marginTop: S.sm,
+        flexDirection: 'row', alignItems: 'flex-start', gap: S.md,
+        shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 6,
+      }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text style={{ color: INK, fontSize: 24, fontWeight: '800', letterSpacing: -0.6, lineHeight: 29, flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">
+              {displayName}
+            </Text>
+            {isDemo ? (
+              <View style={{ backgroundColor: '#F1F2EF', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, flexShrink: 0 }}>
+                <Text style={{ color: ON_WHITE_MUTED, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.6 }}>DEMO</Text>
+              </View>
+            ) : null}
+          </View>
+          {roleLabel ? (
+            <Text accessible accessibilityLabel={`Role: ${roleLabel}`}
+              style={{ color: ON_WHITE_MUTED, fontSize: 14.5, marginTop: 4 }} numberOfLines={1} ellipsizeMode="tail">
+              {roleLabel}
+            </Text>
+          ) : null}
+          {me?.username ? (
+            <View style={{ alignSelf: 'flex-start', backgroundColor: '#F1F2EF', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4, marginTop: 8, maxWidth: '100%' }}>
+              <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: INK, fontSize: 12.5, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+                @{me.username}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        {/* Monogram: black disc, lime ring + initials */}
+        <View accessible accessibilityLabel={`Profile photo placeholder for ${displayName}`}
+          style={{
+            width: 64, height: 64, borderRadius: 32, backgroundColor: INK,
+            borderWidth: 3, borderColor: C.primary, alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+          }}>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: C.primary, fontSize: 25, fontWeight: '800', letterSpacing: 0.5 }}>{monogram}</Text>
+        </View>
+      </View>
+
+      {/* Lime Machine QR card — compact honest empty state, no fake machine/QR,
+          no duplicated username/role (identity lives in the white card) */}
+      <View style={{
+        backgroundColor: C.primary, borderRadius: 28, padding: 14, marginTop: -12,
+        shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 7,
+      }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+          <View accessible accessibilityLabel="No machine QR linked yet"
+            style={{
+              width: 56, height: 56, borderRadius: 16, flexShrink: 0,
+              borderWidth: 2, borderStyle: 'dashed', borderColor: INK,
+              alignItems: 'center', justifyContent: 'center',
+            }}>
+            <Icon name="qr" size={30} color={INK} strokeWidth={1.7} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={{ color: INK, fontSize: 11, fontWeight: '800', letterSpacing: 1.3 }}>TRACEABILITY DATA</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
+              <Text style={{ color: INK, fontSize: 20, fontWeight: '800', letterSpacing: -0.4 }}>Machine QR</Text>
+              <View style={{ backgroundColor: INK, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
+                <Text style={{ color: C.primary, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.4 }}>Not linked</Text>
+              </View>
+            </View>
+            <Text style={{ color: INK, fontSize: 13, lineHeight: 18, marginTop: 3 }}>
+              No machine linked yet — scan a machine QR to load its traceability data.
+            </Text>
+          </View>
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={() => router.push('/scan-qr' as any)}
+          style={({ pressed }) => ({
+            marginTop: 10, minHeight: 48, borderRadius: 999, backgroundColor: INK,
+            flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+            paddingLeft: 20, paddingRight: 6, opacity: pressed ? 0.88 : 1,
+            transform: [{ scale: pressed ? 0.988 : 1 }],
+          })}>
+          <Text style={{ color: C.white, fontSize: 15.5, fontWeight: '800' }}>Scan machine QR</Text>
+          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="arrowRight" size={20} color={INK} strokeWidth={2.2} />
+          </View>
+        </Pressable>
+      </View>
+
+      {/* Real on-device stat blocks */}
+      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2, marginTop: S.md, marginBottom: 6 }}>
+        On this device
+      </Text>
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        {stats.map((st, i) => {
+          const highlight = i === 0 && st.value > 0; // 0 pending = calm charcoal, never alarm-white
+          return (
+          <View key={st.label} accessible accessibilityLabel={`${st.label}: ${st.value}`}
+            style={{
+              flex: 1, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8,
+              backgroundColor: highlight ? C.white : C.card,
+              borderWidth: highlight ? 0 : 1, borderColor: C.border,
+            }}>
+            <Text style={{ color: highlight ? INK : C.text, fontSize: 26, fontWeight: '800', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
+              {st.value}
+            </Text>
+            <Text numberOfLines={1} style={{ color: highlight ? ON_WHITE_MUTED : C.muted, fontSize: 12, fontWeight: '700', marginTop: 3 }}>
+              {st.label}
+            </Text>
+          </View>
+          );
+        })}
+      </View>
+
+      {/* Dark grouped menu */}
+      <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 24, paddingHorizontal: 18, paddingVertical: 2, marginTop: S.md }}>
+        {MENU.map(({ icon, label, href }, i) => (
+          <Pressable key={href} accessibilityRole="button" accessibilityLabel={label} onPress={() => router.push(href as any)}
+            style={({ pressed }) => ({
+              flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, paddingVertical: 3,
+              opacity: pressed ? 0.7 : 1, borderTopWidth: i ? 1 : 0, borderTopColor: C.border,
+            })}>
+            <Icon name={icon} size={22} color={C.primary} strokeWidth={1.9} />
+            <Text style={{ color: C.text, fontWeight: '700', fontSize: 15.5, flex: 1 }} numberOfLines={1} ellipsizeMode="tail">{label}</Text>
+            <Icon name="chevronRight" size={20} color={C.muted} />
+          </Pressable>
+        ))}
+      </View>
+
+      {/* Language — lime-active segmented */}
+      <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 11.5, fontWeight: '800', letterSpacing: 1.2, marginTop: S.md, marginBottom: 6, marginLeft: 4 }}>
+        LANGUAGE
+      </Text>
+      <View style={{ flexDirection: 'row', backgroundColor: C.card2, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 4 }}
+        accessibilityRole="radiogroup" accessibilityLabel={t('language.title')}>
+        {LOCALE_OPTIONS.map(({ code, labelKey }) => {
+          const selected = lang === code;
+          return (
+            <Pressable key={code} accessibilityRole="radio"
+              accessibilityLabel={translate(code as Locale, labelKey)}
+              accessibilityState={{ selected }}
+              onPress={() => setLang(code as Locale)}
+              style={({ pressed }) => ({
+                flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+                paddingHorizontal: 6, backgroundColor: selected ? C.primary : 'transparent',
+                opacity: pressed && !selected ? 0.6 : 1,
+              })}>
+              <Text style={{ color: selected ? INK : C.muted, fontWeight: selected ? '800' : '600', fontSize: 14, textAlign: 'center' }}>
+                {selected ? '✓ ' : ''}{LANG_LABEL[code] ?? code}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {/* Guarded logout — red outline */}
+      <Pressable accessibilityRole="button" accessibilityLabel="Log out" onPress={doLogout}
+        style={({ pressed }) => ({
+          marginTop: 12, minHeight: 52, borderRadius: 999, borderWidth: 1.5, borderColor: C.ng,
+          flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+          gap: 8, opacity: pressed ? 0.7 : 1,
+        })}>
+        <Icon name="logout" size={20} color={C.ng} strokeWidth={2} />
+        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ng, fontSize: 16, fontWeight: '800' }}>Log out</Text>
+      </Pressable>
+    </ScrollView></Screen>
+  );
+}

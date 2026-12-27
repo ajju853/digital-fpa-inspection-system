@@ -107,6 +107,7 @@ export const hi: LocaleStrings = {
 
   'voice.title': 'आवाज़ टिप्पणी',
   'voice.add': 'आवाज़ टिप्पणी जोड़ें',
+  'voice.record': 'आवाज़ टिप्पणी रिकॉर्ड करें',
   'voice.start': 'बोलना शुरू करें',
   'voice.stop': 'रोकें',
   'voice.listening': 'सुन रहा है… अब बोलें',

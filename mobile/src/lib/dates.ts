@@ -13,7 +13,17 @@ const dateTimeFmt = new Intl.DateTimeFormat('en-GB', {
 });
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})(?=[T ]|$)/;
 const HAS_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+/** Real calendar date? JS Date silently rolls 2026-02-31 over to 3 Mar,
+ * so impossible dates must be rejected before parsing/echoing them. */
+export function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= daysInMonth[month - 1];
+}
 
 function toDate(value?: string | number | Date | null): Date | null {
   if (value == null || value === '') return null;
@@ -22,6 +32,8 @@ function toDate(value?: string | number | Date | null): Date | null {
     return Number.isNaN(d.getTime()) ? null : d;
   }
   const s = value.trim();
+  const p = DATE_PREFIX.exec(s);
+  if (p && !isValidCalendarDate(Number(p[1]), Number(p[2]), Number(p[3]))) return null;
   const m = DATE_ONLY.exec(s);
   if (m) {
     // Noon UTC keeps the calendar date intact in IST.
@@ -35,7 +47,10 @@ function toDate(value?: string | number | Date | null): Date | null {
 export function formatDateIST(value?: string | number | Date | null): string {
   if (typeof value === 'string') {
     const m = DATE_ONLY.exec(value.trim());
-    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+    if (m) {
+      return isValidCalendarDate(Number(m[1]), Number(m[2]), Number(m[3]))
+        ? `${m[3]}/${m[2]}/${m[1]}` : '—';
+    }
   }
   const d = toDate(value);
   return d ? dateFmt.format(d) : '—';

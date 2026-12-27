@@ -127,6 +127,12 @@ class GaugeCalibrationRecord(Base):
     certificate_size_bytes: Mapped[int | None] = mapped_column(
         BigInteger, nullable=True)
     certificate_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # SEC-FPA-029: certificate attachment version. 0 = none attached;
+    # each accepted (re-)upload increments it, prior files are retained
+    # in storage and the audit log carries before/after sha256, so a
+    # certificate can never be silently swapped.
+    certificate_version: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False)
     recorded_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

@@ -4,14 +4,20 @@
       "adaptiveIcon": {
         "backgroundColor": "#07182E"
       },
-      "package": "com.fpa.inspection"
+      "package": "com.fpa.inspection",
+      "usesCleartextTraffic": false
     },
     "experiments": {
       "typedRoutes": false
     },
     "ios": {
       "bundleIdentifier": "com.fpa.inspection",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false
+        }
+      }
     },
     "name": "Digital FPA Inspection",
     "orientation": "portrait",

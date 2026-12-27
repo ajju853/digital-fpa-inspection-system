@@ -99,6 +99,10 @@ trade-off = reload forces re-login until httpOnly refresh cookie exists.
 4. Offline drafts unencrypted at rest on device; no biometric app lock.
 5. No cert pinning; factory Wi-Fi MITM relies on correct TLS deployment.
 6. Python deps unpinned (no lockfile); audit steps non-blocking in CI.
+   *Update 2026-12-27 (SEC-FPA-012): Python lockfiles exist and CI audit
+   steps are now blocking (pip-audit with a single documented waiver for
+   Pillow CVE-2026-137940, which has no published fix; npm audit high).
+   See docs/DEPENDENCY-AUDIT.md.*
 7. Dev JWT fallback + demo-user defaults are one env mistake away from prod.
 8. Audit hash chain detects tampering only if verified — no scheduled
    chain-verification job exists yet.

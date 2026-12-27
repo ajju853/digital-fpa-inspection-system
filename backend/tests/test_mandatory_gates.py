@@ -5,7 +5,8 @@ preservation, UTC timestamps, _score_sum removal, negative cases
 """
 import uuid
 
-from tests.conftest import attach_barcode_photos, auth, login
+from tests.conftest import (attach_barcode_photos,
+                            attach_checkpoint_photo, auth, login)
 from tests.test_api import _create_draft
 
 
@@ -163,6 +164,10 @@ def test_mandatory_ng_rejects_notifies_qe_and_enters_queue(client, tokens):
                         ng_remark="gate: visible defect")
     version, _ = _grade_and_barcodes(client, tokens, insp, version)
     attach_barcode_photos(client, auth(tokens, "inspector01"), insp["id"])
+    # DEF-002: the NG checkpoint needs its own READY checkpoint photo.
+    cp04 = next(c for c in insp["checkpoints"] if c["code"] == "CP-04")
+    attach_checkpoint_photo(client, auth(tokens, "inspector01"),
+                            insp["id"], cp04["checkpoint_id"])
     resp = _submit(client, tokens, insp, version)
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"] == "REJECTED"
@@ -229,9 +234,9 @@ def test_must_change_password_blocks_all_but_change_and_logout(client, tokens):
         assert r.status_code == 403, (path, r.text)
         assert r.json()["error"]["code"] == "PASSWORD_CHANGE_REQUIRED"
     changed = client.post("/api/v1/auth/change-password", headers=headers, json={
-        "current_password": "TempPass@123", "new_password": "NewTemp@456"})
+        "current_password": "TempPass@123", "new_password": "NewTemp@4567"})
     assert changed.status_code == 200, changed.text
-    session2 = login(client, username, "NewTemp@456")
+    session2 = login(client, username, "NewTemp@4567")
     headers2 = {"Authorization": f"Bearer {session2['access_token']}"}
     assert client.get("/api/v1/auth/me", headers=headers2).status_code == 200
     out = client.post("/api/v1/auth/logout", headers=headers2,

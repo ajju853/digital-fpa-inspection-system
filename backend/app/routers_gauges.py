@@ -23,7 +23,7 @@ from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from pydantic import Field, field_validator
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, update
 from sqlalchemy.orm import Session
 
 from . import models, schemas
@@ -33,11 +33,13 @@ from .deps import ApiError, require_permission
 from .gauge_models import Gauge, GaugeCalibrationRecord, GaugeUsage
 from .gauge_service import (STATUS_EXPIRED, STATUS_VALID,
                             calibration_record_out, calibration_status,
-                            gauge_out, today_utc, usage_out)
+                            gauge_out, today_ist, usage_out)
 from .routers_master import storage_path
+from .security import escape_like
 from .serializers import get_setting
 from .services import audit, notify
-from .upload_validation import InvalidImageError, validate_image_bytes
+from .upload_validation import (InvalidUploadError, sanitize_image_bytes,
+                                validate_pdf_bytes)
 
 router = APIRouter(tags=["gauges"])
 settings = get_settings()
@@ -179,7 +181,7 @@ def expired_gauges(page: int = Query(1, ge=1),
     """Expired-gauge report (QM/Admin): calibration due date has passed."""
     query = db.query(Gauge).filter(
         Gauge.calibration_due_date.is_not(None),
-        Gauge.calibration_due_date < today_utc())
+        Gauge.calibration_due_date < today_ist())
     if not include_inactive:
         query = query.filter(Gauge.is_active.is_(True))
     total = query.count()
@@ -198,11 +200,11 @@ def upcoming_gauges(within_days: int = Query(..., ge=0, le=3650),
     """Upcoming-calibration report (QM/Admin): active gauges due within
     the caller-supplied window (inclusive), soonest first. The window is
     a report parameter, not an assumed calibration interval."""
-    horizon = today_utc() + timedelta(days=within_days)
+    horizon = today_ist() + timedelta(days=within_days)
     query = db.query(Gauge).filter(
         Gauge.is_active.is_(True),
         Gauge.calibration_due_date.is_not(None),
-        Gauge.calibration_due_date >= today_utc(),
+        Gauge.calibration_due_date >= today_ist(),
         Gauge.calibration_due_date <= horizon)
     total = query.count()
     rows = (query.order_by(Gauge.calibration_due_date, Gauge.code)
@@ -248,7 +250,7 @@ def run_expiry_reminders(body: ReminderRun,
                 "the gauges.reminder_window_days setting",
                 {"fields": {"within_days": ["required"]}})
         within = int(configured)
-    today = today_utc()
+    today = today_ist()
     horizon = today + timedelta(days=within)
     gauges = (db.query(Gauge)
               .filter(Gauge.is_active.is_(True),
@@ -311,20 +313,41 @@ def list_gauges(page: int = Query(1, ge=1),
     if gauge_type:
         query = query.filter(func.lower(Gauge.gauge_type) == gauge_type.lower())
     if q:
-        like = f"%{q.strip()}%"
-        query = query.filter(or_(Gauge.code.ilike(like), Gauge.name.ilike(like),
-                                 Gauge.serial_number.ilike(like),
-                                 Gauge.gauge_type.ilike(like)))
-    rows = query.order_by(Gauge.code).all()
+        # SEC-FPA-033: escape LIKE wildcards so %/_ in search text
+        # match literally instead of broadening the result set.
+        like = f"%{escape_like(q.strip())}%"
+        query = query.filter(or_(
+            Gauge.code.ilike(like, escape="\\"),
+            Gauge.name.ilike(like, escape="\\"),
+            Gauge.serial_number.ilike(like, escape="\\"),
+            Gauge.gauge_type.ilike(like, escape="\\")))
     if status:
+        # SEC-FPA-033: status is pushed into SQL (mirroring
+        # gauge_service.calibration_status exactly, plant-local date)
+        # so pagination happens in the DB, not by loading every gauge
+        # into memory and slicing in Python.
         wanted = status.strip().upper()
         if wanted not in (STATUS_VALID, STATUS_EXPIRED, "INACTIVE",
                           "NO_CALIBRATION"):
             raise ApiError(422, "VALIDATION_ERROR", f"Unknown status: {status}",
                            {"fields": {"status": ["unknown value"]}})
-        rows = [g for g in rows if calibration_status(g) == wanted]
-    total = len(rows)
-    page_rows = rows[(page - 1) * page_size: page * page_size]
+        today = today_ist()
+        if wanted == "INACTIVE":
+            query = query.filter(Gauge.is_active.is_(False))
+        elif wanted == "NO_CALIBRATION":
+            query = query.filter(Gauge.is_active.is_(True),
+                                 Gauge.calibration_due_date.is_(None))
+        elif wanted == STATUS_EXPIRED:
+            query = query.filter(Gauge.is_active.is_(True),
+                                 Gauge.calibration_due_date.is_not(None),
+                                 Gauge.calibration_due_date < today)
+        else:  # VALID
+            query = query.filter(Gauge.is_active.is_(True),
+                                 Gauge.calibration_due_date.is_not(None),
+                                 Gauge.calibration_due_date >= today)
+    total = query.count()
+    page_rows = (query.order_by(Gauge.code)
+                 .offset((page - 1) * page_size).limit(page_size).all())
     return {"data": [gauge_out(g) for g in page_rows], "total": total,
             "page": page, "page_size": page_size}
 
@@ -402,10 +425,25 @@ def patch_gauge(gauge_id: uuid.UUID, body: GaugePatch,
         if field in ("name", "gauge_type") and not (value or "").strip():
             raise ApiError(422, "VALIDATION_ERROR", f"{field} cannot be empty",
                            {"fields": {field: ["cannot be empty"]}})
+    # SEC-FPA-016: atomic claim on the loaded version — the
+    # expected_version comparison above is check-then-act, so two
+    # concurrent patches both passed it and the later commit silently
+    # overwrote the earlier. Exactly one conditional UPDATE wins.
+    loaded_version = gauge.version
+    claimed = db.execute(
+        update(Gauge)
+        .where(Gauge.id == gauge.id, Gauge.version == loaded_version)
+        .values(version=loaded_version + 1))
+    if claimed.rowcount != 1:
+        db.rollback()
+        fresh = _get_gauge(db, gauge_id)
+        raise ApiError(409, "CONFLICT", "Version conflict; reload latest",
+                       {"current": gauge_out(fresh)})
+    gauge.version = loaded_version + 1
+    for field, value in updates.items():
         if isinstance(value, str):
             value = value.strip() or None
         setattr(gauge, field, value)
-    gauge.version += 1
     gauge.updated_by = user.id
     audit(db, user, "GAUGE_UPDATED", "gauge", gauge.id,
           after={k: str(v) for k, v in updates.items()})
@@ -504,43 +542,59 @@ def upload_certificate(gauge_id: uuid.UUID, record_id: uuid.UUID,
         raise ApiError(422, "VALIDATION_ERROR",
                        "Only PDF/JPEG/PNG certificates allowed",
                        {"fields": {"file": ["invalid content type"]}})
-    # Magic-byte check (never trust the declared content type / filename);
-    # image certificates additionally decode-verify (FPA-QA-011). PDFs
-    # keep the magic check only — no PDF parser is bundled.
-    if file.content_type == "application/pdf":
-        magic_ok = content[:5] == b"%PDF-"
-    else:
-        try:
-            validate_image_bytes(content, file.content_type)
-            magic_ok = True
-        except InvalidImageError:
-            magic_ok = False
-    if not magic_ok:
-        raise ApiError(422, "VALIDATION_ERROR",
-                       "File content does not match its declared type",
+    # SEC-FPA-029: never trust the declared type/filename. PDFs get
+    # structural validation (trailer/xref/catalog, no active content,
+    # no encryption) instead of the old magic-only check; image
+    # certificates decode-verify and are EXIF/GPS-stripped
+    # (SEC-FPA-014) before storage.
+    try:
+        if file.content_type == "application/pdf":
+            validate_pdf_bytes(content)
+        else:
+            content = sanitize_image_bytes(content, file.content_type)
+    except InvalidUploadError as exc:
+        raise ApiError(422, "VALIDATION_ERROR", str(exc),
                        {"fields": {"file": ["invalid file content"]}})
+    digest = hashlib.sha256(content).hexdigest()
+    if record.certificate_object_key and \
+            record.certificate_sha256 == digest and \
+            record.certificate_content_type == file.content_type:
+        # Identical re-upload: idempotent, no version bump, no audit
+        # noise — the attached certificate already is these bytes.
+        return calibration_record_out(record)
+    before = {"version": record.certificate_version or 0,
+              "sha256": record.certificate_sha256,
+              "object_key": record.certificate_object_key,
+              "content_type": record.certificate_content_type,
+              "size_bytes": record.certificate_size_bytes}
+    version = before["version"] + 1
     ext = CERTIFICATE_TYPES[file.content_type]
-    object_key = f"gauges/{gauge_id}/certificates/{record.id}-{uuid.uuid4()}.{ext}"
+    object_key = (f"gauges/{gauge_id}/certificates/"
+                  f"{record.id}-v{version}-{uuid.uuid4()}.{ext}")
     with open(storage_path(object_key), "wb") as fh:
         fh.write(content)
-    old_key = record.certificate_object_key
     record.certificate_object_key = object_key
     record.certificate_file_name = re.sub(
         r"[^A-Za-z0-9._-]", "_",
         os.path.basename(file.filename or f"certificate.{ext}"))[:255]
     record.certificate_content_type = file.content_type
     record.certificate_size_bytes = len(content)
-    record.certificate_sha256 = hashlib.sha256(content).hexdigest()
-    audit(db, user, "GAUGE_CERTIFICATE_UPLOADED", "gauge", gauge_id,
+    record.certificate_sha256 = digest
+    record.certificate_version = version
+    audit(db, user,
+          "GAUGE_CERTIFICATE_REPLACED" if before["object_key"]
+          else "GAUGE_CERTIFICATE_UPLOADED",
+          "gauge", gauge_id, before=before,
           after={"calibration_record_id": str(record.id),
                  "certificate_number": record.certificate_number,
+                 "version": version, "sha256": digest,
+                 "object_key": object_key,
+                 "content_type": file.content_type,
                  "size_bytes": len(content)})
     db.commit()
-    if old_key and old_key != object_key:
-        try:
-            os.remove(os.path.join(settings.storage_dir, old_key))
-        except OSError:
-            pass  # orphan cleanup is best-effort; DB is the record
+    # SEC-FPA-029: the previous version's file is RETAINED (its key +
+    # sha256 are in the audit entry above) — replacement is versioned
+    # and traceable, never a silent swap-and-delete.
     db.refresh(record)
     return calibration_record_out(record)
 
@@ -562,6 +616,13 @@ def download_certificate(gauge_id: uuid.UUID, record_id: uuid.UUID,
         raise ApiError(404, "NOT_FOUND", "Certificate file missing")
     with open(path, "rb") as fh:
         content = fh.read()
+    # SEC-FPA-029: serve only bytes that still match the recorded
+    # sha256; a tampered/corrupted storage file fails closed.
+    if record.certificate_sha256 and hashlib.sha256(
+            content).hexdigest() != record.certificate_sha256:
+        raise ApiError(500, "CERTIFICATE_INTEGRITY_ERROR",
+                       "Certificate file does not match its recorded "
+                       "sha256; contact Quality")
     return Response(
         content=content, media_type=record.certificate_content_type,
         headers={"Content-Disposition":

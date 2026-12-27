@@ -74,13 +74,15 @@ export interface ShopFloorPayload {
 
 /** Colour bucket: green approved, red rejected, amber pending/review/
  *  under-inspection, grey none/closed/inactive. */
-export function statusTone(status: string): 'ok' | 'ng' | 'warn' | 'muted' {
+export function statusTone(status: string): 'ok' | 'ng' | 'warn' | 'info' | 'muted' {
   switch (status) {
     case 'APPROVED': return 'ok';
     case 'REJECTED': return 'ng';
     case 'PENDING':
-    case 'UNDER_REVIEW':
-    case 'UNDER_INSPECTION': return 'warn';
+    case 'UNDER_REVIEW': return 'warn';
+    // Distinct from Under Review (amber, awaiting a decision):
+    // Under Inspection is work in progress, shown lime/info.
+    case 'UNDER_INSPECTION': return 'info';
     default: return 'muted';
   }
 }
@@ -177,7 +179,7 @@ export function areaCountSummary(counts: Record<string, number>,
                                  total: number): string {
   const n = (k: string) => counts[k] ?? 0;
   return `${n('APPROVED')} approved · ${n('REJECTED')} rejected · `
-    + `${n('PENDING') + n('UNDER_REVIEW')} pending · `
+    + `${n('PENDING') + n('UNDER_REVIEW')} pending/under review · `
     + `${n('UNDER_INSPECTION')} under inspection · `
     + `${n('NONE') + n('CLOSED') + n('INACTIVE')} no/closed/inactive · `
     + `${total} machines`;

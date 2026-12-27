@@ -45,9 +45,14 @@ describe('review queue search (tokenised, cross-field)', () => {
     expect(queueSrc).toContain('setCursors([null])');
     expect(queueSrc).not.toContain('const [filter, setFilter] = useState');
   });
-  it('chip counts are page-local and say so with + when more pages wait', () => {
-    expect(queueSrc).toContain("Rejected · {counts.rejected}{q.data?.has_more ? '+' : ''}");
-    expect(queueSrc).toContain("Under Review · {counts.review}{q.data?.has_more ? '+' : ''}");
+  it('chip counts are exact shared totals, never page-local 100+', () => {
+    expect(queueSrc).toContain('useReviewCounts(true)');
+    expect(queueSrc).toContain("Rejected · {counts ? counts.rejected : '…'}");
+    expect(queueSrc).not.toContain("has_more ? '+'");
+  });
+  it('waiting pill is never red/x (no invented SLA tint)', () => {
+    expect(queueSrc).not.toContain("ageH > 24 ? 'pill-ng'");
+    expect(queueSrc).toContain("ageH > 8 ? 'pill-warn' : 'pill-muted'");
   });
 });
 

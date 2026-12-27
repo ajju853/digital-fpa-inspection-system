@@ -24,7 +24,7 @@ describe('history row: reference + status never both truncate', () => {
   });
   it('reference text owns its row (not sharing width with the pill)', () => {
     const refLine = history.split('\n').find((l) => l.includes("fontVariant: ['tabular-nums']"));
-    expect(refLine).toContain('item.inspection_number || draftLabel(item as any)');
+    expect(refLine).toContain('item.inspection_number || `Draft · ${draftLabel(item as any)}`');
     expect(refLine).not.toContain('flexShrink');
   });
   it('machine/lot/date line wraps to 3 lines, not 1-line ellipsis', () => {

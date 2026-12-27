@@ -8,9 +8,12 @@
  * storage (expo-file-system documentDirectory — NOT the purgeable
  * cache) with its bytes encrypted at rest using the existing offline
  * crypto (lib/crypto.ts AES-256-CTR + HMAC-SHA256 encrypt-then-MAC,
- * master key in SecureStore via lib/storage.ts). File format is raw
- * bytes: IV(16) || MAC(32) || ciphertext, under
- * documentDirectory/fpa-photo-vault/<clientPhotoId>.enc.
+ * master key in SecureStore via lib/storage.ts). File format v2 is
+ * raw bytes: 'FPV2' || IV(16) || MAC(32) || ciphertext, under
+ * documentDirectory/fpa-photo-vault/<clientPhotoId>.enc, with the MAC
+ * bound to the photo id (AAD, SEC-FPA-031) so vault files cannot be
+ * swapped/renamed between photos. Legacy v1 files (IV||MAC||ct, no
+ * identity) still decrypt and are re-sealed as v2 in place on use.
  *
  * Upload decrypts to a short-lived cache temp file, uploads it, and
  * deletes the temp (see api.uploadPhoto). Preview does the same and
@@ -44,6 +47,8 @@ import { Draft } from './types';
 
 export const VAULT_DIR = 'fpa-photo-vault/';
 const DOMAIN = utf8Encode('fpa-photo-vault-v1');
+const DOMAIN_V2 = utf8Encode('fpa-photo-vault-v2');
+const MAGIC_V2 = utf8Encode('FPV2');
 const derive = (master: Uint8Array, label: string) =>
   hmacSha256(master, utf8Encode(label));
 
@@ -109,30 +114,57 @@ export const isVaultUri = (uri: string | undefined | null): boolean =>
   !!uri && uri.includes(`/${VAULT_DIR}`) && uri.endsWith('.enc');
 const isRemoteOrBlob = (uri: string) => /^(https?:|blob:|data:)/i.test(uri);
 
-function encryptPhotoBytes(master: Uint8Array, plain: Uint8Array): Uint8Array {
+const vaultStem = (vaultUri: string): string =>
+  (vaultUri.split('/').pop() ?? 'photo').replace(/\.enc$/, '');
+const macInputFor = (
+  domain: Uint8Array, aad: string | null, iv: Uint8Array, ct: Uint8Array,
+): Uint8Array => {
+  const aadB = aad === null ? new Uint8Array(0) : utf8Encode(aad);
+  const len = new Uint8Array(4);
+  new DataView(len.buffer).setUint32(0, aadB.length);
+  const parts = aad === null
+    ? [domain, iv, ct] : [domain, len, aadB, iv, ct];
+  const out = new Uint8Array(parts.reduce((n, x) => n + x.length, 0));
+  let off = 0;
+  for (const part of parts) { out.set(part, off); off += part.length; }
+  return out;
+};
+function encryptPhotoBytes(
+  master: Uint8Array, plain: Uint8Array, photoId: string,
+): Uint8Array {
   const iv = randomBytes(16); // fail-closed CSPRNG (lib/crypto.ts)
   const ct = aes256CtrCrypt(derive(master, 'fpa-photo-enc-v1'), iv, plain);
-  const macInput = new Uint8Array(DOMAIN.length + iv.length + ct.length);
-  macInput.set(DOMAIN, 0); macInput.set(iv, DOMAIN.length);
-  macInput.set(ct, DOMAIN.length + iv.length);
-  const mac = hmacSha256(derive(master, 'fpa-photo-mac-v1'), macInput);
-  const out = new Uint8Array(16 + 32 + ct.length);
-  out.set(iv, 0); out.set(mac, 16); out.set(ct, 48);
+  const mac = hmacSha256(
+    derive(master, 'fpa-photo-mac-v1'),
+    macInputFor(DOMAIN_V2, photoId, iv, ct));
+  const out = new Uint8Array(4 + 16 + 32 + ct.length);
+  out.set(MAGIC_V2, 0); out.set(iv, 4); out.set(mac, 20); out.set(ct, 52);
   return out;
 }
-function decryptPhotoBytes(master: Uint8Array, sealed: Uint8Array): Uint8Array {
-  if (sealed.length < 48) throw new IntegrityError();
-  const iv = sealed.subarray(0, 16);
-  const mac = sealed.subarray(16, 48);
-  const ct = sealed.subarray(48);
-  const macInput = new Uint8Array(DOMAIN.length + iv.length + ct.length);
-  macInput.set(DOMAIN, 0); macInput.set(iv, DOMAIN.length);
-  macInput.set(ct, DOMAIN.length + iv.length);
-  const expected = hmacSha256(derive(master, 'fpa-photo-mac-v1'), macInput);
+/** Returns plaintext + whether the file was a legacy (unbound) v1 seal
+ * that should be re-sealed as v2. A v2 file whose name/id does not
+ * match its MAC AAD (swapped/renamed vault file) is rejected. */
+function decryptPhotoBytes(
+  master: Uint8Array, sealed: Uint8Array, photoId: string,
+): { plain: Uint8Array; legacy: boolean } {
+  const isV2 = sealed.length >= 52
+    && MAGIC_V2.every((b, i) => sealed[i] === b);
+  const iv = isV2 ? sealed.subarray(4, 20) : sealed.subarray(0, 16);
+  const mac = isV2 ? sealed.subarray(20, 52) : sealed.subarray(16, 48);
+  const ct = isV2 ? sealed.subarray(52) : sealed.subarray(48);
+  if (sealed.length < (isV2 ? 52 : 48)) throw new IntegrityError();
+  const expected = hmacSha256(
+    derive(master, 'fpa-photo-mac-v1'),
+    isV2
+      ? macInputFor(DOMAIN_V2, photoId, iv, ct)
+      : macInputFor(DOMAIN, null, iv, ct));
   let diff = 0;
   for (let i = 0; i < 32; i += 1) diff |= expected[i] ^ mac[i];
   if (diff !== 0) throw new IntegrityError();
-  return aes256CtrCrypt(derive(master, 'fpa-photo-enc-v1'), iv, ct);
+  return {
+    plain: aes256CtrCrypt(derive(master, 'fpa-photo-enc-v1'), iv, ct),
+    legacy: !isV2,
+  };
 }
 
 /**
@@ -153,7 +185,8 @@ export async function persistCapturedPhoto(
   if (!info.exists) throw new PhotoMissingError(uri);
   const plainB64 = await fs.readAsStringAsync(uri, { encoding: 'base64' });
   const master = await deps.getKey();
-  const sealed = encryptPhotoBytes(master, base64Decode(plainB64));
+  const sealed = encryptPhotoBytes(master, base64Decode(plainB64),
+    clientPhotoId.replace(/[^A-Za-z0-9_-]/g, '_') || 'photo');
   const dir = `${fs.documentDirectory}${VAULT_DIR}`;
   await fs.makeDirectoryAsync(dir, { intermediates: true });
   // clientPhotoId normally is a UUID, but legacy migration derives it
@@ -181,7 +214,17 @@ export async function decryptVaultPhotoToCache(
   const master = deps.getExistingKey
     ? await deps.getExistingKey() : await deps.getKey();
   if (!master) throw new IntegrityError(); // key wiped (logout): file is shredded by design
-  const plain = decryptPhotoBytes(master, base64Decode(sealedB64));
+  const { plain, legacy } = decryptPhotoBytes(
+    master, base64Decode(sealedB64), vaultStem(vaultUri));
+  if (legacy) {
+    // Migrate the unbound v1 seal to identity-bound v2 in place
+    // (best effort — the decrypted temp below is what the caller uses).
+    try {
+      await fs.writeAsStringAsync(vaultUri,
+        base64Encode(encryptPhotoBytes(master, plain, vaultStem(vaultUri))),
+        { encoding: 'base64' });
+    } catch { /* next use retries the migration */ }
+  }
   // Unique temp per resolve: preview and upload of the same photo can
   // overlap, and one caller's cleanup must not delete the other's
   // plaintext temp mid-use.
@@ -206,8 +249,14 @@ export async function resolvePhotoForUse(
     const tmp = await decryptVaultPhotoToCache(uri, deps);
     return {
       uri: tmp,
+      // SEC-FPA-015: plaintext temp deletion is verified, not assumed —
+      // retry once if the file is still there after the first delete.
       cleanup: async () => {
-        await deps.fs.deleteAsync(tmp, { idempotent: true }).catch(() => {});
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          await deps.fs.deleteAsync(tmp, { idempotent: true }).catch(() => {});
+          const info = await deps.fs.getInfoAsync(tmp).catch(() => null);
+          if (!info?.exists) return;
+        }
       },
     };
   }
@@ -244,9 +293,18 @@ export async function migrateDraftPhotos(
     let changed = false;
     const photoUris = [];
     for (const photo of draft.photoUris) {
-      if (photo.serverPhotoId || isVaultUri(photo.uri) || isRemoteOrBlob(photo.uri)) {
+      if (isVaultUri(photo.uri) || isRemoteOrBlob(photo.uri)) {
         photoUris.push(photo);
         continue;
+      }
+      if (photo.serverPhotoId) {
+        // Already on the server, but a surviving local plaintext cache
+        // copy is still evidence at rest (SEC-FPA-015): vault it if it
+        // exists; if the OS already purged it, keep the entry as-is
+        // (server holds the photo — not a retake situation).
+        const info = deps.fs.documentDirectory
+          ? await deps.fs.getInfoAsync(photo.uri).catch(() => null) : null;
+        if (!info?.exists) { photoUris.push(photo); continue; }
       }
       try {
         const vaultUri = await persistCapturedPhoto(
@@ -268,4 +326,26 @@ export async function migrateDraftPhotos(
     out.push(changed ? { ...draft, photoUris } : draft);
   }
   return { drafts: out, migrated, missing, errors };
+}
+
+/**
+ * Delete a raw plaintext capture file (camera / picker / manipulator
+ * cache output) once the encrypted vault copy exists — or when the
+ * capture is abandoned/replaced (SEC-FPA-015). The compressed copy
+ * alone being deleted left the original camera cache file as a
+ * plaintext evidence copy. Vault/remote/blob URIs are never touched;
+ * deletion is verified with one retry. Best-effort overall: some
+ * picker URIs are not deletable, and the vault copy already exists.
+ */
+export async function deleteRawPhotoCache(
+  uri: string | null | undefined,
+  deps: PhotoVaultDeps = defaultPhotoVaultDeps(),
+): Promise<void> {
+  if (!uri || isVaultUri(uri) || isRemoteOrBlob(uri)) return;
+  if (!deps.fs.documentDirectory) return; // web: blob/session only
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await deps.fs.deleteAsync(uri, { idempotent: true }).catch(() => {});
+    const info = await deps.fs.getInfoAsync(uri).catch(() => null);
+    if (!info?.exists) return;
+  }
 }

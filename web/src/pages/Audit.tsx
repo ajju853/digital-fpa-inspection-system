@@ -7,7 +7,7 @@ import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, fmtDate } from '.
 import type { AuditLog, CursorPage, Page, User } from '../types';
 import { auditActorLabel } from '../listFilters';
 import {
-  AUDIT_ENTITY_OPTIONS, auditActionLabel, auditActorDisplay,
+  AUDIT_ENTITY_OPTIONS, auditActionLabel, auditActionTone, auditActorDisplay,
   auditDateRangeInvalid, auditEntityLabel,
 } from '../auditUi';
 
@@ -53,7 +53,7 @@ export default function Audit() {
       <div className="toolbar">
         <div className="search-box grow" style={{ maxWidth: 360 }}>
           <Icon name="search" size={16} />
-          <input className="input" placeholder="Search: action, entity, user name or username…" value={search}
+          <input className="input" placeholder="Search action, entity, user…" value={search}
             onChange={(e) => { setSearch(e.target.value); resetPage(); }} aria-label="Search audit logs" />
         </div>
         <select className="input filter-select" value={entityType} aria-label="Filter by entity type"
@@ -71,6 +71,7 @@ export default function Audit() {
           <input id="audit-date-to" type="date" lang="en-GB" className="input" value={dateTo} min={dateFrom || undefined}
             onChange={(e) => { setDateTo(e.target.value); resetPage(); }} aria-label="Audit to date" />
         </label>
+        <span className="date-hint" aria-hidden="true">DD/MM/YYYY</span>
         {filtering && (
           <button type="button" className="btn btn-sm"
             onClick={() => { setSearch(''); setEntityType(''); setDateFrom(''); setDateTo(''); resetPage(); }}>
@@ -99,7 +100,9 @@ export default function Audit() {
                   return (
                     <tr key={a.id}>
                       <td className="muted" style={{ whiteSpace: 'nowrap' }}>{fmtDate(a.created_at)}</td>
-                      <td><span className="tag" title={a.action}>{auditActionLabel(a.action)}</span></td>
+                      <td>{auditActionTone(a.action) === 'ng'
+                        ? <span className="pill pill-ng" title={a.action}>{auditActionLabel(a.action)}</span>
+                        : <span className="tag" title={a.action}>{auditActionLabel(a.action)}</span>}</td>
                       <td style={{ fontWeight: 600 }} title={a.entity_type}>{auditEntityLabel(a.entity_type)}</td>
                       <td>
                         <div style={{ fontWeight: 600 }}>{actor.name}</div>

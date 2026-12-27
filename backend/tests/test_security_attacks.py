@@ -117,7 +117,9 @@ def test_brute_force_lockout(client, tokens):
     r = client.post("/api/v1/auth/login",
                     json={"username": "locktest", "password": "ChangeMe@123"})
     assert r.status_code == 401
-    assert "locked" in r.json()["error"]["message"].lower()
+    # SEC-FPA-023: locked response is indistinguishable from bad
+    # credentials (no account-existence oracle).
+    assert r.json()["error"]["message"] == "Invalid username or password"
 
 
 def test_qr_forgery_and_revoked(client, tokens):
@@ -179,7 +181,8 @@ def test_xss_payload_stored_inert(client, tokens):
     payload = "<script>alert(1)</script>"
     r = client.patch(f"/api/v1/inspections/{insp['id']}",
                      headers=auth(tokens, "inspector01"),
-                     json={"grade_note": payload})
+                     json={"grade_note": payload,
+                           "expected_version": insp["version"]})
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("application/json")
     assert r.headers.get("content-security-policy") == \

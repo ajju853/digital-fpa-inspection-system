@@ -25,9 +25,15 @@
  * Safety rules:
  * - A queued/offline inspection is NEVER shown approved here; only the
  *   server submit response carries a status.
- * - 409 (server already submitted / version conflict that a fresh-version
- *   retry cannot resolve) propagates to the caller, which marks the outbox
- *   op `conflict` and keeps the draft — local work is never dropped.
+ * - 409 (server already submitted / version conflict) propagates to the
+ *   caller, which marks the outbox op `conflict` and keeps the draft —
+ *   local work is never dropped. A version-conflict retry is NEVER blind
+ *   (SEC-FPA-003): the mutation is re-sent with the fresh version only
+ *   after re-reading the server record and proving its content is
+ *   exactly what this sync last saw/pushed (pure version drift, e.g. a
+ *   photo upload bump). If anyone else changed the DRAFT meanwhile,
+ *   sync stops with a surfaced conflict instead of overwriting their
+ *   work with the complete local state.
  * - Idempotent retry: if a previous sync pushed everything and submitted
  *   but the response was lost, the next sync sees a non-DRAFT server
  *   inspection whose content fingerprint matches the local draft and
@@ -262,6 +268,68 @@ function mergeServerPhotos(draft: Draft, insp: Inspection): Draft {
   };
 }
 
+
+/** Canonical server-content snapshot for SEC-FPA-003 divergence checks.
+ * Only user-content fields; version/timestamps/validation metadata are
+ * excluded so pure version drift compares equal. Handles both backend
+ * shapes (result fields on checkpoints, and a separate results[]). */
+export interface ServerContentSnapshot {
+  status: string; machineId: string | null; revisionId: string | null;
+  batchLot: string | null; gradeId: string | null;
+  results: [string, string | null, number | null, string | null, string | null][];
+  barcodes: [string, string][];
+  photos: [string, string][];
+}
+const normText = (v: unknown): string | null => {
+  const t = typeof v === 'string' ? v.trim() : '';
+  return t ? t : null;
+};
+const normNum = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+export function serverContentSnapshot(insp: Inspection): ServerContentSnapshot {
+  // results may arrive as an array or an id-keyed map depending on the
+  // endpoint/mock — normalise both, skipping malformed entries.
+  const resultRows = (Array.isArray(insp.results)
+    ? insp.results
+    : Object.values(insp.results ?? {}) as CheckpointResult[])
+    .filter((r) => !!r && typeof r.checkpoint_id === 'string');
+  const fromResults = resultRows.map((r): ServerContentSnapshot['results'][number] => [
+    r.checkpoint_id, r.result_value ?? null, normNum(r.numeric_value),
+    normText(r.remark), r.gauge_id ?? null,
+  ]);
+  const fromCheckpoints = (insp.checkpoints ?? [])
+    .filter((c) => c.result_value != null || c.numeric_value != null
+      || normText(c.remark) || c.gauge?.gauge_id)
+    .map((c): ServerContentSnapshot['results'][number] => [
+      c.checkpoint_id, c.result_value ?? null, normNum(c.numeric_value),
+      normText(c.remark), c.gauge?.gauge_id ?? null,
+    ]);
+  const results = (fromResults.length ? fromResults : fromCheckpoints)
+    .filter((r) => r[1] !== null || r[2] !== null || r[3] !== null || r[4] !== null)
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  return {
+    status: insp.status ?? '',
+    machineId: insp.machine_id ?? insp.machine?.id ?? null,
+    revisionId: insp.part_revision_id ?? null,
+    batchLot: normText(insp.batch_lot),
+    gradeId: insp.surface_grade_id ?? null,
+    results,
+    barcodes: (insp.barcodes ?? [])
+      .filter((b) => normText(b.value))
+      .map((b): [string, string] => [b.barcode_type, b.value])
+      .sort((a, b) => a[0].localeCompare(b[0])),
+    photos: (insp.photos ?? [])
+      .map((ph): [string, string] => [ph.id, ph.upload_status ?? ''])
+      .sort((a, b) => a[0].localeCompare(b[0])),
+  };
+}
+export const serverContentEquals = (
+  a: ServerContentSnapshot, b: ServerContentSnapshot,
+): boolean => JSON.stringify(a) === JSON.stringify(b);
+
 export async function syncDraftInspection(
   input: Draft, deps: SyncDeps, opts: { submit: boolean },
 ): Promise<SyncResult> {
@@ -324,6 +392,9 @@ export async function syncDraftInspection(
   }
   const serverId = draft.serverId as string;
   let version: number | undefined = draft.version;
+  // SEC-FPA-003: content this sync believes the server holds. Updated
+  // after every confirmed push; a 409 retry must re-prove it (below).
+  let expectedContent = serverContentSnapshot(server);
 
   // Machine/part-revision are fixed at create and no sync step can change
   // them server-side (PATCH only carries grade/batch). If the inspector
@@ -375,9 +446,12 @@ export async function syncDraftInspection(
     }
   }
 
-  /** Run a versioned mutation; on a version-conflict 409 refetch once and
-   * retry with the fresh version (own DRAFT — local content is the source
-   * for a queued sync). A non-DRAFT server state rethrows the 409. */
+  /** Run a versioned mutation. On a version-conflict 409, re-read the
+   * server record and retry ONCE with the fresh version only if its
+   * content is provably unchanged from what this sync last saw/pushed
+   * (SEC-FPA-003 — never blind-overwrite a concurrent edit with the
+   * complete local state). Any divergence (or a non-DRAFT state) is a
+   * surfaced conflict; the local draft is kept for review. */
   const versioned = async (
     fn: (expectedVersion: number | undefined) => Promise<any>,
   ): Promise<any> => {
@@ -389,6 +463,11 @@ export async function syncDraftInspection(
       if (e?.status !== 409) throw e;
       const cur = await deps.api<Inspection>(`/inspections/${serverId}`);
       if (cur.status !== 'DRAFT') throw e;
+      if (!serverContentEquals(serverContentSnapshot(cur), expectedContent)) {
+        throw conflictError(
+          'This inspection was changed on the server by someone else since this device last synced. '
+          + 'Sync stopped instead of overwriting those changes. The local draft is kept — review both versions before discarding either.');
+      }
       version = cur.version;
       const res = await fn(version);
       if (typeof res?.version === 'number') version = res.version;
@@ -405,6 +484,16 @@ export async function syncDraftInspection(
       await versioned((v) => deps.api(`/inspections/${serverId}/checkpoints`, {
         method: 'PUT', body: { results, expected_version: v },
       }));
+      expectedContent = {
+        ...expectedContent,
+        results: results
+          .filter((r) => r.result_value !== null || r.numeric_value != null
+            || normText(r.remark) || r.gauge_id)
+          .map((r): ServerContentSnapshot['results'][number] => [
+            r.checkpoint_id, r.result_value ?? null, normNum(r.numeric_value),
+            normText(r.remark), r.gauge_id ?? null])
+          .sort((a, b) => a[0].localeCompare(b[0])),
+      };
       draft = { ...draft, version, updatedAt: Date.now() };
       await progress();
     }
@@ -416,6 +505,13 @@ export async function syncDraftInspection(
       method: 'PUT',
       body: { barcodes: buildBarcodesPayload(draft), expected_version: v },
     }));
+    expectedContent = {
+      ...expectedContent,
+      barcodes: draft.barcodes
+        .filter((b) => normText(b.value))
+        .map((b): [string, string] => [b.barcode_type, b.value])
+        .sort((a, b) => a[0].localeCompare(b[0])),
+    };
     draft = {
       ...draft, version, updatedAt: Date.now(),
       barcodes: draft.barcodes.map((b) => ({
@@ -474,6 +570,17 @@ export async function syncDraftInspection(
     draft = { ...draft, deletedServerPhotoIds: [], updatedAt: Date.now() };
     await progress();
   }
+
+  // Photo pushes/deletions above are confirmed: fold them into the
+  // expected server content so a submit-time 409 can still prove that
+  // only the version drifted (SEC-FPA-003).
+  expectedContent = {
+    ...expectedContent,
+    photos: draft.photoUris
+      .filter((ph) => ph.serverPhotoId)
+      .map((ph): [string, string] => [ph.serverPhotoId as string, 'READY'])
+      .sort((a, b) => a[0].localeCompare(b[0])),
+  };
 
   // Everything local is now on the server. Persist the fingerprint BEFORE
   // submit so a lost submit response is recognisable as success on retry.
