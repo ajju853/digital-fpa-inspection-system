@@ -7,6 +7,7 @@
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   EmptyState, ErrorBox, Field, GhostButton, IconTile, Screen, ScreenHeader, Skeleton, StatusPill,
 } from '../src/components/ui';
@@ -29,7 +30,7 @@ const FILTERS: { key: string; label: string; statuses: string[] }[] = [
 ];
 
 export default function Alerts() {
-  const router = useRouter();
+  const router = useRouter(); const insets = useSafeAreaInsets();
   const { user } = useApp();
   const [filter, setFilter] = useState(FILTERS[0]);
   const [alerts, setAlerts] = useState<QualityAlert[]>([]);
@@ -69,7 +70,7 @@ export default function Alerts() {
     <Screen>
       <ScreenHeader title="Repeat-defect alerts" />
       <FlatList data={alerts} keyExtractor={(a) => a.id}
-        contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 115, width: '100%', maxWidth: 760, alignSelf: 'center' }}
+        contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: Math.max(insets.bottom, 20) + 24, width: '100%', maxWidth: 760, alignSelf: 'center' }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(filter, true)} tintColor={C.muted} />}
         ListHeaderComponent={<>
           {/* Header already titles this screen — no duplicate heading. */}

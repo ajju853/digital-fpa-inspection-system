@@ -14,9 +14,11 @@ import { RepeatDefectWarningPanel } from '../src/components/repeat-defect-warnin
 import { KEYS, getJSON, setJSON } from '../src/lib/storage';
 import { createIdempotencyKey, ensureClientIds } from '../src/lib/offlineSync';
 import { fetchAllPages } from '../src/lib/pagination';
+import { cleanMachineDisplayName } from '../src/lib/machines';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function PartInfo() {
-  const { draft, setDraft } = useApp(); const router = useRouter();
+  const { draft, setDraft } = useApp(); const router = useRouter(); const insets = useSafeAreaInsets();
   const [parts, setParts] = useState<Part[]>([]); const [loading, setLoading] = useState(true);
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [lotError, setLotError] = useState('');
   const loadParts = () => {
@@ -75,13 +77,13 @@ export default function PartInfo() {
     } finally { setBusy(false); }
   };
   return (
-    <Screen><FlatList data={parts} keyExtractor={(p) => p.id} contentContainerStyle={{ padding: S.md, paddingBottom: 120 }}
+    <Screen><FlatList data={parts} keyExtractor={(p) => p.id} contentContainerStyle={{ padding: S.md, paddingBottom: Math.max(insets.bottom, 20) + 24 }}
       ListHeaderComponent={<>
         {/* Selected-machine hero — acid-lime, black text, black check orb. */}
         <View style={{ marginBottom: S.md, backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2 }}>SELECTED MACHINE</Text>
-            <Text style={{ color: C.onPrimary, fontSize: 21, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.3, marginTop: 2, lineHeight: 26 }} numberOfLines={3} ellipsizeMode="tail">{draft.machine.code ? `${draft.machine.code} · ` : ''}{draft.machine.name}</Text>
+            <Text style={{ color: C.onPrimary, fontSize: 21, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.3, marginTop: 2, lineHeight: 26 }} numberOfLines={3} ellipsizeMode="tail">{draft.machine.code ? `${draft.machine.code} · ` : ''}{cleanMachineDisplayName(draft.machine.name).name}</Text>
             {(draft.machine.area?.name || draft.machine.area_name) ? <Text style={{ color: C.onPrimary, opacity: 0.72, marginTop: 1, lineHeight: 20, fontFamily: FONT.semibold, fontWeight: '600' }} numberOfLines={2}>{draft.machine.area?.name || draft.machine.area_name}</Text> : null}
           </View>
           <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>

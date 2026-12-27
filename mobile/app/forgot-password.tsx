@@ -37,7 +37,7 @@ function WhiteField({ label, secure, rules, ...props }: {
       <Text style={labelStyle}>{label.toUpperCase()}</Text>
       <View style={{
         flexDirection: 'row', alignItems: 'center', minHeight: 56,
-        backgroundColor: INPUT_FILL, borderRadius: 999, paddingLeft: 18, paddingRight: secure ? 6 : 18,
+        backgroundColor: INPUT_FILL, borderRadius: 14, paddingLeft: 18, paddingRight: secure ? 6 : 18,
         borderWidth: focused ? 2 : 1, borderColor: focused ? C.onNested : INPUT_BORDER,
       }}>
         <TextInput placeholderTextColor={C.onNestedMuted} accessibilityLabel={label}

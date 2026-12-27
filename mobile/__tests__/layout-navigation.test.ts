@@ -84,7 +84,7 @@ describe('back-navigation audit', () => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         const p = path.join(dir, e.name);
         if (e.isDirectory()) walk(p);
-        else if (/\.tsx?$/.test(e.name) && !p.endsWith('lib/navigation.ts')) {
+        else if (/\.tsx?$/.test(e.name) && !p.replace(/\\/g, '/').endsWith('lib/navigation.ts')) {
           if (fs.readFileSync(p, 'utf8').includes('router.back()')) offenders.push(p);
         }
       }

@@ -21,7 +21,7 @@ const INPUT_BORDER = '#E3E5E0';
 
 const inputWrap = (focused: boolean) => ({
   flexDirection: 'row' as const, alignItems: 'center' as const, minHeight: 56,
-  backgroundColor: INPUT_FILL, borderRadius: 999, paddingLeft: 18, paddingRight: 6,
+  backgroundColor: INPUT_FILL, borderRadius: 14, paddingLeft: 18, paddingRight: 6,
   borderWidth: focused ? 2 : 1, borderColor: focused ? C.onNested : INPUT_BORDER,
 });
 const labelStyle = {

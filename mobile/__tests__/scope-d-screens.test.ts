@@ -87,7 +87,8 @@ describe('lime restraint + layout fixes', () => {
   });
   it('grades pill compact, hero-only lime, odd photo not stretched', () => {
     const s = read('app/grades.tsx');
-    expect(s).toContain('height: 72');
+    expect(s).toContain('minHeight: 40');
+    expect(s).not.toContain('height: 72');
     expect(s).not.toContain('color={C.primary}');
     expect(s).toContain("maxWidth: '48%'");
   });

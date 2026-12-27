@@ -25,7 +25,8 @@ describe('duplicate headings removed, chips kept', () => {
   it('grades: "Surface grade references" not repeated in body', () => {
     const s = read('app/grades.tsx');
     expect(s).not.toContain('>Surface grade references<');
-    expect(s).toContain('grade never auto-decides approval');
+    expect(s).toContain('official A / B / C reference standards');
+    expect(s).toContain('backend decides final inspection status');
   });
   it('summary: no "Summary" body heading, status chip row stays', () => {
     const s = read('app/summary.tsx');
@@ -79,12 +80,13 @@ describe('manual-entry reason only in manual mode', () => {
   });
 });
 
-describe('grades empty state + Grade C red + equal cards', () => {
-  it('compact top-aligned empty state, fixed-height equal cards', () => {
+describe('grades empty state + Grade C red + segmented track', () => {
+  it('balanced dashed gallery, segmented pill track', () => {
     const s = read('app/grades.tsx');
-    expect(s).toContain('No Grade {tab} reference photos yet');
-    expect(s).toContain('size={40}');
-    expect(s).toContain('height: 72');
+    expect(s).toContain('Photo slot {slot}');
+    expect(s).toContain("borderStyle: 'dashed'");
+    expect(s).toContain('minHeight: 40');
+    expect(s).not.toContain('height: 72');
     expect(s).not.toContain('<EmptyState');
   });
   it('Grade C is red #FF3B30, distinct from amber B', () => {
