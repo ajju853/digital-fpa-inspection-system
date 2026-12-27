@@ -18,7 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTabBarInset } from '../../src/lib/layout';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateIST } from '../../src/lib/dates';
-import { draftLabel } from '../../src/lib/draftLabel';
+import { compactDraftLabel, draftLabel } from '../../src/lib/draftLabel';
 
 const FILTERS: { value: string; label: string }[] = [
   { value: 'ALL', label: 'All' },
@@ -173,12 +173,12 @@ export default function History() {
               <Icon name="chevronRight" size={20} color={C.faint} />
             </Card>
             {drafts.map((d) => (
-              <Card key={d.localId} accessibilityLabel={`Resume draft ${cleanLabel(draftLabel(d))}`}
+              <Card key={d.localId} accessibilityLabel={`Resume draft ${compactDraftLabel(d as any)}`}
                 onPress={() => { setDraft(d); router.push(d.part && d.revision ? '/summary' : '/part-info'); }}
                 style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
                 <IconTile name="inspections" size={42} iconSize={21} radius={12} bg={d.queuedSubmit ? C.amberBg : C.slateBg} color={d.queuedSubmit ? C.amber : C.muted} />
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', lineHeight: 20 }} numberOfLines={1}>{cleanLabel(draftLabel(d))}</Text>
+                  <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', lineHeight: 20 }} numberOfLines={1}>{compactDraftLabel(d as any)}</Text>
                   <Text style={{ color: C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 12.5, marginTop: 2, lineHeight: 17 }}>
                     {offlineDisplayStatus(!!d.queuedSubmit)} · {formatDateTimeIST(d.updatedAt)}
                   </Text>
@@ -205,7 +205,7 @@ export default function History() {
           const item = row.item;
           const machineCode = item.machine?.code || cleanLabel(item.machine?.name || item.machine_name);
           const partNumber = item.part?.part_number;
-          const title = item.inspection_number || [machineCode, partNumber].filter(Boolean).join(' · ') || cleanLabel(draftLabel(item as any));
+          const title = item.inspection_number || [machineCode, partNumber].filter(Boolean).join(' · ') || compactDraftLabel(item as any);
           const counts = [item.checkpoints?.length ? `${item.checkpoints.length} checkpoints` : '', item.photos?.length ? `${item.photos.length} photos` : ''].filter(Boolean).join(' · ');
           return (
             <Pressable accessibilityRole="button" accessibilityLabel={`Open inspection ${title}, status ${item.status}`}

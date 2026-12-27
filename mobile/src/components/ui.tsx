@@ -8,6 +8,7 @@ import { PasswordRule } from '../lib/password';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { goBackOrHome } from '../lib/navigation';
+import { useTheme } from '../lib/themeContext';
 import { keyboardBehavior } from '../lib/layout';
 
 export function Screen({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
@@ -199,13 +200,13 @@ export function ManualBadge() {
 }
 
 export function StatusPill({ status }: { status?: string | null }) {
-  const mode = getActiveThemeMode();
+  const { mode } = useTheme();
   const col = statusColor(status, mode);
   return (
     <View accessible accessibilityLabel={`Status ${statusLabel(status)}`}
       style={[styles.pill, { backgroundColor: statusBg(status, mode) }]}>
       <View style={[styles.dot, { backgroundColor: col }]} />
-      <Text maxFontSizeMultiplier={1.3} style={[styles.pillText, { color: statusTextColor(status, mode) }]}>{statusLabel(status)}</Text>
+      <Text maxFontSizeMultiplier={1.25} style={[styles.pillText, { color: statusTextColor(status, mode) }]}>{statusLabel(status)}</Text>
     </View>
   );
 }
@@ -340,7 +341,7 @@ const makeStyles = () => StyleSheet.create({
   error: { color: C.ngDark, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 5 },
   pill: {
     flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',
-    flexShrink: 0, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4,
+    flexShrink: 0, borderRadius: R.pill, paddingHorizontal: 7, paddingVertical: 2.5,
   },
   dot: { width: 7, height: 7, borderRadius: 4 },
   pillText: { fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.1, flexShrink: 0, includeFontPadding: false },

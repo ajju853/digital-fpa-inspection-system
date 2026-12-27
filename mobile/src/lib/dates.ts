@@ -12,6 +12,9 @@ const dateTimeFmt = new Intl.DateTimeFormat('en-GB', {
   hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
+const shortDateFmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: APP_TIME_ZONE, day: 'numeric', month: 'short',
+});
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})(?=[T ]|$)/;
 const HAS_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
@@ -64,4 +67,10 @@ export function formatDateTimeIST(value?: string | number | Date | null): string
   const d = toDate(value);
   // en-GB joins date/time with ', ' — normalise to a single space.
   return d ? dateTimeFmt.format(d).replace(', ', ' ') : '—';
+}
+
+/** Compact '27 Dec' in IST for list rows, '' for missing/invalid. */
+export function formatDateShortIST(value?: string | number | Date | null): string {
+  const d = toDate(value);
+  return d ? shortDateFmt.format(d) : '';
 }
