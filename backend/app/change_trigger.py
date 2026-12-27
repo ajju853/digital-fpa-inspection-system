@@ -19,7 +19,7 @@ Invariants:
 - Every state change is audited (existing hash-chained AuditLog).
 """
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session, joinedload
 
@@ -271,7 +271,11 @@ def _open_requirement_for(db: Session, machine_id, part_id):
          .filter(tm.FpaRequirement.machine_id == machine_id,
                  tm.FpaRequirement.status.in_(tm.OPEN_REQUIREMENT_STATUSES)))
     if part_id:
-        q = q.filter(tm.FpaRequirement.part_id == part_id)
+        # A machine-wide open requirement (part_id NULL) already covers
+        # this part; a part-specific one covers only itself. Either
+        # suppresses a duplicate for this machine+part.
+        q = q.filter((tm.FpaRequirement.part_id == part_id)
+                     | tm.FpaRequirement.part_id.is_(None))
     else:
         q = q.filter(tm.FpaRequirement.part_id.is_(None))
     return q.order_by(tm.FpaRequirement.created_at).first()
@@ -376,6 +380,23 @@ def record_change(db: Session, user, data: dict) -> tuple[tm.ProductionChangeEve
         if existing.changed_by != user.id:
             raise ApiError(409, "CONFLICT",
                            "client_event_id already used by another user")
+        # Same id, different change: never silently return the original
+        # as if the new change was recorded (idempotency-key reuse).
+        def _norm(v):
+            return (v or "").strip().casefold() if isinstance(v, str) else v
+        mismatched = (
+            str(existing.machine_id) != str(data.get("machine_id"))
+            or [str(t).upper() for t in (existing.change_types or [])]
+            != [str(t).upper() for t in (data.get("change_types") or [])]
+            or any(_norm(getattr(existing, f)) != _norm(data.get(f))
+                   for f in ("new_mould", "new_material", "new_operator",
+                             "new_shift"))
+            or (str(existing.part_id) if existing.part_id else None)
+            != (str(data["part_id"]) if data.get("part_id") else None))
+        if mismatched:
+            raise ApiError(409, "CONFLICT",
+                           "client_event_id already used with a different "
+                           "production change payload")
         return get_event(db, existing.id), False
 
     machine = (db.query(models.Machine).options(joinedload(models.Machine.area))
@@ -410,6 +431,13 @@ def record_change(db: Session, user, data: dict) -> tuple[tm.ProductionChangeEve
     cfg = ensure_trigger_config(db)
     validate_change_payload(cfg, data)
     occurred_at = aware(data.get("occurred_at")) or datetime.now(timezone.utc)
+    if occurred_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+        # A change cannot have occurred in the future (5 min clock-skew
+        # allowance); a future timestamp would also defeat the
+        # approved-FPA-after-change suppression check.
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "occurred_at cannot be in the future",
+                       {"fields": {"occurred_at": ["in the future"]}})
     event = tm.ProductionChangeEvent(
         client_event_id=data["client_event_id"],
         machine_id=machine.id, area_id=machine.area_id,
@@ -493,6 +521,15 @@ def link_inspection(db: Session, user, requirement: tm.FpaRequirement,
             raise ApiError(422, "VALIDATION_ERROR",
                            "Inspection part does not match the requirement",
                            {"fields": {"inspection_id": ["part mismatch"]}})
+    if inspection.status == "REJECTED":
+        # A rejected first piece does not satisfy the requirement:
+        # production is not approved, so the FPA queue item must stay
+        # open until a non-rejected FPA is linked or QE waives it.
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "A REJECTED inspection cannot fulfil an FPA "
+                       "requirement; link a non-rejected submitted FPA "
+                       "or have Quality waive the requirement",
+                       {"fields": {"inspection_id": ["rejected"]}})
     if inspection.status == "DRAFT" or inspection.submitted_at is None:
         raise ApiError(422, "VALIDATION_ERROR",
                        "Only a submitted FPA inspection can fulfil a "

@@ -39,7 +39,8 @@ def machine_out(db: Session, m: models.Machine, include_qr: bool = False) -> dic
            "is_active": m.is_active, "version": m.version,
            "area": (area_out(m.area, _area_machine_count(db, m.area_id))
                     if m.area else None),
-           "area_name": m.area.name if m.area else None, "qr_payload": None,
+           "area_name": m.area.name if m.area else None, "message": None,
+           "qr_payload": None,
            "qr_id": None}
     if include_qr:
         qr = (db.query(models.MachineQrCode)
@@ -103,6 +104,7 @@ def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) ->
            "grade_note": insp.grade_note, "batch_lot": insp.batch_lot,
            "status_reasons": insp.status_reasons or [],
            "submitted_at": utc_iso(insp.submitted_at),
+           "closed_at": utc_iso(insp.closed_at),
            "created_at": utc_iso(insp.created_at),
            "updated_at": utc_iso(insp.updated_at),
            "machine": {"id": str(insp.machine.id), "code": insp.machine.code,

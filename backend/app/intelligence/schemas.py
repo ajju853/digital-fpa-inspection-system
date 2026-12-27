@@ -1,5 +1,6 @@
 """Request schemas for Quality Intelligence (extra=forbid like the rest
 of the API). Responses are plain dicts built by common serializers."""
+import math
 import uuid
 from datetime import date
 
@@ -64,20 +65,54 @@ class HealthConfigUpdate(RequestModel):
                     "ng_checkpoint_severity", "unresolved_alerts"}
         if set(v) != required:
             raise ValueError(f"weights must contain exactly {sorted(required)}")
-        if any(x < 0 or x > 1 for x in v.values()) or abs(sum(v.values()) - 1.0) > 0.001:
-            raise ValueError("weights must be 0..1 and sum to 1.0")
+        # NaN must be rejected explicitly: every NaN comparison is False,
+        # so range/sum checks alone wave it through and every health
+        # score then computes to NaN (serialized as null).
+        if any(isinstance(x, bool) or not math.isfinite(x) or x < 0 or x > 1
+               for x in v.values()) or abs(sum(v.values()) - 1.0) > 0.001:
+            raise ValueError("weights must be finite, 0..1 and sum to 1.0")
         return v
 
     @field_validator("bands")
     @classmethod
     def _check_bands(cls, v):
+        # Bands must tile 0..100 exactly once with the categories the
+        # clients render. Overlapping bands make a score's category
+        # depend on sort order, gapped bands silently fall through to
+        # CRITICAL, and an unknown/non-string category breaks the UI.
+        categories = {"EXCELLENT", "GOOD", "NEEDS_ATTENTION", "POOR",
+                      "CRITICAL"}
         if not v:
             raise ValueError("bands required")
+        seen = set()
         for band in v:
-            if not {"min", "max", "category"}.issubset(band):
-                raise ValueError("each band needs min, max, category")
-            if not (0 <= float(band["min"]) <= float(band["max"]) <= 100):
+            if not isinstance(band, dict) or set(band) != {"min", "max",
+                                                           "category"}:
+                raise ValueError("each band needs exactly min, max, category")
+            if (not isinstance(band["category"], str)
+                    or band["category"] not in categories
+                    or band["category"] in seen):
+                raise ValueError(
+                    "band categories must be unique and one of "
+                    f"{sorted(categories)}")
+            seen.add(band["category"])
+            for bound in (band["min"], band["max"]):
+                if (isinstance(bound, bool)
+                        or not isinstance(bound, (int, float))
+                        or not math.isfinite(bound)):
+                    raise ValueError("band bounds must be finite numbers")
+            if not (0 <= band["min"] <= band["max"] <= 100):
                 raise ValueError("band range must be within 0..100")
+        ordered = sorted(v, key=lambda b: b["min"])
+        if ordered[0]["min"] != 0 or ordered[-1]["max"] != 100:
+            raise ValueError("bands must cover 0..100")
+        for prev, nxt in zip(ordered, ordered[1:]):
+            # Contiguous, allowing the DEMO 89.999 -> 90 style step
+            # (scores are rounded to 2dp, so a <=0.001 step has no
+            # reachable score inside it) and a shared boundary point.
+            if not (0 <= nxt["min"] - prev["max"] <= 0.0011):
+                raise ValueError(
+                    "bands must be contiguous with no overlaps or gaps")
         return v
 
 

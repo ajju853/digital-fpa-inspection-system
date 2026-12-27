@@ -231,7 +231,12 @@ def inputs_hash(checkpoints, barcodes, grade_code, rule_set_version) -> str:
 
 # ---------------- Barcode validation (LLD §8) ----------------
 def normalize_barcode(value: str) -> str:
-    return re.sub(r"\s+", "", (value or "").strip()).upper()
+    # Zero-width / bidi format chars are invisible: without stripping
+    # them "ABC\u200b123" and "ABC123" are look-alike *distinct*
+    # barcodes, defeating duplicate + traceability checks.
+    cleaned = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]", "",
+                     value or "")
+    return re.sub(r"\s+", "", cleaned.strip()).upper()
 
 
 def validate_barcode_format(value: str, pattern: str | None) -> bool:

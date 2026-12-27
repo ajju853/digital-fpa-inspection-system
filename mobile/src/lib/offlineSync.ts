@@ -129,6 +129,27 @@ export function removeDraftPhoto(
   };
 }
 
+/** FIFO async mutex serializing every sync-path operation (outbox
+ * drain, online submit, logout wipe). Without it, submitDraft could
+ * overlap a syncNow drain of the same draft (double push; the loser's
+ * submit hits 422 IDEMPOTENCY_KEY_REUSE because expected_version
+ * differs from the stored submit hash), and a force logout could wipe
+ * while a sync was in flight — the sync's onProgress then re-added the
+ * draft and recreated the encryption key after the wipe, resurrecting
+ * the previous user's work on a shared device. Errors never jam it. */
+export function createSyncLock(): {
+  run: <T>(fn: () => Promise<T>) => Promise<T>;
+} {
+  let tail: Promise<unknown> = Promise.resolve();
+  return {
+    run<T>(fn: () => Promise<T>): Promise<T> {
+      const result = tail.then(fn, fn);
+      tail = result.then(() => undefined, () => undefined);
+      return result;
+    },
+  };
+}
+
 export interface SyncDeps {
   api: <T = any>(path: string, opts?: {
     method?: string; body?: any; idempotencyKey?: string;
@@ -256,16 +277,33 @@ export async function syncDraftInspection(
         new Error('Draft has no machine/part selected — open the draft and complete Part information before syncing.'),
         { status: 422 });
     }
-    server = await deps.api<Inspection>('/inspections', {
-      method: 'POST',
-      idempotencyKey: createIdempotencyKey(draft),
-      body: {
-        id: draft.clientInspectionId,
-        machine_id: draft.machine.id,
-        part_revision_id: draft.revision.id,
-        batch_lot: draft.batchLot || null,
-      },
-    });
+    try {
+      server = await deps.api<Inspection>('/inspections', {
+        method: 'POST',
+        idempotencyKey: createIdempotencyKey(draft),
+        body: {
+          id: draft.clientInspectionId,
+          machine_id: draft.machine.id,
+          part_revision_id: draft.revision.id,
+          batch_lot: draft.batchLot || null,
+        },
+      });
+    } catch (e: any) {
+      // Create applied server-side but its response was lost, and the
+      // inspector edited the draft before retrying: the stored
+      // Idempotency-Key hash no longer matches the new body, so the
+      // backend answers 422 IDEMPOTENCY_KEY_REUSE on every retry —
+      // permanently stuck. Recover by loading the record via the
+      // client UUID: a batch edit is then applied by the PATCH step,
+      // and a machine/part edit hits the 409 conflict check below
+      // instead of a misleading 422. If no such record exists, the
+      // original error stands.
+      if (e?.status !== 422 || e?.code !== 'IDEMPOTENCY_KEY_REUSE') throw e;
+      try {
+        server = await deps.api<Inspection>(
+          `/inspections/${draft.clientInspectionId}`);
+      } catch { throw e; }
+    }
     draft = {
       ...draft, serverId: server.id, version: server.version,
       checkpoints: enabledCheckpoints(server).length

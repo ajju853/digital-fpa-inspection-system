@@ -120,10 +120,14 @@ def unregister_push_token(body: schemas.PushTokenUnregisterRequest,
 # Dashboard summary cache (docs/PERFORMANCE.md): aggregation over full
 # history costs ~445ms p95 @50k on SQLite (budget 400ms). Short-TTL
 # in-process cache keyed by date range; fingerprint (inspection count +
-# max updated_at + checkpoint count) invalidates on any write that
-# changes figures, so responses never serve stale totals after a change.
+# max updated_at + checkpoint count + the small label tables the payload
+# embeds: area/machine codes+names, inspector names) invalidates on any
+# write that changes figures OR labels, so responses never serve stale
+# totals/names after a change. Bounded: date ranges are caller-chosen
+# keys, so an unbounded dict is a memory-growth vector.
 _DASHBOARD_CACHE: dict = {}
 _DASHBOARD_CACHE_TTL = float(os.environ.get("DASHBOARD_CACHE_TTL_SECONDS", "15"))
+_DASHBOARD_CACHE_MAX = 128
 
 
 def _dashboard_fingerprint(db: Session):
@@ -131,7 +135,30 @@ def _dashboard_fingerprint(db: Session):
                     func.max(models.Inspection.updated_at)).one()
     cp = db.query(func.count(models.InspectionCheckpoint.id),
                   func.max(models.InspectionCheckpoint.updated_at)).one()
-    return (insp[0], str(insp[1]), cp[0], str(cp[1]))
+    areas = tuple(db.query(models.ProductionArea.id, models.ProductionArea.code,
+                           models.ProductionArea.name,
+                           models.ProductionArea.sort_order)
+                  .order_by(models.ProductionArea.id).all())
+    machines = tuple(db.query(models.Machine.id, models.Machine.code)
+                     .order_by(models.Machine.id).all())
+    users = tuple(db.query(models.User.id, models.User.full_name)
+                  .order_by(models.User.id).all())
+    return (insp[0], str(insp[1]), cp[0], str(cp[1]),
+            tuple((str(a[0]), a[1], a[2], a[3]) for a in areas),
+            tuple((str(m[0]), m[1]) for m in machines),
+            tuple((str(u[0]), u[1]) for u in users))
+
+
+def _dashboard_cache_put(key, fingerprint, payload):
+    now = time.monotonic()
+    # Prune expired entries, then evict earliest-expiring until bounded.
+    for stale in [k for k, v in _DASHBOARD_CACHE.items() if v[0] <= now]:
+        del _DASHBOARD_CACHE[stale]
+    _DASHBOARD_CACHE[key] = (now + _DASHBOARD_CACHE_TTL, fingerprint,
+                             copy.deepcopy(payload))
+    while len(_DASHBOARD_CACHE) > max(1, _DASHBOARD_CACHE_MAX):
+        oldest = min(_DASHBOARD_CACHE, key=lambda k: _DASHBOARD_CACHE[k][0])
+        del _DASHBOARD_CACHE[oldest]
 
 @router.get("/dashboard/summary", response_model=schemas.DashboardSummaryOut)
 def dashboard_summary(date_from: datetime | None = None, date_to: datetime | None = None,
@@ -281,8 +308,7 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
                "by_machine": by_machine, "by_inspector": by_inspector,
                "trend": trend, "recent": recent}
     if _DASHBOARD_CACHE_TTL > 0:
-        _DASHBOARD_CACHE[cache_key] = (time.monotonic() + _DASHBOARD_CACHE_TTL,
-                                       fingerprint, copy.deepcopy(payload))
+        _dashboard_cache_put(cache_key, fingerprint, payload)
     return payload
 
 
@@ -470,6 +496,13 @@ def _report_query(db, code, params, user, query):
     elif code == "R3" and params.get("area_id"):
         query = query.filter(models.Inspection.area_id == uuid.UUID(str(params["area_id"])))
     elif code == "R4" and params.get("part_number"):
+        # parameters is a free-form dict: a non-string part_number
+        # silently matched nothing on SQLite and would 500 on
+        # Postgres (varchar = int/list). Reject as 422 instead.
+        if not isinstance(params["part_number"], str):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "part_number must be a string",
+                           {"fields": {"part_number": ["must be a string"]}})
         query = (query.join(models.PartRevision)
                  .join(models.Part)
                  .filter(models.Part.part_number == params["part_number"]))
@@ -477,6 +510,10 @@ def _report_query(db, code, params, user, query):
         if not params.get("barcode"):
             raise ApiError(422, "VALIDATION_ERROR", "R5 requires barcode",
                            {"fields": {"barcode": ["required"]}})
+        if not isinstance(params["barcode"], str):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "barcode must be a string",
+                           {"fields": {"barcode": ["must be a string"]}})
         # JOIN + DISTINCT (see barcode-lookup): barcode index drives,
         # DISTINCT collapses same-value-two-types duplicates.
         query = (query.join(models.InspectionBarcode)

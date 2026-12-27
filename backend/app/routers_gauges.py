@@ -129,7 +129,11 @@ def _validate_gauge_fields(db: Session, values: dict,
         value = (values.get(field) or "").strip() if values.get(field) else None
         if not value:
             continue
-        query = db.query(Gauge).filter(getattr(Gauge, field) == value)
+        # Case-insensitive: scan lookup matches code/serial
+        # case-insensitively, so case-variant duplicates would make
+        # lookup ambiguous.
+        query = db.query(Gauge).filter(
+            func.lower(getattr(Gauge, field)) == value.lower())
         if exclude_id:
             query = query.filter(Gauge.id != exclude_id)
         if query.first():

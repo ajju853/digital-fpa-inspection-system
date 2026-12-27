@@ -38,7 +38,7 @@
  */
 import {
   IntegrityError, aes256CtrCrypt, base64Decode, base64Encode,
-  hmacSha256, randomBytes, utf8Encode,
+  hexEncode, hmacSha256, randomBytes, utf8Encode,
 } from './crypto';
 import { Draft } from './types';
 
@@ -156,7 +156,10 @@ export async function persistCapturedPhoto(
   const sealed = encryptPhotoBytes(master, base64Decode(plainB64));
   const dir = `${fs.documentDirectory}${VAULT_DIR}`;
   await fs.makeDirectoryAsync(dir, { intermediates: true });
-  const vaultUri = `${dir}${clientPhotoId}.enc`;
+  // clientPhotoId normally is a UUID, but legacy migration derives it
+  // from draft ids — never let it escape the vault directory.
+  const safeId = clientPhotoId.replace(/[^A-Za-z0-9_-]/g, '_') || 'photo';
+  const vaultUri = `${dir}${safeId}.enc`;
   await fs.writeAsStringAsync(vaultUri, base64Encode(sealed), { encoding: 'base64' });
   // Remove the plaintext cache copy (camera/picker/manipulator output
   // is an app-cache file, not the user's library original) so the
@@ -179,8 +182,11 @@ export async function decryptVaultPhotoToCache(
     ? await deps.getExistingKey() : await deps.getKey();
   if (!master) throw new IntegrityError(); // key wiped (logout): file is shredded by design
   const plain = decryptPhotoBytes(master, base64Decode(sealedB64));
-  const name = vaultUri.split('/').pop()?.replace(/\.enc$/, '.jpg')
-    ?? `photo-${Date.now()}.jpg`;
+  // Unique temp per resolve: preview and upload of the same photo can
+  // overlap, and one caller's cleanup must not delete the other's
+  // plaintext temp mid-use.
+  const stem = (vaultUri.split('/').pop() ?? 'photo').replace(/\.enc$/, '');
+  const name = `${stem}-${hexEncode(randomBytes(6))}.jpg`;
   const tmpUri = `${fs.cacheDirectory ?? fs.documentDirectory}${name}`;
   await fs.writeAsStringAsync(tmpUri, base64Encode(plain), { encoding: 'base64' });
   return tmpUri;
@@ -227,9 +233,12 @@ export async function deleteVaultPhoto(
  */
 export async function migrateDraftPhotos(
   drafts: Draft[], deps: PhotoVaultDeps = defaultPhotoVaultDeps(),
-): Promise<{ drafts: Draft[]; migrated: number; missing: string[] }> {
+): Promise<{
+  drafts: Draft[]; migrated: number; missing: string[]; errors: string[];
+}> {
   let migrated = 0;
   const missing: string[] = [];
+  const errors: string[] = [];
   const out: Draft[] = [];
   for (const draft of drafts) {
     let changed = false;
@@ -245,13 +254,18 @@ export async function migrateDraftPhotos(
           deps);
         if (vaultUri !== photo.uri) { migrated += 1; changed = true; }
         photoUris.push({ ...photo, uri: vaultUri });
-      } catch (e) {
+      } catch (e: any) {
+        // Never throw mid-migration: photos already migrated had their
+        // plaintext cache sources deleted, so discarding the partial
+        // result (the old behaviour) left drafts pointing at deleted
+        // files and lost the evidence. Keep progress, keep the failed
+        // entry on its legacy URI, and report the failure.
         if (e instanceof PhotoMissingError) missing.push(photo.uri);
-        else throw e;
+        else errors.push(String(e?.message ?? e));
         photoUris.push(photo); // keep entry; UI surfaces retake need
       }
     }
     out.push(changed ? { ...draft, photoUris } : draft);
   }
-  return { drafts: out, migrated, missing };
+  return { drafts: out, migrated, missing, errors };
 }

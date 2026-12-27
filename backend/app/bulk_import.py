@@ -146,6 +146,7 @@ def build_template(db: Session, entity: str) -> bytes:
         "3. Upload via Preview first; review valid/invalid/duplicate/existing rows, then Commit.",
         "4. Formula cells are rejected — paste values only.",
         "5. active_status / mandatory / photo_required accept ACTIVE/INACTIVE, YES/NO, TRUE/FALSE, 1/0.",
+        "   Blank = default on create (active/mandatory YES, photo NO); on create_or_update blank keeps the stored value.",
         "",
         "Columns (* = required):",
     ]
@@ -270,10 +271,15 @@ def parse_upload(entity: str, file_name: str, content: bytes) -> list[dict]:
 
 
 # ---------------- row validation ----------------
-def _parse_bool(row, field, default):
+def _parse_bool(row, field):
+    """Blank stays None: defaults apply only on create, while a blank
+    on create_or_update keeps the stored value (same rule as blank
+    description/details). Defaulting at preview time silently
+    reactivated inactive machines/parts and flipped checkpoint
+    mandatory/photo gates on update."""
     raw = row["data"].get(field)
     if raw is None:
-        row["data"][field] = default
+        row["data"][field] = None
         return
     low = raw.strip().lower()
     if low in _TRUE:
@@ -282,7 +288,7 @@ def _parse_bool(row, field, default):
         row["data"][field] = False
     else:
         row["errors"].append(f"{field}: invalid value '{raw}'")
-        row["data"][field] = default
+        row["data"][field] = None
 
 
 def _validate_common(entity, row):
@@ -404,7 +410,7 @@ def validate_rows(db: Session, entity: str, rows: list[dict]) -> list[dict]:
     for row in rows:
         data = row["data"]
         _validate_common(entity, row)
-        _parse_bool(row, "active_status", True)
+        _parse_bool(row, "active_status")
         key = (data.get(key_field) or "").upper()
         if entity in ("machines", "checkpoints") and data.get(key_field):
             data[key_field] = key  # codes are stored uppercase
@@ -423,8 +429,8 @@ def validate_rows(db: Session, entity: str, rows: list[dict]) -> list[dict]:
                     data["area_id"] = str(area.id)
                     data["production_area"] = area.code
         elif entity == "checkpoints":
-            _parse_bool(row, "mandatory", True)
-            _parse_bool(row, "photo_required", False)
+            _parse_bool(row, "mandatory")
+            _parse_bool(row, "photo_required")
             seq_raw = data.get("sequence_number")
             if seq_raw is not None:
                 try:
@@ -584,7 +590,7 @@ def _apply_machines(db, rows, mode, user, summary):
                 id=uuid.uuid4(), area_id=area_ids[data["area_id"]],
                 code=data["machine_code"], name=data["machine_name"],
                 description=data.get("description"),
-                is_active=bool(data.get("active_status", True)))
+                is_active=data.get("active_status") is not False)
             existing[code] = machine
             new_objects.append(machine)
             new_objects.append(models.MachineQrCode(
@@ -596,7 +602,8 @@ def _apply_machines(db, rows, mode, user, summary):
             machine.name = data["machine_name"]
             if data.get("description") is not None:
                 machine.description = data["description"]
-            machine.is_active = bool(data.get("active_status", True))
+            if data.get("active_status") is not None:
+                machine.is_active = bool(data["active_status"])
             machine.version += 1
             summary["updated"] += 1
         else:
@@ -653,7 +660,7 @@ def _apply_parts(db, rows, mode, user, summary):
                 id=uuid.uuid4(), part_number=data["part_number"],
                 name=data["part_description"],
                 description=data["part_description"],
-                is_active=bool(data.get("active_status", True)))
+                is_active=data.get("active_status") is not False)
             existing[number] = part
             revision = models.PartRevision(
                 part_id=part.id, revision_code=revision_code,
@@ -665,7 +672,8 @@ def _apply_parts(db, rows, mode, user, summary):
             # Never overwrite the part name silently: description/revision/
             # active/details only.
             part.description = data["part_description"]
-            part.is_active = bool(data.get("active_status", True))
+            if data.get("active_status") is not None:
+                part.is_active = bool(data["active_status"])
             part.version += 1
             revisions = revisions_by_part.setdefault(part.id, [])
             revision = next((r for r in revisions
@@ -791,8 +799,8 @@ def _apply_checkpoints(db, rows, mode, user, summary):
         data = row["data"]
         code = data["checkpoint_code"]
         checkpoint = existing.get(code.upper())
-        active = bool(data.get("active_status", True))
-        if checkpoint is not None and not active \
+        active = data.get("active_status")  # None = blank: keep stored
+        if checkpoint is not None and active is False \
                 and checkpoint.id in used_ids:
             # Became used between preview and commit: never deactivate.
             summary["skipped"] += 1
@@ -804,14 +812,15 @@ def _apply_checkpoints(db, rows, mode, user, summary):
             continue
         created = checkpoint is None
         if created:
-            checkpoint = models.Checkpoint(id=uuid.uuid4(), code=code,
-                                           is_active=active)
+            checkpoint = models.Checkpoint(
+                id=uuid.uuid4(), code=code, is_active=active is not False)
             existing[code.upper()] = checkpoint
             new_objects.append(checkpoint)
-        else:
+        elif active is not None:
             checkpoint.is_active = active
         cv = existing_cv.get(code.upper())
-        if cv is None:
+        cv_created = cv is None
+        if cv_created:
             cv = models.CheckpointVersion(
                 checkpoint_id=checkpoint.id, template_version_id=draft.id,
                 label=data["checkpoint_name"], result_type="PASS_FAIL",
@@ -822,9 +831,20 @@ def _apply_checkpoints(db, rows, mode, user, summary):
         cv.label = data["checkpoint_name"]
         if data.get("description") is not None:
             cv.instruction = data["description"]
-        cv.is_required = bool(data.get("mandatory", True))
-        cv.photo_required = bool(data.get("photo_required", False))
-        cv.is_enabled = active
+        # Blank booleans: create defaults for a new checkpoint version,
+        # keep the stored gates when updating an existing one.
+        if data.get("mandatory") is not None:
+            cv.is_required = bool(data["mandatory"])
+        elif cv_created:
+            cv.is_required = True
+        if data.get("photo_required") is not None:
+            cv.photo_required = bool(data["photo_required"])
+        elif cv_created:
+            cv.photo_required = False
+        if active is not None:
+            cv.is_enabled = active
+        elif cv_created:
+            cv.is_enabled = checkpoint.is_active
         cv.sort_order = data["sequence_number"]
         config = dict(cv.config or {})
         if data.get("inspection_category") is not None:

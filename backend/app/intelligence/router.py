@@ -117,9 +117,18 @@ def list_alerts(status: str | None = None, severity: str | None = None,
     ensure_defaults(db)
     q = _alert_query(db)
     if status:
-        q = q.filter(im.RepeatDefectAlert.status.in_(
-            [s.strip() for s in status.split(",") if s.strip()]))
+        statuses = [s.strip() for s in status.split(",") if s.strip()]
+        invalid = [s for s in statuses if s not in im.ALERT_STATUSES]
+        if invalid:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           f"Unknown status: {invalid}",
+                           {"fields": {"status": ["unknown value"]}})
+        q = q.filter(im.RepeatDefectAlert.status.in_(statuses))
     if severity:
+        if severity not in im.SEVERITIES:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           f"Unknown severity: {severity}",
+                           {"fields": {"severity": ["unknown value"]}})
         q = q.filter(im.RepeatDefectAlert.severity == severity)
     if machine_id:
         q = q.filter(im.RepeatDefectAlert.machine_id == machine_id)
@@ -283,6 +292,10 @@ def machine_health_history(machine_id: uuid.UUID,
                            limit: int = Query(50, ge=1, le=500),
                            user: models.User = Depends(require_permission("machine_health:read")),
                            db: Session = Depends(get_db)):
+    # Unknown machine is a 404 like the detail route, not an empty
+    # history that looks like "machine exists, never scored".
+    if not db.query(models.Machine).filter_by(id=machine_id).first():
+        raise ApiError(404, "NOT_FOUND", "Machine not found")
     rows = (db.query(im.MachineHealthScoreHistory)
             .filter_by(machine_id=machine_id)
             .order_by(im.MachineHealthScoreHistory.recorded_at.desc())
@@ -369,6 +382,13 @@ def patch_shift(shift_id: uuid.UUID, body: isch.ShiftPatch,
              .filter(im.ProductionShift.id == shift_id).first())
     if not shift:
         raise ApiError(404, "NOT_FOUND", "Shift not found")
+    # Same duplicate-name guard as create: without it the unique
+    # constraint surfaces as a generic concurrent-write 409.
+    if body.name and body.name != shift.name and db.query(
+            im.ProductionShift).filter_by(area_id=shift.area_id,
+                                          name=body.name).first():
+        raise ApiError(409, "CONFLICT",
+                       "Shift with this name already exists for the area")
     before = (shift.name, shift.start_time, shift.end_time, shift.timezone)
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(shift, field, value)
@@ -392,6 +412,11 @@ def list_handovers(area_id: uuid.UUID | None = None, status: str | None = None,
     if area_id:
         q = q.filter(im.ShiftHandoverRecord.area_id == area_id)
     if status:
+        if status not in ("GENERATED", "OUTGOING_REVIEWED",
+                          "ACKNOWLEDGED", "COMPLETED"):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           f"Unknown status: {status}",
+                           {"fields": {"status": ["unknown value"]}})
         q = q.filter(im.ShiftHandoverRecord.status == status)
     rows = q.order_by(im.ShiftHandoverRecord.period_end.desc()).limit(limit).all()
     return [handover_out(h) for h in rows]

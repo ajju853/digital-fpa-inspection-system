@@ -7,6 +7,7 @@ import uuid
 from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from . import models, schemas
@@ -85,6 +86,22 @@ def _revoke_access_tokens(db: Session, *, family_id=None, user_id=None,
         synchronize_session=False)
 
 
+def _revoke_all_sessions(db: Session, user: models.User) -> None:
+    """Kill every session of ``user`` permanently.
+
+    Revokes all refresh-token families, denylists live access-token
+    jtis, and bumps token_version so even an access token whose jti
+    row was already cleaned up stays rejected. Used on password
+    change/reset and on deactivation — without the token_version bump
+    a deactivated-then-reactivated account's old access token (and,
+    via PATCH deactivation, its refresh token) came back to life.
+    Caller commits."""
+    db.query(models.RefreshToken).filter_by(user_id=user.id).update(
+        {"revoked_at": utcnow()})
+    _revoke_access_tokens(db, user_id=user.id)
+    user.token_version = int(user.token_version or 0) + 1
+
+
 def _issue_tokens(db: Session, user: models.User, family_id=None, device_info=None, ip=None):
     raw, token_hash = new_refresh_token()
     rt = models.RefreshToken(
@@ -155,13 +172,7 @@ def refresh(body: schemas.RefreshRequest, request: Request, db: Session = Depend
     if not rt:
         raise ApiError(401, "UNAUTHENTICATED", "Invalid refresh token")
     if rt.rotated_at or rt.revoked_at:
-        # Reuse of a rotated/revoked token: revoke whole family (LLD §4.1)
-        db.query(models.RefreshToken).filter_by(family_id=rt.family_id).update(
-            {"revoked_at": utcnow()})
-        _revoke_access_tokens(db, family_id=rt.family_id)
-        audit(db, None, "AUTH_TOKEN_REUSE", "user", rt.user_id)
-        db.commit()
-        raise ApiError(401, "TOKEN_REUSE_DETECTED", "Refresh token reuse detected; session revoked")
+        _reject_refresh_reuse(db, rt)
     expires_at = rt.expires_at.replace(tzinfo=timezone.utc) if rt.expires_at.tzinfo is None else rt.expires_at
     if expires_at < utcnow():
         raise ApiError(401, "TOKEN_EXPIRED", "Refresh token expired")
@@ -170,11 +181,38 @@ def refresh(body: schemas.RefreshRequest, request: Request, db: Session = Depend
             .filter(models.User.id == rt.user_id).first())
     if not user or not user.is_active:
         raise ApiError(401, "UNAUTHENTICATED", "User inactive")
+    # Claim the rotation atomically: two concurrent refreshes with the
+    # same token both passed the read check above, and without this
+    # conditional update both would mint fresh families, defeating
+    # reuse detection. The loser matches zero rows and is treated as
+    # token reuse (whole family revoked), same as a sequential replay.
+    rotated_at = utcnow()
+    claimed = (db.query(models.RefreshToken)
+               .filter(models.RefreshToken.id == rt.id,
+                       models.RefreshToken.rotated_at.is_(None),
+                       models.RefreshToken.revoked_at.is_(None))
+               .update({"rotated_at": rotated_at},
+                       synchronize_session=False))
+    if claimed != 1:
+        db.rollback()
+        rt = db.query(models.RefreshToken).filter_by(id=rt.id).first()
+        _reject_refresh_reuse(db, rt)
     tokens, new_rt = _issue_tokens(db, user, family_id=rt.family_id)
-    rt.rotated_at = utcnow()
+    rt.rotated_at = rotated_at
     rt.replaced_by_id = new_rt.id
     db.commit()
     return tokens
+
+
+def _reject_refresh_reuse(db: Session, rt: models.RefreshToken):
+    """Reuse of a rotated/revoked token: revoke whole family (LLD §4.1)."""
+    db.query(models.RefreshToken).filter_by(family_id=rt.family_id).update(
+        {"revoked_at": utcnow()})
+    _revoke_access_tokens(db, family_id=rt.family_id)
+    audit(db, None, "AUTH_TOKEN_REUSE", "user", rt.user_id)
+    db.commit()
+    raise ApiError(401, "TOKEN_REUSE_DETECTED",
+                   "Refresh token reuse detected; session revoked")
 
 
 @router.post("/auth/logout", response_model=schemas.MessageOut)
@@ -218,11 +256,15 @@ def change_password(body: schemas.ChangePasswordRequest,
     if not verify_password(body.current_password, user.password_hash):
         raise ApiError(422, "VALIDATION_ERROR", "Current password incorrect",
                        {"fields": {"current_password": ["incorrect"]}})
+    if body.new_password == body.current_password:
+        # Otherwise must_change_password could be cleared by "changing"
+        # to the same admin-known temporary password, leaving it valid.
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "New password must differ from the current password",
+                       {"fields": {"new_password": ["must differ from current password"]}})
     user.password_hash = hash_password(body.new_password)
     user.must_change_password = False
-    db.query(models.RefreshToken).filter_by(user_id=user.id).update({"revoked_at": utcnow()})
-    _revoke_access_tokens(db, user_id=user.id)
-    user.token_version = int(user.token_version or 0) + 1
+    _revoke_all_sessions(db, user)
     audit(db, user, "AUTH_PASSWORD_CHANGED", "user", user.id)
     db.commit()
     return {"message": "Password changed; please log in again"}
@@ -237,6 +279,7 @@ def change_password(body: schemas.ChangePasswordRequest,
 # per process like the login limiter; global middleware also applies).
 logger = logging.getLogger("fpa.auth")
 _reset_attempts: dict[str, list] = {}
+_reset_attempts_lock = threading.Lock()
 _GENERIC_RESET_RESPONSE = {
     "message": "If an account exists for that email, a password reset "
                "token has been sent."}
@@ -244,19 +287,28 @@ _GENERIC_RESET_RESPONSE = {
 
 def _reset_rate_limited(key: str, limit: int) -> bool:
     now = utcnow()
-    attempts = [t for t in _reset_attempts.get(key, [])
-                if (now - t).total_seconds() < 3600]
-    if len(attempts) >= limit:
+    with _reset_attempts_lock:
+        attempts = [t for t in _reset_attempts.get(key, [])
+                    if (now - t).total_seconds() < 3600]
+        if len(attempts) >= limit:
+            _reset_attempts[key] = attempts
+            return True
+        attempts.append(now)
         _reset_attempts[key] = attempts
-        return True
-    attempts.append(now)
-    _reset_attempts[key] = attempts
-    if len(_reset_attempts) > _MAX_LOGIN_ATTEMPT_KEYS:
-        # Same bounded-memory sweep as the login limiter (FPA-QA-009).
-        for k in [k for k, ts in _reset_attempts.items()
-                  if not ts or (now - ts[-1]).total_seconds() >= 3600]:
-            del _reset_attempts[k]
-    return False
+        if len(_reset_attempts) > _MAX_LOGIN_ATTEMPT_KEYS:
+            # Same bounded-memory sweep as the login limiter
+            # (FPA-QA-009), incl. evicting the stalest keys when a
+            # flood of distinct IPs/emails is still inside the window.
+            for k in [k for k, ts in _reset_attempts.items()
+                      if not ts or (now - ts[-1]).total_seconds() >= 3600]:
+                del _reset_attempts[k]
+            if len(_reset_attempts) > _MAX_LOGIN_ATTEMPT_KEYS:
+                stalest = sorted(_reset_attempts,
+                                 key=lambda k: _reset_attempts[k][-1])
+                for k in stalest[:len(_reset_attempts)
+                                 - _MAX_LOGIN_ATTEMPT_KEYS]:
+                    del _reset_attempts[k]
+        return False
 
 
 @router.post("/auth/forgot-password", response_model=schemas.MessageOut)
@@ -337,10 +389,7 @@ def reset_password(body: schemas.ResetPasswordRequest, request: Request,
     user.locked_until = None
     # Revoke every session: all refresh-token families + all access
     # tokens (token_version bump, checked in deps.get_current_user).
-    db.query(models.RefreshToken).filter_by(user_id=user.id).update(
-        {"revoked_at": now})
-    _revoke_access_tokens(db, user_id=user.id)
-    user.token_version = int(user.token_version or 0) + 1
+    _revoke_all_sessions(db, user)
     audit(db, user, "AUTH_PASSWORD_RESET_COMPLETED", "user", user.id, ip=ip)
     db.commit()
     return {"message": "Password reset complete; please log in again"}
@@ -368,22 +417,33 @@ def list_users(page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=2
 def create_user(body: schemas.UserCreate, response: Response,
                 user: models.User = Depends(require_permission("users:manage")),
                 db: Session = Depends(get_db)):
-    if body.email and db.query(models.User).filter_by(email=body.email).first():
+    # Username/email uniqueness is case-insensitive: a case-variant
+    # duplicate is an impersonation look-alike ("Admin" vs "admin")
+    # and makes the case-insensitive forgot-password lookup ambiguous.
+    email = body.email.strip().lower() if body.email else None
+    if email and db.query(models.User).filter(
+            func.lower(models.User.email) == email).first():
         raise ApiError(422, "VALIDATION_ERROR", "Email already exists",
                        {"fields": {"email": ["already exists"]}})
     if body.employee_id and db.query(models.User).filter_by(
             employee_id=body.employee_id).first():
         raise ApiError(422, "VALIDATION_ERROR", "Employee ID already exists",
                        {"fields": {"employee_id": ["already exists"]}})
-    if db.query(models.User).filter_by(username=body.username).first():
+    if db.query(models.User).filter(
+            func.lower(models.User.username)
+            == body.username.strip().lower()).first():
         raise ApiError(422, "VALIDATION_ERROR", "Username already exists",
                        {"fields": {"username": ["already exists"]}})
+    if not body.roles:
+        raise ApiError(422, "VALIDATION_ERROR", "At least one role is required",
+                       {"fields": {"roles": ["empty"]}})
     roles = db.query(models.Role).filter(models.Role.code.in_(body.roles)).all()
     if len(roles) != len(set(body.roles)):
         raise ApiError(422, "VALIDATION_ERROR", "Unknown role",
                        {"fields": {"roles": ["unknown role code"]}})
-    new_user = models.User(username=body.username, full_name=body.full_name,
-                           email=body.email, employee_id=body.employee_id,
+    new_user = models.User(username=body.username.strip(),
+                           full_name=body.full_name,
+                           email=email, employee_id=body.employee_id,
                            password_hash=hash_password(body.password),
                            must_change_password=True)
     new_user.roles = roles
@@ -421,11 +481,13 @@ def patch_user(user_id: uuid.UUID, body: schemas.UserPatch,
         if field in updates and updates[field] is None:
             raise ApiError(422, "VALIDATION_ERROR", f"{field} cannot be null",
                            {"fields": {field: ["cannot be null"]}})
-    if updates.get("email") and db.query(models.User).filter(
-            models.User.email == updates["email"],
-            models.User.id != target.id).first():
-        raise ApiError(422, "VALIDATION_ERROR", "Email already exists",
-                       {"fields": {"email": ["already exists"]}})
+    if updates.get("email"):
+        updates["email"] = updates["email"].strip().lower()
+        if db.query(models.User).filter(
+                func.lower(models.User.email) == updates["email"],
+                models.User.id != target.id).first():
+            raise ApiError(422, "VALIDATION_ERROR", "Email already exists",
+                           {"fields": {"email": ["already exists"]}})
     if updates.get("employee_id") and db.query(models.User).filter(
             models.User.employee_id == updates["employee_id"],
             models.User.id != target.id).first():
@@ -436,6 +498,11 @@ def patch_user(user_id: uuid.UUID, body: schemas.UserPatch,
     before = {"full_name": target.full_name, "is_active": target.is_active}
     for field, value in updates.items():
         setattr(target, field, value)
+    if before["is_active"] and updates.get("is_active") is False:
+        # Deactivation via PATCH must kill sessions exactly like the
+        # /deactivate endpoint; otherwise reactivating the account
+        # resurrects its old access and refresh tokens.
+        _revoke_all_sessions(db, target)
     target.version += 1
     audit(db, user, "USER_UPDATED", "user", target.id, before=before,
           after=body.model_dump(exclude_unset=True))
@@ -480,7 +547,9 @@ def deactivate_user(user_id: uuid.UUID,
     if target.id == user.id:
         raise ApiError(409, "CONFLICT", "You cannot deactivate your own account")
     target.is_active = False
-    db.query(models.RefreshToken).filter_by(user_id=target.id).update({"revoked_at": utcnow()})
+    # Refresh families + access jtis + token_version: reactivation must
+    # not resurrect any pre-deactivation session.
+    _revoke_all_sessions(db, target)
     audit(db, user, "USER_DEACTIVATED", "user", target.id)
     db.commit()
     db.refresh(target)

@@ -100,7 +100,7 @@ export function PasswordField({ id, label, value, onChange, autoComplete, placeh
       <label htmlFor={id}>{label}</label>
       <div className="password-wrap">
         <input id={id} className="input" type={show ? 'text' : 'password'} autoComplete={autoComplete}
-          required aria-required="true" placeholder={placeholder ?? '••••••••••'}
+          required aria-required="true" placeholder={placeholder ?? 'Enter your password'}
           value={value} onChange={(e) => onChange(e.target.value)} />
         <button type="button" className="password-eye" aria-label={show ? 'Hide password' : 'Show password'}
           aria-pressed={show} onClick={() => setShow((s) => !s)}>
