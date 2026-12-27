@@ -85,8 +85,10 @@ describe('password eye inside field + visible rules', () => {
     expect(ui).toContain("position: 'absolute', right: 6");
     expect(ui).toContain('Password rules');
   });
-  it('login, change-password and settings all use PasswordField', () => {
-    expect(read('app/login.tsx')).toContain('<PasswordField');
+  it('login has in-field eye toggle; change-password and settings use PasswordField', () => {
+    // Login uses its reference-design field: lock icon + eye toggle inside.
+    expect(read('app/login.tsx')).toContain("accessibilityLabel={showPw ? 'Hide password' : 'Show password'}");
+    expect(read('app/login.tsx')).toContain('secureTextEntry={!showPw}');
     expect(read('app/login.tsx')).not.toContain('Show password</Text>');
     expect(read('app/change-password.tsx')).toContain('rules={passwordRules(next, current, confirm)}');
     expect(read('app/settings.tsx')).toContain('rules={passwordRules(next, cur)}');
