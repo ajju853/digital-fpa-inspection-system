@@ -139,7 +139,7 @@
   border:1px solid rgba(255,255,255,.10)}
 .tv-areas-row .tv-area{flex-grow:1}
 .tv-area-head{flex:0 0 auto;display:flex;align-items:center;gap:.65vw;
-  margin-bottom:.95vh;min-width:0}
+  margin-bottom:.7vh;min-width:0}
 .tv-area-icon{display:inline-flex;align-items:center;justify-content:center;
   width:3.6vh;height:3.6vh;border-radius:1vh;flex:0 0 auto;color:#D8FF00;
   background:rgba(216,255,0,.08);border:1px solid rgba(216,255,0,.28)}
@@ -172,7 +172,7 @@
 .tv-grid-single{grid-auto-rows:minmax(0,17vh);align-content:center}
 .tv-machine{min-height:0;min-width:0;display:flex;flex-direction:column;
   justify-content:space-between;gap:.4vh;overflow:hidden;
-  padding:1.1vh .72vw;border-radius:1.35vh;
+  padding:.85vh .72vw;border-radius:1.35vh;
   border:1.5px solid rgba(255,255,255,.18);background:rgba(255,255,255,.03)}
 .tv-machine-top{display:flex;align-items:flex-start;
   justify-content:space-between;gap:.4vw}
@@ -217,11 +217,12 @@
 
 /* zone first-pass rate tile closing each grid */
 .tv-rate{min-height:0;min-width:0;display:flex;flex-direction:column;
-  justify-content:center;gap:.25vh;padding:.8vh .8vw;border-radius:1.35vh;
+  justify-content:center;gap:.15vh;padding:.55vh .8vw;border-radius:1.35vh;
+  overflow:hidden;
   border:1.5px dashed rgba(255,255,255,.22);background:rgba(0,0,0,.28)}
 .tv .tv-rate-label{font-size:clamp(9px,1.22vh,16px);font-weight:800;
   letter-spacing:.11em;text-transform:uppercase;color:#9AA39A}
-.tv-rate b{font-size:clamp(20px,2.85vh,38px);line-height:1;font-weight:850;
+.tv-rate b{font-size:clamp(18px,2.45vh,34px);line-height:1;font-weight:850;
   color:#D8FF00;font-variant-numeric:tabular-nums}
 .tv-rate b.tv-rate-good{color:#4ADE80}
 .tv .tv-rate-sub{font-size:clamp(9px,1.28vh,16px);color:#9AA39A}

@@ -34,10 +34,24 @@ function firstPass(counts: Record<string, number>) {
 const pct1 = (v: number | null) => (v === null ? '—'
   : `${Number.isInteger(Math.round(v * 10) / 10) ? Math.round(v) : v.toFixed(1)}%`);
 
-/** Zone code prefix from real machine codes (MLD / ASM / FWL …). */
+/** Zone code prefix (MLD / ASM / FWL) from the AREA, never from the
+ *  first machine: one mis-assigned machine (FWL-01 once sat under
+ *  Moulding) must not relabel the whole zone "FWL rate". Unknown
+ *  areas fall back to the majority machine-code prefix. */
+const AREA_PREFIX: Record<string, string> = {
+  MOULDING: 'MLD', ASSEMBLY_ONLINE: 'ASM', ASSEMBLY: 'ASM',
+  FIREWALL: 'FWL',
+};
 function zonePrefix(area: TvArea): string {
-  const code = area.machines[0]?.machine_code ?? '';
-  return code.includes('-') ? code.split('-')[0] : area.area_code.slice(0, 3);
+  const known = AREA_PREFIX[area.area_code];
+  if (known) return known;
+  const tally = new Map<string, number>();
+  for (const m of area.machines) {
+    const p = m.machine_code.split('-')[0];
+    if (p) tally.set(p, (tally.get(p) ?? 0) + 1);
+  }
+  return [...tally.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
+    ?? area.area_code.slice(0, 3);
 }
 
 /** Balanced grid columns for machines + 1 rate tile: 30 cells -> 10x3,
@@ -397,7 +411,7 @@ export default function ShopFloorTv() {
             {heroArea && renderArea(heroArea, true, 'rows')}
             {sideAreas.length > 0 && (
               <div className="tv-areas-row"
-                style={{ flexGrow: Math.max(...sideAreas.map((a) =>
+                style={{ flexGrow: 1.3 * Math.max(...sideAreas.map((a) =>
                   Math.ceil((a.machines.length + 1)
                     / colsFor(a.machines.length + 1, single)))) }}>
                 {sideAreas.map((area) => renderArea(area, single, 'cols'))}

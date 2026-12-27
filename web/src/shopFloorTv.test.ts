@@ -98,3 +98,15 @@ describe('TV shows no personal data', () => {
     expect(tvSrc).toContain('m.machine_code');
   });
 });
+
+describe('TV zone label + tile clipping regressions (Ajju screenshot)', () => {
+  it('zone prefix comes from area, not first machine', () => {
+    expect(tvSrc).toContain("MOULDING: 'MLD'");
+    expect(tvSrc).toContain("FIREWALL: 'FWL'");
+    expect(tvSrc).not.toContain('area.machines[0]?.machine_code');
+  });
+  it('rate tile cannot overflow-overlap neighbours', () => {
+    expect(tvCss).toMatch(/\.tv-rate\{[^}]*overflow:hidden/);
+    expect(tvSrc).toContain('flexGrow: 1.3 *');
+  });
+});
