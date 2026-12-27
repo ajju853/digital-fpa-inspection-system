@@ -31,7 +31,13 @@ export function useLogoutFlow(): () => void {
           { text: 'Discard & log out', style: 'destructive', onPress: () => doLogout(true) },
         ]);
       } else {
-        showAlert('Log out failed', String(e?.message ?? 'Please try again.'));
+        // The store clears the session/user before rethrowing a wipe
+        // error, so still leave for /login — staying on Profile/Settings
+        // (Settings is a public segment, so AuthGuard would not redirect)
+        // looked exactly like "logout does nothing".
+        router.replace('/login');
+        showAlert('Log out', 'You are logged out. Local cleanup reported: '
+          + String(e?.message ?? 'please try again.'));
       }
     }
   };

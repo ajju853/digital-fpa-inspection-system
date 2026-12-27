@@ -3,16 +3,13 @@
  *
  * react-native-web's Alert.alert is a no-op, so on Expo Web every
  * confirmation/error dialog silently did nothing (Log out included).
- * Native iOS/Android keep the real Alert.alert untouched. On web:
- *  - 0/1 button (no cancel choice): window.alert, then that button's
- *    onPress runs.
- *  - Cancel + one action: window.confirm — OK runs the action,
- *    Cancel runs the cancel button's onPress (if any) and nothing else.
- *  - Anything else (e.g. Cancel / Sync now / Discard & log out): an
- *    in-app DOM modal with one button per option. Dismissing it
- *    (backdrop / Escape) is treated as Cancel — a destructive or
- *    discard action is never chosen by default, so unsynced work is
- *    never silently discarded.
+ * Native iOS/Android keep the real Alert.alert untouched. On web every
+ * dialog is an in-app DOM modal with one button per option — never
+ * window.alert/window.confirm, which browsers silently block (returning
+ * false) inside sandboxed iframes / embedded previews, making e.g.
+ * Log out appear to do nothing. Dismissing the modal (backdrop /
+ * Escape) is treated as Cancel — a destructive or discard action is
+ * never chosen by default, so unsynced work is never silently discarded.
  */
 import { Alert, Platform } from 'react-native';
 
@@ -20,10 +17,6 @@ export interface AlertButton {
   text?: string;
   style?: 'default' | 'cancel' | 'destructive';
   onPress?: () => void | Promise<void>;
-}
-
-function dialogText(title: string, message?: string): string {
-  return message ? `${title}\n\n${message}` : title;
 }
 
 function showWebModal(title: string, message: string | undefined, buttons: AlertButton[]): void {
@@ -102,28 +95,6 @@ export function showAlert(title: string, message?: string, buttons?: AlertButton
     Alert.alert(title, message, buttons);
     return;
   }
-  const win = (globalThis as any).window;
-  if (!win?.alert) {
-    // Web prerender/SSR without a window: fall back, never crash.
-    Alert.alert(title, message, buttons);
-    return;
-  }
-  const list = buttons ?? [];
-  const cancel = list.find((b) => b.style === 'cancel');
-  const actions = list.filter((b) => b.style !== 'cancel');
-
-  if (list.length <= 1) {
-    win.alert(dialogText(title, message));
-    list[0]?.onPress?.();
-    return;
-  }
-  if (cancel && actions.length === 1) {
-    const action = actions[0];
-    const ok = win.confirm(
-      `${dialogText(title, message)}\n\nOK = ${action.text ?? 'OK'} · Cancel = ${cancel.text ?? 'Cancel'}`,
-    );
-    (ok ? action : cancel).onPress?.();
-    return;
-  }
+  const list = buttons && buttons.length ? buttons : [{ text: 'OK' }];
   showWebModal(title, message, list);
 }

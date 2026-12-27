@@ -61,7 +61,7 @@ beforeEach(() => {
   };
 });
 
-const modalButtons = () => body.children[0].findButtons();
+const modalButtons = () => body.children[body.children.length - 1].findButtons();
 const clickModal = (text: string) => {
   const btn = modalButtons().find((b) => b.textContent === text);
   if (!btn) throw new Error(`modal button not found: ${text}; have ${modalButtons().map((b) => b.textContent)}`);
@@ -77,36 +77,44 @@ describe('showAlert', () => {
     expect((globalThis as any).window.alert).not.toHaveBeenCalled();
   });
 
-  it('web with no buttons uses window.alert', () => {
+  it('web with no buttons shows in-app modal (never window.alert/confirm)', () => {
     showAlert('Done', 'Password changed.');
-    expect((globalThis as any).window.alert).toHaveBeenCalledWith('Done\n\nPassword changed.');
+    expect((globalThis as any).window.alert).not.toHaveBeenCalled();
+    expect((globalThis as any).window.confirm).not.toHaveBeenCalled();
+    expect(modalButtons().map((b) => b.textContent)).toEqual(['OK']);
+    clickModal('OK');
   });
 
-  it('web with one button alerts then runs its onPress', () => {
+  it('web with one button: modal click runs its onPress', () => {
     const onPress = jest.fn();
     showAlert('Server changed', 'Sign in again.', [{ text: 'OK', onPress }]);
-    expect((globalThis as any).window.alert).toHaveBeenCalled();
+    expect(onPress).not.toHaveBeenCalled();
+    clickModal('OK');
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 
-  it('web cancel+action uses window.confirm; OK runs action only', () => {
+  it('web cancel+action modal: action runs only its onPress, even if confirm blocked', () => {
+    // Regression: browsers block window.confirm in sandboxed iframes /
+    // embedded previews (returns false), so Log out did nothing.
+    (globalThis as any).window.confirm = jest.fn(() => false);
     const action = jest.fn(); const cancel = jest.fn();
     showAlert('Log out?', 'Clear local data?', [
       { text: 'Cancel', style: 'cancel', onPress: cancel },
       { text: 'Log out', style: 'destructive', onPress: action },
     ]);
-    expect((globalThis as any).window.confirm).toHaveBeenCalled();
+    expect((globalThis as any).window.confirm).not.toHaveBeenCalled();
+    clickModal('Log out');
     expect(action).toHaveBeenCalledTimes(1);
     expect(cancel).not.toHaveBeenCalled();
   });
 
-  it('web cancel+action: dismissing confirm runs cancel, never the action', () => {
-    (globalThis as any).window.confirm = jest.fn(() => false);
+  it('web cancel+action: Cancel runs cancel, never the action', () => {
     const action = jest.fn(); const cancel = jest.fn();
     showAlert('Discard?', 'Unsaved work.', [
       { text: 'Cancel', style: 'cancel', onPress: cancel },
       { text: 'Discard & log out', style: 'destructive', onPress: action },
     ]);
+    clickModal('Cancel');
     expect(action).not.toHaveBeenCalled();
     expect(cancel).toHaveBeenCalledTimes(1);
   });
@@ -132,24 +140,24 @@ describe('showAlert', () => {
       { text: 'Sync now', onPress: jest.fn() },
       { text: 'Discard & log out', style: 'destructive', onPress: discard },
     ]);
-    body.children[0].click(body.children[0]); // backdrop
+    body.children[body.children.length - 1].click(body.children[body.children.length - 1]); // backdrop
     expect(discard).not.toHaveBeenCalled();
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('useLogoutFlow on web', () => {
-  it('no pending: confirm logs out (force false) and navigates to /login', async () => {
+  it('no pending: modal Log out logs out (force false) and navigates to /login', async () => {
     useLogoutFlow()();
+    clickModal('Log out');
     await flush();
-    expect((globalThis as any).window.confirm).toHaveBeenCalled();
     expect(mockLogout).toHaveBeenCalledWith({ force: false });
     expect(mockReplace).toHaveBeenCalledWith('/login');
   });
 
-  it('no pending: cancelling confirm does not log out', async () => {
-    (globalThis as any).window.confirm = jest.fn(() => false);
+  it('no pending: cancelling modal does not log out', async () => {
     useLogoutFlow()();
+    clickModal('Cancel');
     await flush();
     expect(mockLogout).not.toHaveBeenCalled();
     expect(mockReplace).not.toHaveBeenCalled();
@@ -174,13 +182,14 @@ describe('useLogoutFlow on web', () => {
     expect(mockReplace).toHaveBeenCalledWith('/login');
   });
 
-  it('pending: Sync now syncs, then confirm logs out without force', async () => {
+  it('pending: Sync now syncs, then modal logs out without force', async () => {
     mockPending = { drafts: 1, outbox: 0, voice: 0, total: 1, hasPending: true };
     useLogoutFlow()();
     clickModal('Sync now');
     await flush(); await flush();
     expect(mockSyncNow).toHaveBeenCalledTimes(1);
-    expect((globalThis as any).window.confirm).toHaveBeenCalled(); // Stay logged in / Log out
+    clickModal('Log out'); // Stay logged in / Log out modal
+    await flush();
     expect(mockLogout).toHaveBeenCalledWith({ force: false });
     expect(mockReplace).toHaveBeenCalledWith('/login');
   });
@@ -190,12 +199,20 @@ describe('useLogoutFlow on web', () => {
     mockLogout
       .mockRejectedValueOnce(new PendingSyncError(summary as any))
       .mockResolvedValueOnce(undefined);
-    (globalThis as any).window.confirm = jest.fn(() => true);
     useLogoutFlow()();
+    clickModal('Log out');
     await flush(); await flush();
-    // First confirm = Log out?, second = Discard & log out after the error.
-    expect((globalThis as any).window.confirm).toHaveBeenCalledTimes(2);
+    clickModal('Discard & log out'); // re-ask modal after the error
+    await flush();
     expect(mockLogout).toHaveBeenNthCalledWith(1, { force: false });
     expect(mockLogout).toHaveBeenNthCalledWith(2, { force: true });
+  });
+
+  it('wipe error after session cleared still navigates to /login', async () => {
+    mockLogout.mockRejectedValueOnce(new Error('SecureStore delete failed'));
+    useLogoutFlow()();
+    clickModal('Log out');
+    await flush(); await flush();
+    expect(mockReplace).toHaveBeenCalledWith('/login');
   });
 });
