@@ -199,12 +199,13 @@ export function ManualBadge() {
 }
 
 export function StatusPill({ status }: { status?: string | null }) {
-  const col = statusColor(status);
+  const mode = getActiveThemeMode();
+  const col = statusColor(status, mode);
   return (
     <View accessible accessibilityLabel={`Status ${statusLabel(status)}`}
-      style={[styles.pill, { backgroundColor: statusBg(status) }]}>
+      style={[styles.pill, { backgroundColor: statusBg(status, mode) }]}>
       <View style={[styles.dot, { backgroundColor: col }]} />
-      <Text maxFontSizeMultiplier={1.3} style={[styles.pillText, { color: statusTextColor(status) }]}>{statusLabel(status)}</Text>
+      <Text maxFontSizeMultiplier={1.3} style={[styles.pillText, { color: statusTextColor(status, mode) }]}>{statusLabel(status)}</Text>
     </View>
   );
 }
