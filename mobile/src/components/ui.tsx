@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Defs, LinearGradient as SvgGradient, Stop } from 'react-native-svg';
-import { C, FONT, GRAD, GRAD_DANGER, GRAD_HERO, R, S, SHADOW, statusBg, statusColor, statusLabel, statusTextColor } from '../theme';
+import { C, FONT, GRAD, GRAD_DANGER, GRAD_HERO, R, S, SHADOW, statusBg, statusColor, statusLabel, statusTextColor, getActiveThemeMode } from '../theme';
 import { Icon, IconName } from './icons';
 import { PasswordRule } from '../lib/password';
 import { useRouter } from 'expo-router';
@@ -101,7 +101,7 @@ export function PrimaryButton({ title, onPress, loading, disabled, danger, icon,
       })}>
       {/* Disabled = solid neutral charcoal with AA muted text (never
           washed-out lime at 45% opacity, which failed contrast). */}
-      <LinearGradient colors={off ? ['#2A2D2A', '#2A2D2A'] : danger ? [...GRAD_DANGER] : [...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.primary, small ? styles.primarySmall : null, off ? { borderWidth: 1, borderColor: C.border } : null]}>
+      <LinearGradient colors={off ? [C.card2, C.card2] : danger ? [...GRAD_DANGER] : [...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.primary, small ? styles.primarySmall : null, off ? { borderWidth: 1, borderColor: C.border } : null]}>
         {loading ? <ActivityIndicator color={C.onPrimary} /> : (
           <>
             {icon ? <Icon name={icon} size={small ? 17 : 20} color={off ? C.muted : C.onPrimary} /> : null}
@@ -304,7 +304,7 @@ export function ShieldLogo({ size = 64 }: { size?: number }) {
     </LinearGradient>
   );
 }
-const styles = StyleSheet.create({
+const makeStyles = () => StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
   card: {
     backgroundColor: C.card, borderRadius: R.card, borderWidth: 1, borderColor: C.border,
@@ -353,5 +353,15 @@ const styles = StyleSheet.create({
   offline: {
     backgroundColor: C.amberBg, borderBottomWidth: 1, borderColor: 'rgba(251,191,36,0.4)',
     paddingHorizontal: S.md, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8,
+  },
+});
+/** Theme-aware styles: rebuilt (cached per mode) when Appearance flips,
+ * so shared components follow Daylight instead of frozen dark values. */
+let styleCache: { mode: string; sheet: ReturnType<typeof makeStyles> } | null = null;
+const styles = new Proxy({} as ReturnType<typeof makeStyles>, {
+  get: (_t, k) => {
+    const mode = getActiveThemeMode();
+    if (!styleCache || styleCache.mode !== mode) styleCache = { mode, sheet: makeStyles() };
+    return (styleCache.sheet as any)[k];
   },
 });

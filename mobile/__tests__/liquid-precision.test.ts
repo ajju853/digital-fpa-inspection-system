@@ -144,8 +144,8 @@ describe('component contracts (source)', () => {
     expect(layout).toContain("position: 'absolute'");
     expect(layout).toContain('left: TAB_BAR_SIDE_GAP');
     expect(layout).toContain('borderRadius: 32');
-    expect(layout).toContain("backgroundColor: 'rgba(30,32,30,0.92)'");
-    expect(layout).toContain('tabBarActiveTintColor: C.primary');
+    expect(layout).toContain('backgroundColor: C.tabBarBg'); // theme-aware; obsidian value rgba(30,32,30,0.92) in theme.ts
+    expect(layout).toContain('tabBarActiveTintColor: C.accentText');
     expect(layout).toContain('color={C.onPrimary}'); // black QR glyph on the lime orb
     expect(layout).toContain('backdropFilter');
     expect(layout).toContain('headerShown: false');
