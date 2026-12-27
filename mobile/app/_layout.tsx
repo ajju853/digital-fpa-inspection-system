@@ -13,6 +13,8 @@ import { AppProvider, useApp } from '../src/lib/store';
 import { C } from '../src/theme';
 import { passwordChangeRedirect } from '../src/lib/session';
 import { StorageErrorBanner } from '../src/components/StorageErrorBanner';
+import { WEB_SHELL_MAX_WIDTH } from '../src/lib/layout';
+import { loadBundledFonts } from '../src/lib/fonts';
 
 const PUBLIC_SEGMENTS = ['', 'index', 'login', 'forgot-password', 'settings'];
 /** Deep-link guard: every non-public stack screen requires a session.
@@ -34,8 +36,9 @@ function AuthGuard() {
  * bar, which positions against this container) is capped at 560pt and
  * centred, with hairline edges once the viewport is wider than the
  * shell. Native is untouched (full-bleed on phones/tablets). */
-export const WEB_SHELL_MAX_WIDTH = 560;
+export { WEB_SHELL_MAX_WIDTH };
 export default function RootLayout() {
+  useEffect(() => { loadBundledFonts(); }, []); // non-blocking font swap
   const { width } = useWindowDimensions();
   const webShell = Platform.OS === 'web';
   const shellEdges = webShell && width > WEB_SHELL_MAX_WIDTH;
@@ -52,7 +55,7 @@ export default function RootLayout() {
         <StatusBar style="light" />
         <AuthGuard />
         <StorageErrorBanner />
-        <Stack screenOptions={{ headerStyle: { backgroundColor: C.bg }, headerTintColor: C.text, headerTitleStyle: { fontWeight: '800', color: C.text, letterSpacing: -0.2 }, headerShadowVisible: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
+        <Stack screenOptions={{ headerStyle: { backgroundColor: C.bg }, headerTintColor: C.text, headerTitleStyle: { fontFamily: 'Inter_800ExtraBold', fontWeight: '800', color: C.text, letterSpacing: -0.2 }, headerShadowVisible: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="login" options={{ headerShown: false }} />
           <Stack.Screen name="forgot-password" options={{ title: 'Forgot password' }} />

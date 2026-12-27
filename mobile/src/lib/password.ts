@@ -1,7 +1,7 @@
 /** Password rules shown next to password fields. Mirrors the backend
  * schema (new_password: min 8, max 128) — display only, the server
  * remains the authority. No API change. */
-export const PASSWORD_MIN_LENGTH = 8;
+export const PASSWORD_MIN_LENGTH = 12; // backend SEC-FPA-005 min 12
 export const PASSWORD_MAX_LENGTH = 128;
 
 export interface PasswordRule {

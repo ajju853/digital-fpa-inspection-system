@@ -16,7 +16,7 @@ const read = (rel: string) => fs.readFileSync(path.join(MOBILE, rel), 'utf8');
 
 describe('bottom tabs: Home, History, Scan (centre), Alerts, Profile', () => {
   it('order and centre flag are exact', () => {
-    expect(BOTTOM_TABS.map((t) => t.title)).toEqual(['Home', 'History', 'Scan', 'Notifications', 'Profile']);
+    expect(BOTTOM_TABS.map((t) => t.title)).toEqual(['Home', 'History', 'Scan', 'Alerts', 'Profile']);
     expect(BOTTOM_TABS[2].centre).toBe(true);
     expect(BOTTOM_TABS.filter((t) => t.centre)).toHaveLength(1);
   });
@@ -75,11 +75,11 @@ describe('grade colours / MANUAL badge / re-scan', () => {
 
 describe('password eye inside field + visible rules', () => {
   it('rules mirror backend min length and evaluate live', () => {
-    expect(PASSWORD_MIN_LENGTH).toBe(8);
+    expect(PASSWORD_MIN_LENGTH).toBe(12); // backend SEC-FPA-005
     expect(passwordRules('short').find((r) => r.id === 'length')?.met).toBe(false);
-    expect(passwordRulesMet('LongEnough1', 'OldPass123', 'LongEnough1')).toBe(true);
-    expect(passwordRulesMet('SamePass123', 'SamePass123', 'SamePass123')).toBe(false);
-    expect(passwordRulesMet('LongEnough1', 'OldPass123', 'Different1')).toBe(false);
+    expect(passwordRulesMet('LongEnough12', 'OldPass1234', 'LongEnough12')).toBe(true);
+    expect(passwordRulesMet('SamePass1234', 'SamePass1234', 'SamePass1234')).toBe(false);
+    expect(passwordRulesMet('LongEnough12', 'OldPass1234', 'Different123')).toBe(false);
   });
   it('PasswordField puts the eye inside and renders rules', () => {
     const ui = read('src/components/ui.tsx');

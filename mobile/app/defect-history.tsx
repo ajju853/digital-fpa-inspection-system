@@ -75,15 +75,15 @@ export default function DefectHistory() {
           {error ? <ErrorBox message={error} onRetry={() => load()} /> : null}
           {pareto.length ? (
             <Card style={{ marginBottom: S.md }}>
-              <Text style={{ color: C.muted, fontSize: 11, fontWeight: '800', letterSpacing: 1 }}>TOP FAILING CHECKPOINTS</Text>
+              <Text style={{ color: C.muted, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1 }}>TOP FAILING CHECKPOINTS</Text>
               {pareto.map(([code, n]) => (
                 <View key={code} accessible accessibilityLabel={`${code}: ${n} NG results`}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginTop: 10 }}>
-                  <Text style={{ color: C.neutralIcon, fontWeight: '800', fontSize: 12, width: 64, flexShrink: 0, fontVariant: ['tabular-nums'] }} numberOfLines={1}>{code}</Text>
+                  <Text style={{ color: C.neutralIcon, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 12, width: 64, flexShrink: 0, fontVariant: ['tabular-nums'] }} numberOfLines={1}>{code}</Text>
                   <View style={{ flex: 1, height: 9, borderRadius: 5, backgroundColor: C.surfaceMuted, overflow: 'hidden' }}>
                     <View style={{ height: 9, borderRadius: 5, width: `${Math.max(6, (n / paretoMax) * 100)}%`, backgroundColor: C.ng }} />
                   </View>
-                  <Text style={{ color: C.text, fontWeight: '800', fontSize: 12, width: 28, flexShrink: 0, textAlign: 'right', fontVariant: ['tabular-nums'] }}>{n}</Text>
+                  <Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 12, width: 28, flexShrink: 0, textAlign: 'right', fontVariant: ['tabular-nums'] }}>{n}</Text>
                 </View>))}
             </Card>
           ) : null}
@@ -97,13 +97,13 @@ export default function DefectHistory() {
         renderItem={({ item }) => (
           <Card style={{ marginBottom: S.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
-              <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', flexShrink: 1, lineHeight: 21 }} numberOfLines={2}>
+              <Text style={{ color: C.text, fontSize: 16, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', flexShrink: 1, lineHeight: 21 }} numberOfLines={2}>
                 {item.checkpoint_code ?? '—'}{item.machine_code ? ` · ${item.machine_code}` : ''}
               </Text>
               <View style={{ flex: 1 }} />
               <View accessible accessibilityLabel="Result NG"
                 style={{ backgroundColor: C.ngBg, borderWidth: 1, borderColor: C.ng, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
-                <Text style={{ color: C.ngDark, fontSize: 11, fontWeight: '800', letterSpacing: 0.5 }}>NG</Text>
+                <Text style={{ color: C.ngDark, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.5 }}>NG</Text>
               </View>
               <StatusPill status={item.status} />
             </View>

@@ -34,7 +34,7 @@ describe('submit truthfulness', () => {
     expect(s).not.toContain('barcode photo(s) first');
   });
   it('back falls back to summary with no history', () => {
-    expect(s).toContain("router.replace('/summary'");
+    expect(s).toContain("goBackOrHome(router, '/summary')");
   });
 });
 
@@ -67,7 +67,7 @@ describe('review duplicate pills + tab clearance', () => {
   });
   it.each(['app/(tabs)/index.tsx', 'app/(tabs)/history.tsx', 'app/(tabs)/pending.tsx'])(
     '%s clears the floating tab bar incl. raised orb', (f) => {
-      expect(read(f)).toContain('paddingBottom: 120 + insets.bottom');
+      expect(read(f)).toContain('paddingBottom: tabBarInset');
     });
 });
 

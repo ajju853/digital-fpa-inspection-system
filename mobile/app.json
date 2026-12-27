@@ -5,7 +5,8 @@
         "backgroundColor": "#121412"
       },
       "package": "com.fpa.inspection",
-      "usesCleartextTraffic": false
+      "usesCleartextTraffic": false,
+      "softwareKeyboardLayoutMode": "resize"
     },
     "experiments": {
       "typedRoutes": false
@@ -20,7 +21,7 @@
       }
     },
     "name": "Digital FPA Inspection",
-    "orientation": "portrait",
+    "orientation": "default",
     "plugins": [
       "expo-router",
       "expo-secure-store",

@@ -17,10 +17,13 @@ import { Icon, IconName } from '../../src/components/icons';
 import { AuthImage } from '../../src/components/AuthImage';
 import { C, R, S } from '../../src/theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTabBarInset } from '../../src/lib/layout';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateTimeIST } from '../../src/lib/dates';
 import { draftLabel } from '../../src/lib/draftLabel';
 import { mergeCursorPage } from '../../src/lib/pagination';
+import { goBackOrHome } from '../../src/lib/navigation';
+import { keyboardBehavior } from '../../src/lib/layout';
 
 /* Spec green #16A34A (C.ok); white 15.5px/800 button text is large
    text (3.30:1 >= 3:1 AA-large). Revision/rejection text uses darker
@@ -45,13 +48,13 @@ function DecisionButton({ title, icon, bg, border, color, busy, disabled, onPres
         gap: 8, paddingHorizontal: S.md, opacity: disabled ? 0.5 : pressed ? 0.85 : 1,
       })}>
       {busy ? <ActivityIndicator color={color} /> : <Icon name={icon} size={19} color={color} />}
-      <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color, fontSize: 15.5, fontWeight: '800', flexShrink: 1 }}>{title}</Text>
+      <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color, fontSize: 15.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', flexShrink: 1 }}>{title}</Text>
     </Pressable>
   );
 }
 
 export default function Pending() {
-  const { isReviewer, canInspect, drafts, user } = useApp(); const router = useRouter(); const navigation = useNavigation(); const insets = useSafeAreaInsets();
+  const { isReviewer, canInspect, drafts, user } = useApp(); const router = useRouter(); const navigation = useNavigation(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
   const [items, setItems] = useState<Inspection[]>([]); const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(false); const [total, setTotal] = useState<number | null>(null); const [base, setBase] = useState('');
   const [error, setError] = useState(''); const [comment, setComment] = useState<Record<string, string>>({});
@@ -129,8 +132,8 @@ export default function Pending() {
   const title = isReviewer ? 'Review queue' : 'Pending drafts';
   const openCount = total != null ? `${total} total` : hasMore ? `${items.length}+ shown` : `${items.length}`;
   return (
-    <Screen><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-      <FlatList keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets data={items} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: 120 + insets.bottom, width: '100%', maxWidth: 760, alignSelf: 'center' }}
+    <Screen><KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)} style={{ flex: 1 }}>
+      <FlatList keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets data={items} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: tabBarInset, width: '100%', maxWidth: 760, alignSelf: 'center' }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
         ListHeaderComponent={<>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm }}>
@@ -139,16 +142,16 @@ export default function Pending() {
                 two lines inside the old fixed 56pt box). */}
             <View style={{ flex: 1, alignItems: 'flex-start' }}>
               <Pressable accessibilityRole="button" accessibilityLabel="Go back"
-                onPress={() => { if ((router as any).canGoBack?.()) router.back(); else router.replace('/(tabs)' as any); }}
+                onPress={() => goBackOrHome(router)}
                 style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1 })}>
                 <Icon name="arrowLeft" size={21} color={C.text} />
               </Pressable>
             </View>
-            <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, lineHeight: 28, flexShrink: 1, textAlign: 'center' }}>{title}</Text>
+            <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.4, lineHeight: 28, flexShrink: 1, textAlign: 'center' }}>{title}</Text>
             <View style={{ flex: 1, alignItems: 'flex-end' }}>
               <View accessible accessibilityLabel={total != null ? `${total} open in total` : hasMore ? `${items.length} shown, more available` : `${items.length} open`}
                 style={{ backgroundColor: openCount !== '0' ? C.amberBg : C.surfaceMuted, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 4, minHeight: 28, justifyContent: 'center', flexShrink: 0 }}>
-                <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: openCount !== '0' ? C.amberDark : C.muted, fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{openCount}</Text>
+                <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: openCount !== '0' ? C.amberDark : C.muted, fontSize: 13, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontVariant: ['tabular-nums'] }}>{openCount}</Text>
               </View>
             </View>
           </View>
@@ -170,7 +173,7 @@ export default function Pending() {
                 disabled={loadingMore} onPress={loadMore}
                 style={({ pressed }) => ({ minHeight: 52, borderRadius: R.pill, borderWidth: 1.5, borderColor: C.border, backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: loadingMore ? 0.6 : pressed ? 0.85 : 1 })}>
                 {loadingMore ? <ActivityIndicator color={C.text} /> : <Icon name="arrowRight" size={17} color={C.text} />}
-                <Text style={{ color: C.text, fontWeight: '800', fontSize: 14.5 }}>{loadingMore ? 'Loading more…' : `Load more (${items.length} shown)`}</Text>
+                <Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 14.5 }}>{loadingMore ? 'Loading more…' : `Load more (${items.length} shown)`}</Text>
               </Pressable>
             ) : <Text style={{ color: C.muted, textAlign: 'center', fontSize: 12.5 }}>End of list — {items.length} shown</Text>}
           </View>) : null}
@@ -195,7 +198,7 @@ export default function Pending() {
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
               {/* Draft labels carry the full machine name — wrap to two
                   lines instead of ellipsizing it away at 390pt. */}
-              <Text style={{ color: C.onNested, fontSize: 20, fontWeight: '800', letterSpacing: -0.3, lineHeight: 25, fontVariant: ['tabular-nums'], flex: 1 }} numberOfLines={2} ellipsizeMode="tail">{item.inspection_number || draftLabel(item as any)}</Text>
+              <Text style={{ color: C.onNested, fontSize: 20, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.3, lineHeight: 25, fontVariant: ['tabular-nums'], flex: 1 }} numberOfLines={2} ellipsizeMode="tail">{item.inspection_number || draftLabel(item as any)}</Text>
               <StatusPill status={item.status} />
             </View>
             {meta ? <Text style={{ color: '#4A4F4A', marginTop: 5, lineHeight: 20, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{meta}</Text> : null}
@@ -204,12 +207,12 @@ export default function Pending() {
                 {gradeCode ? (
                   <View accessible accessibilityLabel={`Surface grade ${gradeCode}`}
                     style={{ backgroundColor: gradeCode.toUpperCase() === 'C' ? '#FDECEA' : gradeCode.toUpperCase() === 'A' ? '#E6F4EA' : '#FEF3C7', borderWidth: 1, borderColor: gradeCode.toUpperCase() === 'C' ? '#FF3B30' : gradeCode.toUpperCase() === 'A' ? C.ok : C.amber, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
-                    <Text maxFontSizeMultiplier={1.3} style={{ color: gradeCode.toUpperCase() === 'C' ? '#B42318' : gradeCode.toUpperCase() === 'A' ? '#05603A' : '#92400E', fontSize: 11.5, fontWeight: '800', letterSpacing: 0.4 }}>Grade {gradeCode}</Text>
+                    <Text maxFontSizeMultiplier={1.3} style={{ color: gradeCode.toUpperCase() === 'C' ? '#B42318' : gradeCode.toUpperCase() === 'A' ? '#05603A' : '#92400E', fontSize: 11.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.4 }}>Grade {gradeCode}</Text>
                   </View>) : null}
                 {ngCount !== null ? (
                   <View accessible accessibilityLabel={`${ngCount} NG checkpoint${ngCount === 1 ? '' : 's'}`}
                     style={{ backgroundColor: ngCount ? '#FDECEA' : '#E6F4EA', borderWidth: 1, borderColor: ngCount ? C.ng : C.ok, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
-                    <Text maxFontSizeMultiplier={1.3} style={{ color: ngCount ? '#B42318' : '#05603A', fontSize: 11.5, fontWeight: '800', letterSpacing: 0.4 }}>{ngCount} NG</Text>
+                    <Text maxFontSizeMultiplier={1.3} style={{ color: ngCount ? '#B42318' : '#05603A', fontSize: 11.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.4 }}>{ngCount} NG</Text>
                   </View>) : null}
               </View>) : null}
             {/* Evidence strip: real barcode photos when the payload carries
@@ -222,7 +225,7 @@ export default function Pending() {
                 const slotStyle = { width: 56, height: 56, borderRadius: 14, overflow: 'hidden' as const, backgroundColor: C.obsidian };
                 const tag = (
                   <View style={{ position: 'absolute', left: 6, bottom: 6, backgroundColor: 'rgba(18,20,18,0.82)', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}>
-                    <Text maxFontSizeMultiplier={1.2} style={{ color: '#fff', fontSize: 10, fontWeight: '700', letterSpacing: 0.8 }}>{slot.key}</Text>
+                    <Text maxFontSizeMultiplier={1.2} style={{ color: '#fff', fontSize: 10, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: 0.8 }}>{slot.key}</Text>
                   </View>
                 );
                 return uri ? (
@@ -235,7 +238,7 @@ export default function Pending() {
                 ) : (
                   <View key={slot.key} accessible accessibilityLabel={`${slot.label} — open detail to view`}
                     style={{ ...slotStyle, alignItems: 'center', justifyContent: 'center' }}>
-                    <Text maxFontSizeMultiplier={1.2} style={{ color: C.white, fontSize: 13, fontWeight: '800', letterSpacing: 0.8 }}>{slot.key}</Text>
+                    <Text maxFontSizeMultiplier={1.2} style={{ color: C.white, fontSize: 13, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.8 }}>{slot.key}</Text>
                   </View>
                 );
               })}
@@ -245,11 +248,11 @@ export default function Pending() {
               <View accessible accessibilityLabel="Your own inspection — another QE or QM must review it. Four-eyes rule."
                 style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: C.amber, borderRadius: 14, padding: 12, marginTop: S.sm }}>
                 <Icon name="review" size={18} color="#92400E" />
-                <Text style={{ color: '#92400E', fontWeight: '700', flex: 1, lineHeight: 20 }}>Your own inspection — another QE/QM must review it (four-eyes).</Text>
+                <Text style={{ color: '#92400E', fontFamily: 'Inter_700Bold', fontWeight: '700', flex: 1, lineHeight: 20 }}>Your own inspection — another QE/QM must review it (four-eyes).</Text>
               </View> : null}
             {isReviewer && !own ? <>
               <View style={{ marginTop: S.md, marginBottom: S.sm }}>
-                <Text style={{ color: '#4A4F4A', fontSize: 12, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase', marginBottom: 6 }}>Decision comment (required)</Text>
+                <Text style={{ color: '#4A4F4A', fontSize: 12, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase', marginBottom: 6 }}>Decision comment (required)</Text>
                 <TextInput accessibilityLabel="Decision comment (required)" value={comment[item.id] || ''}
                   onChangeText={(t: string) => setComment((prev) => ({ ...prev, [item.id]: t }))}
                   placeholder="Add required decision comment…" placeholderTextColor="#6B726B"

@@ -19,7 +19,8 @@ const read = (p: string) => readFileSync(join(root, p), 'utf8');
 describe('web shell max-width', () => {
   it('root layout caps and centres the shell on web only', () => {
     const s = read('app/_layout.tsx');
-    expect(s).toContain('WEB_SHELL_MAX_WIDTH = 560');
+    expect(s).toContain('WEB_SHELL_MAX_WIDTH');
+    expect(read('src/lib/layout.ts')).toContain('WEB_SHELL_MAX_WIDTH = 560');
     expect(s).toContain("maxWidth: webShell ? WEB_SHELL_MAX_WIDTH : undefined");
     expect(s).toContain("alignItems: 'center'");
   });
@@ -41,11 +42,12 @@ describe('tab-bar scroll clearance incl. safe-area inset', () => {
     'app/(tabs)/profile.tsx',
     'app/(tabs)/index.tsx',
     'app/(tabs)/history.tsx',
-  ])('%s pads 120 + insets.bottom', (f) => {
-    expect(read(f)).toContain('paddingBottom: 120 + insets.bottom');
+  ])('%s pads with derived tab-bar inset (=120 + insets.bottom on phones)', (f) => {
+    expect(read(f)).toContain('paddingBottom: tabBarInset');
+    expect(read(f)).toContain('useTabBarInset');
   });
-  it('scan pads 115 + insets.bottom', () => {
-    expect(read('app/(tabs)/scan.tsx')).toContain('paddingBottom: 115 + insets.bottom');
+  it('scan pads with derived tab-bar inset', () => {
+    expect(read('app/(tabs)/scan.tsx')).toContain('paddingBottom: tabBarInset');
   });
 });
 

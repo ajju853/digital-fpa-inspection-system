@@ -23,14 +23,14 @@ export default function BarcodePhotos() {
       {/* Mandatory-evidence hero — acid-lime, black text, count orb. */}
       <View style={{ backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 }}>MANDATORY EVIDENCE</Text>
-          <Text style={{ color: C.onPrimary, fontSize: 20, fontWeight: '800', letterSpacing: -0.3, marginTop: 2, lineHeight: 25 }}>Capture all 3 barcode photos</Text>
-          <Text style={{ color: C.onPrimary, opacity: 0.75, marginTop: 3, lineHeight: 19, fontWeight: '600' }}>
+          <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1.2 }}>MANDATORY EVIDENCE</Text>
+          <Text style={{ color: C.onPrimary, fontSize: 20, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.3, marginTop: 2, lineHeight: 25 }}>Capture all 3 barcode photos</Text>
+          <Text style={{ color: C.onPrimary, opacity: 0.75, marginTop: 3, lineHeight: 19, fontFamily: 'Inter_600SemiBold', fontWeight: '600' }}>
             Photograph each barcode label — internal, external and bin card. All 3 are required before submit ({present}/3 captured).
           </Text>
         </View>
         <View accessible accessibilityLabel={`${present} of 3 barcode photos captured`} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <Text style={{ color: C.primary, fontWeight: '800', fontSize: 15, fontVariant: ['tabular-nums'] }}>{present}/3</Text>
+          <Text style={{ color: C.primary, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 15, fontVariant: ['tabular-nums'] }}>{present}/3</Text>
         </View>
       </View>
       {steps.map((s) => (
@@ -40,11 +40,11 @@ export default function BarcodePhotos() {
               ? <VaultImage uri={s.uri} style={{ width: 56, height: 56, borderRadius: 12, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
               : <IconTile name="camera" size={56} iconSize={27} bg={C.surfaceMuted} color={C.neutralIcon} />}
             <View style={{ flex: 1 }}>
-              <Text style={{ color: C.text, fontWeight: '800', fontSize: 15 }} numberOfLines={2}>{s.title} photo</Text>
+              <Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 15 }} numberOfLines={2}>{s.title} photo</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 }}>
                 <Icon name={s.uploaded ? 'checkCircle' : s.present ? 'clock' : 'alertTriangle'} size={15}
                   color={s.uploaded ? C.okDark : C.amberDark} />
-                <Text style={{ color: s.uploaded ? C.okDark : C.amberDark, fontWeight: '800', fontSize: 13, flex: 1, lineHeight: 18 }}>
+                <Text style={{ color: s.uploaded ? C.okDark : C.amberDark, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13, flex: 1, lineHeight: 18 }}>
                   {s.uploaded ? 'Done — uploaded' : s.present ? 'Captured — upload pending (needs connection)' : 'Required to proceed'}
                 </Text>
               </View>
@@ -52,7 +52,7 @@ export default function BarcodePhotos() {
             {/* Required = bright amber fill + black text (AA); black on
                 the dark amberBg tint was ~1.2:1 and unreadable. */}
             <View style={{ backgroundColor: s.uploaded ? C.okBg : s.present ? C.amberBg : C.amber, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 6, flexShrink: 0, alignSelf: 'center' }}>
-              <Text maxFontSizeMultiplier={1.3} style={{ color: s.uploaded ? C.okDark : s.present ? C.amberDark : C.onPrimary, fontSize: 11, fontWeight: '800' }}>
+              <Text maxFontSizeMultiplier={1.3} style={{ color: s.uploaded ? C.okDark : s.present ? C.amberDark : C.onPrimary, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>
                 {s.uploaded ? 'Done' : s.present ? 'Pending' : 'Required'}
               </Text>
             </View>
@@ -64,7 +64,7 @@ export default function BarcodePhotos() {
         </Card>
       ))}
       {pendingUpload.length ? (
-        <Text style={{ color: C.amber, fontWeight: '700', lineHeight: 19, marginBottom: S.sm }}>
+        <Text style={{ color: C.amber, fontFamily: 'Inter_700Bold', fontWeight: '700', lineHeight: 19, marginBottom: S.sm }}>
           {pendingUpload.map((s) => s.title).join(', ')} photo(s) are on this device only — submit needs them uploaded, so reconnect before submitting.
         </Text>
       ) : null}
@@ -73,7 +73,7 @@ export default function BarcodePhotos() {
         clipped at the scroll end; disabled state is AA neutral. */}
     <StickyFooter>
       {missing.length ? (
-        <Text accessibilityLiveRegion="polite" style={{ color: C.amber, fontWeight: '700', textAlign: 'center', marginBottom: 8, lineHeight: 19 }}>
+        <Text accessibilityLiveRegion="polite" style={{ color: C.amber, fontFamily: 'Inter_700Bold', fontWeight: '700', textAlign: 'center', marginBottom: 8, lineHeight: 19 }}>
           Capture {missing.map((s) => s.title.toLowerCase()).join(', ')} photo{missing.length > 1 ? 's' : ''} to continue.
         </Text>
       ) : null}
