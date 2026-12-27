@@ -1,6 +1,7 @@
 /** Screen 15 — Checkpoint detail: Grade A/B/C refs, big OK/NG, remarks, photo, Prev/Next */
 import React, { useEffect, useState } from 'react';
-import { Alert, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
+import { showAlert } from '../../src/lib/alert';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
 import { useApp } from '../../src/lib/store';
@@ -46,9 +47,9 @@ export default function CheckpointDetail() {
   const needsGauge = checkpointNeedsGauge(cp);
   const selectGauge = (g: Gauge) => {
     const blocked = gaugeBlockMessage(g);
-    if (blocked) return Alert.alert('Gauge cannot be used', blocked);
+    if (blocked) return showAlert('Gauge cannot be used', blocked);
     if (!gaugeTypeApproved(g, cp))
-      return Alert.alert('Gauge type not approved',
+      return showAlert('Gauge type not approved',
         `Gauge type '${g.gauge_type}' is not approved for this checkpoint.`);
     patch({ gauge_id: g.id, gauge_code: g.code,
             measurement_unit: cp.snapshot?.unit || g.range_unit || undefined });
@@ -59,7 +60,7 @@ export default function CheckpointDetail() {
       const g = await api<Gauge>(`/gauges/lookup?code=${encodeURIComponent(code.trim())}`);
       selectGauge(g);
     } catch (e: any) {
-      Alert.alert('Gauge not found', safeErrorMessage(e, `No gauge found for code '${code}'.`));
+      showAlert('Gauge not found', safeErrorMessage(e, `No gauge found for code '${code}'.`));
     }
   };
   const go = (next: number) => {

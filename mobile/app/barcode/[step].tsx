@@ -7,7 +7,8 @@
  * heading/manual entry, and the code is only saved once a reason is
  * typed (audit trail). */
 import React, { useEffect, useState } from 'react';
-import { Alert, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
+import { showAlert } from '../../src/lib/alert';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useApp } from '../../src/lib/store';
 import { BARCODE_STEPS } from '../../src/lib/barcodes';
@@ -44,14 +45,14 @@ export default function BarcodeStep() {
       if (idx < 2) router.push({ pathname: '/barcode/[step]', params: { step: String(idx + 2) } });
       else router.push('/barcode-verify');
     };
-    if (dup) Alert.alert('Duplicate barcode', `This code is already used for ${dup.barcode_type.replace('_', ' ')}. Use it anyway?`, [
+    if (dup) showAlert('Duplicate barcode', `This code is already used for ${dup.barcode_type.replace('_', ' ')}. Use it anyway?`, [
       { text: 'Re-scan', style: 'cancel', onPress: () => { setPendingManual(null); setReason(''); } },
       { text: 'Use anyway', onPress: save }]);
     else save();
   };
   const onCode = (raw: string, source: 'SCAN' | 'MANUAL') => {
     const v = validateBarcode(raw);
-    if (!v.ok) return Alert.alert('Invalid barcode', v.error);
+    if (!v.ok) return showAlert('Invalid barcode', v.error);
     // Manual mode without a reason yet: reveal the reason card (below)
     // instead of saving or alerting. The field never shows before this.
     if (manualEntryNeedsReason(source, reason)) { setPendingManual(v.value); return; }

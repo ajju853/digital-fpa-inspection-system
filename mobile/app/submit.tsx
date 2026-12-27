@@ -1,6 +1,7 @@
 /** Screen 20 — Submit confirmation: Idempotency-Key, 422 missing[], offline queue */
 import React, { useState } from 'react';
-import { Alert, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
+import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
@@ -23,13 +24,13 @@ export default function Submit() {
   const confirmSubmit = () => {
     const photoSteps = barcodePhotoStatus(draft.photoUris);
     const photoMissing = photoSteps.filter((s) => !s.present);
-    if (photoMissing.length) return Alert.alert('Barcode photos required',
+    if (photoMissing.length) return showAlert('Barcode photos required',
       `Capture a photo of each barcode label before submitting. Missing: ${photoMissing.map((s) => s.title).join(', ')}.`,
       [{ text: 'Capture now', onPress: () => router.push('/barcode-photos') }, { text: 'Cancel', style: 'cancel' }]);
     // Captured-but-not-uploaded barcode photos no longer block: the sync
     // sequence uploads them before submitting (online now, or queued
     // offline). Only never-captured photos block above.
-    if (missing.length) Alert.alert('Still missing', `${missing.join('\n')}\n\nServer will reject an incomplete submit (422). Submit anyway?`,
+    if (missing.length) showAlert('Still missing', `${missing.join('\n')}\n\nServer will reject an incomplete submit (422). Submit anyway?`,
       [{ text: 'Go back & complete', style: 'cancel' }, { text: 'Submit anyway', onPress: doSubmit }]);
     else doSubmit();
   };
@@ -46,15 +47,15 @@ export default function Submit() {
     } catch (e: any) {
       if (isNetworkError(e)) {
         queueSubmit(draft);
-        Alert.alert('Queued for sync', 'No connection. The full inspection (creation, checkpoints, barcodes, grade, photos, submission) is queued and will sync automatically. It is NOT approved until the server confirms.', [
+        showAlert('Queued for sync', 'No connection. The full inspection (creation, checkpoints, barcodes, grade, photos, submission) is queued and will sync automatically. It is NOT approved until the server confirms.', [
           { text: 'View sync queue', onPress: () => router.replace('/offline-drafts') }]);
       } else if (e?.status === 409) {
-        Alert.alert('Sync conflict', `${safeErrorMessage(e)}\n\nYour local draft is kept on this device — review it in Offline drafts.`,
+        showAlert('Sync conflict', `${safeErrorMessage(e)}\n\nYour local draft is kept on this device — review it in Offline drafts.`,
           [{ text: 'View offline drafts', onPress: () => router.replace('/offline-drafts') }, { text: 'OK', style: 'cancel' }]);
       } else if (e?.status === 422) {
         const miss: string[] = e.details?.missing ?? [];
-        Alert.alert('Inspection incomplete', miss.length ? `Missing:\n• ${miss.join('\n• ')}` : safeErrorMessage(e));
-      } else Alert.alert('Submit failed', safeErrorMessage(e));
+        showAlert('Inspection incomplete', miss.length ? `Missing:\n• ${miss.join('\n• ')}` : safeErrorMessage(e));
+      } else showAlert('Submit failed', safeErrorMessage(e));
     } finally { setBusy(false); }
   };
   return (

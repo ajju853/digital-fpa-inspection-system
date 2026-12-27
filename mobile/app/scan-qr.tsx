@@ -1,6 +1,7 @@
 /** Screen 8 — Machine QR scanner → POST /machines/qr/validate → Machine Identified sheet */
 import React, { useState } from 'react';
-import { Alert, Modal, Text, View } from 'react-native';
+import { Modal, Text, View } from 'react-native';
+import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { api } from '../src/lib/api';
 import { useApp, newId, newIdempotencyKey } from '../src/lib/store';
@@ -16,12 +17,12 @@ export default function ScanQr() {
   const [machine, setMachine] = useState<Machine | null>(null); const [busy, setBusy] = useState(false);
   const onCode = async (raw: string) => {
     const v = validateQrPayload(raw);
-    if (!v.ok) return Alert.alert('Invalid QR', v.error);
+    if (!v.ok) return showAlert('Invalid QR', v.error);
     setBusy(true);
     try {
       const d = await api<any>('/machines/qr/validate', { method: 'POST', body: { qr_payload: v.value } });
       setMachine(d.machine ?? d);
-    } catch (e: any) { Alert.alert('Machine not identified', e?.status === 404 || e?.status === 422 ? 'This QR is not a valid machine label. Check the label or pick the machine manually.' : safeErrorMessage(e)); }
+    } catch (e: any) { showAlert('Machine not identified', e?.status === 404 || e?.status === 422 ? 'This QR is not a valid machine label. Check the label or pick the machine manually.' : safeErrorMessage(e)); }
     finally { setBusy(false); }
   };
   if (!canInspect) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="lock" title="Not available for Administrator" hint="Inspection creation is for Inspector / QE / QM. Admin user & system management is on the web portal." actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;

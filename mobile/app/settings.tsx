@@ -1,6 +1,7 @@
 /** Screen 28 — Settings: server URL (HTTPS enforced), language, change password */
 import React, { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { api, getBase, setBase } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
@@ -25,21 +26,21 @@ export default function Settings() {
     if (user && previous !== v.value && pendingSync.hasPending) {
       // Changing server forces a logout that wipes local data — never
       // destroy unsynced work as a side effect of a settings edit.
-      return Alert.alert('Unsynced work on this device',
+      return showAlert('Unsynced work on this device',
         `${pendingSyncMessage(pendingSync)}\n\nSync or discard it (Profile → Log out) before changing the server.`);
     }
     await setBase(v.value);
     // Never send the old server's tokens to a different server: force re-login.
     if (user && previous !== v.value) {
       await logout();
-      Alert.alert('Server changed', 'You have been logged out. Sign in on the new server.', [{ text: 'OK', onPress: () => router.replace('/login') }]);
-    } else Alert.alert('Server saved', `API base: ${v.value}`);
+      showAlert('Server changed', 'You have been logged out. Sign in on the new server.', [{ text: 'OK', onPress: () => router.replace('/login') }]);
+    } else showAlert('Server saved', `API base: ${v.value}`);
   };
   const changePassword = async () => {
-    if (next.length < 8) return Alert.alert('Weak password', 'New password must be at least 8 characters.');
+    if (next.length < 8) return showAlert('Weak password', 'New password must be at least 8 characters.');
     setBusy(true);
-    try { await api('/auth/change-password', { method: 'POST', body: { current_password: cur, new_password: next } }); setCur(''); setNext(''); Alert.alert('Done', 'Password changed.'); }
-    catch (e: any) { Alert.alert('Could not change password', safeErrorMessage(e)); }
+    try { await api('/auth/change-password', { method: 'POST', body: { current_password: cur, new_password: next } }); setCur(''); setNext(''); showAlert('Done', 'Password changed.'); }
+    catch (e: any) { showAlert('Could not change password', safeErrorMessage(e)); }
     finally { setBusy(false); }
   };
   return (

@@ -1,6 +1,7 @@
 /** Screen 27 — Offline drafts + outbox queue (queued/failed/conflict, manual retry) */
 import React, { useState } from 'react';
-import { Alert, FlatList, Text, View } from 'react-native';
+import { FlatList, Text, View } from 'react-native';
+import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { useApp } from '../src/lib/store';
 import { Card, EmptyState, GhostButton, PrimaryButton, Screen, SectionTitle, StatusPill } from '../src/components/ui';
@@ -13,8 +14,8 @@ import { draftLabel } from '../src/lib/draftLabel';
 export default function OfflineDrafts() {
   const { drafts, outbox, syncNow, retryOutboxOp, setDraft, canInspect, pendingSync, discardDraft, voiceQueue } = useApp(); const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const sync = async () => { setBusy(true); const r = await syncNow(); setBusy(false); Alert.alert('Sync', r.message); };
-  const confirmDiscard = (localId: string, label: string) => Alert.alert(
+  const sync = async () => { setBusy(true); const r = await syncNow(); setBusy(false); showAlert('Sync', r.message); };
+  const confirmDiscard = (localId: string, label: string) => showAlert(
     'Discard this draft?',
     `${label}\n\nThis permanently deletes the local draft, its queued sync items and voice remarks from this device. Anything already on the server stays there.`,
     [{ text: 'Cancel', style: 'cancel' },

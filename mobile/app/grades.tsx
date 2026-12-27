@@ -1,6 +1,7 @@
 /** Screen 16 — Surface reference gallery A/B/C + grade select (PATCH inspection) */
 import React, { useCallback, useState } from 'react';
-import { Alert, FlatList, Image, Pressable, Text, View } from 'react-native';
+import { FlatList, Image, Pressable, Text, View } from 'react-native';
+import { showAlert } from '../src/lib/alert';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api, getBase, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
@@ -38,16 +39,16 @@ export default function Grades() {
   const photos = current?.reference_photos ?? [];
   const proceed = async () => {
     if (!draft) return router.push('/camera');
-    if (!draft.gradeId) return Alert.alert('Select surface grade', 'Tap Grade A, B or C to record the observed surface grade.');
+    if (!draft.gradeId) return showAlert('Select surface grade', 'Tap Grade A, B or C to record the observed surface grade.');
     if (!draft.serverId) return router.push('/camera');
     setBusy(true);
     try {
       const d = await api<any>(`/inspections/${draft.serverId}`, { method: 'PATCH', body: { surface_grade_id: draft.gradeId, expected_version: draft.version } });
       setDraft({ ...draft, version: d.version ?? draft.version }); router.push('/camera');
     } catch (e: any) {
-      if (isNetworkError(e)) Alert.alert('Offline — grade saved locally', 'Will sync later; not approved offline.',
+      if (isNetworkError(e)) showAlert('Offline — grade saved locally', 'Will sync later; not approved offline.',
         [{ text: 'Continue', onPress: () => router.push('/camera') }]);
-      else Alert.alert('Grade save failed', safeErrorMessage(e));
+      else showAlert('Grade save failed', safeErrorMessage(e));
     } finally { setBusy(false); }
   };
   return (

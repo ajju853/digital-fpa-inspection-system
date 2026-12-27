@@ -2,7 +2,8 @@
  * screen) with OK/NG on the right of each row, NG remark + photo inline,
  * Next-pending jump, disabled placeholders hidden. No bulk marking. */
 import React, { useRef, useState } from 'react';
-import { Alert, FlatList, Pressable, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
+import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
@@ -56,10 +57,10 @@ export default function Checklist() {
   const saveAndContinue = async () => {
     // Button is disabled while blocked; these alerts stay as a second gate.
     const missing = cps.filter((c) => c.is_required && !hasResult(c));
-    if (missing.length) return Alert.alert(t('checklist.pendingTitle'), t('checklist.pendingBody', { count: missing.length }));
+    if (missing.length) return showAlert(t('checklist.pendingTitle'), t('checklist.pendingBody', { count: missing.length }));
     const ngRemark = cps.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'NG' && !draft.results[c.checkpoint_id]?.remark?.trim());
-    if (ngRemark.length) return Alert.alert(t('checklist.ngRemarkTitle'), t('checklist.ngRemarkBody', { count: ngRemark.length, codes: ngRemark.map((x) => x.code).join(', ') }));
-    if (gaugeMissing.length) return Alert.alert('Calibrated gauge required',
+    if (ngRemark.length) return showAlert(t('checklist.ngRemarkTitle'), t('checklist.ngRemarkBody', { count: ngRemark.length, codes: ngRemark.map((x) => x.code).join(', ') }));
+    if (gaugeMissing.length) return showAlert('Calibrated gauge required',
       `Select or scan a calibrated gauge in checkpoint detail for: ${gaugeMissing.map((c) => c.code).join(', ')}. Expired gauges cannot be used.`);
     if (!draft.serverId) {
       // Offline-created draft with locally known checkpoints: results stay
@@ -67,10 +68,10 @@ export default function Checklist() {
       // checkpoint template yet (never reached the server), say so plainly
       // instead of pretending the checklist is done — sync will create the
       // inspection, load its checkpoints, and the draft can be completed.
-      if (!cps.length) return Alert.alert(t('checklist.notOnServerTitle'),
+      if (!cps.length) return showAlert(t('checklist.notOnServerTitle'),
         'Checkpoints load from the server when this inspection is created at sync. Continue to grade/photos, queue the submission, then resume this draft after sync to complete the checklist. It is NOT approved offline.',
         [{ text: t('common.continue'), onPress: () => router.push('/grades') }]);
-      return Alert.alert(t('checklist.offlineTitle'), t('checklist.offlineBody'),
+      return showAlert(t('checklist.offlineTitle'), t('checklist.offlineBody'),
         [{ text: t('common.continue'), onPress: () => router.push('/grades') }]);
     }
     setBusy(true);
@@ -82,9 +83,9 @@ export default function Checklist() {
       setDraft({ ...draft, version: d.version ?? draft.version, updatedAt: Date.now() });
       router.push('/grades');
     } catch (e: any) {
-      if (isNetworkError(e)) Alert.alert(t('checklist.offlineTitle'), t('checklist.offlineBody'),
+      if (isNetworkError(e)) showAlert(t('checklist.offlineTitle'), t('checklist.offlineBody'),
         [{ text: t('common.continue'), onPress: () => router.push('/grades') }]);
-      else Alert.alert(t('checklist.saveFailed'), safeErrorMessage(e));
+      else showAlert(t('checklist.saveFailed'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
   const blockedHint = [

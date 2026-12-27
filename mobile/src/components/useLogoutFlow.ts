@@ -9,10 +9,10 @@
  * throws PendingSyncError without an explicit force, so no caller can
  * bypass this by accident.
  */
-import { Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useApp } from '../lib/store';
 import { PendingSyncError, pendingSyncMessage } from '../lib/pendingSync';
+import { showAlert } from '../lib/alert';
 
 export function useLogoutFlow(): () => void {
   const { logout, pendingSync, syncNow } = useApp();
@@ -26,31 +26,31 @@ export function useLogoutFlow(): () => void {
       if (e instanceof PendingSyncError) {
         // Counts changed since the dialog opened (e.g. sync partially
         // completed) — show the fresh counts, never wipe silently.
-        Alert.alert('Unsynced work on this device', pendingSyncMessage(e.summary), [
+        showAlert('Unsynced work on this device', pendingSyncMessage(e.summary), [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Discard & log out', style: 'destructive', onPress: () => doLogout(true) },
         ]);
       } else {
-        Alert.alert('Log out failed', String(e?.message ?? 'Please try again.'));
+        showAlert('Log out failed', String(e?.message ?? 'Please try again.'));
       }
     }
   };
 
   return () => {
     if (!pendingSync.hasPending) {
-      Alert.alert('Log out?', 'Local drafts, sync queue and tokens will be cleared from this device.', [
+      showAlert('Log out?', 'Local drafts, sync queue and tokens will be cleared from this device.', [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Log out', style: 'destructive', onPress: () => doLogout(false) },
       ]);
       return;
     }
-    Alert.alert('Unsynced work on this device', pendingSyncMessage(pendingSync), [
+    showAlert('Unsynced work on this device', pendingSyncMessage(pendingSync), [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Sync now',
         onPress: async () => {
           const r = await syncNow();
-          Alert.alert('Sync', r.message, [
+          showAlert('Sync', r.message, [
             { text: 'Stay logged in', style: 'cancel' },
             { text: 'Log out', style: 'destructive', onPress: () => doLogout(false) },
           ]);

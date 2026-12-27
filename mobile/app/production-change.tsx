@@ -9,7 +9,8 @@
  * form; QE/QM can confirm or waive from here.
  */
 import React, { useCallback, useRef, useState } from 'react';
-import { Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { showAlert } from '../src/lib/alert';
 import { Stack, useFocusEffect } from 'expo-router';
 import { api } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
@@ -116,7 +117,7 @@ export default function ProductionChange() {
     const validation = validateProductionChange(input);
     setErrors(validation);
     if (Object.keys(validation).length) {
-      Alert.alert('Check the form', 'Some required change details are missing.');
+      showAlert('Check the form', 'Some required change details are missing.');
       return;
     }
     setBusy(true); setOutcome('');
@@ -128,13 +129,13 @@ export default function ProductionChange() {
       setValues({});
       setRequirements(await fetchFpaRequirements());
     } catch (e: any) {
-      Alert.alert('Could not record change', safeErrorMessage(e));
+      showAlert('Could not record change', safeErrorMessage(e));
     } finally { setBusy(false); }
   };
 
   const doReview = async (req: FpaRequirement, action: 'CONFIRM' | 'WAIVE') => {
     if (action === 'WAIVE' && !waiveRemarks.trim()) {
-      Alert.alert('Remarks required', 'Waiving an FPA requirement needs remarks.');
+      showAlert('Remarks required', 'Waiving an FPA requirement needs remarks.');
       return;
     }
     try {
@@ -145,7 +146,7 @@ export default function ProductionChange() {
         .filter((r) => isOpenRequirement(r)));
       setWaiveFor(null); setWaiveRemarks('');
     } catch (e: any) {
-      Alert.alert('Review failed', e?.status === 403
+      showAlert('Review failed', e?.status === 403
         ? 'Only Quality Engineer / Quality Manager can review FPA requirements.'
         : safeErrorMessage(e));
     }

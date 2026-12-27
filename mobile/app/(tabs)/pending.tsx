@@ -1,6 +1,7 @@
 /** Screen 25 — Pending: inspector drafts / QE-QM review queue with approve/reject */
 import React, { useCallback, useState } from 'react';
-import { Alert, FlatList, RefreshControl, Text, View } from 'react-native';
+import { FlatList, RefreshControl, Text, View } from 'react-native';
+import { showAlert } from '../../src/lib/alert';
 import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
 import { useApp } from '../../src/lib/store';
@@ -31,10 +32,10 @@ export default function Pending() {
   }, [navigation, isReviewer]));
   const review = async (id: string, action: string) => {
     const c = (comment[id] || '').trim();
-    if (!c) return Alert.alert('Comment required', 'Review actions need a comment (audit trail).');
+    if (!c) return showAlert('Comment required', 'Review actions need a comment (audit trail).');
     if (busyId) return; setBusyId(id);
-    try { await api(`/inspections/${id}/reviews`, { method: 'POST', body: { action, comment: c } }); Alert.alert('Done', `Review recorded: ${action}`); load(); }
-    catch (e: any) { Alert.alert('Review failed', safeErrorMessage(e)); }
+    try { await api(`/inspections/${id}/reviews`, { method: 'POST', body: { action, comment: c } }); showAlert('Done', `Review recorded: ${action}`); load(); }
+    catch (e: any) { showAlert('Review failed', safeErrorMessage(e)); }
     finally { setBusyId(null); }
   };
   return (
