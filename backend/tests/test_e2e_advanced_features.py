@@ -80,9 +80,9 @@ def _post_change(client, tokens, machine_id, part_id=None, **overrides):
 
 
 def _make_gauge(client, tokens, *, code=None, serial=None, due_offset=180):
-    from app.gauge_service import today_utc
+    from app.gauge_service import today_ist
     suffix = _suffix()
-    today = today_utc()
+    today = today_ist()
     body = {
         "code": code or f"ADV-G-{suffix}", "name": f"Gauge {suffix}",
         "gauge_type": "Micrometer",
@@ -135,12 +135,12 @@ def test_tv_expired_gauge_count_is_total_not_page_size(client, tokens):
     db = _db()
     try:
         from app.gauge_models import Gauge
-        from app.gauge_service import today_utc
+        from app.gauge_service import today_ist
         for i in range(55):
             db.add(Gauge(code=f"ADV-EXP-{i:02d}-{_suffix()}",
                          name="Expired TV gauge", gauge_type="Micrometer",
                          is_active=True,
-                         calibration_due_date=today_utc()
+                         calibration_due_date=today_ist()
                          - timedelta(days=1 + i)))
         db.commit()
     finally:

@@ -8,7 +8,7 @@ import FpaTriggersTab from './FpaTriggersTab';
 import { can } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonCards, SkeletonRows,
-  errText, fmtDate, fmtDay, timeAgo, useToast,
+  errText, fmtDate, fmtDay, timeAgo, titleCase, useToast,
 } from '../ui';
 import {
   ALERT_STATUSES, HEALTH_DISCLAIMER, SEVERITIES, alertActions, alertStatusPill,
@@ -194,15 +194,15 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
                 <div className="sub">Repeat NG patterns from the backend detector — acknowledge or escalate, resolve with remarks, then close</div></div>
             </div>
             <div className="toolbar">
-              <select className="input" style={{ width: 180 }} aria-label="Filter by status"
+              <select className="input" style={{ width: 180, maxWidth: '100%' }} aria-label="Filter by status"
                 value={status} onChange={(e) => { setStatus(e.target.value); setMenu(null); }}>
                 <option value="">All statuses</option>
-                {ALERT_STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
+                {ALERT_STATUSES.map((s) => <option key={s} value={s}>{titleCase(s)}</option>)}
               </select>
-              <select className="input" style={{ width: 170 }} aria-label="Filter by severity"
+              <select className="input" style={{ width: 170, maxWidth: '100%' }} aria-label="Filter by severity"
                 value={severity} onChange={(e) => { setSeverity(e.target.value); setMenu(null); }}>
                 <option value="">All severities</option>
-                {SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}
+                {SEVERITIES.map((s) => <option key={s} value={s}>{titleCase(s)}</option>)}
               </select>
             </div>
             {alerts.isLoading ? <SkeletonRows rows={4} />
@@ -220,16 +220,16 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
                       <tbody>
                         {(alerts.data ?? []).map((a) => (
                           <tr key={a.id}>
-                            <td><Pill cls={severityPill(a.severity)}>{a.severity}</Pill></td>
+                            <td><Pill cls={severityPill(a.severity)}>{titleCase(a.severity)}</Pill></td>
                             <td>
                               <div className="td-main mono">{a.machine_code ?? 'Area-wide'}</div>
                               <div className="td-sub">{areaLabel(a.area_name, a.area_code)} · {a.scope.toLowerCase()}-scope</div>
                             </td>
                             <td><span className="tag mono">{a.checkpoint_code ?? '—'}</span>
-                              <div className="td-sub">{a.trigger.replace(/_/g, ' ').toLowerCase()}</div></td>
+                              <div className="td-sub">{titleCase(a.trigger)}</div></td>
                             <td className="num"><b>{a.repeat_count}</b> NG / {a.window_hours}h
                               <div className="td-sub">threshold {a.threshold_count}</div></td>
-                            <td><Pill cls={alertStatusPill(a.status)}>{a.status.replace(/_/g, ' ')}</Pill>
+                            <td><Pill cls={alertStatusPill(a.status)}>{titleCase(a.status)}</Pill>
                               {a.status === 'OPEN' && a.escalation_deadline && (
                                 <div className="td-sub">auto-escalates {fmtDate(a.escalation_deadline)} if unacknowledged</div>)}
                               {a.status === 'ESCALATED' && a.escalated_at && (
@@ -354,8 +354,8 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
         <Modal title={`${ACTION_LABEL[acting.action]} alert — ${acting.alert.machine_code ?? areaLabel(acting.alert.area_name, acting.alert.area_code)} · ${acting.alert.checkpoint_code ?? ''}`}
           onClose={() => setActing(null)}>
           <p className="muted" style={{ marginTop: 0 }}>
-            {acting.alert.severity} severity · {acting.alert.repeat_count} repeat NG in {acting.alert.window_hours}h ·
-            currently {acting.alert.status.replace(/_/g, ' ')}.
+            {titleCase(acting.alert.severity)} severity · {acting.alert.repeat_count} repeat NG in {acting.alert.window_hours}h ·
+            currently {titleCase(acting.alert.status)}.
             {remarksRequired(acting.action) ? ' Remarks are required.' : ' Remarks are optional.'}
           </p>
           <div className="field">
@@ -663,7 +663,7 @@ function HandoverTab({ canManage, meId }: { canManage: boolean; meId?: string })
                             {summaryNumber(h.summary, 'rejected')} rejected
                             <div className="td-sub">{summaryNumber(h.summary, 'open_escalations')} open escalations ·{' '}
                               {summaryNumber(h.summary, 'pending_quality_reviews')} pending reviews</div></td>
-                          <td><Pill cls={handoverStatusPill(h.status)}>{h.status.replace(/_/g, ' ')}</Pill></td>
+                          <td><Pill cls={handoverStatusPill(h.status)}>{titleCase(h.status)}</Pill></td>
                           <td>
                             <Pill cls={roles.has('OUTGOING') ? 'pill-ok' : 'pill-muted'}>Outgoing</Pill>{' '}
                             <Pill cls={roles.has('INCOMING') ? 'pill-ok' : 'pill-muted'}>Incoming</Pill>
@@ -741,7 +741,7 @@ function HandoverDetail({ h, onPdf, pdfBusy }: { h: Handover; onPdf: () => void;
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <b>{h.shift_name ?? 'Shift'}</b>
         {h.shift_is_demo && <Pill cls="pill-warn">DEMO timing</Pill>}
-        <Pill cls={handoverStatusPill(h.status)}>{h.status.replace(/_/g, ' ')}</Pill>
+        <Pill cls={handoverStatusPill(h.status)}>{titleCase(h.status)}</Pill>
         <span className="muted">{h.area_name ?? h.area_code ?? ''} · {fmtDate(h.period_start)} → {fmtDate(h.period_end)}</span>
         <span style={{ flex: 1 }} />
         <button type="button" className="btn btn-sm" disabled={pdfBusy} onClick={onPdf}>
@@ -791,9 +791,9 @@ function HandoverDetail({ h, onPdf, pdfBusy }: { h: Handover; onPdf: () => void;
             <div key={item.id} className="mini-row">
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="td-main">{item.title}</div>
-                <div className="td-sub">{item.item_type.replace(/_/g, ' ').toLowerCase()}</div>
+                <div className="td-sub">{titleCase(item.item_type)}</div>
               </div>
-              <Pill cls={item.status === 'OPEN' ? 'pill-warn' : 'pill-ok'}>{item.status}</Pill>
+              <Pill cls={item.status === 'OPEN' ? 'pill-warn' : 'pill-ok'}>{titleCase(item.status)}</Pill>
             </div>
           ))}
       </div>
@@ -804,7 +804,7 @@ function HandoverDetail({ h, onPdf, pdfBusy }: { h: Handover; onPdf: () => void;
           ? <p className="muted" style={{ fontSize: 13.5 }}>Not acknowledged yet — outgoing review first, then incoming.</p>
           : h.acknowledgements.map((a) => (
             <div key={a.id} className="mini-row">
-              <Pill cls="pill-info">{a.ack_role}</Pill>
+              <Pill cls="pill-info">{titleCase(a.ack_role)}</Pill>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="td-main">{a.user_name ?? '—'}</div>
                 {a.remarks && <div className="td-sub">“{a.remarks}”</div>}

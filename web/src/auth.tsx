@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, logoutSession, setSessionExpiredHandler, tokenStore } from './api';
+import { api, hasStoredRefreshToken, logoutSession, restoreSession, setSessionExpiredHandler, tokenStore } from './api';
 import type { TokenResponse, User } from './types';
 
 interface AuthCtx {
@@ -20,6 +20,24 @@ export const useAuth = () => useContext(Ctx);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(() => (tokenStore.access ? tokenStore.user : null));
+  // DEF-008: after F5 the access token is gone but a tab-scoped refresh
+  // token may restore the session. Hold routing (spinner) until that
+  // settles, otherwise Guard would bounce a valid session to /login and
+  // lose the current route. No stored token -> no spinner, straight in.
+  const [restoring, setRestoring] = useState(
+    () => !tokenStore.access && hasStoredRefreshToken());
+  useEffect(() => {
+    if (!restoring) return;
+    let cancelled = false;
+    void restoreSession().then((ok) => {
+      if (cancelled) return;
+      if (ok) setUser(tokenStore.user);
+      setRestoring(false);
+    });
+    return () => { cancelled = true; };
+    // Run once on mount; `restoring` only seeds the initial state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => { setSessionExpiredHandler(() => setUser(null)); }, []);
 
@@ -61,5 +79,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => ({ user, login, logout, refreshMe, changePassword, forgotPassword, resetPassword }),
     [user, login, logout, refreshMe, changePassword, forgotPassword, resetPassword]);
+  if (restoring) {
+    return <div className="center-load"><span className="spinner" />Restoring session…</div>;
+  }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

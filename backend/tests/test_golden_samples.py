@@ -132,9 +132,10 @@ def test_approve_supersedes_previous_and_records_approval(client, tokens):
                            data=JPEG_MIN, ctype="image/jpeg",
                            name="master2.jpg").json()
     assert second_draft["revision_number"] == 2
+    # Four-eyes (DEF-005): qe01 uploaded, so qm01 must approve.
     approved = client.post(
         f"/api/v1/golden-samples/{second_draft['id']}/approve",
-        headers=auth(tokens, "qe01"), json={"note": "New master photo"})
+        headers=auth(tokens, "qm01"), json={"note": "New master photo"})
     assert approved.status_code == 200, approved.text
     assert approved.json()["status"] == "APPROVED"
     assert approved.json()["is_effective"] is True
@@ -160,8 +161,10 @@ def test_approve_rejects_non_draft_and_future_effective_date(client, tokens):
                         headers=auth(tokens, "qe01"), json={})
     assert again.status_code == 409
     draft = _upload(client, tokens, "qe01", part, view="Side").json()
+    # Approver is qm01 (not the uploader qe01) so the future-date
+    # validation, not the four-eyes rule, is what rejects this.
     future = client.post(f"/api/v1/golden-samples/{draft['id']}/approve",
-                         headers=auth(tokens, "qe01"),
+                         headers=auth(tokens, "qm01"),
                          json={"effective_date": "2999-01-01"})
     assert future.status_code == 422
 
@@ -274,12 +277,14 @@ def test_evidence_linkage_revision_recorded_original_preserved(client, tokens):
     assert ev["golden_revision_number"] == approved["revision_number"]
     assert ev["photo_type"] == "GOLDEN_COMPARISON"
     assert ev["overlay_settings"]["opacity_percent"] == 50
-    # Original capture preserved byte-for-byte, stored separately from the
-    # reference (different content, reference unchanged).
-    assert ev["photo_sha256"] == hashlib.sha256(captured).hexdigest()
+    # Capture stored separately from the reference (different content,
+    # reference unchanged). SEC-FPA-014: bytes trailing after the JPEG
+    # EOI marker are stripped on ingest (polyglot smuggling), so the
+    # stored evidence is the clean JPEG, not the appended junk.
+    assert ev["photo_sha256"] == hashlib.sha256(JPEG_MIN).hexdigest()
     photo = client.get(ev["photo_content_url"],
                        headers=auth(tokens, "inspector01"))
-    assert photo.status_code == 200 and photo.content == captured
+    assert photo.status_code == 200 and photo.content == JPEG_MIN
     reference = client.get(ev["golden_content_url"],
                            headers=auth(tokens, "inspector01"))
     assert reference.content == PNG_1PX

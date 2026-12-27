@@ -91,18 +91,18 @@ def test_access_tokens_die_on_password_change(client, tokens):
     created = client.post("/api/v1/users", headers=auth(tokens, "admin"),
                           json={"username": username,
                                 "full_name": "QA005 User",
-                                "password": "Initial@123",
+                                "password": "Initial@1234",
                                 "roles": ["INSPECTOR"]})
     assert created.status_code == 201, created.text
-    first = login(client, username, password="Initial@123")
+    first = login(client, username, password="Initial@1234")
     # login() already performed the forced first change; the effective
-    # password is Initial@123!9. Open a second independent session.
-    second = login(client, username, password="Initial@123")
+    # password is Initial@12344!9. Open a second independent session.
+    second = login(client, username, password="Initial@1234")
     changed = client.post(
         "/api/v1/auth/change-password",
         headers=_bearer(first["access_token"]),
-        json={"current_password": "Initial@123!9",
-              "new_password": "Changed@456"})
+        json={"current_password": "Initial@12344!9",
+              "new_password": "Changed@4567"})
     assert changed.status_code == 200, changed.text
     for session in (first, second):
         assert client.get("/api/v1/auth/me",
@@ -113,7 +113,7 @@ def test_access_tokens_die_on_password_change(client, tokens):
     # New password works and mints a live access token.
     fresh = client.post("/api/v1/auth/login",
                         json={"username": username,
-                              "password": "Changed@456"})
+                              "password": "Changed@4567"})
     assert fresh.status_code == 200, fresh.text
     assert client.get(
         "/api/v1/auth/me",

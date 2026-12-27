@@ -2,23 +2,43 @@
  * API client — HLD/LLD contract: base http://localhost:8000/api/v1 (configurable,
  * no hardcoded secrets/keys), Bearer auth, refresh-on-401 (single-flight),
  * Idempotency-Key on create/submit, errors {error:{code,message,details}}.
- * TLS: production server URL must be HTTPS (enforced in validateServerUrl);
- * relies on OS trust store — see README security notes (pinning = future ADR).
+ * TLS: production server URL must be HTTPS (SEC-FPA-001, enforced in
+ * validateServerUrl for saved, env-provided and newly-set URLs alike;
+ * http LAN is a dev-build-only allowance). Relies on OS trust store —
+ * see README security notes (pinning = future ADR).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { KEYS, tokens, wipeLocalData } from './storage';
 import { validateServerUrl } from './validate';
 import { resolvePhotoForUse } from './photoVault';
 
-export const DEFAULT_BASE = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
+const FALLBACK_BASE = 'http://localhost:8000/api/v1';
+/** Env-provided base is validated like any other (SEC-FPA-001): an
+ * http LAN EXPO_PUBLIC_API_URL baked into a production build is
+ * ignored rather than silently sending credentials in cleartext. */
+export const DEFAULT_BASE = (() => {
+  const env = process.env.EXPO_PUBLIC_API_URL;
+  return env && validateServerUrl(env).ok ? validateServerUrl(env).value : FALLBACK_BASE;
+})();
 let baseCache: string | null = null;
 export async function getBase(): Promise<string> {
   if (baseCache) return baseCache;
   const saved = await AsyncStorage.getItem(KEYS.serverUrl).catch(() => null);
-  baseCache = saved && validateServerUrl(saved).ok ? saved : DEFAULT_BASE;
+  // A URL saved by an older/dev build that production rules now reject
+  // (e.g. http LAN) is not honoured — fall back instead of cleartext.
+  baseCache = saved && validateServerUrl(saved).ok
+    ? validateServerUrl(saved).value : DEFAULT_BASE;
   return baseCache as string;
 }
-export async function setBase(url: string) { baseCache = url; await AsyncStorage.setItem(KEYS.serverUrl, url); }
+/** Set the API base. Validates here too (defense in depth) so no caller
+ * can persist a cleartext production server by skipping the UI check. */
+export async function setBase(url: string): Promise<string> {
+  const v = validateServerUrl(url);
+  if (!v.ok) throw new Error(v.error ?? 'Invalid server URL.');
+  baseCache = v.value;
+  await AsyncStorage.setItem(KEYS.serverUrl, v.value);
+  return v.value;
+}
 
 export class ApiError extends Error {
   status: number; code: string; details: any; apiMessage: string;

@@ -30,7 +30,8 @@ import pytest
 from openpyxl import load_workbook
 from sqlalchemy import func
 
-from tests.conftest import attach_barcode_photos, auth, login
+from tests.conftest import (attach_barcode_photos,
+                            attach_checkpoint_photo, auth, login)
 from tests.test_api import PNG_1PX, _machine
 
 QA_RULES = {"ng_policy": "REJECT",
@@ -164,6 +165,13 @@ def _fill(client, tokens, insp, results=None, grade="A", photo=True,
         assert up.json()["upload_status"] == "READY"
         insp["_photo_id"] = p.json()["id"]
         attach_barcode_photos(client, auth(tokens, who), insp["id"])
+        # DEF-002: every NG checkpoint needs a READY CHECKPOINT photo,
+        # not only photo_required CP-01 attached above.
+        for code, (value, _remark) in (results or {}).items():
+            if value == "NG" and code != "CP-01":
+                attach_checkpoint_photo(
+                    client, auth(tokens, who), insp["id"],
+                    _cp(insp, code)["checkpoint_id"])
     return version
 
 

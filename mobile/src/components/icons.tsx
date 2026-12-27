@@ -3,8 +3,10 @@
  * Replaces every emoji/glyph icon in the app. No icon font, no emoji.
  */
 import React from 'react';
+import { Platform } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { C } from '../theme';
+import { decorativeIconA11yProps } from '../lib/iconA11y';
 
 type Shape =
   | { d: string }
@@ -100,7 +102,7 @@ export function Icon({
     fill: 'none' as const,
   };
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" accessibilityElementsHidden importantForAccessibility="no">
+    <Svg width={size} height={size} viewBox="0 0 24 24" {...decorativeIconA11yProps(Platform.OS)}>
       {ICONS[name].map((s, i) => {
         if ('d' in s) return <Path key={i} d={s.d} {...common} />;
         if ('c' in s) return <Circle key={i} cx={s.c[0]} cy={s.c[1]} r={s.c[2]} {...common} />;

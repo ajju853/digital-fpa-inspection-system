@@ -18,11 +18,15 @@ import {
   gaugeStatusLabel, gaugeTypeApproved, gaugesForCheckpoint, isGaugeUsable,
 } from '../../src/lib/gauges';
 import { safeErrorMessage } from '../../src/lib/validate';
+import { validUuidParam } from '../../src/lib/deeplink';
 import { C, S } from '../../src/theme';
 
 const GRADE_COLORS: Record<string, string> = { A: C.okDark, B: C.amberDark, C: C.orangeDark }; // AA text variants
 export default function CheckpointDetail() {
-  const { id, voice } = useLocalSearchParams<{ id: string; voice?: string }>();
+  const params = useLocalSearchParams<{ id: string; voice?: string }>();
+  // SEC-FPA-030: checkpoint id must be a UUID; voice is a strict flag.
+  const id = validUuidParam(params.id) ?? '';
+  const voice = params.voice === '1' ? '1' : undefined;
   const { draft, setDraft, lang, t, checkpointTranslations } = useApp(); const router = useRouter();
   const [grades, setGrades] = useState<Grade[]>([]);
   const [gauges, setGauges] = useState<Gauge[]>([]);
@@ -71,11 +75,11 @@ export default function CheckpointDetail() {
   return (
     <Screen><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: S.sm }}>
-        <Text style={{ color: C.primary, fontWeight: '900', fontSize: 12, letterSpacing: 1.3, flexShrink: 1 }} numberOfLines={1}>{cp.code}</Text>
+        <Text style={{ color: C.primary, fontWeight: '700', fontSize: 12, letterSpacing: 1.3, flexShrink: 1 }} numberOfLines={1}>{cp.code}</Text>
         <Text style={{ color: C.muted, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{idx + 1} / {draft.checkpoints.length}</Text>
       </View>
       <View style={{ marginVertical: 8 }}><ProgressBar done={idx + 1} total={draft.checkpoints.length} /></View>
-      <Text style={{ color: C.text, fontSize: 24, fontWeight: '900', letterSpacing: -0.4, lineHeight: 31 }}>{checkpointLabel(lang, cp, checkpointTranslations)}</Text>
+      <Text style={{ color: C.text, fontSize: 24, fontWeight: '700', letterSpacing: -0.4, lineHeight: 31 }}>{checkpointLabel(lang, cp, checkpointTranslations)}</Text>
       {checkpointInstruction(lang, cp, checkpointTranslations) ? (
         <Text style={{ color: C.muted, fontSize: 14, lineHeight: 20, marginTop: 6 }}>{checkpointInstruction(lang, cp, checkpointTranslations)}</Text>
       ) : null}
@@ -90,10 +94,10 @@ export default function CheckpointDetail() {
           return (
             <Card key={code} accessibilityLabel={g ? `Select surface grade ${code}` : `Grade ${code} not configured yet`} accessibilityState={{ selected: !!selected, disabled: !g }} onPress={() => g && setDraft({ ...draft, gradeId: g.id })} style={{ flex: 1, alignItems: 'center', borderColor: selected ? GRADE_COLORS[code] : C.border, opacity: g ? 1 : 0.55 }}>
               <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: GRADE_COLORS[code] + '2A', alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ color: GRADE_COLORS[code], fontSize: 24, fontWeight: '900' }}>{code}</Text>
+                <Text style={{ color: GRADE_COLORS[code], fontSize: 24, fontWeight: '700' }}>{code}</Text>
               </View>
               <Text style={{ color: C.muted, fontSize: 12, marginTop: 6, textAlign: 'center', lineHeight: 16 }} numberOfLines={2} ellipsizeMode="tail">{g ? (g.name || `Grade ${code}`) : t('checkpoint.gradeNotConfigured')}</Text>
-              {selected ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 4, marginTop: 4 }}><Icon name="check" size={13} color={GRADE_COLORS[code]} strokeWidth={2.6} /><Text style={{ color: GRADE_COLORS[code], fontWeight: '900', fontSize: 11, letterSpacing: 0.5 }}>{t('checkpoint.selected')}</Text></View> : null}
+              {selected ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 4, marginTop: 4 }}><Icon name="check" size={13} color={GRADE_COLORS[code]} strokeWidth={2.6} /><Text style={{ color: GRADE_COLORS[code], fontWeight: '700', fontSize: 11, letterSpacing: 0.5 }}>{t('checkpoint.selected')}</Text></View> : null}
             </Card>);
         })}
       </View>

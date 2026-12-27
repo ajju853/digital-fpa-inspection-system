@@ -3,12 +3,17 @@
  * - Auth tokens ONLY in SecureStore (Keychain/Keystore). NEVER AsyncStorage.
  * - Sensitive offline records (drafts, outbox, voice queue, cached user,
  *   reference cache) are ENCRYPTED at rest in AsyncStorage: AES-256-CTR +
- *   HMAC-SHA256 encrypt-then-MAC envelope {v:2, iv, ct, mac} (lib/crypto.ts).
+ *   HMAC-SHA256 encrypt-then-MAC envelope {v:3, aad, iv, ct, mac}
+ *   (lib/crypto.ts); the MAC is bound to the storage key (AAD,
+ *   SEC-FPA-031) so records cannot be swapped between slots.
  *   The random 32-byte master key lives ONLY in SecureStore
  *   (WHEN_UNLOCKED_THIS_DEVICE_ONLY) and is deleted on logout/wipe, which
  *   also renders any leftover ciphertext unrecoverable.
- * - Legacy plaintext (v1) sensitive records are migrated transparently on
- *   first read: read once, re-written encrypted.
+ * - Legacy v2 envelopes (no AAD) are migrated to v3 on first read.
+ *   Plaintext sensitive records are REJECTED (SEC-FPA-013): accepting
+ *   them would let anyone with storage write access downgrade an
+ *   encrypted record to attacker-chosen plaintext the app then trusts.
+ *   The plaintext value is removed and the caller's fallback returned.
  * - Plaintext by design (non-sensitive, justified): serverUrl + lang are
  *   device config needed before login; deviceId is a stable install
  *   identifier (not a credential) that must survive logout; cpTranslations
@@ -148,14 +153,24 @@ export async function getJSON<T>(key: string, fallback: T): Promise<T> {
     if (isEnvelope(parsed)) {
       const master = await getExistingKey();
       if (!master) return fallback; // key wiped (logout) → record unrecoverable by design
-      try { return JSON.parse(decryptEnvelope(master, parsed)) as T; }
-      catch { return fallback; } // tampered/corrupt record: reject, never surface partial data
+      try {
+        // AAD = storage key: a v3 record swapped into another slot
+        // fails MAC verification here (SEC-FPA-031).
+        const value = JSON.parse(decryptEnvelope(master, parsed, key)) as T;
+        if (parsed.v === 2) {
+          // Legacy envelope without identity binding → migrate to v3
+          // (best effort; the value is already authenticated by MAC).
+          try { await setJSON(key, value); } catch { /* next write re-encrypts as v3 */ }
+        }
+        return value;
+      } catch { return fallback; } // tampered/corrupt/swapped record: reject, never surface partial data
     }
     if (SENSITIVE_KEYS.has(key)) {
-      // Legacy plaintext v1 → migrate: re-write encrypted (best effort;
-      // if encryption is unavailable, plaintext stays readable and data
-      // is not lost; the next sensitive write surfaces the failure).
-      try { await setJSON(key, parsed); } catch { /* migration is best-effort; plaintext stays readable, next write surfaces any persistent failure */ }
+      // SEC-FPA-013 plaintext downgrade: a sensitive record that is not
+      // an authenticated envelope is never trusted. Remove it so the
+      // plaintext does not linger, and return the fallback.
+      try { await AsyncStorage.removeItem(key); } catch { /* best effort */ }
+      return fallback;
     }
     return parsed as T;
   } catch { return fallback; }
@@ -168,7 +183,7 @@ export async function setJSON(key: string, value: unknown): Promise<void> {
   try {
     if (SENSITIVE_KEYS.has(key)) {
       const master = await getOrCreateKey();
-      const envelope = encryptToEnvelope(master, JSON.stringify(value));
+      const envelope = encryptToEnvelope(master, JSON.stringify(value), key);
       await AsyncStorage.setItem(key, JSON.stringify(envelope));
     } else {
       await AsyncStorage.setItem(key, JSON.stringify(value));

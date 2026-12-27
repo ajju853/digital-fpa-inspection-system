@@ -33,7 +33,8 @@ import uuid
 
 import pytest
 
-from tests.conftest import PNG_1PX, attach_barcode_photos, auth
+from tests.conftest import (PNG_1PX, attach_barcode_photos,
+                            attach_checkpoint_photo, auth)
 from tests.test_api import _create_draft
 from tests.test_mandatory_gates import _fill_all, _grade_and_barcodes, _submit
 
@@ -263,6 +264,10 @@ def test_dashboard_cache_invalidates_on_create_submit_reject(client, tokens):
                         ng_remark="cache proof NG")
     version, _ = _grade_and_barcodes(client, tokens, insp, version)
     attach_barcode_photos(client, auth(tokens, "inspector01"), insp["id"])
+    # DEF-002: NG checkpoint photo is mandatory at submit.
+    cp04 = next(c for c in insp["checkpoints"] if c["code"] == "CP-04")
+    attach_checkpoint_photo(client, auth(tokens, "inspector01"),
+                            insp["id"], cp04["checkpoint_id"])
     resp = _submit(client, tokens, insp, version)
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"] == "REJECTED"

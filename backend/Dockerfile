@@ -19,4 +19,7 @@ USER appuser
 VOLUME ["/data/storage"]
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"
-CMD ["sh", "-c", "PYTHONPATH=. alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# SEC-FPA-007: migrations are NOT run here. The compose `migrate` service
+# runs `alembic upgrade head` as fpa_migrator before `api` starts; the api
+# connects as fpa_app (no DDL) and schema_guard refuses to boot off-head.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

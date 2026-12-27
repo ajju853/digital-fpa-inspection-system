@@ -128,15 +128,25 @@ const STATUS_META: Record<string, { label: string; cls: string; icon: string }> 
   RUNNING: { label: 'Running', cls: 'info', icon: 'refresh' },
   QUEUED: { label: 'Queued', cls: 'warn', icon: 'clock' },
 };
+/** Backend enum -> Title Case label ("UNDER_INSPECTION" -> "Under
+ * Inspection"); known acronyms stay upper-case. Display only — values
+ * sent back to the API are never derived from this. */
+const ACRONYMS = new Set(['FPA', 'NG', 'OK', 'QR', 'ID']);
+export function titleCase(value: string | null | undefined): string {
+  return (value ?? '').replace(/_/g, ' ').split(' ').filter(Boolean)
+    .map((w) => (ACRONYMS.has(w.toUpperCase()) && w === w.toUpperCase()
+      ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()))
+    .join(' ');
+}
 export function StatusPill({ status }: { status: string }) {
-  const m = STATUS_META[status] ?? { label: status.replace(/_/g, ' '), cls: 'muted', icon: 'clock' };
+  const m = STATUS_META[status] ?? { label: titleCase(status), cls: 'muted', icon: 'clock' };
   return <span className={`pill pill-${m.cls}`}><i className="pill-dot" />{m.label}</span>;
 }
 export function VerdictPill({ verdict }: { verdict: string | null }) {
   if (!verdict) return <span className="pill pill-muted"><i className="pill-dot" />Not recorded</span>;
   if (verdict === 'PASS' || verdict === 'OK') return <span className="pill pill-ok"><i className="pill-dot" />OK</span>;
   if (verdict === 'NG' || verdict === 'FAIL') return <span className="pill pill-ng"><i className="pill-dot" />NG</span>;
-  return <span className="pill pill-info"><i className="pill-dot" />{verdict}</span>;
+  return <span className="pill pill-info"><i className="pill-dot" />{titleCase(verdict)}</span>;
 }
 
 /* ---------- states ---------- */

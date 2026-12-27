@@ -57,7 +57,7 @@ export default function IntelligenceHub() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
               <View style={{ flex: 1 }}>
                 <Text style={{ color: C.muted, fontSize: 12, fontWeight: '800', letterSpacing: 0.8 }}>ACTIVE ALERTS</Text>
-                <Text style={{ color: data.active_alerts > 0 ? C.ngDark : C.okDark, fontSize: 34, fontWeight: '900', letterSpacing: -0.5 }}>
+                <Text style={{ color: data.active_alerts > 0 ? C.ngDark : C.okDark, fontSize: 34, fontWeight: '700', letterSpacing: -0.5 }}>
                   {data.active_alerts}
                 </Text>
                 <Text style={{ color: C.muted, fontSize: 13 }}>

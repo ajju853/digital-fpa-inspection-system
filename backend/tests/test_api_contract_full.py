@@ -346,10 +346,10 @@ def assert_grade_out(g, ctx="grade"):
     assert_bool(g["is_active"], ctx)
     assert isinstance(g["reference_photos"], list)
     for p in g["reference_photos"]:
-        assert_keys(p, {"id", "object_key", "caption", "content_type",
+        assert_keys(p, {"id", "download_url", "caption", "content_type",
                         "part_id", "area_id"}, f"{ctx}.reference_photo")
         assert_uuid(p["id"], ctx)
-        assert isinstance(p["object_key"], str)
+        assert isinstance(p["download_url"], str)
         assert isinstance(p["content_type"], str)
 
 
@@ -921,7 +921,7 @@ def test_password_reset_and_push_unregister_shape(client, tokens):
                  422, "VALIDATION_ERROR")
     # Reset with an unknown token: generic 422, no oracle.
     assert_error(client.post("/api/v1/auth/reset-password", json={
-        "token": "contract-unknown-token", "new_password": "NewPass@456"}),
+        "token": "contract-unknown-token", "new_password": "NewPass@4567"}),
         422, "VALIDATION_ERROR")
     # Reset success shape: seed a reset token row directly (email delivery
     # is out of contract scope; flow is pinned in test_password_reset_push).
@@ -974,11 +974,11 @@ def test_change_password_shape(client, tokens):
         "/api/v1/auth/change-password",
         headers={"Authorization": f"Bearer {session['access_token']}"},
         json={"current_password": "ChangeMe@123",
-              "new_password": "NewPass@456"}))
+              "new_password": "NewPass@4567"}))
     # Old password dead, new password works.
     assert_error(client.post("/api/v1/auth/login", json={
         "username": username, "password": "ChangeMe@123"}), 401)
-    assert_token_response(login(client, username, "NewPass@456"))
+    assert_token_response(login(client, username, "NewPass@4567"))
 
 
 # ============================================================ users / RBAC
@@ -1084,7 +1084,7 @@ def test_machines_crud_and_qr_label_shape(client, tokens):
     assert page["total"] >= 41
     for m in page["data"]:
         assert_machine_out(m, "machines[]")
-        assert m["qr_payload"], "list view carries QR payload for scanning"
+        assert m["qr_payload"] is None, "SEC-FPA-021: inspector list hides QR"
 
     created = make_machine(client, tokens)
     assert_machine_out(created, "POST /machines")
@@ -1920,9 +1920,9 @@ def test_sync_shape(client, tokens):
     assert len(ref["machines"]) >= 41
     for m in ref["machines"]:
         assert_machine_out(m, "ref.machines[]")
-    # Offline sync needs QR payloads for the seeded fleet; a machine whose
-    # QR was revoked earlier in this module legitimately has none.
-    assert sum(1 for m in ref["machines"] if m["qr_payload"]) >= 41
+    # SEC-FPA-021: offline sync does not carry QR payloads to
+    # read-only roles (scan validates against the printed label).
+    assert all(m["qr_payload"] is None for m in ref["machines"])
     for p in ref["parts"]:
         assert_part_out(p, "ref.parts[]")
     assert [g["code"] for g in ref["grades"]] == ["A", "B", "C"]
@@ -2608,7 +2608,12 @@ def test_gauge_lifecycle_shape(client, tokens):
     assert renewal["gauge"]["calibration_status"] == "VALID"
     assert renewal["gauge"]["certificate_number"] == renewal["certificate_number"]
 
-    pdf = b"%PDF-1.4\n% contract certificate\n"
+    from reportlab.pdfgen import canvas
+    _buf = io.BytesIO()
+    _c = canvas.Canvas(_buf)
+    _c.drawString(72, 720, "contract certificate")
+    _c.save()
+    pdf = _buf.getvalue()
     cert_url = (f"/api/v1/gauges/{created['id']}"
                 f"/calibrations/{renewal['id']}/certificate")
     uploaded = assert_ok(client.post(
@@ -2617,7 +2622,8 @@ def test_gauge_lifecycle_shape(client, tokens):
     assert uploaded["id"] == renewal["id"]
     cert = uploaded["certificate"]
     assert_keys(cert, {"file_name", "content_type", "size_bytes", "sha256",
-                       "download_url"}, "certificate")
+                       "version", "download_url"}, "certificate")
+    assert cert["version"] == 1  # SEC-FPA-029 certificate versioning
     assert cert["content_type"] == "application/pdf"
     assert cert["size_bytes"] == len(pdf)
     assert re.fullmatch(r"[0-9a-f]{64}", cert["sha256"])

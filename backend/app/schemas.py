@@ -77,9 +77,11 @@ class ErrorResponse(BaseModel):
 
 # ---- Auth / users ----
 class LoginRequest(RequestModel):
-    username: str
-    password: str
-    device_id: str | None = None
+    # SEC-FPA-025: bounded inputs — an unbounded password feeds Argon2
+    # (CPU/memory DoS) and an unbounded username bloats limiter keys.
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+    device_id: str | None = Field(default=None, max_length=128)
 
 
 class UserOut(BaseModel):
@@ -98,7 +100,7 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     expires_in: int
-    refresh_token: str
+    refresh_token: str = Field(min_length=1, max_length=512)
     user: UserOut
 
 
@@ -110,34 +112,55 @@ class ForgotPasswordRequest(RequestModel):
     email: str = Field(min_length=3, max_length=255)
 
 
+def _validate_new_password(value: str) -> str:
+    # SEC-FPA-005: min 12 + denylist for user-chosen passwords.
+    from .security import password_policy_error
+    error = password_policy_error(value)
+    if error:
+        raise ValueError(f"new_password {error}")
+    return value
+
+
 class ResetPasswordRequest(RequestModel):
     token: str = Field(min_length=10, max_length=512)
-    new_password: str = Field(min_length=8, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def _policy(cls, value):
+        return _validate_new_password(value)
 
 
 class ChangePasswordRequest(RequestModel):
-    current_password: str
-    new_password: str = Field(min_length=8, max_length=128)
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def _policy(cls, value):
+        return _validate_new_password(value)
 
 
 class UserCreate(RequestModel):
     username: str = Field(min_length=3, max_length=64)
-    full_name: str
-    password: str = Field(min_length=8)
-    email: str | None = None
-    employee_id: str | None = None
-    roles: list[str] = ["INSPECTOR"]
+    full_name: str = Field(min_length=1, max_length=255)
+    # Admin-set temporary password: min 12 (SEC-FPA-005); denylist is
+    # enforced when the user replaces it (must_change_password=True).
+    password: str = Field(min_length=12, max_length=128)
+    email: str | None = Field(default=None, max_length=255)
+    employee_id: str | None = Field(default=None, max_length=64)
+    roles: list[str] = Field(default=["INSPECTOR"], max_length=10)
 
 
 class UserPatch(RequestModel):
-    full_name: str | None = None
-    email: str | None = None
-    employee_id: str | None = None
+    full_name: str | None = Field(default=None, max_length=255)
+    email: str | None = Field(default=None, max_length=255)
+    employee_id: str | None = Field(default=None, max_length=64)
     is_active: bool | None = None
 
 
 class RolesAssign(RequestModel):
-    roles: list[str]
+    roles: list[str] = Field(max_length=10)
 
 
 class RoleOut(BaseModel):
@@ -214,7 +237,7 @@ class MachinePatch(RequestModel):
 
 
 class QrValidateRequest(RequestModel):
-    qr_payload: str
+    qr_payload: str = Field(min_length=1, max_length=512)
 
 
 class QrValidateResponse(BaseModel):
@@ -327,7 +350,7 @@ class CheckpointBulkItem(RequestModel):
 
 
 class CheckpointBulkRequest(RequestModel):
-    checkpoints: list[CheckpointBulkItem]
+    checkpoints: list[CheckpointBulkItem] = Field(max_length=100)
 
 
 class GradeOut(BaseModel):
@@ -347,6 +370,26 @@ class GradePatch(RequestModel):
 
 
 # ---- Inspections ----
+def _validate_client_timestamp(value):
+    """SEC-FPA-035: client-supplied timestamps (client_created_at /
+    captured_at / scanned_at) are evidence metadata, never trusted
+    blindly: normalize to UTC (an aware non-UTC value stored raw on
+    SQLite loses its offset unconverted) and reject absurd values —
+    more than 24h in the future (device clock skew allowance) or more
+    than 90 days in the past (offline drafts sync within days; older
+    is backdated evidence, not a late sync)."""
+    if value is None:
+        return None
+    from datetime import timedelta
+    normalized = as_utc(value)
+    now = datetime.now(timezone.utc)
+    if normalized > now + timedelta(hours=24):
+        raise ValueError("timestamp is more than 24h in the future")
+    if normalized < now - timedelta(days=90):
+        raise ValueError("timestamp is more than 90 days in the past")
+    return normalized
+
+
 class InspectionCreate(RequestModel):
     id: uuid.UUID | None = None
     machine_id: uuid.UUID
@@ -355,6 +398,11 @@ class InspectionCreate(RequestModel):
     client_created_at: datetime | None = None
     device_id: str | None = None
 
+    @field_validator("client_created_at")
+    @classmethod
+    def _client_created_at_window(cls, value):
+        return _validate_client_timestamp(value)
+
 
 class InspectionPatch(RequestModel):
     # Presence is significant (model_fields_set, FPA-QA-006): an explicit
@@ -362,7 +410,12 @@ class InspectionPatch(RequestModel):
     batch_lot: str | None = None
     surface_grade_id: uuid.UUID | None = None
     grade_note: str | None = None
-    expected_version: int | None = None
+    # SEC-FPA-003: required by the handler before any mutation —
+    # omitting it used to bypass optimistic locking entirely (stale
+    # overwrite). Kept optional in the schema so state/ownership/
+    # field-validation errors keep their precedence; mobile always
+    # sends the version it loaded, web does not call these routes.
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class CheckpointResultItem(RequestModel):
@@ -382,8 +435,8 @@ class CheckpointResultItem(RequestModel):
 
 
 class CheckpointResultsRequest(RequestModel):
-    results: list[CheckpointResultItem]
-    expected_version: int | None = None
+    results: list[CheckpointResultItem] = Field(max_length=100)
+    expected_version: int | None = Field(default=None, ge=1)  # SEC-FPA-003: handler-required
 
 
 class BarcodeItem(RequestModel):
@@ -415,14 +468,19 @@ class BarcodeItem(RequestModel):
             raise ValueError("scan_source must be SCAN or MANUAL")
         return normalized
 
+    @field_validator("scanned_at")
+    @classmethod
+    def _scanned_at_window(cls, value):
+        return _validate_client_timestamp(value)
+
 
 class BarcodesRequest(RequestModel):
-    barcodes: list[BarcodeItem]
-    expected_version: int | None = None
+    barcodes: list[BarcodeItem] = Field(max_length=20)
+    expected_version: int | None = Field(default=None, ge=1)  # SEC-FPA-003: handler-required
 
 
 class SubmitRequest(RequestModel):
-    expected_version: int | None = None
+    expected_version: int | None = Field(default=None, ge=1)  # SEC-FPA-003: handler-required
 
 
 class InspectionOut(BaseModel):
@@ -477,6 +535,10 @@ class ReviewRequest(RequestModel):
     action: str = Field(default="", max_length=32)
     reason_code: str | None = Field(default=None, max_length=64)
     comment: str | None = Field(default=None, max_length=4000)
+    # SEC-FPA-020: optional for current web/mobile review clients
+    # (neither sends it); enforced when present. The backend atomic
+    # claim on (status, version) applies regardless.
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class ReviewResponse(BaseModel):
@@ -496,6 +558,11 @@ class PhotoCreateRequest(RequestModel):
     # 422 here, not a PostgreSQL truncation 500 at insert.
     caption: str | None = Field(default=None, max_length=255)
     captured_at: datetime | None = None
+
+    @field_validator("captured_at")
+    @classmethod
+    def _captured_at_window(cls, value):
+        return _validate_client_timestamp(value)
 
 
 class PhotoOut(BaseModel):

@@ -22,15 +22,51 @@ export function validateBatchLot(raw: string): { ok: boolean; value: string; err
   if (!/^[A-Za-z0-9][A-Za-z0-9\-_/. ]{0,63}$/.test(value)) return { ok: false, value, error: 'Batch / lot has invalid characters.' };
   return { ok: true, value };
 }
-/** Server URL: https required except localhost / LAN dev addresses. */
-export function validateServerUrl(raw: string): { ok: boolean; value: string; error?: string } {
+/** True in Expo dev builds / Expo Go development mode (__DEV__).
+ * Production builds must never accept cleartext LAN servers: anyone on
+ * the plant Wi-Fi could MITM credentials/tokens (SEC-FPA-001). */
+export const isDevBuild = (): boolean =>
+  (globalThis as { __DEV__?: boolean }).__DEV__ === true;
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]',
+  // Android emulator alias for the host machine's loopback — traffic
+  // never leaves the dev machine, so it stays allowed in every build.
+  '10.0.2.2']);
+const isLanHost = (host: string): boolean =>
+  /^192\.168\./.test(host) || /^10\./.test(host) ||
+  /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /\.local$/.test(host);
+
+/**
+ * Server URL (SEC-FPA-001):
+ * - Production: HTTPS only, except loopback/emulator-alias http for
+ *   on-device development against a local backend.
+ * - Dev builds (__DEV__) additionally allow http to LAN addresses so
+ *   the documented phone-on-plant-Wi-Fi dev workflow keeps working;
+ *   that allowance is compiled out of production behaviour.
+ * Credential-bearing URLs and non-http(s) schemes are always rejected.
+ */
+export function validateServerUrl(
+  raw: string, opts: { devBuild?: boolean } = {},
+): { ok: boolean; value: string; error?: string } {
   const value = (raw ?? '').trim().replace(/\/+$/, '');
   let u: URL;
   try { u = new URL(value); } catch { return { ok: false, value, error: 'Enter a valid URL, e.g. https://fpa.example.com/api/v1' }; }
-  const host = u.hostname;
-  const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '10.0.2.2' || /^192\.168\./.test(host) || /^10\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
-  if (u.protocol !== 'https:' && !isLocal) return { ok: false, value, error: 'HTTPS is required for non-local servers.' };
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+    return { ok: false, value, error: 'Server URL must start with https://' };
+  }
   if (u.username || u.password) return { ok: false, value, error: 'URL must not contain credentials.' };
+  if (u.protocol === 'http:') {
+    const host = u.hostname.toLowerCase();
+    const dev = opts.devBuild ?? isDevBuild();
+    if (!LOOPBACK_HOSTS.has(host) && !(dev && isLanHost(host))) {
+      return {
+        ok: false, value,
+        error: dev
+          ? 'HTTPS is required except for localhost / LAN dev servers.'
+          : 'HTTPS is required. Plain HTTP servers are only allowed in development builds.',
+      };
+    }
+  }
   return { ok: true, value };
 }
 /** Safe user-facing error: server message if present, never stack/internal detail. */

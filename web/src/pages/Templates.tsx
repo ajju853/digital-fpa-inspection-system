@@ -4,7 +4,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import { can } from '../permissions';
 import {
-  EmptyState, ErrorState, Icon, PageHead, SkeletonRows, StatusPill, errText, useToast,
+  EmptyState, ErrorState, Icon, PageHead, SkeletonRows, StatusPill, errText, titleCase, useToast,
 } from '../ui';
 import type { CheckpointVersion, Template, TemplateVersion } from '../types';
 import { checkpointSaveErrors, isPlaceholderLabel } from '../validation';
@@ -129,14 +129,14 @@ export default function Templates() {
           </button>) : undefined} />
 
       <div className="toolbar">
-        <select className="input select-wide" style={{ width: 'auto' }} value={template.id} aria-label="Template"
+        <select className="input select-wide" style={{ width: 'auto', minWidth: 'min(340px, 100%)', maxWidth: '100%' }} value={template.id} aria-label="Template"
           onChange={(e) => { setTemplateId(e.target.value); setVersionId(null); }}>
           {(templates.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code})</option>)}
         </select>
         <div className="chip-row">
           {(versions.data ?? []).map((v) => (
             <button type="button" key={v.id} aria-pressed={version?.id === v.id} className={`chip ${version?.id === v.id ? 'active' : ''}`} onClick={() => setVersionId(v.id)}>
-              v{v.version_number} · {v.status}
+              v{v.version_number} · {titleCase(v.status)}
             </button>
           ))}
           {versions.isLoading && <span className="muted small">Loading versions…</span>}
@@ -199,7 +199,7 @@ export default function Templates() {
                     <input id={`cp-label-${i}`} className="input" disabled={!editable} value={c.label} onChange={(e) => patchCp(i, { label: e.target.value })} /></div>
                   <div className="field"><label htmlFor={`cp-type-${i}`}>Result type</label>
                     <select id={`cp-type-${i}`} className="input" disabled={!editable} value={c.result_type} onChange={(e) => patchCp(i, { result_type: e.target.value })}>
-                      {RESULT_TYPES.map((t) => <option key={t} value={t}>{t.replace('_', ' / ')}</option>)}
+                      {RESULT_TYPES.map((t) => <option key={t} value={t}>{titleCase(t).replace(' ', ' / ')}</option>)}
                     </select></div>
                   <div className="field"><label htmlFor={`cp-instruction-${i}`}>Instruction</label>
                     <input id={`cp-instruction-${i}`} className="input" disabled={!editable} value={c.instruction ?? ''} placeholder="What the inspector checks"

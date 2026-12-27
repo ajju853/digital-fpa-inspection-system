@@ -15,12 +15,13 @@ from .config import get_settings
 from .database import get_db
 from .deps import (ApiError, get_current_user, get_current_user_optional,
                    require_permission)
-from .security import (create_access_token, hash_password, hash_token,
-                       new_refresh_token, verify_password)
+from .security import (create_access_token, escape_like, hash_password,
+                       hash_token, new_refresh_token, password_policy_error,
+                       verify_password)
 from .email_delivery import send_password_reset_email
-from .rate_limit import client_ip
+from .rate_limit import client_ip, register_rate_limit_reset
 from .serializers import user_out
-from .services import audit, utcnow
+from .services import audit, notify_role, utcnow
 
 router = APIRouter(tags=["auth"])
 settings = get_settings()
@@ -33,6 +34,16 @@ _LOGIN_WINDOW_SECONDS = 60
 # forever. Expired keys are swept once it passes this size, and the
 # stalest keys are evicted if a flood still exceeds it.
 _MAX_LOGIN_ATTEMPT_KEYS = 10_000
+
+
+def _clear_login_attempts() -> None:
+    with _login_attempts_lock:
+        _login_attempts.clear()
+
+
+# DEF-009: reset_rate_limits() must clear these buckets too, not only
+# the middleware limiter in app.rate_limit.
+register_rate_limit_reset(_clear_login_attempts)
 
 
 def _login_rate_limited(key: str, now) -> bool:
@@ -142,10 +153,25 @@ def login(body: schemas.LoginRequest, request: Request, db: Session = Depends(ge
             .filter(models.User.username == body.username).first())
     if not user or not user.is_active:
         verify_password(body.password, _DUMMY_HASH)  # timing equalization
+        # SEC-FPA-018: failed attempts against unknown/inactive
+        # accounts are audited too (actor unknown; attempted username
+        # recorded for credential-stuffing visibility).
+        audit(db, None, "AUTH_LOGIN_FAILED", "user",
+              user.id if user else None, ip=ip,
+              after={"username": body.username[:64],
+                     "reason": "unknown_or_inactive"})
+        db.commit()
         raise ApiError(401, "UNAUTHENTICATED", "Invalid username or password")
     locked_until = user.locked_until.replace(tzinfo=timezone.utc) if user.locked_until and user.locked_until.tzinfo is None else user.locked_until
     if locked_until and locked_until > now:
-        raise ApiError(401, "UNAUTHENTICATED", "Account locked; try again later")
+        # SEC-FPA-023: identical generic message as bad credentials —
+        # "Account locked" confirmed the username exists and was
+        # lockable (enumeration oracle). Verify against the dummy hash
+        # so timing does not leak it either; audit the attempt.
+        verify_password(body.password, _DUMMY_HASH)
+        audit(db, user, "AUTH_LOGIN_LOCKED", "user", user.id, ip=ip)
+        db.commit()
+        raise ApiError(401, "UNAUTHENTICATED", "Invalid username or password")
     if not verify_password(body.password, user.password_hash):
         user.failed_login_count += 1
         threshold_row = db.query(models.ApplicationSetting).filter_by(key="auth.lockout_threshold").first()
@@ -160,6 +186,12 @@ def login(body: schemas.LoginRequest, request: Request, db: Session = Depends(ge
     user.failed_login_count = 0
     user.locked_until = None
     user.last_login_at = now
+    if settings.is_production and password_policy_error(
+            body.password, username=user.username):
+        # SEC-FPA-005 migration: a pre-policy password still logs in
+        # once in production, but must be replaced before any data
+        # route opens (deps PASSWORD_CHANGE_REQUIRED gate).
+        user.must_change_password = True
     tokens, _ = _issue_tokens(db, user, device_info=body.device_id, ip=ip)
     audit(db, user, "AUTH_LOGIN", "user", user.id, ip=ip)
     db.commit()
@@ -254,6 +286,8 @@ def change_password(body: schemas.ChangePasswordRequest,
                     user: models.User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
     if not verify_password(body.current_password, user.password_hash):
+        audit(db, user, "AUTH_PASSWORD_CHANGE_FAILED", "user", user.id)
+        db.commit()
         raise ApiError(422, "VALIDATION_ERROR", "Current password incorrect",
                        {"fields": {"current_password": ["incorrect"]}})
     if body.new_password == body.current_password:
@@ -262,6 +296,12 @@ def change_password(body: schemas.ChangePasswordRequest,
         raise ApiError(422, "VALIDATION_ERROR",
                        "New password must differ from the current password",
                        {"fields": {"new_password": ["must differ from current password"]}})
+    policy_error = password_policy_error(body.new_password,
+                                         username=user.username)
+    if policy_error:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"New password {policy_error}",
+                       {"fields": {"new_password": [policy_error]}})
     user.password_hash = hash_password(body.new_password)
     user.must_change_password = False
     _revoke_all_sessions(db, user)
@@ -378,6 +418,12 @@ def reset_password(body: schemas.ResetPasswordRequest, request: Request,
                        "Reset token is invalid or has expired; "
                        "request a new one",
                        {"fields": {"token": ["invalid or expired"]}})
+    policy_error = password_policy_error(body.new_password,
+                                         username=user.username)
+    if policy_error:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"New password {policy_error}",
+                       {"fields": {"new_password": [policy_error]}})
     now = utcnow()
     row.used_at = now
     # Any other outstanding tokens for this user die with this reset.
@@ -404,13 +450,42 @@ def list_users(page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=2
     query = db.query(models.User).options(
         joinedload(models.User.roles).joinedload(models.Role.permissions))
     if q:
-        like = f"%{q}%"
-        query = query.filter((models.User.username.ilike(like)) |
-                             (models.User.full_name.ilike(like)))
+        like = f"%{escape_like(q)}%"
+        query = query.filter((models.User.username.ilike(like, escape="\\")) |
+                             (models.User.full_name.ilike(like, escape="\\")))
     total = query.count()
     rows = query.order_by(models.User.username).offset((page - 1) * page_size).limit(page_size).all()
     return {"data": [user_out(u) for u in rows], "total": total,
             "page": page, "page_size": page_size}
+
+
+# SEC-FPA-006: roles that can approve quality records or administer
+# the system. An Administrator creating/granting these is the classic
+# SoD bypass (mint a QM with a known temporary password, log in as
+# them, approve). Full dual-control (second approver workflow) is a
+# company decision — see docs/SECURITY-DECISIONS.md. Until then every
+# such grant is audit-logged as PRIVILEGED_ROLE_GRANTED and alerted to
+# all Quality Managers and other Administrators, and the account still
+# starts must_change_password=True.
+_PRIVILEGED_ROLES = frozenset({"ADMINISTRATOR", "QUALITY_MANAGER",
+                               "QUALITY_ENGINEER"})
+
+
+def _alert_privileged_grant(db, actor, target, role_codes, via):
+    granted = sorted(_PRIVILEGED_ROLES & set(role_codes))
+    if not granted:
+        return
+    audit(db, actor, "PRIVILEGED_ROLE_GRANTED", "user", target.id,
+          after={"username": target.username, "roles": granted,
+                 "via": via})
+    for role_code in ("QUALITY_MANAGER", "ADMINISTRATOR"):
+        notify_role(
+            db, role_code, "PRIVILEGED_ROLE_GRANTED",
+            "Privileged account granted",
+            f"{actor.username} granted {', '.join(granted)} to "
+            f"{target.username} via {via}. Verify this was authorized.",
+            entity_type="user", entity_id=target.id,
+            exclude_user_id=actor.id)
 
 
 @router.post("/users", response_model=schemas.UserOut, status_code=201)
@@ -451,6 +526,7 @@ def create_user(body: schemas.UserCreate, response: Response,
     db.flush()
     audit(db, user, "USER_CREATED", "user", new_user.id,
           after={"username": new_user.username, "roles": body.roles})
+    _alert_privileged_grant(db, user, new_user, body.roles, "user creation")
     db.commit()
     db.refresh(new_user)
     response.headers["Location"] = f"/api/v1/users/{new_user.id}"
@@ -494,6 +570,9 @@ def patch_user(user_id: uuid.UUID, body: schemas.UserPatch,
         raise ApiError(422, "VALIDATION_ERROR", "Employee ID already exists",
                        {"fields": {"employee_id": ["already exists"]}})
     if target.id == user.id and updates.get("is_active") is False:
+        audit(db, user, "USER_DEACTIVATE_REJECTED", "user", target.id,
+              after={"reason": "self_deactivation"})
+        db.commit()
         raise ApiError(409, "CONFLICT", "You cannot deactivate your own account")
     before = {"full_name": target.full_name, "is_active": target.is_active}
     for field, value in updates.items():
@@ -519,6 +598,9 @@ def assign_roles(user_id: uuid.UUID, body: schemas.RolesAssign,
     if not target:
         raise ApiError(404, "NOT_FOUND", "User not found")
     if target.id == user.id:
+        audit(db, user, "USER_ROLES_CHANGE_REJECTED", "user", target.id,
+              after={"roles": body.roles, "reason": "self_role_change"})
+        db.commit()
         raise ApiError(409, "CONFLICT",
                        "You cannot change your own roles (separation of duties)")
     if not body.roles:
@@ -532,6 +614,9 @@ def assign_roles(user_id: uuid.UUID, body: schemas.RolesAssign,
     target.roles = roles
     audit(db, user, "USER_ROLES_CHANGED", "user", target.id,
           before={"roles": before}, after={"roles": body.roles})
+    _alert_privileged_grant(db, user, target,
+                            [r for r in body.roles if r not in before],
+                            "role assignment")
     db.commit()
     db.refresh(target)
     return user_out(target)
@@ -545,6 +630,9 @@ def deactivate_user(user_id: uuid.UUID,
     if not target:
         raise ApiError(404, "NOT_FOUND", "User not found")
     if target.id == user.id:
+        audit(db, user, "USER_DEACTIVATE_REJECTED", "user", target.id,
+              after={"reason": "self_deactivation"})
+        db.commit()
         raise ApiError(409, "CONFLICT", "You cannot deactivate your own account")
     target.is_active = False
     # Refresh families + access jtis + token_version: reactivation must

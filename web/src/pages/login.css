@@ -4,7 +4,7 @@
 .login-shell{min-height:100vh;display:grid;grid-template-columns:53.5% 46.5%;background:#EDF3FA}
 
 /* ---------- left hero ---------- */
-.login-shell .login-hero{position:relative;overflow:hidden;color:#fff;
+.login-shell .login-hero{position:relative;overflow:hidden;color:#fff;min-height:100vh;
   padding:46px 58px 42px;display:flex;flex-direction:column;
   background:
     radial-gradient(680px 480px at 4% -12%,rgba(11,92,230,.5),transparent 62%),
@@ -17,17 +17,17 @@
   -webkit-mask-image:radial-gradient(90% 80% at 44% 36%,#000,transparent);
   mask-image:radial-gradient(90% 80% at 44% 36%,#000,transparent)}
 .login-shell .login-hero>*{position:relative;z-index:1}
-.login-shell .login-brand{display:flex;align-items:center;gap:11px}
+.login-shell .login-brand{display:flex;align-items:center;gap:11px;flex:none}
 .login-shell .login-brand-name{display:flex;align-items:center;gap:9px;
   font-size:18.5px;font-weight:800;letter-spacing:-.02em;color:#fff;line-height:1.1}
 .login-shell .login-version{font-size:10px;font-weight:700;color:#7FE3D2;
   border:1px solid rgba(45,212,191,.45);background:rgba(13,84,74,.45);
-  padding:2.5px 8px;border-radius:999px;letter-spacing:.02em;white-space:nowrap}
+  padding:2.5px 8px;border-radius:999px;letter-spacing:.02em;white-space:nowrap;display:inline-flex;flex:none}
 .login-shell .login-brand-sub{font-size:9.5px;font-weight:700;letter-spacing:.32em;
   color:#8FB3D9;margin-top:3px;text-transform:uppercase}
 
 /* dashboard illustration: smaller, centre-left, stronger 3D tilt, glow chips */
-.login-shell .hero-art{position:relative;margin:34px auto 2px;width:min(545px,94%);
+.login-shell .hero-art{position:relative;margin:34px auto 2px;width:min(545px,94%);flex:none;min-height:200px;
   transform:translateX(14px)}
 .login-shell .hero-art-panel{transform:perspective(1000px) rotateY(-17deg) rotateX(6deg) rotateZ(-3deg);
   filter:drop-shadow(0 30px 40px rgba(0,0,0,.52)) drop-shadow(0 0 26px rgba(45,212,191,.14))}
@@ -48,7 +48,7 @@
 .login-shell .login-hero h1 .grad-text{background:linear-gradient(92deg,#4DA3FF 0%,#38BDF8 45%,#2DD4BF 100%);
   -webkit-background-clip:text;background-clip:text;color:transparent}
 .login-shell .login-hero p{color:#B9CFE8;font-size:15px;line-height:1.55;max-width:478px;margin:17px 0 27px}
-.login-shell .hero-points{display:flex;gap:10px;flex-wrap:wrap}
+.login-shell .hero-points{display:flex;gap:10px;flex-wrap:wrap;flex:none}
 .login-shell .hero-point{display:flex;align-items:center;gap:8px;
   border:1px solid rgba(148,190,233,.28);background:rgba(6,26,48,.55);backdrop-filter:blur(6px);
   padding:8px 15px;border-radius:999px;font-size:12.5px;font-weight:600;color:#E3EEFA}
@@ -61,7 +61,7 @@
     radial-gradient(480px 400px at -8% 108%,rgba(0,168,143,.09),transparent 60%),
     linear-gradient(160deg,#F7FAFE,#E9F1F9)}
 .login-shell .login-card{width:100%;max-width:472px;background:rgba(255,255,255,.94);
-  border:1px solid #DFEAF6;border-radius:22px;padding:38px 38px 32px;
+  border:1px solid #D7E4F2;border-radius:22px;flex:none;padding:38px 38px 32px;
   box-shadow:0 22px 54px rgba(10,42,87,.12),0 4px 14px rgba(10,42,87,.06);
   animation:pageIn .3s var(--ease) both}
 .login-shell .login-card h2{font-size:29px;font-weight:800;letter-spacing:-.03em;color:#0B1F3A}
@@ -116,4 +116,11 @@
 @media(max-width:480px){
   .login-shell .demo-users{grid-template-columns:1fr}
   .login-shell .hero-chip{display:none}
+}
+
+@media(min-width:961px) and (max-height:820px){
+  .login-shell .login-hero{padding:30px 48px 30px}
+  .login-shell .hero-art{width:min(440px,92%);margin:20px auto 0;min-height:160px}
+  .login-shell .login-hero h1{font-size:clamp(32px,3.2vw,44px)}
+  .login-shell .login-hero p{margin:12px 0 18px}
 }

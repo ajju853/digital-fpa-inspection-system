@@ -28,7 +28,7 @@ import { Card, EmptyState, ErrorBox, GhostButton, PrimaryButton, Screen, Skeleto
 import { C, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { formatDateIST } from '../src/lib/dates';
-import { persistCapturedPhoto } from '../src/lib/photoVault';
+import { deleteRawPhotoCache, persistCapturedPhoto } from '../src/lib/photoVault';
 import { newUuid } from '../src/lib/offlineSync';
 
 function Stepper({ label, value, onMinus, onPlus, minusLabel, plusLabel }: {
@@ -130,13 +130,26 @@ export default function GoldenCompare() {
     return data;
   };
 
+  // SEC-FPA-015: the captured-but-not-yet-accepted photo is a plaintext
+  // cache file. Replacing it or leaving the screen must delete it;
+  // accepting vaults it (persistCapturedPhoto deletes the source).
+  const capturedRef = useRef<string | null>(null);
+  const replaceCaptured = (uri: string | null) => {
+    const prev = capturedRef.current;
+    capturedRef.current = uri;
+    setCapturedUri(uri);
+    if (prev && prev !== uri) void deleteRawPhotoCache(prev);
+  };
+  useEffect(() => () => {
+    if (capturedRef.current) void deleteRawPhotoCache(capturedRef.current);
+  }, []);
   const shoot = async () => {
     const pic = await cam.current?.takePictureAsync({ quality: 0.85 });
-    if (pic?.uri) setCapturedUri(pic.uri);
+    if (pic?.uri) replaceCaptured(pic.uri);
   };
   const pick = async () => {
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.9 });
-    if (!r.canceled && r.assets[0]) setCapturedUri(r.assets[0].uri);
+    if (!r.canceled && r.assets[0]) replaceCaptured(r.assets[0].uri);
   };
   const accept = async () => {
     if (!capturedUri || !sample) return;
@@ -161,6 +174,7 @@ export default function GoldenCompare() {
         });
         showAlert('Evidence saved',
           `Original photo saved against golden sample revision ${result.goldenRevisionNumber} (${sample.view_label}).`);
+        capturedRef.current = null; // vaulted + source deleted above
         setCapturedUri(null);
       }
     } catch (e: any) {
@@ -198,7 +212,7 @@ export default function GoldenCompare() {
                   <Pressable key={s.id} accessibilityRole="button"
                     accessibilityLabel={`View ${s.view_label}, golden revision ${s.revision_number}`}
                     accessibilityState={{ selected: s.id === sample.id }}
-                    onPress={() => { setSelectedId(s.id); setCapturedUri(null); }}
+                    onPress={() => { setSelectedId(s.id); replaceCaptured(null); }}
                     style={{
                       minHeight: 48, justifyContent: 'center', paddingHorizontal: S.md, maxWidth: '100%',
                       borderRadius: 999, borderWidth: 1,
@@ -231,7 +245,7 @@ export default function GoldenCompare() {
                   ) : null}
                   <PrimaryButton title={busy ? 'Saving…' : 'Use photo as evidence'} icon="check"
                     onPress={accept} loading={busy} />
-                  <GhostButton title="Retake" icon="camera" onPress={() => setCapturedUri(null)} />
+                  <GhostButton title="Retake" icon="camera" onPress={() => replaceCaptured(null)} />
                 </View>
               ) : native && perm?.granted ? (
                 <View style={{ gap: S.sm }}>

@@ -35,7 +35,17 @@ def _area_machine_count(db: Session, area_id) -> int:
     return cache[area_id]
 
 
-def machine_out(db: Session, m: models.Machine, include_qr: bool = False) -> dict:
+def machine_out(db: Session, m: models.Machine, include_qr: bool = False,
+                viewer: models.User | None = None) -> dict:
+    # SEC-FPA-021: the QR payload is a scan credential (anyone holding
+    # it can validate/start against that machine). Only machines:manage
+    # holders (label printing/revoke) receive it; read-only roles get
+    # qr_payload/qr_id = None. Mobile offline does not need it: scans
+    # send the scanned payload to /machines/qr/validate, and cached
+    # reference data is used by machine id/code, never by payload.
+    if include_qr and viewer is not None and \
+            "machines:manage" not in user_permissions(viewer):
+        include_qr = False
     out = {"id": m.id, "code": m.code, "name": m.name, "description": m.description,
            "is_active": m.is_active, "version": m.version,
            "area": (area_out(m.area, _area_machine_count(db, m.area_id))
@@ -88,7 +98,12 @@ def grade_out(db: Session, g: models.SurfaceGrade) -> dict:
               .filter_by(surface_grade_id=g.id, is_active=True).all())
     return {"id": g.id, "code": g.code, "label": g.label, "description": g.description,
             "sort_order": g.sort_order, "is_active": g.is_active,
-            "reference_photos": [{"id": str(p.id), "object_key": p.object_key,
+            # SEC-FPA-028: never expose the storage object_key; clients
+            # fetch bytes via the authenticated download path instead.
+            "reference_photos": [{"id": str(p.id),
+                                  "download_url": (
+                                      f"/api/v1/surface-grades/{g.id}"
+                                      f"/reference-photos/{p.id}"),
                                   "caption": p.caption, "content_type": p.content_type,
                                   "part_id": str(p.part_id) if p.part_id else None,
                                   "area_id": str(p.area_id) if p.area_id else None}

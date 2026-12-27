@@ -17,6 +17,7 @@ import { Card, EmptyState, Field, GhostButton, ManualBadge, PrimaryButton, Progr
 import { Icon } from '../../src/components/icons';
 import { C, S } from '../../src/theme';
 import { validateBarcode } from '../../src/lib/validate';
+import { validBarcodeStep } from '../../src/lib/deeplink';
 
 /** A typed (MANUAL) code needs a non-blank reason before it can save. */
 const manualEntryNeedsReason = (source: 'SCAN' | 'MANUAL', reason: string): boolean =>
@@ -24,8 +25,8 @@ const manualEntryNeedsReason = (source: 'SCAN' | 'MANUAL', reason: string): bool
 
 export default function BarcodeStep() {
   const { step } = useLocalSearchParams<{ step: string }>();
-  const parsed = parseInt(step || '1', 10);
-  const idx = Math.min(2, Math.max(0, (Number.isNaN(parsed) ? 1 : parsed) - 1));
+  // SEC-FPA-030: strictly steps 1..3 from any deep link.
+  const idx = validBarcodeStep(step) - 1;
   const def = BARCODE_STEPS[idx];
   const { draft, setDraft } = useApp(); const router = useRouter();
   const [reason, setReason] = useState('');
@@ -61,7 +62,7 @@ export default function BarcodeStep() {
   return (
     <Screen><ScrollView>
       <View style={{ paddingHorizontal: S.md, paddingTop: S.md }}>
-        <Text style={{ color: C.primary, fontWeight: '900', fontSize: 12, letterSpacing: 1.4 }}>BARCODE {idx + 1} OF 3</Text>
+        <Text style={{ color: C.primary, fontWeight: '700', fontSize: 12, letterSpacing: 1.4 }}>BARCODE {idx + 1} OF 3</Text>
         <View style={{ marginTop: 8 }}><ProgressBar done={idx} total={3} /></View>
         {existing ? <Card style={{ marginTop: S.md, borderColor: '#A6F4C5', backgroundColor: C.okBg, flexDirection: 'row', alignItems: 'center', gap: S.sm }}><Icon name="checkCircle" size={20} color={C.ok} /><Text style={{ color: C.okDark, fontWeight: '800', flex: 1, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">Current: {existing.value}</Text>{existing.scan_source === 'MANUAL' ? <ManualBadge /> : null}</Card> : null}
       </View>
@@ -71,7 +72,7 @@ export default function BarcodeStep() {
           <Card style={{ borderColor: '#FEDF89', backgroundColor: C.amberBg }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Icon name="keyboard" size={19} color={C.amberDark} />
-              <Text style={{ color: C.amberDark, fontWeight: '900', flex: 1 }}>Manual entry — reason required</Text>
+              <Text style={{ color: C.amberDark, fontWeight: '700', flex: 1 }}>Manual entry — reason required</Text>
               <ManualBadge />
             </View>
             <Text style={{ color: C.muted, marginTop: 6, lineHeight: 19, fontVariant: ['tabular-nums'] }}>

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, logoutSession, qs, tokenStore } from './api';
+import { ApiError, api, hasStoredRefreshToken, logoutSession, qs, restoreSession, tokenStore } from './api';
 
 const jsonRes = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -8,8 +8,25 @@ const tokens = (access: string, refresh: string) => ({
   user: { id: '1', username: 'qe01', full_name: 'QE', email: null, employee_id: null, is_active: true, must_change_password: false, roles: ['QUALITY_ENGINEER'], permissions: [] },
 });
 
+// Tab-scoped storage fake (DEF-008): sessionStorage only, never local.
+function fakeSessionStorage() {
+  const map = new Map<string, string>();
+  return {
+    map,
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { map.set(k, v); },
+    removeItem: (k: string) => { map.delete(k); },
+    clear: () => map.clear(), key: () => null, get length() { return map.size; },
+  };
+}
+let sessionFake: ReturnType<typeof fakeSessionStorage>;
+
 describe('api client', () => {
-  beforeEach(() => { tokenStore.clear(); });
+  beforeEach(() => {
+    sessionFake = fakeSessionStorage();
+    vi.stubGlobal('sessionStorage', sessionFake);
+    tokenStore.clear();
+  });
   afterEach(() => { vi.unstubAllGlobals(); tokenStore.clear(); });
 
   it('qs skips empty values', () => {
@@ -17,14 +34,54 @@ describe('api client', () => {
     expect(qs({})).toBe('');
   });
 
-  it('tokens are memory-only (no web storage)', () => {
+  it('DEF-008: access token memory-only, refresh token in sessionStorage only', () => {
     tokenStore.save(tokens('a1', 'r1') as never);
     expect(tokenStore.access).toBe('a1');
-    // jsdom/localStorage must never receive tokens
+    // Only the refresh token is persisted, tab-scoped; access/user never.
+    expect([...sessionFake.map.values()]).toEqual(['r1']);
     const ls = (globalThis as { localStorage?: Storage }).localStorage;
     if (ls) { expect(ls.length).toBe(0); }
     tokenStore.clear();
     expect(tokenStore.access).toBeNull();
+    expect(sessionFake.map.size).toBe(0); // clear/logout wipes stored refresh
+    expect(hasStoredRefreshToken()).toBe(false);
+  });
+
+  it('DEF-008: restoreSession rotates the stored refresh token after F5', async () => {
+    // Simulate reload: memory empty, only sessionStorage survives.
+    sessionFake.map.set('fpa.refresh_token.v1', 'r1');
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      expect(url.endsWith('/auth/refresh')).toBe(true);
+      expect(JSON.parse(init.body as string)).toEqual({ refresh_token: 'r1' });
+      return jsonRes(200, tokens('a2', 'r2'));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(restoreSession()).resolves.toBe(true);
+    expect(tokenStore.access).toBe('a2');
+    expect(tokenStore.user?.username).toBe('qe01');
+    // Rotated token replaces the spent one in storage (replay = reuse).
+    expect([...sessionFake.map.values()]).toEqual(['r2']);
+  });
+
+  it('DEF-008: rejected stored refresh is cleared; network failure keeps it for retry', async () => {
+    sessionFake.map.set('fpa.refresh_token.v1', 'dead');
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      jsonRes(401, { error: { code: 'TOKEN_REUSE_DETECTED', message: 'revoked' } })));
+    await expect(restoreSession()).resolves.toBe(false);
+    expect(sessionFake.map.size).toBe(0);
+    expect(tokenStore.access).toBeNull();
+
+    sessionFake.map.set('fpa.refresh_token.v1', 'r1');
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
+    await expect(restoreSession()).resolves.toBe(false);
+    expect([...sessionFake.map.values()]).toEqual(['r1']); // retry next reload
+  });
+
+  it('DEF-008: restoreSession is a no-op without a stored token', async () => {
+    const fetchMock = vi.fn(async () => jsonRes(200, {}));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(restoreSession()).resolves.toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('attaches bearer token and parses JSON', async () => {
@@ -83,7 +140,11 @@ describe('api client', () => {
 });
 
 describe('logoutSession (item 1: server-side revocation)', () => {
-  beforeEach(() => { tokenStore.clear(); });
+  beforeEach(() => {
+    sessionFake = fakeSessionStorage();
+    vi.stubGlobal('sessionStorage', sessionFake);
+    tokenStore.clear();
+  });
   afterEach(() => { vi.unstubAllGlobals(); tokenStore.clear(); });
 
   it('POSTs {refresh_token} to /auth/logout and clears local tokens', async () => {
@@ -100,6 +161,7 @@ describe('logoutSession (item 1: server-side revocation)', () => {
     expect(tokenStore.access).toBeNull();
     expect(tokenStore.refresh).toBeNull();
     expect(tokenStore.user).toBeNull();
+    expect(sessionFake.map.size).toBe(0); // DEF-008: stored refresh wiped
   });
 
   it('clears local tokens even when the server call fails', async () => {

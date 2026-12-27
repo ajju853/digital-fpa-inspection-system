@@ -8,15 +8,17 @@ import {
 } from '../src/components/ui';
 import { C, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
+import { validCodeParam, validUuidParam } from '../src/lib/deeplink';
 import {
   DefectHistoryRow, fetchDefectHistory, formatDateTime,
 } from '../src/lib/intelligence';
 
 export default function DefectHistory() {
   const params = useLocalSearchParams<{ machine_id?: string; machine_code?: string; checkpoint_code?: string }>();
-  const [machineId, setMachineId] = useState(params.machine_id ?? '');
-  const [checkpoint, setCheckpoint] = useState(params.checkpoint_code ?? '');
-  const [appliedCheckpoint, setAppliedCheckpoint] = useState(params.checkpoint_code ?? '');
+  // SEC-FPA-030: deep-link filters are UUID / bounded-code only.
+  const [machineId, setMachineId] = useState(validUuidParam(params.machine_id) ?? '');
+  const [checkpoint, setCheckpoint] = useState(validCodeParam(params.checkpoint_code));
+  const [appliedCheckpoint, setAppliedCheckpoint] = useState(validCodeParam(params.checkpoint_code));
   const [rows, setRows] = useState<DefectHistoryRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);

@@ -29,17 +29,99 @@ from . import golden_sample_models as _golden_sample_models  # noqa: F401 (regis
 from .routers_golden import router as golden_router
 
 settings = get_settings()
+# SEC-FPA-024: interactive docs / OpenAPI schema are public by default
+# in FastAPI and enumerate the whole API surface; disable in production
+# (UAT/demo keep them). The schema remains available to tests via
+# app.openapi() — only the public routes are removed.
+_docs_enabled = not settings.is_production
 app = FastAPI(title="Digital FPA Inspection Management System API",
               version="1.0.0",
+              docs_url="/docs" if _docs_enabled else None,
+              redoc_url="/redoc" if _docs_enabled else None,
+              openapi_url="/openapi.json" if _docs_enabled else None,
               description="First Piece Approval inspections: machines/QR, 20 checkpoints, "
                           "3-barcode traceability, photo evidence, quality review, reports.")
+# SEC-FPA-032: pinned origins (config, wildcard refused at startup),
+# pinned methods/headers — no "*" anywhere with credentials enabled.
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
-                   allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+                   allow_credentials=True,
+                   allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE",
+                                  "OPTIONS"],
+                   allow_headers=["Authorization", "Content-Type",
+                                  "X-Request-Id", "Idempotency-Key"],
+                   expose_headers=["X-Request-Id", "Location",
+                                   "Retry-After", "Content-Disposition"])
 # Rate limiting (audit finding 4). Registered before request_context
 # below so request_context stays outermost: 429s get X-Request-Id and
 # the security headers. In-memory per-process — see app/rate_limit.py.
 from .rate_limit import RateLimitMiddleware  # noqa: E402
 app.add_middleware(RateLimitMiddleware)
+
+
+class BodySizeLimitMiddleware:
+    """SEC-FPA-025: reject oversized request bodies with 413 before
+    routing/body parsing. Counts streamed bytes too (chunked bodies
+    carry no Content-Length to trust)."""
+
+    def __init__(self, app, max_bytes: int):
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or self.max_bytes <= 0:
+            await self.app(scope, receive, send)
+            return
+        declared = dict(scope.get("headers") or []).get(b"content-length")
+        if declared is not None:
+            try:
+                if int(declared) > self.max_bytes:
+                    await self._reject(scope, send)
+                    return
+            except ValueError:
+                pass
+        received = 0
+        exceeded = False
+
+        async def counting_receive():
+            nonlocal received, exceeded
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body") or b"")
+                if received > self.max_bytes:
+                    exceeded = True
+            return message
+
+        async def guarded_send(message):
+            if exceeded and message["type"] == "http.response.start":
+                await self._reject(scope, send)
+                raise _BodyTooLarge
+            await send(message)
+
+        try:
+            await self.app(scope, counting_receive, guarded_send)
+        except _BodyTooLarge:
+            pass
+
+    async def _reject(self, scope, send):
+        import json as _json
+        body = _json.dumps({"error": {
+            "code": "PAYLOAD_TOO_LARGE",
+            "message": "Request body too large",
+            "details": {"max_bytes": self.max_bytes},
+            "request_id": str(uuid.uuid4())}}).encode()
+        await send({"type": "http.response.start", "status": 413,
+                    "headers": [(b"content-type", b"application/json"),
+                                (b"content-length",
+                                 str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+app.add_middleware(BodySizeLimitMiddleware,
+                   max_bytes=settings.max_request_body_bytes)
 
 
 @app.middleware("http")

@@ -171,6 +171,7 @@ export default function ShopFloorTv() {
                     ? 'tv-grid tv-grid-single' : 'tv-grid'}>
                   {area.machines.map((m) => (
                     <div key={m.machine_code}
+                      title={`${m.machine_code} — ${statusLabel(m.display_status)}`}
                       className={`tv-machine tone-${statusTone(m.display_status)}`}>
                       <b>{m.machine_code}</b>
                       <span>{statusLabel(m.display_status)}</span>
@@ -237,7 +238,7 @@ export default function ShopFloorTv() {
                     : 'source not available yet'}
                   {data.pending_change_triggered_fpa.items.slice(0, 3).map((r, i) => (
                     <span key={`${r.machine_code}-${i}`}>
-                      {' · '}<b>{r.machine_code}</b> {r.status}
+                      {' · '}<b>{r.machine_code}</b> {statusLabel(r.status)}
                     </span>
                   ))}
                 </li>

@@ -14,7 +14,10 @@ from .config import get_settings
 from .database import get_db
 from .deps import (ApiError, created_id_cursor, cursor_page,
                    decode_created_id_cursor, get_current_user,
-                   require_permission, user_permissions)
+                   get_current_user_optional, require_permission,
+                   user_permissions)
+from .security import (DOWNLOAD_URL_TTL_SECONDS, sign_download_url,
+                       verify_download_signature)
 from .routers_master import storage_path
 from .schemas import as_utc, utc_iso
 from .serializers import (area_out, get_setting, grade_out, machine_out,
@@ -833,14 +836,32 @@ def export_download_url(export_id: uuid.UUID,
     e = db.query(models.ReportExport).filter_by(id=export_id, requested_by=user.id).first()
     if not e or e.status != "COMPLETED" or _export_expired(e):
         raise ApiError(404, "NOT_FOUND", "Report export not available")
-    return {"url": f"/api/v1/reports/exports/{e.id}/download", "expires_in_seconds": 900}
+    # SEC-FPA-026: genuinely signed + expiring (was a fictional claim).
+    return {"url": sign_download_url(
+                f"/api/v1/reports/exports/{e.id}/download",
+                f"report-export:{e.id}"),
+            "expires_in_seconds": DOWNLOAD_URL_TTL_SECONDS}
 
 
 @router.get("/reports/exports/{export_id}/download")
 def export_download(export_id: uuid.UUID,
-                    user: models.User = Depends(require_permission("reports:read")),
+                    exp: int | None = None, sig: str | None = None,
+                    user: models.User | None = Depends(
+                        get_current_user_optional),
                     db: Session = Depends(get_db)):
-    e = db.query(models.ReportExport).filter_by(id=export_id, requested_by=user.id).first()
+    # SEC-FPA-026: either an authenticated reports:read owner, or a
+    # valid unexpired signed URL for exactly this export.
+    signed = verify_download_signature(f"report-export:{export_id}",
+                                       exp, sig)
+    if not signed and (user is None or
+                       "reports:read" not in user_permissions(user)):
+        raise ApiError(401, "UNAUTHENTICATED",
+                       "Authentication or a valid signed download URL "
+                       "is required")
+    query = db.query(models.ReportExport).filter_by(id=export_id)
+    if not signed:
+        query = query.filter_by(requested_by=user.id)
+    e = query.first()
     if not e or e.status != "COMPLETED" or not e.object_key or _export_expired(e):
         raise ApiError(404, "NOT_FOUND", "Report export not available")
     path = os.path.join(settings.storage_dir, e.object_key)
@@ -970,6 +991,28 @@ def patch_setting(key: str, body: schemas.SettingPatch,
                 except Exception:
                     raise ApiError(422, "VALIDATION_ERROR", "Invalid barcode regex",
                                    {"fields": {"value": ["invalid regex"]}})
+    # SEC-FPA-006: an Administrator alone must not disable the
+    # four-eyes rule (that re-enables self-approval plant-wide) or
+    # weaken lockout into uselessness. Re-enabling/tightening stays
+    # allowed; disabling needs a company dual-control decision
+    # (docs/SECURITY-DECISIONS.md). Attempts are audited.
+    if key == "review.four_eyes" and body.value is False:
+        audit(db, user, "SETTING_CHANGE_REJECTED", "application_setting",
+              None, before={key: row.value}, after={key: False,
+              "reason": "four_eyes_disable_requires_dual_control"})
+        db.commit()
+        raise ApiError(403, "FORBIDDEN",
+                       "Disabling review.four_eyes requires dual control "
+                       "(Administrator + Quality Manager); it cannot be "
+                       "done by an Administrator alone")
+    if key == "auth.lockout_threshold" and not (3 <= v <= 10):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "auth.lockout_threshold must be between 3 and 10",
+                       {"fields": {"value": ["out of range 3-10"]}})
+    if key == "auth.lockout_minutes" and not (5 <= v <= 1440):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "auth.lockout_minutes must be between 5 and 1440",
+                       {"fields": {"value": ["out of range 5-1440"]}})
     before = row.value
     row.value = body.value
     row.updated_by = user.id
@@ -1007,7 +1050,7 @@ def reference_data(user: models.User = Depends(get_current_user),
                               "published_version": template_version_out(tv)})
     return {"synced_at": utc_iso(utcnow()),
             "areas": [area_out(a, counts.get(a.id, 0)) for a in areas],
-            "machines": [machine_out(db, m, include_qr=True) for m in machines],
+            "machines": [machine_out(db, m, include_qr=True, viewer=user) for m in machines],
             "parts": [part_out(p) for p in parts],
             "grades": [grade_out(db, g) for g in grades],
             "templates": templates}

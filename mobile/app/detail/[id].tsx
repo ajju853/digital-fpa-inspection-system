@@ -1,6 +1,6 @@
 /** Screen 24 — Inspection detail: checkpoints, barcodes, photos, reviews */
 import React, { useCallback, useState } from 'react';
-import { FlatList, Image, Pressable, RefreshControl, Text, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { api, getBase } from '../../src/lib/api';
 import { Inspection } from '../../src/lib/types';
@@ -8,13 +8,18 @@ import { Card, EmptyState, ErrorBox, IconTile, Screen, SectionTitle, Skeleton, S
 import { Icon } from '../../src/components/icons';
 import { C, S } from '../../src/theme';
 import { safeErrorMessage } from '../../src/lib/validate';
+import { AuthImage } from '../../src/components/AuthImage';
+import { validUuidParam } from '../../src/lib/deeplink';
 
 export default function Detail() {
-  const { id } = useLocalSearchParams<{ id: string }>(); const router = useRouter();
+  const params = useLocalSearchParams<{ id: string }>(); const router = useRouter();
+  // SEC-FPA-030: id is interpolated into the API path — UUID only.
+  const id = validUuidParam(params.id);
   const [insp, setInsp] = useState<Inspection | null>(null); const [loading, setLoading] = useState(true);
   const [error, setError] = useState(''); const [base, setBase] = useState('');
   const load = useCallback(async () => {
     setLoading(true); setError(''); setBase(await getBase());
+    if (!id) { setError('Invalid inspection link.'); setLoading(false); return; }
     try { setInsp(await api<Inspection>(`/inspections/${id}`)); }
     catch (e: any) { setError(safeErrorMessage(e)); } finally { setLoading(false); }
   }, [id]);
@@ -29,7 +34,7 @@ export default function Detail() {
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
       ListHeaderComponent={<>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
-          <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4, lineHeight: 27, fontVariant: ['tabular-nums'], flex: 1 }} numberOfLines={2} ellipsizeMode="tail">{insp.inspection_number || insp.id.slice(0, 8)}</Text>
+          <Text style={{ color: C.text, fontSize: 22, fontWeight: '700', letterSpacing: -0.4, lineHeight: 27, fontVariant: ['tabular-nums'], flex: 1 }} numberOfLines={2} ellipsizeMode="tail">{insp.inspection_number || insp.id.slice(0, 8)}</Text>
           <StatusPill status={insp.status} />
         </View>
         <Text style={{ color: C.muted, marginTop: 4, lineHeight: 20 }}>{insp.machine?.name || insp.machine_name || ''}{insp.area_name ? ` · ${insp.area_name}` : ''}{insp.batch_lot ? ` · Lot ${insp.batch_lot}` : ''}{(insp.inspector?.full_name || insp.inspector_name) ? ` · ${insp.inspector?.full_name || insp.inspector_name}` : ''}</Text>
@@ -49,7 +54,7 @@ export default function Detail() {
           {(insp.photos ?? []).map((p) => {
             const uri = p.url ? (p.url.startsWith('http') ? p.url : `${base}${p.url}`) : `${base}/photos/${p.id}/content`;
             return <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={`Open photo, ${p.photo_type}`} style={{ width: '31.5%', minWidth: 48, minHeight: 48 }} onPress={() => router.push({ pathname: '/image-preview', params: { uri, title: p.photo_type } })}>
-              <Image source={{ uri }} style={{ width: '100%', aspectRatio: 1, borderRadius: 14, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} /></Pressable>;
+              <AuthImage uri={uri} style={{ width: '100%', aspectRatio: 1, borderRadius: 14, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} /></Pressable>;
           })}
         </View> : null}
         <SectionTitle style={{ marginTop: S.lg, marginBottom: S.sm }}>Checkpoints</SectionTitle>

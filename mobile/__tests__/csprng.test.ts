@@ -106,7 +106,7 @@ describe('FPA-QA-001 native CSPRNG wiring', () => {
       const raw = asyncStore.__store.get(storage.KEYS.drafts);
       expect(raw).toBeTruthy();
       expect(raw).not.toContain('SECRET_MARKER_native_draft');
-      expect(JSON.parse(raw).v).toBe(2); // encrypted envelope
+      expect(JSON.parse(raw).v).toBe(3); // encrypted AAD-bound envelope (SEC-FPA-031)
       // Master key generated via expo-crypto, stored only in SecureStore.
       expect(secure.__store.size).toBeGreaterThan(0);
       const back = await storage.getJSON(storage.KEYS.drafts, []);

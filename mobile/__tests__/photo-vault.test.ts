@@ -53,8 +53,9 @@ describe('FPA-QA-018: encrypted photo vault', () => {
       'file:///data/app/documents/fpa-photo-vault/photo-uuid-1.enc');
     expect(isVaultUri(vaultUri)).toBe(true);
     const sealed = fs.files.get(vaultUri) as Uint8Array;
-    // IV(16) + MAC(32) + ciphertext; JPEG magic must not appear.
-    expect(sealed.length).toBe(48 + JPEG.length);
+    // 'FPV2' magic + IV(16) + MAC(32) + ciphertext (SEC-FPA-031
+    // identity-bound seal); JPEG magic must not appear.
+    expect(sealed.length).toBe(52 + JPEG.length);
     expect([...sealed]).not.toEqual(expect.arrayContaining([0xff, 0xd8, 0xff, 0xe0]));
     expect(Buffer.from(sealed).includes(Buffer.from(JPEG))).toBe(false);
     // Plaintext cache source removed — vault is the only stored copy.

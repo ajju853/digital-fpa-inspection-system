@@ -61,7 +61,7 @@ export default function Submit() {
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}>
       <IconTile name="send" size={68} iconSize={32} radius={22} />
-      <Text style={{ color: C.text, fontSize: 26, fontWeight: '900', letterSpacing: -0.5, lineHeight: 32, marginTop: S.md }}>Ready to submit?</Text>
+      <Text style={{ color: C.text, fontSize: 26, fontWeight: '700', letterSpacing: -0.5, lineHeight: 32, marginTop: S.md }}>Ready to submit?</Text>
       <Text style={{ color: C.muted, marginTop: 6, lineHeight: 21 }}>Server decides APPROVED / REJECTED / UNDER REVIEW. After submit, results are locked for audit.</Text>
       <Card style={{ marginTop: S.md }}>
         <Text style={{ color: C.text, fontWeight: '800', lineHeight: 21 }} numberOfLines={2} ellipsizeMode="tail">{draft.machine?.name} · {draft.part?.part_number} · Lot {draft.batchLot}</Text>
@@ -71,7 +71,7 @@ export default function Submit() {
         </View>
       </Card>
       {missing.length ? <Card style={{ marginTop: S.md, borderColor: '#FEDF89', backgroundColor: C.amberBg }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alert" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '900', flex: 1 }}>Still missing</Text></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alert" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '700', flex: 1 }}>Still missing</Text></View>
         {missing.map((m) => <Text key={m} style={{ color: C.muted, marginTop: 6, lineHeight: 19 }}>• {m}</Text>)}
       </Card> : null}
       <View style={{ gap: S.sm, marginTop: S.lg }}>

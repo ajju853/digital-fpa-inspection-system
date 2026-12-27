@@ -10,12 +10,16 @@ import { Card, EmptyState, ErrorBox, Field, GhostButton, IconTile, Screen, Skele
 import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
+import { safeParamText, validUuidParam } from '../src/lib/deeplink';
 import { filterMachinesForArea, latestInspectionByMachine, machineFpaStatus } from '../src/lib/machines';
 import { fetchAllPages } from '../src/lib/pagination';
 import { EmptyState as BlockedState } from '../src/components/ui';
 
 export default function Machines() {
-  const { areaId, areaName } = useLocalSearchParams<{ areaId?: string; areaName?: string }>();
+  const params = useLocalSearchParams<{ areaId?: string; areaName?: string }>();
+  // SEC-FPA-030: area filter id is UUID-only; label is bounded text.
+  const areaId = validUuidParam(params.areaId) ?? undefined;
+  const areaName = safeParamText(params.areaName, 80) || undefined;
   const router = useRouter(); const { setDraft, canInspect } = useApp();
   const [machines, setMachines] = useState<Machine[]>([]); const [q, setQ] = useState('');
   const [latestByMachine, setLatestByMachine] = useState<Record<string, Inspection>>({});
@@ -63,7 +67,7 @@ export default function Machines() {
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
       ListHeaderComponent={<>
         {/* Header already says "Machines" — body shows only the area. */}
-        {areaName ? <Text style={{ color: C.text, fontSize: 20, lineHeight: 25, fontWeight: '900', letterSpacing: -0.4, marginBottom: 2 }}>{areaName}</Text> : null}
+        {areaName ? <Text style={{ color: C.text, fontSize: 20, lineHeight: 25, fontWeight: '700', letterSpacing: -0.4, marginBottom: 2 }}>{areaName}</Text> : null}
         <Text style={{ color: C.muted, marginBottom: S.md }}>Tap a machine, or scan its QR label.</Text>
         <Field label="Search" value={q} onChangeText={setQ} placeholder="Machine name or code…" />
         <View style={{ marginBottom: S.md }}><GhostButton title="Scan machine QR instead" icon="qr" onPress={() => router.push('/scan-qr')} /></View>
@@ -79,7 +83,7 @@ export default function Machines() {
             <View style={{ flex: 1 }}>
               {/* Code prominent; full machine name wraps below it
                   (never 1-line truncated) with the whole row width. */}
-              <Text style={{ color: C.text, fontSize: 20, fontWeight: '900', letterSpacing: -0.3, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{item.code || item.name}</Text>
+              <Text style={{ color: C.text, fontSize: 20, fontWeight: '700', letterSpacing: -0.3, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{item.code || item.name}</Text>
               <Text style={{ color: C.muted, fontSize: 14.5, lineHeight: 19, fontWeight: '600', marginTop: 2 }}>
                 {item.code ? item.name : (item.area?.name || item.area_name || '')}
               </Text>

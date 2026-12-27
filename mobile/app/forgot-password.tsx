@@ -68,7 +68,7 @@ export default function ForgotPassword() {
       <View style={{ marginBottom: S.md }}><IconTile name="lock" size={68} iconSize={32} radius={22} /></View>
       {/* Header carries 'Forgot password'; only the done step needs its own heading. */}
       {step === 'done' ? (
-        <Text style={{ color: C.text, fontSize: 25, fontWeight: '900', letterSpacing: -0.4, lineHeight: 31 }}>
+        <Text style={{ color: C.text, fontSize: 25, fontWeight: '700', letterSpacing: -0.4, lineHeight: 31 }}>
           Password reset complete
         </Text>
       ) : null}

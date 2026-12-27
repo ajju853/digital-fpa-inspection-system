@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Defs, LinearGradient as SvgGradient, Stop } from 'react-native-svg';
-import { C, GRAD, GRAD_DANGER, GRAD_HERO, R, S, SHADOW, statusColor, statusLabel, statusTextColor } from '../theme';
+import { C, GRAD, GRAD_DANGER, GRAD_HERO, R, S, SHADOW, statusBg, statusColor, statusLabel, statusTextColor } from '../theme';
 import { Icon, IconName } from './icons';
 import { PasswordRule } from '../lib/password';
 
@@ -32,7 +32,7 @@ export function Card({ children, style, onPress, accessibilityLabel, accessibili
   ) : inner;
 }
 /** Soft-tinted square tile holding an SVG icon — list rows, empty states, headers. */
-export function IconTile({ name, size = 46, iconSize = 23, bg = '#E7F0FE', color = C.primary, radius = 14 }: {
+export function IconTile({ name, size = 46, iconSize = 23, bg = C.primaryTint, color = C.primary, radius = 14 }: {
   name: IconName; size?: number; iconSize?: number; bg?: string; color?: string; radius?: number;
 }) {
   return (
@@ -145,11 +145,11 @@ export function ManualBadge() {
     <View accessible accessibilityLabel="Manually entered barcode"
       style={{
         flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start',
-        backgroundColor: C.amberBg, borderWidth: 1, borderColor: '#FEDF89',
+        backgroundColor: C.amberBg, flexShrink: 0,
         borderRadius: R.pill, paddingHorizontal: 8, paddingVertical: 2,
       }}>
       <Icon name="keyboard" size={12} color={C.amberDark} strokeWidth={2.2} />
-      <Text maxFontSizeMultiplier={1.3} style={{ color: C.amberDark, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.8 }}>MANUAL</Text>
+      <Text maxFontSizeMultiplier={1.3} style={{ color: C.amberDark, fontSize: 10.5, fontWeight: '700', letterSpacing: 0.8 }}>MANUAL</Text>
     </View>
   );
 }
@@ -158,9 +158,9 @@ export function StatusPill({ status }: { status?: string | null }) {
   const col = statusColor(status);
   return (
     <View accessible accessibilityLabel={`Status ${statusLabel(status)}`}
-      style={[styles.pill, { backgroundColor: col + '1A', borderColor: col + '59', flexShrink: 1, maxWidth: '100%' }]}>
+      style={[styles.pill, { backgroundColor: statusBg(status) }]}>
       <View style={[styles.dot, { backgroundColor: col }]} />
-      <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={[styles.pillText, { color: statusTextColor(status) }]}>{statusLabel(status)}</Text>
+      <Text maxFontSizeMultiplier={1.3} style={[styles.pillText, { color: statusTextColor(status) }]}>{statusLabel(status)}</Text>
     </View>
   );
 }
@@ -174,14 +174,14 @@ export function ProgressRing({ done, total, size = 118, dark }: { done: number; 
         <Defs>
           <SvgGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
             <Stop offset="0" stopColor={dark ? '#38BDF8' : C.primary} />
-            <Stop offset="1" stopColor={dark ? '#2DD4BF' : '#0096C7'} />
+            <Stop offset="1" stopColor={dark ? '#2DD4BF' : C.primaryDeep} />
           </SvgGradient>
         </Defs>
-        <Circle cx={size / 2} cy={size / 2} r={r} stroke={dark ? 'rgba(255,255,255,0.16)' : '#E1EAF6'} strokeWidth={11} fill="none" />
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke={dark ? 'rgba(255,255,255,0.16)' : C.border} strokeWidth={11} fill="none" />
         <Circle cx={size / 2} cy={size / 2} r={r} stroke="url(#ringGrad)" strokeWidth={11} fill="none" strokeLinecap="round"
           strokeDasharray={`${circ}`} strokeDashoffset={circ * (1 - pct)} />
       </Svg>
-      <Text style={{ color: dark ? '#fff' : C.text, fontSize: 26, fontWeight: '800', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
+      <Text style={{ color: dark ? '#fff' : C.text, fontSize: 26, fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
         {done}<Text style={{ color: dark ? 'rgba(255,255,255,0.65)' : C.muted, fontSize: 15 }}>/{total}</Text>
       </Text>
       <Text style={{ color: dark ? 'rgba(255,255,255,0.65)' : C.muted, fontSize: 11, fontWeight: '600' }}>completed</Text>
@@ -220,7 +220,7 @@ export function EmptyState({ icon = 'clipboard', title, hint, actionTitle, onAct
   return (
     <View style={[{ alignItems: 'center', padding: S.lg }, style]}>
       <IconTile name={icon} size={68} iconSize={32} radius={22} />
-      <Text style={{ color: C.text, fontSize: 17, fontWeight: '800', letterSpacing: -0.2, textAlign: 'center', marginTop: S.md, maxWidth: 340, lineHeight: 22 }}>{title}</Text>
+      <Text style={{ color: C.text, fontSize: 17, fontWeight: '700', letterSpacing: -0.2, textAlign: 'center', marginTop: S.md, maxWidth: 340, lineHeight: 22 }}>{title}</Text>
       {hint ? <Text style={{ color: C.muted, textAlign: 'center', marginTop: 6, lineHeight: 20, maxWidth: 340 }}>{hint}</Text> : null}
       {actionTitle && onAction ? <View style={{ marginTop: S.md, alignSelf: 'center', width: '100%', minWidth: 180, maxWidth: 280 }}><PrimaryButton size="small" title={actionTitle} onPress={onAction} /></View> : null}
     </View>
@@ -229,7 +229,7 @@ export function EmptyState({ icon = 'clipboard', title, hint, actionTitle, onAct
 export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <View accessible accessibilityLabel={`Error: ${message}`}
-      style={{ backgroundColor: C.ngBg, borderWidth: 1, borderColor: '#FECDCA', borderRadius: R.card, padding: S.md, marginBottom: S.md }}>
+      style={{ backgroundColor: C.ngBg, borderRadius: R.card, padding: S.md, marginBottom: S.md }}>
       <View style={{ flexDirection: 'row', gap: S.sm, alignItems: 'flex-start' }}>
         <Icon name="alert" size={20} color={C.ngDark} />
         <Text style={{ color: C.ngDark, fontWeight: '700', flex: 1, lineHeight: 20 }}>{message}</Text>
@@ -267,21 +267,21 @@ const styles = StyleSheet.create({
     backgroundColor: C.card, borderRadius: R.card, borderWidth: 1, borderColor: C.border,
     padding: S.md, ...SHADOW,
   },
-  sectionTitle: { color: C.text, fontSize: 18, fontWeight: '800', letterSpacing: -0.3, lineHeight: 23, flexShrink: 1 },
+  sectionTitle: { color: C.text, fontSize: 18, fontWeight: '700', letterSpacing: -0.3, lineHeight: 23, flexShrink: 1 },
   primary: {
     minHeight: 58, borderRadius: R.ctrl, alignItems: 'center', justifyContent: 'center',
     paddingHorizontal: S.lg, flexDirection: 'row', gap: 8,
   },
-  primaryText: { color: '#fff', fontSize: 16, fontWeight: '800', letterSpacing: 0.1, flexShrink: 1, textAlign: 'center' },
+  primaryText: { color: '#fff', fontSize: 16, fontWeight: '700', letterSpacing: 0.1, flexShrink: 1, textAlign: 'center' },
   ghost: {
     minHeight: 58, borderRadius: R.ctrl, borderWidth: 1, borderColor: C.border,
     alignItems: 'center', justifyContent: 'center', paddingHorizontal: S.lg,
     flexDirection: 'row', gap: 8,
   },
-  ghostText: { color: C.text, fontSize: 15, fontWeight: '700', flexShrink: 1, textAlign: 'center' },
+  ghostText: { color: C.text, fontSize: 15, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
   primarySmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: 13 },
   ghostSmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: 13 },
-  label: { color: C.muted, fontSize: 12, fontWeight: '800', marginBottom: 6, letterSpacing: 0.8, textTransform: 'uppercase', lineHeight: 16 },
+  label: { color: C.muted, fontSize: 12, fontWeight: '600', marginBottom: 6, letterSpacing: 0.8, textTransform: 'uppercase', lineHeight: 16 },
   input: {
     backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.ctrl,
     color: C.text, fontSize: 16, paddingHorizontal: 16, minHeight: 56,
@@ -290,17 +290,17 @@ const styles = StyleSheet.create({
   error: { color: C.ngDark, fontSize: 13, fontWeight: '600', marginTop: 5 },
   pill: {
     flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',
-    borderWidth: 1, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4,
+    flexShrink: 0, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4,
   },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  pillText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.5, flexShrink: 1 },
-  barTrack: { height: 8, borderRadius: 4, backgroundColor: '#E1EAF6', overflow: 'hidden' },
+  pillText: { fontSize: 11.5, fontWeight: '700', letterSpacing: 0.1, flexShrink: 0 },
+  barTrack: { height: 8, borderRadius: 4, backgroundColor: C.card2, overflow: 'hidden' },
   barFill: { height: 8, borderRadius: 4 },
   skeleton: {
     backgroundColor: C.card, borderRadius: R.card, borderWidth: 1, borderColor: C.border,
     padding: S.md, marginBottom: S.sm, justifyContent: 'center',
   },
-  skeletonBar: { height: 12, borderRadius: 6, backgroundColor: '#E1EAF6' },
+  skeletonBar: { height: 12, borderRadius: 6, backgroundColor: C.card2 },
   offline: {
     backgroundColor: C.amberBg, borderBottomWidth: 1, borderColor: '#FEDF89',
     paddingHorizontal: S.md, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8,

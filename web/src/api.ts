@@ -1,9 +1,17 @@
 import type { TokenResponse, User } from './types';
 
-// Security (docs/SECURITY.md): tokens live ONLY in memory — never localStorage /
-// sessionStorage — so an XSS payload cannot exfiltrate a persisted refresh token.
-// Trade-off: a full page reload requires sign-in again (backend has no httpOnly
-// refresh cookie yet; noted as a follow-up). No secrets in the frontend bundle.
+// Security (docs/SECURITY.md, DEF-008): the ACCESS token lives only in
+// memory. The REFRESH token alone is kept in tab-scoped sessionStorage so
+// F5 / reload restores the session (restoreSession rotates it on load).
+// Never localStorage: sessionStorage dies with the tab, so a shared
+// shop-floor PC does not keep a session after the tab is closed.
+// Trade-off, explicit: an XSS payload CAN read sessionStorage (it cannot
+// read the in-memory access token directly). Mitigations: React escaping,
+// no dangerouslySetInnerHTML, backend refresh rotation + reuse detection
+// (a replayed/stolen-then-reused token revokes the whole family) and
+// logout/password-change revocation. The proper fix is an httpOnly
+// refresh cookie, which needs backend auth changes — see docs/SECURITY.md.
+// No secrets in the frontend bundle.
 const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api/v1';
 
 export class ApiError extends Error {
@@ -17,6 +25,27 @@ let accessToken: string | null = null;
 let refreshToken: string | null = null;
 let currentUser: User | null = null;
 
+const REFRESH_STORAGE_KEY = 'fpa.refresh_token.v1';
+// Storage may be unavailable (privacy mode / non-browser tests): every
+// access is guarded and failure degrades to the old memory-only behaviour
+// (reload requires sign-in), never to a crash or a localStorage fallback.
+function storedRefresh(): string | null {
+  try {
+    return typeof sessionStorage !== 'undefined'
+      ? sessionStorage.getItem(REFRESH_STORAGE_KEY) : null;
+  } catch { return null; }
+}
+function persistRefresh(token: string | null) {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    if (token) sessionStorage.setItem(REFRESH_STORAGE_KEY, token);
+    else sessionStorage.removeItem(REFRESH_STORAGE_KEY);
+  } catch { /* memory-only fallback */ }
+}
+export function hasStoredRefreshToken(): boolean {
+  return !!refreshToken || !!storedRefresh();
+}
+
 export const tokenStore = {
   get access() { return accessToken; },
   get refresh() { return refreshToken; },
@@ -25,9 +54,13 @@ export const tokenStore = {
     accessToken = tokens.access_token;
     refreshToken = tokens.refresh_token;
     currentUser = tokens.user;
+    persistRefresh(tokens.refresh_token); // refresh only, never access/user
   },
   saveUser(user: User) { currentUser = user; },
-  clear() { accessToken = null; refreshToken = null; currentUser = null; },
+  clear() {
+    accessToken = null; refreshToken = null; currentUser = null;
+    persistRefresh(null);
+  },
 };
 
 let onSessionExpired: (() => void) | null = null;
@@ -35,24 +68,46 @@ export function setSessionExpiredHandler(fn: () => void) { onSessionExpired = fn
 
 // Single-flight refresh with rotation: concurrent 401s share one call, and the
 // rotated pair atomically replaces the old one in memory.
-let refreshPromise: Promise<boolean> | null = null;
-async function refreshTokens(): Promise<boolean> {
+type RefreshResult = 'ok' | 'rejected' | 'network';
+let refreshPromise: Promise<RefreshResult> | null = null;
+async function refreshTokens(): Promise<RefreshResult> {
   if (!refreshPromise) {
-    refreshPromise = (async () => {
+    refreshPromise = (async (): Promise<RefreshResult> => {
       const rt = refreshToken;
-      if (!rt) return false;
+      if (!rt) return 'rejected';
       try {
         const res = await fetch(`${BASE}/auth/refresh`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ refresh_token: rt }),
         });
-        if (!res.ok) return false;
+        if (!res.ok) return 'rejected';
         tokenStore.save((await res.json()) as TokenResponse);
-        return true;
-      } catch { return false; } finally { refreshPromise = null; }
+        return 'ok';
+      } catch { return 'network'; } finally { refreshPromise = null; }
     })();
   }
   return refreshPromise;
+}
+
+/**
+ * DEF-008: restore the session after F5/reload from the tab-scoped
+ * stored refresh token. The stored token is ROTATED on use (backend
+ * marks it rotated; replay revokes the family), and the rotated pair
+ * replaces it in sessionStorage via tokenStore.save. A rejected token
+ * (expired/revoked/reused) is cleared so the login page is final; a
+ * network failure keeps the stored token so the next reload can retry
+ * instead of destroying a still-valid session while offline.
+ */
+export async function restoreSession(): Promise<boolean> {
+  if (accessToken) return true;
+  const stored = storedRefresh();
+  if (!stored) return false;
+  refreshToken = stored;
+  const result = await refreshTokens();
+  if (result === 'ok') return true;
+  if (result === 'rejected') tokenStore.clear();
+  else refreshToken = null; // keep stored token for a later retry
+  return false;
 }
 
 async function parseError(res: Response): Promise<ApiError> {
@@ -89,8 +144,11 @@ async function rawRequest(path: string, opts: RequestOpts): Promise<Response> {
     throw new ApiError(0, 'NETWORK_ERROR', 'Cannot reach the server. Check your connection and try again.');
   }
   if (res.status === 401 && opts.retry !== false && !path.startsWith('/auth/')) {
-    if (await refreshTokens()) return rawRequest(path, { ...opts, retry: false });
-    tokenStore.clear(); onSessionExpired?.();
+    const refreshed = await refreshTokens();
+    if (refreshed === 'ok') return rawRequest(path, { ...opts, retry: false });
+    // Only a server rejection ends the session; a network blip during
+    // refresh must not destroy a still-valid stored refresh token.
+    if (refreshed === 'rejected') { tokenStore.clear(); onSessionExpired?.(); }
   }
   return res;
 }
@@ -131,7 +189,8 @@ export async function logoutSession(): Promise<void> {
       try {
         await api('/auth/logout', { method: 'POST', body: { refresh_token: refresh }, retry: false });
       } catch (err) {
-        if (err instanceof ApiError && err.status === 401 && await refreshTokens()) {
+        if (err instanceof ApiError && err.status === 401
+            && await refreshTokens() === 'ok') {
           await api('/auth/logout', {
             method: 'POST',
             body: { refresh_token: tokenStore.refresh },

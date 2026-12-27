@@ -13,8 +13,9 @@ import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { newUuid } from '../src/lib/offlineSync';
-import { persistCapturedPhoto } from '../src/lib/photoVault';
+import { deleteRawPhotoCache, persistCapturedPhoto } from '../src/lib/photoVault';
 import { VaultImage } from '../src/components/VaultImage';
+import { validPhotoType, validReturnTo, validUuidParam } from '../src/lib/deeplink';
 
 export async function compress(uri: string): Promise<string> {
   try {
@@ -23,7 +24,11 @@ export async function compress(uri: string): Promise<string> {
   } catch { return uri; }
 }
 export default function CameraCapture() {
-  const { photoType, checkpointId, returnTo } = useLocalSearchParams<{ photoType?: string; checkpointId?: string; returnTo?: string }>();
+  const params = useLocalSearchParams<{ photoType?: string; checkpointId?: string; returnTo?: string }>();
+  // SEC-FPA-030: allowlist deep-link params before they shape the draft.
+  const photoType = validPhotoType(params.photoType);
+  const checkpointId = validUuidParam(params.checkpointId) ?? undefined;
+  const returnTo = validReturnTo(params.returnTo);
   const { draft, setDraft, t } = useApp(); const router = useRouter();
   const [perm, requestPerm] = useCameraPermissions();
   const cam = useRef<CameraView>(null); const [busy, setBusy] = useState(false);
@@ -40,14 +45,22 @@ export default function CameraCapture() {
     try {
       uri = await persistCapturedPhoto(compressed, clientPhotoId);
     } catch (e: any) {
+      // Photo not saved: remove the plaintext raw/compressed cache
+      // copies too (SEC-FPA-015) — retake starts clean.
+      await deleteRawPhotoCache(rawUri);
+      if (compressed !== rawUri) await deleteRawPhotoCache(compressed);
       setBusy(false);
       showAlert('Photo could not be secured on this device',
         `${safeErrorMessage(e)} Please retake the photo.`);
       return;
     }
+    // SEC-FPA-015: persistCapturedPhoto deletes the compressed copy it
+    // was given, but the ORIGINAL camera/picker cache file is a second
+    // plaintext evidence copy — delete it as well.
+    if (rawUri !== compressed) await deleteRawPhotoCache(rawUri);
     // checkpoint_id links evidence to its checkpoint so a photo_required
     // checkpoint's submit gate can be satisfied from mobile (QA-07).
-    const entry = { uri, photo_type: photoType || 'GENERAL', checkpoint_id: checkpointId || undefined, clientPhotoId };
+    const entry = { uri, photo_type: photoType, checkpoint_id: checkpointId, clientPhotoId };
     let next = { ...draft, photoUris: [...draft.photoUris, entry], updatedAt: Date.now() };
     setDraft(next);
     if (draft.serverId) {

@@ -1,5 +1,5 @@
 /** Screen 23 — Inspection history (cursor pagination, status filter) */
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
@@ -8,13 +8,25 @@ import { Inspection } from '../../src/lib/types';
 import { Card, EmptyState, ErrorBox, GhostButton, IconTile, Screen, Skeleton, StatusPill } from '../../src/components/ui';
 import { offlineDisplayStatus } from '../../src/lib/outbox';
 import { formatDateTimeIST } from '../../src/lib/dates';
+import { dateGroupLabel } from '../../src/lib/format';
 import { Icon } from '../../src/components/icons';
-import { C, S } from '../../src/theme';
+import { C, S, SHADOW } from '../../src/theme';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateIST } from '../../src/lib/dates';
 import { draftLabel } from '../../src/lib/draftLabel';
 
-const FILTERS = ['ALL', 'DRAFT', 'APPROVED', 'REJECTED', 'UNDER_REVIEW'];
+const FILTERS: { value: string; label: string }[] = [
+  { value: 'ALL', label: 'All' },
+  { value: 'DRAFT', label: 'Draft' },
+  { value: 'APPROVED', label: 'Approved' },
+  { value: 'REJECTED', label: 'Rejected' },
+  { value: 'UNDER_REVIEW', label: 'Review' },
+];
+
+type Row =
+  | { type: 'header'; key: string; label: string }
+  | { type: 'item'; key: string; item: Inspection; first: boolean; last: boolean };
+
 export default function History() {
   const router = useRouter(); const { canInspect, drafts, outbox, setDraft } = useApp();
   const [items, setItems] = useState<Inspection[]>([]); const [filter, setFilter] = useState('ALL');
@@ -51,36 +63,68 @@ export default function History() {
     }
   }, []);
   useFocusEffect(useCallback(() => { load(filter); }, [load, filter]));
+  // Consecutive date groups (list arrives newest-first): TODAY /
+  // YESTERDAY / calendar date via dateGroupLabel.
+  const rows = useMemo<Row[]>(() => {
+    const out: Row[] = [];
+    items.forEach((item, idx) => {
+      const label = item.created_at ? dateGroupLabel(item.created_at) : '';
+      const prevLabel = idx && items[idx - 1].created_at ? dateGroupLabel(items[idx - 1].created_at!) : null;
+      const nextLabel = idx + 1 < items.length && items[idx + 1].created_at ? dateGroupLabel(items[idx + 1].created_at!) : null;
+      if (label && label !== prevLabel) out.push({ type: 'header', key: `h-${label}-${item.id}`, label });
+      out.push({ type: 'item', key: item.id, item, first: !label || label !== prevLabel, last: !label || label !== nextLabel });
+    });
+    return out;
+  }, [items]);
   return (
     <Screen>
-      {/* One horizontal scroll row — filters never wrap to two lines. */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0, height: 80 }}
-        contentContainerStyle={{ flexDirection: 'row', gap: 8, padding: S.md, paddingRight: S.lg, alignItems: 'center' }}>
-        {FILTERS.map((f) => (
-          <Pressable key={f} accessibilityRole="button" accessibilityLabel={`Filter ${f.replace('_', ' ')}`} accessibilityState={{ selected: filter === f }} onPress={() => setFilter(f)}
-            style={{ paddingHorizontal: 16, minHeight: 48, justifyContent: 'center', borderRadius: 999, backgroundColor: filter === f ? C.primary : C.card, borderWidth: 1, borderColor: filter === f ? C.primary : C.border }}>
-            <Text style={{ color: filter === f ? '#fff' : C.muted, fontWeight: '800', fontSize: 13 }}>{f.replace('_', ' ')}</Text>
-          </Pressable>))}
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, paddingHorizontal: S.md, paddingTop: S.md }}>
+        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 30, fontWeight: '700', letterSpacing: -0.6, flexShrink: 1 }}>History</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Reset filter to All" onPress={() => setFilter('ALL')}
+          style={({ pressed }) => ({ width: 48, height: 48, minHeight: 48, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.85 : 1, ...SHADOW })}>
+          <Icon name="sliders" size={21} color={filter === 'ALL' ? C.muted : C.primaryDeep} strokeWidth={2} />
+          {filter !== 'ALL' ? <View style={{ position: 'absolute', top: 9, right: 9, width: 8, height: 8, borderRadius: 4, backgroundColor: C.primary }} /> : null}
+        </Pressable>
+      </View>
+      {/* Segmented pill: fits at normal widths, scrolls horizontally
+          (never wraps) when font scaling needs more room. */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }}
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: S.md, paddingVertical: S.md }}>
+        <View style={{ flex: 1, flexDirection: 'row', backgroundColor: C.card2, borderRadius: 999, padding: 4 }}>
+          {FILTERS.map((f) => {
+            const selected = filter === f.value;
+            return (
+              <Pressable key={f.value} accessibilityRole="button" accessibilityLabel={`Filter ${f.label}`} accessibilityState={{ selected }} onPress={() => setFilter(f.value)}
+                style={({ pressed }) => ({ flex: 1, minWidth: 68, minHeight: 48, paddingHorizontal: 10, justifyContent: 'center', alignItems: 'center', borderRadius: 999, backgroundColor: selected ? C.card : 'transparent', opacity: pressed ? 0.85 : 1, ...(selected ? SHADOW : null) })}>
+                <Text style={{ color: selected ? C.text : C.muted, fontWeight: selected ? '800' : '700', fontSize: 13.5 }}>{f.label}</Text>
+              </Pressable>);
+          })}
+        </View>
       </ScrollView>
       {error ? <View style={{ paddingHorizontal: S.md }}><ErrorBox message={error} onRetry={() => load(filter)} /></View> : null}
-      <FlatList data={items} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: S.md, paddingTop: 0, paddingBottom: 104 }}
+      <FlatList data={rows} keyExtractor={(r) => r.key} contentContainerStyle={{ padding: S.md, paddingTop: 0, paddingBottom: 120 }}
         ListHeaderComponent={drafts.length ? (
           <View style={{ marginBottom: S.md }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: S.sm }}>
-              <Text style={{ color: C.text, fontSize: 16, fontWeight: '900', letterSpacing: -0.2 }}>
-                Drafts on this device ({drafts.length})
-              </Text>
-              <GhostButton size="small" title={outbox.length ? `Sync queue (${outbox.length})` : 'Sync queue'} icon="sync"
-                onPress={() => router.push('/offline-drafts')} />
-            </View>
+            <Card accessibilityLabel={`Drafts on this device, ${drafts.length}. Open drafts and sync queue`}
+              onPress={() => router.push('/offline-drafts')}
+              style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, borderColor: '#FEDF89', backgroundColor: C.amberBg }}>
+              <IconTile name="wifiOff" size={44} iconSize={22} bg="#FEF0C7" color={C.amberDark} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2 }}>Drafts on this device ({drafts.length})</Text>
+                <Text style={{ color: C.amberDark, fontWeight: '700', fontSize: 13, marginTop: 2, lineHeight: 18 }}>
+                  {outbox.length ? `${outbox.length} item(s) in the sync queue — tap to review` : 'Not submitted yet — tap to review & sync'}
+                </Text>
+              </View>
+              <Icon name="chevronRight" size={20} color={C.faint} />
+            </Card>
             {drafts.map((d) => (
               <Card key={d.localId} accessibilityLabel={`Resume draft ${draftLabel(d)}`}
                 onPress={() => { setDraft(d); router.push(d.part && d.revision ? '/summary' : '/part-info'); }}
-                style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, borderColor: '#FEDF89', backgroundColor: C.amberBg }}>
-                <IconTile name="wifiOff" size={42} iconSize={21} bg="#FEF0C7" color={C.amberDark} />
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: C.text, fontWeight: '800' }} numberOfLines={2} ellipsizeMode="tail">{draftLabel(d)}</Text>
-                  <Text style={{ color: C.amberDark, fontWeight: '700', fontSize: 12, marginTop: 2 }}>
+                style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48 }}>
+                <IconTile name="clipboard" size={42} iconSize={21} />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={{ color: C.text, fontWeight: '800', lineHeight: 20 }}>{draftLabel(d)}</Text>
+                  <Text style={{ color: C.muted, fontWeight: '600', fontSize: 12.5, marginTop: 2, lineHeight: 17 }}>
                     {offlineDisplayStatus(!!d.queuedSubmit)} · {formatDateTimeIST(d.updatedAt)}
                   </Text>
                 </View>
@@ -88,30 +132,55 @@ export default function History() {
                 <Icon name="chevronRight" size={20} color={C.faint} />
               </Card>
             ))}
-            <Text style={{ color: C.text, fontSize: 16, fontWeight: '900', letterSpacing: -0.2, marginTop: S.sm }}>All inspections</Text>
+            <View style={{ alignSelf: 'flex-start', marginTop: 2 }}>
+              <GhostButton size="small" title={outbox.length ? `Sync queue (${outbox.length})` : 'Sync queue'} icon="sync"
+                onPress={() => router.push('/offline-drafts')} />
+            </View>
           </View>
         ) : null}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => load(filter)} tintColor={C.primary} />}
         onEndReached={() => { if (hasMore && cursor && !loading) load(filter, cursor); }} onEndReachedThreshold={0.4}
         ListEmptyComponent={loading ? <><Skeleton /><Skeleton /><Skeleton /></> : <EmptyState icon="history" title="Nothing here" hint={canInspect ? 'Inspections you create will appear here.' : 'No inspections match this filter.'} actionTitle={canInspect ? 'Start inspection' : undefined} onAction={canInspect ? () => router.push('/scan-qr') : undefined} />}
-        renderItem={({ item }) => (
-          <Card accessibilityLabel={`Open inspection ${item.inspection_number || draftLabel(item as any)}, status ${item.status}`} onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })} style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-            <IconTile name="history" size={44} iconSize={22} />
-            <View style={{ flex: 1 }}>
-              {/* Reference gets the full row width; the pill sits on the
-                  machine line. Sharing one row truncated BOTH at 390px
-                  ("FPA-DEMO-000…" / "APPROV…"), hiding the reference
-                  number the row exists for. */}
-              <Text style={{ color: C.text, fontWeight: '800', fontVariant: ['tabular-nums'] }} numberOfLines={1} ellipsizeMode="tail">{item.inspection_number || draftLabel(item as any)}</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginTop: 4 }}>
-                {/* Machine code (MLD-23), not the long display name: the
-                    name ellipsized away lot + date beside the pill. */}
-                <Text style={{ color: C.muted, fontSize: 13, flex: 1, minWidth: 0 }} numberOfLines={3} ellipsizeMode="tail">{item.machine?.code || item.machine?.name || item.machine_name || ''}{item.batch_lot ? ` · ${item.batch_lot}` : ''}{item.created_at ? ` · ${formatDateIST(item.created_at)}` : ''}</Text>
-                <View style={{ flexShrink: 0 }}><StatusPill status={item.status} /></View>
+        renderItem={({ item: row }) => {
+          if (row.type === 'header') {
+            return <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontWeight: '800', letterSpacing: 1.1, textTransform: 'uppercase', marginTop: S.md, marginBottom: S.sm }}>{row.label}</Text>;
+          }
+          const item = row.item;
+          return (
+            <Pressable accessibilityRole="button" accessibilityLabel={`Open inspection ${item.inspection_number || draftLabel(item as any)}, status ${item.status}`}
+              onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })}
+              style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
+              <View style={{
+                backgroundColor: C.card, borderWidth: 1, borderColor: C.border, padding: S.md,
+                borderTopLeftRadius: row.first ? 22 : 0, borderTopRightRadius: row.first ? 22 : 0,
+                borderBottomLeftRadius: row.last ? 22 : 0, borderBottomRightRadius: row.last ? 22 : 0,
+                borderTopWidth: row.first ? 1 : 0,
+                borderBottomWidth: row.last ? 1 : 0,
+                ...(row.first ? SHADOW : null),
+              }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+                  <IconTile name="history" size={44} iconSize={22} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    {/* ID + pill share the row: ID wraps (flex:1, no
+                        truncation), pill is flexShrink:0 so it never
+                        ellipsizes. */}
+                    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.sm }}>
+                      <Text style={{ color: C.text, fontWeight: '800', fontVariant: ['tabular-nums'], flex: 1, lineHeight: 20 }}>{item.inspection_number || draftLabel(item as any)}</Text>
+                      <View style={{ flexShrink: 0 }}><StatusPill status={item.status} /></View>
+                    </View>
+                    {/* Meta: real fields only — machine code, batch, date.
+                        Checkpoint/photo counts appear only when the list
+                        payload actually carries them (non-empty arrays);
+                        the list endpoint returns them empty, so no count
+                        is invented. */}
+                    <Text style={{ color: C.muted, fontSize: 13, marginTop: 3, lineHeight: 18 }} numberOfLines={3}>{item.machine?.code || item.machine?.name || item.machine_name || ''}{item.batch_lot ? ` · ${item.batch_lot}` : ''}{item.created_at ? ` · ${formatDateIST(item.created_at)}` : ''}{item.checkpoints?.length ? ` · ${item.checkpoints.length} checkpoints` : ''}{item.photos?.length ? ` · ${item.photos.length} photos` : ''}</Text>
+                  </View>
+                  <Icon name="chevronRight" size={20} color={C.faint} />
+                </View>
+                {!row.last ? <View style={{ position: 'absolute', bottom: 0, left: 76, right: 0, height: 1, backgroundColor: C.border }} /> : null}
               </View>
-            </View>
-            <Icon name="chevronRight" size={20} color={C.faint} />
-          </Card>)} />
+            </Pressable>);
+        }} />
     </Screen>
   );
 }

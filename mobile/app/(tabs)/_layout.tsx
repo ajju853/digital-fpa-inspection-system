@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { Tabs, usePathname, useRouter } from 'expo-router';
 import { Icon, IconName } from '../../src/components/icons';
 import { useApp } from '../../src/lib/store';
@@ -13,7 +13,7 @@ const icon = (name: IconName) => ({ color, focused }: any) => (
   <Icon name={name} size={24} color={color} strokeWidth={focused ? 2.1 : 1.8} />
 );
 
-/** Raised circular centre Scan button — the inspector's main action. */
+/** Raised circular centre Scan orb — the inspector's main action. */
 function CentreScanButton({ onPress, accessibilityState }: any) {
   const focused = !!accessibilityState?.selected;
   return (
@@ -25,15 +25,15 @@ function CentreScanButton({ onPress, accessibilityState }: any) {
       })}>
       <LinearGradient colors={[...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
         style={{
-          width: 58, height: 58, borderRadius: 29, marginTop: -22,
+          width: 54, height: 54, borderRadius: 27, marginTop: -19,
           alignItems: 'center', justifyContent: 'center',
           borderWidth: 3, borderColor: C.card,
           shadowColor: C.primary, shadowOpacity: focused ? 0.45 : 0.3,
           shadowRadius: 12, shadowOffset: { width: 0, height: 5 }, elevation: 6,
         }}>
-        <Icon name="qr" size={27} color="#fff" strokeWidth={2} />
+        <Icon name="qr" size={26} color="#fff" strokeWidth={2} />
       </LinearGradient>
-      <Text style={{ color: focused ? C.primary : C.faint, fontSize: 11, fontWeight: '700', marginTop: 2 }}>Scan</Text>
+      <Text style={{ color: focused ? C.primaryDeep : C.faint, fontSize: 11, fontWeight: '600', marginTop: 1 }}>Scan</Text>
     </Pressable>
   );
 }
@@ -50,8 +50,35 @@ export default function TabsLayout() {
     index: 'Home', history: 'History', scan: 'Scan machine QR',
     notifications: 'Alerts', profile: 'Profile', pending: 'Review queue',
   };
+  // Floating frosted pill: absolute, 14pt margin, radius 32. Screens own
+  // their bottom padding so content scrolls clear of / under the pill.
+  const frosted = Platform.OS === 'web'
+    ? { backdropFilter: 'blur(20px) saturate(180%)', WebkitBackdropFilter: 'blur(20px) saturate(180%)' }
+    : {};
   return (
-    <Tabs screenOptions={{ headerStyle: { backgroundColor: C.card }, headerTintColor: C.text, headerTitleStyle: { fontWeight: '800', color: C.text, letterSpacing: -0.2 }, headerShadowVisible: false, tabBarStyle: { backgroundColor: C.card, borderTopColor: C.border, borderTopWidth: 1, height: 60 + Math.max(insets.bottom, 8), paddingBottom: Math.max(insets.bottom, 8), paddingTop: 6, shadowColor: '#0A1B33', shadowOpacity: 0.06, shadowRadius: 12, shadowOffset: { width: 0, height: -4 }, elevation: 8 }, tabBarActiveTintColor: C.primary, tabBarInactiveTintColor: C.faint, tabBarLabelStyle: { fontSize: 11, fontWeight: '700' }, tabBarAllowFontScaling: false, tabBarBadgeStyle: { backgroundColor: C.ng, color: '#fff', fontSize: 10, fontWeight: '800' } }}>
+    <Tabs screenOptions={{
+      // Titles live in-page on tab screens; `title` options stay for
+      // accessibility / document title.
+      headerShown: false,
+      headerStyle: { backgroundColor: C.card }, headerTintColor: C.text,
+      headerTitleStyle: { fontWeight: '700', color: C.text, letterSpacing: -0.2 },
+      headerShadowVisible: false,
+      tabBarStyle: {
+        position: 'absolute', left: 14, right: 14,
+        bottom: Math.max(14, insets.bottom),
+        height: 64, paddingTop: 7, paddingBottom: 7,
+        borderRadius: 32, borderTopWidth: 0,
+        borderWidth: 1, borderColor: C.border,
+        backgroundColor: 'rgba(255,255,255,0.92)',
+        shadowColor: '#0A1B33', shadowOpacity: 0.12, shadowRadius: 24,
+        shadowOffset: { width: 0, height: 8 }, elevation: 10,
+        ...frosted,
+      } as any,
+      tabBarActiveTintColor: C.primaryDeep, tabBarInactiveTintColor: C.faint,
+      tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
+      tabBarAllowFontScaling: false,
+      tabBarBadgeStyle: { backgroundColor: C.ng, color: '#fff', fontSize: 10, fontWeight: '700' },
+    }}>
       {BOTTOM_TABS.map((t) => (
         <Tabs.Screen key={t.name} name={t.name}
           options={{

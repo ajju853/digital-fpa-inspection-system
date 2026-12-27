@@ -40,7 +40,7 @@ ROLES = {
 
 
 def _create_user(client, tokens, username, role="INSPECTOR",
-                 password="E2ePass@123"):
+                 password="E2ePass@1234"):
     r = client.post("/api/v1/users", headers=auth(tokens, "admin"), json={
         "username": username, "full_name": f"E2E {username}",
         "password": password, "roles": [role]})
@@ -48,7 +48,7 @@ def _create_user(client, tokens, username, role="INSPECTOR",
     return r.json()
 
 
-def _raw_login(client, username, password="E2ePass@123"):
+def _raw_login(client, username, password="E2ePass@1234"):
     return client.post("/api/v1/auth/login",
                        json={"username": username, "password": password})
 
@@ -151,22 +151,22 @@ def test_must_change_password_blocks_data_until_changed(client, tokens):
 
     # Wrong current password does not clear the flag.
     bad = client.post("/api/v1/auth/change-password", headers=headers, json={
-        "current_password": "WrongPass@999", "new_password": "NewPass@456"})
+        "current_password": "WrongPass@999", "new_password": "NewPass@4567"})
     assert bad.status_code == 422, bad.text
     assert client.get("/api/v1/machines", headers=headers).status_code == 403
 
     # Correct change-password is reachable and clears the flag.
     changed = client.post("/api/v1/auth/change-password", headers=headers,
-                          json={"current_password": "E2ePass@123",
-                                "new_password": "NewPass@456"})
+                          json={"current_password": "E2ePass@1234",
+                                "new_password": "NewPass@4567"})
     assert changed.status_code == 200, changed.text
 
     # All pre-change refresh tokens are revoked.
     assert _refresh(client, refreshed.json()["refresh_token"]).status_code == 401
 
     # Old password dead, new password works, data routes open.
-    assert _raw_login(client, "e2e_mcp", "E2ePass@123").status_code == 401
-    relogin = _raw_login(client, "e2e_mcp", "NewPass@456")
+    assert _raw_login(client, "e2e_mcp", "E2ePass@1234").status_code == 401
+    relogin = _raw_login(client, "e2e_mcp", "NewPass@4567")
     assert relogin.status_code == 200, relogin.text
     assert relogin.json()["user"]["must_change_password"] is False
     ok = client.get("/api/v1/machines",
@@ -200,7 +200,7 @@ def test_expired_access_token_401_token_expired(client, tokens):
 # ------------------------------------------------------------- refresh rotation
 def test_refresh_rotation_chain_and_reuse_kills_family(client, tokens):
     _create_user(client, tokens, "e2e_rotate")
-    session_a = login(client, "e2e_rotate", password="E2ePass@123")
+    session_a = login(client, "e2e_rotate", password="E2ePass@1234")
     r_b = _refresh(client, session_a["refresh_token"])
     assert r_b.status_code == 200, r_b.text
     session_b = r_b.json()
@@ -219,7 +219,7 @@ def test_refresh_rotation_chain_and_reuse_kills_family(client, tokens):
 
 def test_expired_refresh_token_401(client, tokens):
     _create_user(client, tokens, "e2e_refresh_exp")
-    session = login(client, "e2e_refresh_exp", password="E2ePass@123")
+    session = login(client, "e2e_refresh_exp", password="E2ePass@1234")
     # Age the stored refresh token past its expiry (isolated test DB).
     from app.database import SessionLocal
     from app import models
@@ -243,8 +243,8 @@ def test_logout_revokes_own_session_only(client, tokens):
     """Web + mobile semantics: two independent sessions, logout of one
     kills only its refresh family; the other session keeps working."""
     _create_user(client, tokens, "e2e_two_sessions")
-    web = login(client, "e2e_two_sessions", password="E2ePass@123")
-    mobile = login(client, "e2e_two_sessions", password="E2ePass@123")
+    web = login(client, "e2e_two_sessions", password="E2ePass@1234")
+    mobile = login(client, "e2e_two_sessions", password="E2ePass@1234")
     out = client.post("/api/v1/auth/logout",
                       headers=_bearer(web["access_token"]),
                       json={"refresh_token": web["refresh_token"]})
@@ -283,7 +283,7 @@ def test_brute_force_lockout_rejects_correct_password(client, tokens):
     for _ in range(5):  # seeded auth.lockout_threshold = 5
         assert _raw_login(client, "e2e_lockout",
                           "WrongPass@999").status_code == 401
-    locked = _raw_login(client, "e2e_lockout", "E2ePass@123")
+    locked = _raw_login(client, "e2e_lockout", "E2ePass@1234")
     assert locked.status_code == 401, locked.text
     assert "locked" in locked.json()["error"]["message"].lower()
 
@@ -344,12 +344,12 @@ def test_malformed_signed_jwt_claims_401_not_500(client, tokens):
 # ------------------------------------------------------- deactivation / revoke
 def test_deactivated_user_cannot_login_refresh_or_use_access(client, tokens):
     user = _create_user(client, tokens, "e2e_deactivated")
-    session = login(client, "e2e_deactivated", password="E2ePass@123")
+    session = login(client, "e2e_deactivated", password="E2ePass@1234")
     r = client.post(f"/api/v1/users/{user['id']}/deactivate",
                     headers=auth(tokens, "admin"))
     assert r.status_code == 200, r.text
     assert _raw_login(client, "e2e_deactivated",
-                      "E2ePass@123!9").status_code == 401
+                      "E2ePass@12344!9").status_code == 401
     assert _refresh(client, session["refresh_token"]).status_code == 401
     me = client.get("/api/v1/auth/me",
                     headers=_bearer(session["access_token"]))
@@ -363,10 +363,10 @@ def test_change_password_revokes_all_sessions(client, tokens):
     changed = client.post(
         "/api/v1/auth/change-password",
         headers=_bearer(first["access_token"]),
-        json={"current_password": "E2ePass@123",
-              "new_password": "NewPass@456"})
+        json={"current_password": "E2ePass@1234",
+              "new_password": "NewPass@4567"})
     assert changed.status_code == 200, changed.text
     assert _refresh(client, first["refresh_token"]).status_code == 401
     assert _refresh(client, second["refresh_token"]).status_code == 401
     assert _raw_login(client, "e2e_pw_revoke",
-                      "NewPass@456").status_code == 200
+                      "NewPass@4567").status_code == 200

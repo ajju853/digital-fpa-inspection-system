@@ -15,20 +15,52 @@ import {
 import { fillTrendDays, istWindowStartISO } from '../dates';
 import { inspectionsPath } from '../listFilters';
 import type { AgingRow, DashboardSummary, ParetoRow } from '../types';
+import './dashboard.css';
 
 const C = { ok: '#079455', ng: '#E5484D', warn: '#DC8A03', primary: '#0B5CE6', teal: '#00A88F', slate: '#8496AD' };
 /** Indian digit grouping for counts (1,00,000), matching the IST dates. */
 const num = (v: number) => v.toLocaleString('en-IN');
 const tooltipStyle = { borderRadius: 12, border: '1px solid #D9E2EE', boxShadow: '0 14px 30px -14px rgba(10,27,51,.22)', fontSize: 13, color: '#0A1B33' };
 
-function Kpi({ icon, label, value, sub, tint, color, delay, onClick }: {
+/** Tiny spline sparkline. Callers pass a series built only from the real
+ *  d.trend rows and omit it entirely when there are fewer than 2 points —
+ *  never zero-filled or invented data. */
+function Sparkline({ points, color }: { points: number[]; color: string }) {
+  const w = 96, h = 34, pad = 3;
+  const max = Math.max(...points, 1);
+  const xy = points.map((v, i) => [
+    pad + (i / (points.length - 1)) * (w - pad * 2),
+    h - pad - (v / max) * (h - pad * 2),
+  ] as const);
+  // Catmull-Rom -> cubic Bezier for a smooth spline through every point.
+  const line = xy.map(([x, y], i) => {
+    if (i === 0) return `M${x.toFixed(1)},${y.toFixed(1)}`;
+    const [px, py] = xy[i - 1];
+    const [nx, ny] = xy[Math.min(i + 1, xy.length - 1)];
+    const [qx, qy] = xy[Math.max(i - 2, 0)];
+    return `C${(px + (x - qx) / 6).toFixed(1)},${(py + (y - qy) / 6).toFixed(1)} ${(x - (nx - px) / 6).toFixed(1)},${(y - (ny - py) / 6).toFixed(1)} ${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  const [lx, ly] = xy[xy.length - 1];
+  return (
+    <svg className="dash-spark" viewBox={`0 0 ${w} ${h}`} aria-hidden="true" focusable="false">
+      <path d={`${line} L${lx.toFixed(1)},${h} L${xy[0][0].toFixed(1)},${h} Z`} fill={color} opacity={0.12} stroke="none" />
+      <path d={line} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+      <circle cx={lx} cy={ly} r={2.6} fill={color} />
+    </svg>
+  );
+}
+
+function Kpi({ icon, label, value, sub, tint, color, delay, spark, onClick }: {
   icon: string; label: string; value: string; sub: React.ReactNode; tint: string; color: string; delay: number;
-  onClick: () => void;
+  spark?: number[]; onClick: () => void;
 }) {
   return (
-    <button type="button" className="kpi" onClick={onClick} aria-label={`${label}: ${value}. View filtered inspections`}
+    <button type="button" className="kpi dash-kpi" onClick={onClick} aria-label={`${label}: ${value}. View filtered inspections`}
       style={{ ['--kpi-tint' as string]: tint, ['--kpi-color' as string]: color, animationDelay: `${delay}ms` }}>
-      <div className="kpi-icon"><Icon name={icon} size={21} /></div>
+      <div className="kpi-top">
+        <div className="kpi-icon"><Icon name={icon} size={21} /></div>
+        {spark && spark.length >= 2 && <Sparkline points={spark} color={color} />}
+      </div>
       <div className="kpi-label">{label}</div>
       <div className="kpi-value" style={value.length > 7 ? { fontSize: 24, overflowWrap: 'anywhere' } : undefined}>{value}</div>
       <div className="kpi-sub">{sub}</div>
@@ -57,11 +89,20 @@ export default function Dashboard() {
   const pareto = useQuery({ queryKey: ['pareto', range], queryFn: () => api<ParetoRow[]>(`/dashboard/ng-pareto${params}`), placeholderData: keepPreviousData });
   const aging = useQuery({ queryKey: ['aging'], queryFn: () => api<AgingRow[]>('/dashboard/aging') });
 
-  if (summary.isLoading) return <><PageHead title="Quality Dashboard" sub="Loading live quality data…" /><SkeletonCards /><div className="card"><SkeletonRows rows={5} /></div></>;
+  if (summary.isLoading) return <><PageHead title="Quality Dashboard" sub="Loading live quality data…" /><SkeletonCards /><div className="card dash-card"><SkeletonRows rows={5} /></div></>;
   if (summary.isError) return <ErrorState error={summary.error} onRetry={() => summary.refetch()} />;
   const d = summary.data!;
   const s = d.by_status;
   const pending = (s.UNDER_REVIEW ?? 0) + (s.PENDING ?? 0) + (s.SUBMITTED ?? 0);
+  const decided = (s.APPROVED ?? 0) + (s.REJECTED ?? 0);
+  // Sparklines come only from the real trend rows the API returned; with
+  // fewer than 2 points they are omitted rather than padded/invented.
+  const spark = d.trend.length >= 2 ? {
+    total: d.trend.map((t) => t.total),
+    approved: d.trend.map((t) => t.by_status.APPROVED ?? 0),
+    rejected: d.trend.map((t) => t.by_status.REJECTED ?? 0),
+    pending: d.trend.map((t) => (t.by_status.UNDER_REVIEW ?? 0) + (t.by_status.PENDING ?? 0) + (t.by_status.SUBMITTED ?? 0)),
+  } : null;
   // Zero-fill days with no inspections so the axis spans the full window
   // through today instead of ending at the last day that has data.
   const trend = fillTrendDays(d.trend, range === 'all' ? null : Number(range)).map((t) => ({
@@ -92,35 +133,37 @@ export default function Dashboard() {
         title={`Quality Dashboard`}
         sub={`Welcome, ${user?.full_name?.split(' ')[0] ?? 'there'} — live First Piece Approval performance across all areas.`}
         actions={
-          <div className="chip-row" role="group" aria-label="Date range">
-            {([['7', 'Last 7 days'], ['30', 'Last 30 days'], ['all', 'All time']] as const).map(([v, l]) => (
-              <button type="button" key={v} aria-pressed={range === v} className={`chip ${range === v ? 'active' : ''}`} onClick={() => setRange(v)}>{l}</button>
+          <div className="dash-segmented" role="group" aria-label="Date range">
+            {([['7', '7 days', 'Last 7 days'], ['30', '30 days', 'Last 30 days'], ['all', 'All', 'All time']] as const).map(([v, l, aria]) => (
+              <button type="button" key={v} aria-label={aria} aria-pressed={range === v} className={range === v ? 'active' : ''} onClick={() => setRange(v)}>{l}</button>
             ))}
           </div>
         }
       />
 
-      <div className="kpi-grid" aria-busy={summary.isPlaceholderData} style={summary.isPlaceholderData ? { opacity: 0.55, transition: 'opacity .2s' } : undefined}>
-        <Kpi icon="clipboard" label="Total Inspections" value={num(d.total)} delay={0}
+      <div className="kpi-grid dash-kpi-grid" aria-busy={summary.isPlaceholderData} style={summary.isPlaceholderData ? { opacity: 0.55, transition: 'opacity .2s' } : undefined}>
+        <Kpi icon="clipboard" label="Total Inspections" value={num(d.total)} delay={0} spark={spark?.total}
           tint="#E4EEFD" color="#0B5CE6" onClick={() => navigate(inspectionsPath(undefined, kpiCreatedFrom))}
-          sub={<>{num(d.by_area.reduce((a, x) => a + x.total, 0))} across {d.by_area.length} production areas</>} />
-        <Kpi icon="check" label="Approved" value={num(s.APPROVED ?? 0)} delay={70}
+          sub={<>{range === 'all' ? 'All time' : `Last ${range} days`} · {d.by_area.length} production areas</>} />
+        <Kpi icon="check" label="Approved" value={num(s.APPROVED ?? 0)} delay={70} spark={spark?.approved}
           tint="#E4F4EC" color="#079455" onClick={() => navigate(inspectionsPath('APPROVED', kpiCreatedFrom))}
-          sub={<>Approval rate <b>{pct(d.approval_rate)}</b> of decided</>} />
-        <Kpi icon="x" label="Rejected" value={num(s.REJECTED ?? 0)} delay={140}
+          sub={decided > 0
+            ? <><b className="dash-rate">{pct((s.APPROVED ?? 0) / decided)} rate</b> of {num(decided)} decided</>
+            : <>No decided inspections yet</>} />
+        <Kpi icon="x" label="Rejected" value={num(s.REJECTED ?? 0)} delay={140} spark={spark?.rejected}
           tint="#FCEBEC" color="#E5484D" onClick={() => navigate(inspectionsPath('REJECTED', kpiCreatedFrom))}
           sub={<>{num(d.ok_vs_ng.NG)} NG checkpoint verdicts recorded</>} />
-        <Kpi icon="clock" label="Pending / In Review" value={num(pending)} delay={210}
+        <Kpi icon="clock" label="Pending / In Review" value={num(pending)} delay={210} spark={spark?.pending}
           tint="#FBF0DA" color="#DC8A03" onClick={() => navigate(inspectionsPath('UNDER_REVIEW,PENDING,SUBMITTED', kpiCreatedFrom))}
-          sub={<>{num(s.UNDER_REVIEW ?? 0)} under review · {num(s.DRAFT ?? 0)} drafts open</>} />
+          sub={<>{num(s.PENDING ?? 0)} pending · {num(s.UNDER_REVIEW ?? 0)} under review · {num(s.SUBMITTED ?? 0)} submitted</>} />
       </div>
 
-      <div className="grid-main">
+      <div className="grid-main dash-bento">
         <div className="stack">
-          <div className="card">
+          <div className="card dash-card">
             <div className="card-head" style={{ flexWrap: 'wrap' }}>
               <div><h2>Inspection Trends</h2><div className="sub">Daily volume by outcome ({range === 'all' ? 'all time' : `last ${range} days`})</div></div>
-              <div className="right chip-row">
+              <div className="right dash-legend">
                 <span className="pill pill-ok"><i className="pill-dot" />Approved</span><span className="pill pill-ng"><i className="pill-dot" />Rejected</span><span className="pill pill-warn"><i className="pill-dot" />Under Review</span>
               </div>
             </div>
@@ -132,29 +175,33 @@ export default function Dashboard() {
                     <defs>
                       <linearGradient id="gOk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={C.ok} stopOpacity={0.35} /><stop offset="1" stopColor={C.ok} stopOpacity={0.02} /></linearGradient>
                       <linearGradient id="gNg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={C.ng} stopOpacity={0.3} /><stop offset="1" stopColor={C.ng} stopOpacity={0.02} /></linearGradient>
+                      <linearGradient id="gWarn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={C.warn} stopOpacity={0.28} /><stop offset="1" stopColor={C.warn} stopOpacity={0.02} /></linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 6" stroke="#E1EAF4" vertical={false} />
+                    <CartesianGrid strokeDasharray="2 6" stroke="#DCE6F2" vertical={false} />
                     <XAxis dataKey="date" tickFormatter={(v: string) => v.slice(0, 5)} tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} minTickGap={28} />
                     <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
                     <Tooltip contentStyle={tooltipStyle} />
-                    <Area type="monotone" dataKey="Approved" stroke={C.ok} strokeWidth={2.6} fill="url(#gOk)" />
-                    <Area type="monotone" dataKey="Rejected" stroke={C.ng} strokeWidth={2.6} fill="url(#gNg)" />
-                    <Area type="monotone" dataKey="Under Review" stroke={C.warn} strokeWidth={2.2} fill="rgba(220,138,3,.09)" />
+                    <Area type="monotone" dataKey="Approved" stroke={C.ok} strokeWidth={2.6} fill="url(#gOk)" dot={false} activeDot={{ r: 4 }} />
+                    <Area type="monotone" dataKey="Rejected" stroke={C.ng} strokeWidth={2.6} fill="url(#gNg)" dot={false} activeDot={{ r: 4 }} />
+                    <Area type="monotone" dataKey="Under Review" stroke={C.warn} strokeWidth={2.2} fill="url(#gWarn)" dot={false} activeDot={{ r: 4 }} />
                   </AreaChart>
                 </ResponsiveContainer>
               )}
           </div>
 
-          <div className="card">
+          <div className="card dash-card">
             <div className="card-head">
               <div><h2>Area Performance</h2><div className="sub">Moulding vs Assembly vs Firewall outcomes</div></div>
+              <div className="right dash-legend">
+                <span className="pill pill-ok"><i className="pill-dot" />Approved</span><span className="pill pill-warn"><i className="pill-dot" />Under Review</span><span className="pill pill-ng"><i className="pill-dot" />Rejected</span>
+              </div>
             </div>
             {!areaHasData
               ? <EmptyState icon="factory" title="No area activity yet" hint="Area outcomes appear once inspections are submitted in Moulding, Assembly or Firewall." />
               : (<>
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={areaBars} margin={{ top: 8, right: 12, left: -14, bottom: 0 }} barCategoryGap="32%">
-                <CartesianGrid strokeDasharray="3 6" stroke="#E1EAF4" vertical={false} />
+                <CartesianGrid strokeDasharray="2 6" stroke="#DCE6F2" vertical={false} />
                 <XAxis dataKey="name" tick={{ fontSize: 12.5, fill: '#54677F' }} axisLine={false} tickLine={false} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
                 <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(11,92,230,.055)' }} />
@@ -171,7 +218,7 @@ export default function Dashboard() {
             </>)}
           </div>
 
-          <div className="card">
+          <div className="card dash-card">
             <div className="card-head">
               <div><h2>NG Pareto — Top Failing Checkpoints</h2><div className="sub">Where defects concentrate; cumulative share line</div></div>
             </div>
@@ -182,7 +229,7 @@ export default function Dashboard() {
                 : (
                   <ResponsiveContainer width="100%" height={250}>
                     <ComposedChart data={paretoData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 6" stroke="#E1EAF4" vertical={false} />
+                      <CartesianGrid strokeDasharray="2 6" stroke="#DCE6F2" vertical={false} />
                       <XAxis dataKey="code" tick={{ fontSize: 12, fill: '#54677F' }} axisLine={false} tickLine={false} minTickGap={4} />
                       <YAxis yAxisId="l" allowDecimals={false} tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
                       <YAxis yAxisId="r" orientation="right" domain={[0, 100]} unit="%" tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
@@ -198,7 +245,7 @@ export default function Dashboard() {
         </div>
 
         <div className="stack">
-          <div className="card">
+          <div className="card dash-card">
             <div className="card-head"><div><h2>Outcome Mix</h2><div className="sub">Approval at a glance</div></div></div>
             {donut.length === 0
               ? <EmptyState icon="chart" title="No data yet" hint="Submit the first inspection to light up this chart." />
@@ -213,14 +260,14 @@ export default function Dashboard() {
                         <Tooltip contentStyle={tooltipStyle} />
                       </PieChart>
                     </ResponsiveContainer>
-                    <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+                    <div className="dash-donut-center">
                       {d.approval_rate === null || d.approval_rate === undefined ? (<>
-                        <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: '-.03em' }}>{num(d.total)}</div>
-                        <div className="small muted" style={{ fontWeight: 650 }}>TOTAL</div>
+                        <div className="dash-donut-value">{num(d.total)}</div>
+                        <div className="dash-donut-label">TOTAL</div>
                         <div className="small muted">inspections</div>
                       </>) : (<>
-                        <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: '-.03em' }}>{pct(d.approval_rate)}</div>
-                        <div className="small muted" style={{ fontWeight: 650 }}>APPROVED</div>
+                        <div className="dash-donut-value">{pct(d.approval_rate)}</div>
+                        <div className="dash-donut-label">APPROVED</div>
                         <div className="small muted">of decided</div>
                       </>)}
                     </div>
@@ -230,26 +277,26 @@ export default function Dashboard() {
                       <span style={{ width: 11, height: 11, borderRadius: 4, background: x.color, flex: '0 0 auto' }} />
                       <span style={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>{x.name}</span>
                       <span className="num" style={{ marginLeft: 'auto', fontWeight: 750, flexShrink: 0 }}>{num(x.value)}</span>
-                      <span className="muted small num">{d.total ? `${Math.round((x.value / d.total) * 100)}%` : ''}</span>
+                      <span className="muted small num dash-breakdown-pct">{d.total ? `${((x.value / d.total) * 100).toFixed(1)}%` : ''}</span>
                     </div>
                   ))}
                 </>
               )}
             <div style={{ marginTop: 16 }}>
               <div className="mini-row" style={{ borderBottom: 'none', paddingBottom: 4 }}>
-                <span className="small muted" style={{ fontWeight: 700 }}>CHECKPOINT VERDICTS</span>
-                <span className="small num" style={{ marginLeft: 'auto' }}><b style={{ color: C.ok }}>{num(d.ok_vs_ng.OK)} OK</b> · <b style={{ color: C.ng }}>{num(d.ok_vs_ng.NG)} NG</b></span>
+                <span className="small muted" style={{ fontWeight: 700 }}>Checkpoint Verdicts</span>
+                <span className="small num" style={{ marginLeft: 'auto' }}><b style={{ color: C.ok }}>{num(d.ok_vs_ng.OK)} OK{okTotal > 0 ? ` (${pct(d.ok_vs_ng.OK / okTotal)})` : ''}</b> · <b style={{ color: C.ng }}>{num(d.ok_vs_ng.NG)} NG{okTotal > 0 ? ` (${pct(d.ok_vs_ng.NG / okTotal)})` : ''}</b></span>
               </div>
-              <div className="bar-track" style={{ display: 'flex' }}>
+              <div className="dash-okng" role="img" aria-label={okTotal > 0 ? `${num(d.ok_vs_ng.OK)} OK and ${num(d.ok_vs_ng.NG)} NG checkpoint verdicts` : 'No checkpoint verdicts yet'}>
                 {okTotal > 0 && <>
-                  <div style={{ width: `${(d.ok_vs_ng.OK / okTotal) * 100}%`, background: C.ok, transition: 'width .7s' }} />
+                  <div style={{ width: `${(d.ok_vs_ng.OK / okTotal) * 100}%`, background: C.ok }} />
                   <div style={{ flex: 1, background: C.ng }} />
                 </>}
               </div>
             </div>
           </div>
 
-          <div className="card">
+          <div className="card dash-card">
             <div className="card-head">
               <div><h2>Review Aging</h2><div className="sub">Oldest open decisions first</div></div>
               {can(user, 'inspections:review') && <Link className="right small" to="/reviews" style={{ fontWeight: 700 }}>Open queue →</Link>}
@@ -271,7 +318,7 @@ export default function Dashboard() {
                 ))}
           </div>
 
-          <div className="card">
+          <div className="card dash-card">
             <div className="card-head">
               <div><h2>Recent Activity</h2><div className="sub">Latest inspections</div></div>
               <Link className="right small section-link" to="/inspections" style={{ fontWeight: 700 }}>View all →</Link>
@@ -293,7 +340,7 @@ export default function Dashboard() {
               ))}
           </div>
 
-          <div className="card">
+          <div className="card dash-card">
             <div className="card-head"><div><h2>Top Machines</h2><div className="sub">By inspection volume</div></div></div>
             {d.by_machine.length === 0
               ? <p className="muted small" style={{ margin: 0 }}>No machine activity yet.</p>

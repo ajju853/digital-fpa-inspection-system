@@ -5,9 +5,14 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { EmptyState, GhostButton, Screen } from '../src/components/ui';
 import { C, S } from '../src/theme';
 import { VaultImage } from '../src/components/VaultImage';
+import { isAllowedPreviewUri, safeParamText } from '../src/lib/deeplink';
 
 export default function ImagePreview() {
-  const { uri, title } = useLocalSearchParams<{ uri?: string; title?: string }>();
+  const params = useLocalSearchParams<{ uri?: string; title?: string }>();
+  // SEC-FPA-030: deep-link params are untrusted — only vault/cache/API
+  // images may be previewed, never an arbitrary file or third-party URL.
+  const uri = isAllowedPreviewUri(params.uri) ? params.uri : undefined;
+  const title = safeParamText(params.title, 80);
   const router = useRouter(); const [zoomed, setZoomed] = useState(false);
   const { width, height } = useWindowDimensions();
   if (!uri) return <Screen><EmptyState icon="image" title="No image" actionTitle="Go back" onAction={() => router.back()} /></Screen>;

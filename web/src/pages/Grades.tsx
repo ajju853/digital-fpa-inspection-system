@@ -88,7 +88,7 @@ export default function Grades() {
                         : g.reference_photos.map((p) => (
                           <div className="mini-row" key={p.id}>
                             <span className="feed-dot info" style={{ width: 32, height: 32 }}><Icon name="camera" size={15} /></span>
-                            <span className="small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.caption ?? `Grade ${g.code} reference photo`}</span>
+                            <span className="small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: 1 }}>{p.caption ?? `Grade ${g.code} reference photo`}</span>
                             {manage && (
                               <button type="button" className="btn btn-sm btn-ghost" style={{ marginLeft: 'auto' }} aria-label={`Remove Grade ${g.code} reference photo`}
                                 disabled={removePhoto.isPending}

@@ -128,6 +128,9 @@ def test_flow2_multiple_mandatory_ng_all_reasons_one_queue_entry(
         "CP-07": {"result_value": "NG", "remark": "DEMO: short shot"}})
     version = _grade_barcodes(client, tokens, insp, version)
     attach_barcode_photos(client, auth(tokens, "inspector01"), insp["id"])
+    # DEF-002: every NG checkpoint needs its own READY checkpoint photo.
+    _attach_checkpoint_photo(client, tokens, insp, "CP-03")
+    _attach_checkpoint_photo(client, tokens, insp, "CP-07")
     resp = _submit(client, tokens, insp, version)
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"] == "REJECTED"
@@ -279,7 +282,7 @@ def test_flow2_ng_photo_required_configured_blocks_until_photo(
     # NG + remark but no checkpoint photo -> 422; photo unblocks.
     insp = _draft(client, tokens, "MLD-11")
     version = _complete(client, tokens, insp, ng_code="CP-09",
-                        ng_remark="DEMO: crack near gate")
+                        ng_remark="DEMO: crack near gate", ng_photo=False)
     db = SessionLocal()
     try:
         row = db.query(models.Inspection).filter_by(

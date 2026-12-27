@@ -92,7 +92,7 @@ export default function MachineHealthScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
               <IconTile name="factory" size={56} iconSize={28} radius={18} bg={m.bg} color={m.textColor} />
               <View style={{ flex: 1 }}>
-                <Text style={{ color: C.text, fontSize: 20, fontWeight: '900', letterSpacing: -0.3 }} numberOfLines={2}>
+                <Text style={{ color: C.text, fontSize: 20, fontWeight: '700', letterSpacing: -0.3 }} numberOfLines={2}>
                   {selected.machine_code ?? 'Machine'}
                 </Text>
                 <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18 }} numberOfLines={2}>
@@ -100,7 +100,7 @@ export default function MachineHealthScreen() {
                 </Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>
-                <Text style={{ color: insufficient ? C.muted : m.textColor, fontSize: 34, fontWeight: '900', letterSpacing: -0.5 }}>
+                <Text style={{ color: insufficient ? C.muted : m.textColor, fontSize: 34, fontWeight: '700', letterSpacing: -0.5 }}>
                   {scoreLabel(selected.score)}
                 </Text>
                 <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700' }}>{insufficient ? 'NO SCORE' : 'HEALTH SCORE'}</Text>
@@ -201,7 +201,7 @@ export default function MachineHealthScreen() {
             <Card accessibilityLabel={`${item.machine_code ?? 'Machine'}, ${insufficient ? 'insufficient data' : `score ${scoreLabel(item.score)}, ${m.label}`}, ${item.inspection_count} inspections. Open detail.`}
               onPress={() => openDetail(item)}
               style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-              <Text style={{ color: C.muted, fontSize: 15, fontWeight: '900', width: 26, textAlign: 'center' }} numberOfLines={1}>{index + 1}</Text>
+              <Text style={{ color: C.muted, fontSize: 15, fontWeight: '700', width: 26, textAlign: 'center' }} numberOfLines={1}>{index + 1}</Text>
               <View style={{ flex: 1 }}>
                 <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }} numberOfLines={1}>
                   {item.machine_code ?? '—'}{item.area_code ? ` · ${item.area_code}` : ''}
@@ -213,7 +213,7 @@ export default function MachineHealthScreen() {
                 <View style={{ marginTop: 6 }}><CategoryPill category={item.category} /></View>
               </View>
               <View style={{ alignItems: 'flex-end' }}>
-                <Text style={{ color: insufficient ? C.muted : m.textColor, fontSize: 26, fontWeight: '900' }}>
+                <Text style={{ color: insufficient ? C.muted : m.textColor, fontSize: 26, fontWeight: '700' }}>
                   {scoreLabel(item.score)}
                 </Text>
                 <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.4 }}>{insufficient ? 'NO DATA' : 'SCORE'}</Text>

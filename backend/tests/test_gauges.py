@@ -464,7 +464,12 @@ def test_certificate_upload_validation_and_download(client, tokens):
     record = client.get(f"/api/v1/gauges/{gauge['id']}/calibrations",
                         headers=auth(tokens, "qm01")).json()[0]
     url = f"/api/v1/gauges/{gauge['id']}/calibrations/{record['id']}/certificate"
-    pdf = b"%PDF-1.4\n% test certificate\n"
+    from reportlab.pdfgen import canvas
+    _buf = io.BytesIO()
+    _c = canvas.Canvas(_buf)
+    _c.drawString(72, 720, "test certificate")
+    _c.save()
+    pdf = _buf.getvalue()
     # Inspector cannot upload.
     assert client.post(url, headers=auth(tokens, "inspector01"), files={
         "file": ("cert.pdf", io.BytesIO(pdf), "application/pdf")

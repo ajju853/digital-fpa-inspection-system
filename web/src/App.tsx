@@ -5,6 +5,7 @@ import { useAuth } from './auth';
 import { api } from './api';
 import { can, canBulkImport, canQrLabels, canViewGauges, canViewGoldenSamples, canViewGrades, canViewIntelligence, homePath, isInspectorOnly, navGroupsFor, primaryRoleLabel } from './permissions';
 import { Icon, Logo, initials } from './ui';
+import CommandSearch from './CommandSearch';
 import type { CursorPage, Inspection, User } from './types';
 
 const Login = lazy(() => import('./pages/Login'));
@@ -109,8 +110,8 @@ function Shell({ children }: { children: ReactNode }) {
                 <NavLink key={n.to} to={n.to} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
                   <Icon name={n.icon} size={18} />
                   {n.to === '/inspections' && isInspectorOnly(user) ? 'My Inspections' : n.label}
-                  {n.badge === 'review' && reviewCount > 0 && <span className="nav-badge" aria-label={`${reviewBadge} awaiting review`}>{reviewBadge}</span>}
-                  {n.badge === 'notifications' && unread > 0 && <span className="nav-badge soft">{unread}</span>}
+                  {n.badge === 'review' && reviewCount > 0 && <span className="nav-badge coral" aria-label={`${reviewBadge} awaiting review`}>{reviewBadge}</span>}
+                  {n.badge === 'notifications' && unread > 0 && <span className="nav-badge sky" aria-label={`${unread} unread notifications`}>{unread}</span>}
                 </NavLink>
               ))}
             </div>
@@ -127,17 +128,22 @@ function Shell({ children }: { children: ReactNode }) {
       <div className="main">
         <header className="topbar">
           <div className="topbar-title">{title?.[1] ?? 'Digital FPA'}<span>{title?.[2] ?? ''}</span></div>
+          <span className={`live-pill ${unreadQ.isError ? 'live-pill-down' : ''}`}
+            title={unreadQ.isError ? 'Connection to the server is interrupted' : 'Connected — data refreshes automatically'}>
+            <i aria-hidden="true" />{unreadQ.isError ? 'Reconnecting' : 'Live'}
+          </span>
+          <div className="topbar-search"><CommandSearch user={user} /></div>
           <div className="topbar-right">
-            <button type="button" className="icon-btn" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={() => navigate('/notifications')}>
-              <Icon name="bell" size={19} />{unread > 0 && <span className="dot" />}
+            <button type="button" className="icon-btn bell-btn" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={() => navigate('/notifications')}>
+              <Icon name="bell" size={19} />{unread > 0 && <span className="dot" aria-hidden="true" />}
             </button>
-            <div className="user-chip">
+            <div className="user-chip" title={`${user.full_name} · ${primaryRoleLabel(user)}`}>
               <span className="avatar" aria-hidden="true">{initials(user.full_name)}</span>
-              <span><b>{user.full_name}</b><span>{primaryRoleLabel(user)} · {user.username}</span></span>
+              <span><b>{user.full_name}</b><span>{primaryRoleLabel(user)}</span></span>
             </div>
-            <button type="button" className="icon-btn" aria-label="Sign out" title="Sign out"
+            <button type="button" className="icon-btn signout-btn" aria-label="Sign out" title="Sign out"
               onClick={async () => { await logout(); navigate('/login', { replace: true }); }}>
-              <Icon name="logout" size={18} />
+              <Icon name="logout" size={18} /><span className="signout-label">Sign out</span>
             </button>
           </div>
         </header>

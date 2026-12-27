@@ -46,8 +46,8 @@ export default function ScanQr() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
               <IconTile name="shieldCheck" size={52} iconSize={27} radius={16} bg={C.okBg} color={C.ok} />
               <View style={{ flex: 1 }}>
-                <Text style={{ color: C.okDark, fontWeight: '900', fontSize: 12, letterSpacing: 1.2 }}>MACHINE IDENTIFIED</Text>
-                <Text style={{ color: C.text, fontSize: 24, fontWeight: '900', letterSpacing: -0.4, marginTop: 3, lineHeight: 29 }} numberOfLines={2} ellipsizeMode="tail">{machine?.name}</Text>
+                <Text style={{ color: C.okDark, fontWeight: '700', fontSize: 12, letterSpacing: 1.2 }}>MACHINE IDENTIFIED</Text>
+                <Text style={{ color: C.text, fontSize: 24, fontWeight: '700', letterSpacing: -0.4, marginTop: 3, lineHeight: 29 }} numberOfLines={2} ellipsizeMode="tail">{machine?.name}</Text>
                 <Text style={{ color: C.muted, marginTop: 2, lineHeight: 20 }} numberOfLines={2}>{machine?.code || ''}{(machine?.area?.name || machine?.area_name) ? ` · ${machine?.area?.name || machine?.area_name}` : ''}</Text>
               </View>
             </View>

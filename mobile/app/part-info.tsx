@@ -81,7 +81,7 @@ export default function PartInfo() {
           <IconTile name="gear" size={52} iconSize={26} radius={16} bg="#E6F7F3" color={C.teal} />
           <View style={{ flex: 1 }}>
             <Text style={{ color: C.muted, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 }}>MACHINE</Text>
-            <Text style={{ color: C.text, fontSize: 19, fontWeight: '900', letterSpacing: -0.3, marginTop: 2 }} numberOfLines={2} ellipsizeMode="tail">{draft.machine.name}</Text>
+            <Text style={{ color: C.text, fontSize: 19, fontWeight: '700', letterSpacing: -0.3, marginTop: 2 }} numberOfLines={2} ellipsizeMode="tail">{draft.machine.name}</Text>
             <Text style={{ color: C.muted, marginTop: 1, lineHeight: 20 }} numberOfLines={2}>{draft.machine.code || ''}{(draft.machine.area?.name || draft.machine.area_name) ? ` · ${draft.machine.area?.name || draft.machine.area_name}` : ''}</Text>
           </View>
         </Card>

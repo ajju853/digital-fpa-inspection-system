@@ -45,7 +45,7 @@ def login(client, username, password="ChangeMe@123",
     assert r.status_code == 200, r.text
     body = r.json()
     if change_password_if_required and body["user"]["must_change_password"]:
-        new_password = effective + "!9"
+        new_password = "Fpa-Test!Quokka-7392-zx"
         changed = client.post(
             "/api/v1/auth/change-password",
             headers={"Authorization": f"Bearer {body['access_token']}"},
@@ -64,8 +64,10 @@ def _reset_auth_rate_limits():
     """Clear the login/password-reset attempt buckets in routers_auth.
 
     These are process-wide sliding windows (login: 20/min per IP+username)
-    separate from app.rate_limit, so reset_rate_limits() does not clear
-    them. On a fast machine the full suite logs the same demo users in
+    separate from app.rate_limit; reset_rate_limits() clears the login
+    buckets too since DEF-009, but not the password-reset buckets, so
+    this helper still clears both explicitly. On a fast machine the
+    full suite logs the same demo users in
     >20 times within one 60s window across modules, and a later module's
     tokens fixture then errors with 429 RATE_LIMITED — speed-dependent
     order-dependence, not a product bug (the limiter itself is exercised
@@ -158,6 +160,25 @@ def attach_barcode_photos(client, headers, inspection_id):
                                          io.BytesIO(PNG_1PX), "image/png")})
         assert up.status_code == 200, up.text
         assert up.json()["upload_status"] == "READY"
+
+
+def attach_checkpoint_photo(client, headers, inspection_id, checkpoint_id):
+    """Upload a READY CHECKPOINT photo for one checkpoint (mandatory
+    evidence for every NG checkpoint at submit, DEF-002)."""
+    import io
+    p = client.post(f"/api/v1/inspections/{inspection_id}/photos",
+                    headers=headers,
+                    json={"photo_type": "CHECKPOINT",
+                          "checkpoint_id": checkpoint_id,
+                          "content_type": "image/png"})
+    assert p.status_code == 201, p.text
+    up = client.post(f"/api/v1/photos/{p.json()['id']}/upload",
+                     headers=headers,
+                     files={"file": ("checkpoint.png",
+                                     io.BytesIO(PNG_1PX), "image/png")})
+    assert up.status_code == 200, up.text
+    assert up.json()["upload_status"] == "READY"
+    return p.json()["id"]
 
 
 def fill_unset_checkpoints(client, headers, inspection_id, version):

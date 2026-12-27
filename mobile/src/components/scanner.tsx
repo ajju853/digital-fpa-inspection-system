@@ -15,7 +15,7 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading }: { ti
   const cameraLive = !showManual && perm?.granted;
   return (
     <View style={{ flex: 1, padding: S.md }}>
-      {title ? <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.4 }}>{title}</Text> : null}
+      {title ? <Text style={{ color: C.text, fontSize: 22, fontWeight: '700', letterSpacing: -0.4 }}>{title}</Text> : null}
       <Text style={{ color: C.muted, marginTop: 4, marginBottom: S.md, lineHeight: 20 }}>{hint}</Text>
       {shouldShowManualReason(showManual) && belowHeading ? <View style={{ marginBottom: S.sm }}>{belowHeading}</View> : null}
       {cameraLive ? (

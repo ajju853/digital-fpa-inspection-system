@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ageLabel, errText, fmtDate, initials, pct, timeAgo } from './ui';
+import { ageLabel, errText, fmtDate, initials, pct, timeAgo, titleCase } from './ui';
 import { ApiError } from './api';
 
 describe('formatters', () => {
@@ -33,6 +33,14 @@ describe('formatters', () => {
     expect(initials('   ')).toBe('?');
     expect(fmtDate(null)).toBe('—');
     expect(fmtDate('2026-12-26T10:00:00Z')).toContain('2026');
+  });
+  it('titleCase renders backend enums in Title Case, acronyms kept', () => {
+    expect(titleCase('UNDER_INSPECTION')).toBe('Under Inspection');
+    expect(titleCase('PENDING')).toBe('Pending');
+    expect(titleCase('FPA_PENDING')).toBe('FPA Pending');
+    expect(titleCase('PASS_FAIL')).toBe('Pass Fail');
+    expect(titleCase(null)).toBe('');
+    expect(titleCase(undefined)).toBe('');
   });
   it('errText includes short request ref, never raw payloads', () => {
     expect(errText(new ApiError(500, 'X', 'Boom', { stack: 'secret' }, '1234567890abcdef'))).toBe('Boom (ref 12345678)');

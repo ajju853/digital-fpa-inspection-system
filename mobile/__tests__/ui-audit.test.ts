@@ -224,7 +224,7 @@ describe('no fake/mock data, no invented rules', () => {
     expect(g).toContain('Select Grade ${tab} for this inspection');
   });
   it('barcode step param cannot crash on NaN', () => {
-    expect(read('app/barcode/[step].tsx')).toContain('Number.isNaN(parsed)');
+    expect(read('app/barcode/[step].tsx')).toContain('validBarcodeStep(step)'); // SEC-FPA-030 allowlist (NaN-safe)
   });
   it('no hook runs after a conditional early return (React #310 regression)', () => {
     // Live flow caught machines.tsx useMemo after `if (!canInspect) return`,
@@ -241,7 +241,7 @@ describe('no fake/mock data, no invented rules', () => {
     }
   });
   it('all 28 matrix screens exist as routes', () => {
-    const routes = ['app/index.tsx', 'app/login.tsx', 'app/forgot-password.tsx', 'app/profile.tsx',
+    const routes = ['app/index.tsx', 'app/login.tsx', 'app/forgot-password.tsx', 'app/(tabs)/profile.tsx',
       'app/(tabs)/index.tsx', 'app/areas.tsx', 'app/machines.tsx', 'app/scan-qr.tsx', 'app/part-info.tsx',
       'app/barcode/[step].tsx', 'app/barcode-verify.tsx', 'app/checklist.tsx', 'app/checkpoint/[id].tsx',
       'app/grades.tsx', 'app/camera.tsx', 'app/image-preview.tsx', 'app/summary.tsx', 'app/submit.tsx',

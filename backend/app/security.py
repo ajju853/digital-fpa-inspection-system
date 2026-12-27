@@ -77,3 +77,91 @@ def parse_qr_payload(payload: str) -> uuid.UUID | None:
     if not secrets.compare_digest(expected, parts[2]):
         return None
     return token
+
+
+# ---- Password policy (SEC-FPA-005) ----
+# Minimum 12 for every newly set password; user-chosen passwords
+# (change/reset) additionally reject a denylist of common/plant/demo
+# passwords. Admin-set temporary passwords are exempt from the denylist
+# only because must_change_password=True forces a change at first login
+# (demo seed ChangeMe@123 keeps working, then must be replaced by a
+# policy-compliant password). Existing hashes are never invalidated at
+# login outside production; in production a successful login with a
+# short/denylisted password flags must_change_password (routers_auth).
+PASSWORD_MIN_LENGTH = 12
+PASSWORD_MAX_LENGTH = 128
+_DENYLIST_BASES = frozenset({
+    "password", "password123", "passw0rd", "changeme", "changeme123",
+    "letmein", "welcome", "welcome123", "admin", "admin123",
+    "administrator", "inspector", "quality", "fpa12345", "demo1234",
+    "qwerty", "qwerty123", "12345678", "123456789", "1234567890",
+    "iloveyou", "monkey", "dragon", "football", "sunshine", "princess",
+    "company", "factory", "plant123", "nexvitech",
+})
+
+
+def _normalized_password(password: str) -> str:
+    return "".join(ch for ch in password.lower() if ch.isalnum())
+
+
+def password_policy_error(password: str, *, username: str | None = None,
+                          denylist: bool = True) -> str | None:
+    """Human-readable policy violation, or None when compliant."""
+    if len(password) < PASSWORD_MIN_LENGTH:
+        return f"must be at least {PASSWORD_MIN_LENGTH} characters"
+    if len(password) > PASSWORD_MAX_LENGTH:
+        return f"must be at most {PASSWORD_MAX_LENGTH} characters"
+    if denylist:
+        normalized = _normalized_password(password)
+        if normalized in _DENYLIST_BASES or any(
+                normalized.startswith(base) and
+                normalized[len(base):].isdigit()
+                for base in ("password", "changeme", "welcome", "qwerty",
+                             "admin", "letmein")):
+            return "is too common; choose a less predictable password"
+        if username and normalized == _normalized_password(username):
+            return "must not equal the username"
+    return None
+
+
+# ---- Signed download URLs (SEC-FPA-026) ----
+# download-url endpoints previously claimed a 900s expiry while handing
+# out the plain authenticated content URL (no expiry at all). They now
+# return an HMAC-signed, expiring URL; the content endpoints accept
+# either a normal authenticated+authorized request OR a valid unexpired
+# signature for exactly that resource. Signature = HMAC-SHA256 over
+# "download:<resource>:<exp>" keyed with the JWT secret (domain
+# separated by the prefix; never a bare JWT).
+DOWNLOAD_URL_TTL_SECONDS = 900
+
+
+def sign_download_url(path: str, resource: str,
+                      ttl_seconds: int = DOWNLOAD_URL_TTL_SECONDS) -> str:
+    exp = int(datetime.now(timezone.utc).timestamp()) + ttl_seconds
+    sig = _download_signature(resource, exp)
+    return f"{path}?exp={exp}&sig={sig}"
+
+
+def _download_signature(resource: str, exp: int) -> str:
+    import hmac as _hmac
+    msg = f"download:{resource}:{exp}".encode()
+    return _hmac.new(settings.jwt_secret.encode(), msg,
+                     hashlib.sha256).hexdigest()
+
+
+def verify_download_signature(resource: str, exp, sig) -> bool:
+    try:
+        exp_int = int(exp)
+    except (TypeError, ValueError):
+        return False
+    if not sig or exp_int < int(datetime.now(timezone.utc).timestamp()):
+        return False
+    return secrets.compare_digest(_download_signature(resource, exp_int),
+                                  str(sig))
+
+
+def escape_like(term: str) -> str:
+    """Escape LIKE/ILIKE wildcards (SEC-FPA-033): user search text must
+    match literally, never as a %/_ pattern. Use with escape='\\\\'."""
+    return (term.replace("\\", "\\\\").replace("%", "\\%")
+            .replace("_", "\\_"))

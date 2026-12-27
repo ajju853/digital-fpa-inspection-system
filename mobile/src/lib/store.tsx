@@ -521,9 +521,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               throw Object.assign(new Error('Queued submission has no local draft and no server inspection — it cannot be synced and needs manual review.'), { status: 409 });
             }
             const cur = await api<Inspection>(`/inspections/${serverId}`);
+            // SEC-FPA-003: never submit whatever the server currently
+            // holds just because a stale queued op exists. Without the
+            // local draft there is no content to compare, so only the
+            // exact version captured when the submit was queued may be
+            // submitted; anything else is a surfaced conflict.
+            const queuedVersion = op.payload.version as number | null;
+            if (cur.status !== 'DRAFT' || queuedVersion == null
+              || cur.version !== queuedVersion) {
+              throw Object.assign(new Error(
+                'Queued submission no longer matches the server record '
+                + `(server is ${cur.status} v${cur.version}, queued for `
+                + `${queuedVersion == null ? 'an unknown version' : `v${queuedVersion}`}). `
+                + 'It was NOT submitted — review the inspection before resubmitting.'),
+              { status: 409 });
+            }
             const key = op.idempotencyKey.endsWith(':submit')
               ? op.idempotencyKey : `${op.idempotencyKey}:submit`;
-            await api(`/inspections/${serverId}/submit`, { method: 'POST', idempotencyKey: key, body: { expected_version: cur.version } });
+            await api(`/inspections/${serverId}/submit`, { method: 'POST', idempotencyKey: key, body: { expected_version: queuedVersion } });
             return;
           }
           // Complete flow: create (if needed) → checkpoints → barcodes →

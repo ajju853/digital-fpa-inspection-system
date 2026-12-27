@@ -95,7 +95,7 @@ export function VoiceRemarkPanel({
     <Card style={{ marginTop: S.md, borderColor: C.ng + '55' }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
         <Icon name="mic" size={20} color={C.ngDark} />
-        <Text style={{ color: C.text, fontWeight: '900', fontSize: 15, flex: 1 }}>
+        <Text style={{ color: C.text, fontWeight: '700', fontSize: 15, flex: 1 }}>
           {t('voice.title')} · {checkpointCode}
         </Text>
       </View>

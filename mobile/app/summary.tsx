@@ -52,10 +52,10 @@ export default function Summary() {
       </Card>
       {missing.length ? (
         <Card style={{ marginTop: S.md, borderColor: '#FEDF89', backgroundColor: C.amberBg }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alert" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '900' }}>Missing before submit</Text></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alert" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '700' }}>Missing before submit</Text></View>
           {missing.map((m) => <Text key={m} style={{ color: C.muted, marginTop: 6, lineHeight: 19 }}>• {m}</Text>)}
         </Card>
-      ) : <Card style={{ marginTop: S.md, borderColor: '#A6F4C5', backgroundColor: C.okBg, flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="checkCircle" size={20} color={C.ok} /><Text style={{ color: C.okDark, fontWeight: '900', flex: 1 }}>Everything complete — ready to submit</Text></Card>}
+      ) : <Card style={{ marginTop: S.md, borderColor: '#A6F4C5', backgroundColor: C.okBg, flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="checkCircle" size={20} color={C.ok} /><Text style={{ color: C.okDark, fontWeight: '700', flex: 1 }}>Everything complete — ready to submit</Text></Card>}
       <View style={{ gap: S.sm, marginTop: S.lg }}>
         {/* Greyed + disabled while missing items block submit; enabled
             only when complete (sync-resolvable items aside). */}

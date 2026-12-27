@@ -1,0 +1,106 @@
+/**
+ * Display formatting for Liquid Precision screens: human role labels,
+ * IST date-group headings (Today / Yesterday / date) and the IST greeting.
+ * Pure logic, unit-tested in __tests__/liquid-precision.test.ts.
+ *
+ * Conventions match src/lib/dates.ts: backend timestamps are UTC, naive
+ * datetimes are read as UTC, date-only values (YYYY-MM-DD) are calendar
+ * dates that never shift a day, and all day boundaries are Asia/Kolkata —
+ * never the device timezone.
+ */
+
+const IST = 'Asia/Kolkata';
+
+/** ADMINISTRATOR -> "Administrator", QUALITY_ENGINEER -> "Quality Engineer". */
+export function formatRoleLabel(role?: string | null): string {
+  const s = (role || '').trim();
+  if (!s) return '';
+  return s.toLowerCase().split(/[_\s]+/).filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+
+/** ["INSPECTOR", "QUALITY_ENGINEER"] -> "Inspector · Quality Engineer".
+ *  Order preserved, blanks dropped, duplicates (case-insensitive) removed.
+ *  Returns '' when there is nothing to show, so callers keep their fallback. */
+export function formatRoles(
+  roles?: readonly (string | null | undefined)[] | null,
+  separator = ' · ',
+): string {
+  if (!roles?.length) return '';
+  const seen = new Set<string>();
+  const labels: string[] = [];
+  for (const role of roles) {
+    const label = formatRoleLabel(role);
+    const key = label.toLowerCase();
+    if (label && !seen.has(key)) { seen.add(key); labels.push(label); }
+  }
+  return labels.join(separator);
+}
+
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const HAS_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+function toDate(value?: string | number | Date | null): Date | null {
+  if (value == null || value === '') return null;
+  if (value instanceof Date || typeof value === 'number') {
+    const d = value instanceof Date ? value : new Date(value);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const s = value.trim();
+  const m = DATE_ONLY.exec(s);
+  if (m) {
+    // Noon UTC keeps the calendar date intact in IST.
+    return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12));
+  }
+  const d = new Date(HAS_OFFSET.test(s) ? s : `${s.replace(' ', 'T')}Z`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** IST calendar-day key (YYYY-MM-DD) for an instant. */
+function istDayKey(d: Date): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: IST, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(d);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+const dayLabelFmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: IST, day: 'numeric', month: 'short', year: 'numeric',
+});
+
+/**
+ * History/list group heading for a timestamp, by IST calendar day:
+ * "Today", "Yesterday", otherwise e.g. "26 Dec 2026".
+ * `now` is injectable for tests; missing/invalid input -> "Unknown date".
+ */
+export function dateGroupLabel(
+  iso?: string | number | Date | null,
+  now?: string | number | Date | null,
+): string {
+  const d = toDate(iso);
+  if (!d) return 'Unknown date';
+  const ref = toDate(now) ?? new Date();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const toUtcDay = (key: string) => {
+    const [y, m, dd] = key.split('-').map(Number);
+    return Date.UTC(y, m - 1, dd);
+  };
+  const diffDays = Math.round((toUtcDay(istDayKey(ref)) - toUtcDay(istDayKey(d))) / dayMs);
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  return dayLabelFmt.format(d);
+}
+
+/** "Good morning" (<12:00 IST) / "Good afternoon" (<17:00) / "Good evening".
+ *  `now` is injectable for tests; invalid input falls back to the real clock. */
+export function greetingIST(now?: string | number | Date | null): string {
+  const d = toDate(now) ?? new Date();
+  const hourPart = new Intl.DateTimeFormat('en-GB', {
+    timeZone: IST, hour: '2-digit', hourCycle: 'h23',
+  }).formatToParts(d).find((p) => p.type === 'hour')?.value;
+  const hour = Number(hourPart ?? '0') % 24;
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}

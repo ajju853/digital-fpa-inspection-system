@@ -26,9 +26,16 @@ checkpoint snapshot at creation):
 
 No calibration interval, approved type list or range is invented here:
 everything above is company/QM/QE configuration.
+
+Calibration due dates are plant-local calendar dates: expiry is judged
+on the Asia/Kolkata date, never UTC (DEF-001). During Shift C
+00:00-05:30 IST the UTC date is still yesterday, so a UTC-based check
+kept a gauge usable for up to 5.5 hours after its due date had passed
+on the shop floor.
 """
 import uuid
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
@@ -45,17 +52,30 @@ STATUS_INACTIVE = "INACTIVE"
 STATUS_NO_CALIBRATION = "NO_CALIBRATION"
 
 
-def today_utc() -> date:
-    return datetime.now(timezone.utc).date()
+PLANT_TZ = ZoneInfo("Asia/Kolkata")
+
+
+def today_ist(now: datetime | None = None) -> date:
+    """Current plant-local (Asia/Kolkata) calendar date.
+
+    ``now`` may be any aware datetime (tests freeze Shift-C instants);
+    a naive value is assumed to already be plant-local wall time.
+    """
+    if now is None:
+        now = datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        return now.date()
+    return now.astimezone(PLANT_TZ).date()
 
 
 def calibration_status(gauge: Gauge, as_of: date | None = None) -> str:
-    """VALID through the due date inclusive; EXPIRED from the next day."""
+    """VALID through the due date inclusive; EXPIRED from the next
+    plant-local (Asia/Kolkata) day."""
     if not gauge.is_active:
         return STATUS_INACTIVE
     if gauge.calibration_due_date is None:
         return STATUS_NO_CALIBRATION
-    if (as_of or today_utc()) > gauge.calibration_due_date:
+    if (as_of or today_ist()) > gauge.calibration_due_date:
         return STATUS_EXPIRED
     return STATUS_VALID
 
@@ -63,7 +83,7 @@ def calibration_status(gauge: Gauge, as_of: date | None = None) -> str:
 def days_until_due(gauge: Gauge, as_of: date | None = None) -> int | None:
     if gauge.calibration_due_date is None:
         return None
-    return (gauge.calibration_due_date - (as_of or today_utc())).days
+    return (gauge.calibration_due_date - (as_of or today_ist())).days
 
 
 def gauge_config(snapshot: dict | None) -> dict:
@@ -270,6 +290,7 @@ def calibration_record_out(record: GaugeCalibrationRecord) -> dict:
             "content_type": record.certificate_content_type,
             "size_bytes": record.certificate_size_bytes,
             "sha256": record.certificate_sha256,
+            "version": record.certificate_version or 0,
             "download_url": (
                 f"/api/v1/gauges/{record.gauge_id}/calibrations/"
                 f"{record.id}/certificate"

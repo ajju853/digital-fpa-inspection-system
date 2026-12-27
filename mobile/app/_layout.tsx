@@ -60,7 +60,9 @@ export default function RootLayout() {
           <Stack.Screen name="rejection" options={{ headerShown: false, gestureEnabled: false }} />
           <Stack.Screen name="detail/[id]" options={{ title: 'Inspection detail' }} />
           <Stack.Screen name="offline-drafts" options={{ title: 'Offline drafts & sync' }} />
-          <Stack.Screen name="profile" options={{ title: 'Profile' }} />
+          {/* No root "profile" screen: Profile is a bottom tab only
+              (app/(tabs)/profile.tsx) so /profile keeps the tab bar
+              (DEF-014). */}
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
           <Stack.Screen name="alerts" options={{ title: 'Repeat-defect alerts' }} />
           <Stack.Screen name="intelligence" options={{ title: 'Quality intelligence' }} />

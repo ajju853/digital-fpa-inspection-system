@@ -101,6 +101,15 @@ error responses, missing Location, naive timestamps.
    blocked by registry policy on this machine — CI gate. See
    docs/DEPENDENCY-AUDIT.md.
 6. UAT execution + sign-off by QE/QM/Admin/Plant pending.
+7. **CI workflow push (DEF-006):** `.github/workflows/ci.yml` exists and is
+   tracked locally on `feat/complete-system` (jobs: `backend`, `web`,
+   `mobile`, `docker`; triggers: push to `main`/`feat/**` + PRs), but it is
+   **not in `main`/`origin/main`** and cannot be pushed from this machine —
+   the available GitHub credential lacks the `workflows` permission, so
+   GitHub rejects pushes that create/update workflow files. Ajju must add
+   the file via the GitHub web UI (or grant a token/App with `workflows`
+   scope) before CI actually runs; until then there is no CI run evidence,
+   only local test runs.
 
 ## Release gate checklist for production (Phase 15)
 

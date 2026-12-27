@@ -41,6 +41,7 @@ export interface CalibrationRecord {
     content_type: string | null;
     size_bytes: number | null;
     sha256: string | null;
+    version: number;
     download_url: string | null;
   } | null;
   created_at: string | null;

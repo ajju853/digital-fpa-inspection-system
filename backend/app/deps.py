@@ -100,6 +100,7 @@ def get_current_user(request: Request,
                        "Password change required before using the system; "
                        "call POST /api/v1/auth/change-password")
     request.state.current_user = user
+    request.state.db = db
     return user
 
 
@@ -133,8 +134,24 @@ def _password_change_allowlisted(request: Request) -> bool:
 
 
 def require_permission(permission: str):
-    def _check(user: models.User = Depends(get_current_user)) -> models.User:
+    def _check(request: Request,
+               user: models.User = Depends(get_current_user)) -> models.User:
         if permission not in user_permissions(user):
+            # SEC-FPA-018: prohibited attempts are audit-logged, not
+            # just rejected — a probing/insider pattern must be visible
+            # in the hash-chained audit trail. Best-effort: an audit
+            # failure must never turn a 403 into a 500 or a pass.
+            db = getattr(request.state, "db", None)
+            if db is not None:
+                try:
+                    from .services import audit
+                    audit(db, user, "PERMISSION_DENIED", "permission",
+                          None, after={"permission": permission,
+                                       "method": request.method,
+                                       "path": request.url.path})
+                    db.commit()
+                except Exception:
+                    db.rollback()
             raise ApiError(403, "FORBIDDEN", f"Missing permission: {permission}")
         return user
     return _check

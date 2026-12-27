@@ -70,11 +70,22 @@ def test_inspector_happy_path_on_demo_dataset(client):
     assert machines.status_code == 200, machines.text
     assert machines.json()["total"] == 29
     machine = next(m for m in machines.json()["data"] if m["code"] == "MLD-01")
-    assert machine["qr_payload"]
+    # SEC-FPA-021: inspectors no longer receive the QR payload in list
+    # responses; the payload comes from the printed label (DB here).
+    assert machine["qr_payload"] is None
+    from app import models
+    from app.security import qr_payload as _qr_payload
+    db = SessionLocal()
+    try:
+        _qr = db.query(models.MachineQrCode).filter_by(
+            machine_id=uuid.UUID(machine["id"]), status="ACTIVE").first()
+        label_payload = _qr_payload(_qr.payload_token)
+    finally:
+        db.close()
 
     # --- Machine QR validate ---
     qr = client.post("/api/v1/machines/qr/validate", headers=h,
-                     json={"qr_payload": machine["qr_payload"]})
+                     json={"qr_payload": label_payload})
     assert qr.status_code == 200, qr.text
     assert qr.json()["machine"]["code"] == "MLD-01"
     assert qr.json()["machine"]["area"]["code"] == "MOULDING"

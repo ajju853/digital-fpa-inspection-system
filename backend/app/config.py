@@ -38,6 +38,17 @@ _PLACEHOLDER_MARKERS = (
 )
 
 MIN_JWT_SECRET_LENGTH = 32
+
+# DEF-007: local-dev CORS origins (Vite web :5173, Expo web :8081/:8082).
+# Both host spellings are listed because CORS origins match exactly:
+# http://localhost:8082 and http://127.0.0.1:8082 are different origins.
+# These defaults apply ONLY outside production (see Settings); production
+# must set CORS_ORIGINS explicitly or startup refuses to boot.
+DEV_CORS_ORIGINS = (
+    "http://localhost:5173", "http://127.0.0.1:5173",
+    "http://localhost:8081", "http://127.0.0.1:8081",
+    "http://localhost:8082", "http://127.0.0.1:8082",
+)
 PRODUCTION_ENVIRONMENTS = frozenset({"production", "prod"})
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
@@ -81,10 +92,17 @@ class Settings:
         self.access_token_minutes = int(env.get("ACCESS_TOKEN_MINUTES", "15"))
         self.refresh_token_days = int(env.get("REFRESH_TOKEN_DAYS", "7"))
         self.storage_dir = env.get("STORAGE_DIR", "./storage")
-        self.cors_origins = [origin.strip() for origin in env.get(
-            "CORS_ORIGINS",
-            "http://localhost:5173,http://localhost:8081").split(",")
-            if origin.strip()]
+        if "CORS_ORIGINS" in env:
+            self.cors_origins = [origin.strip() for origin in
+                                 env["CORS_ORIGINS"].split(",")
+                                 if origin.strip()]
+        elif self.is_production:
+            # Fail closed: dev localhost defaults must never silently
+            # become the production allow-list. Empty -> the production
+            # validator refuses to boot until CORS_ORIGINS is set.
+            self.cors_origins = []
+        else:
+            self.cors_origins = list(DEV_CORS_ORIGINS)
         # Reverse proxies whose X-Forwarded-For / X-Real-IP headers may
         # be trusted for rate-limit client-IP keying (FPA-QA-009).
         # Comma-separated IPs/CIDRs, e.g. TRUSTED_PROXIES=172.18.0.0/16
@@ -95,6 +113,11 @@ class Settings:
             "TRUSTED_PROXIES", "").split(",") if proxy.strip()]
         self.max_photo_bytes = int(
             env.get("MAX_PHOTO_BYTES", str(10 * 1024 * 1024)))
+        # SEC-FPA-025: hard request-body cap enforced by middleware in
+        # app.main (413 before routing/parsing). Default leaves room
+        # for a max-size photo upload plus multipart overhead.
+        self.max_request_body_bytes = int(env.get(
+            "MAX_REQUEST_BODY_BYTES", str(12 * 1024 * 1024)))
         # per minute per IP+username
         self.login_rate_limit = int(env.get("LOGIN_RATE_LIMIT", "20"))
         # API rate limiting (audit finding 4): in-memory sliding window,
@@ -158,6 +181,13 @@ def cors_origin_problems(origins) -> list:
             "CORS_ORIGINS must not contain '*' in production: the API "
             "allows credentialed CORS, so list the explicit web-portal "
             "origin(s) instead")
+    for origin in origins or []:
+        value = str(origin).strip()
+        if value and value != "*" and not value.startswith(
+                ("http://", "https://")):
+            problems.append(
+                "CORS_ORIGINS entries must be explicit http(s) origins")
+            break
     if not origins:
         problems.append(
             "CORS_ORIGINS must list at least one explicit origin in "
@@ -176,6 +206,12 @@ def validate_production_settings(settings: Optional[Settings] = None) -> Setting
     secret and return normally.
     """
     settings = settings if settings is not None else get_settings()
+    if any(str(o).strip() == "*" for o in settings.cors_origins):
+        # SEC-FPA-032: credentialed CORS + wildcard is never safe,
+        # including a staging box someone copied a dev .env onto.
+        raise RuntimeError(
+            "Refusing to start: CORS_ORIGINS must not contain '*' "
+            "(credentialed CORS); list explicit origin(s) instead.")
     problems = jwt_secret_problems(
         settings.jwt_secret,
         explicitly_set=settings.jwt_secret_explicitly_set)

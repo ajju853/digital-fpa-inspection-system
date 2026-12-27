@@ -21,7 +21,7 @@ insider (other roles), stolen phone with offline drafts, network attacker
 | Auth | brute force, credential stuffing, token theft/replay | Argon2id, lockout 5→15min, login rate limit, timing-equalized unknown-user path, 15-min JWT, refresh rotation + reuse family-revoke, logout revoke |
 | API authZ | IDOR/BOLA, privilege escalation, mass assignment | Permission per route (registry), own-scope Inspector, 404 no existence leak, Pydantic whitelists, status never client-set, four-eyes review |
 | Input | SQLi, XSS, formula injection | Parameterized SQLAlchemy, JSON + CSP `default-src 'none'`, React escaping (web), Excel cell prefixing |
-| File/photo | malware upload, path traversal, oversized, unauthorized download | Type whitelist + magic bytes + 10MB cap + quarantine, server-generated object keys, authorized download only, nosniff |
+| File/photo | malware upload, path traversal, oversized, unauthorized download, EXIF/GPS leakage | Type whitelist (JPEG/PNG/WebP; TIFF rejected before Pillow runs) + magic bytes + full decode + 10MB/64MP caps + quarantine, EXIF/GPS/XMP/text metadata stripped on ingest (SEC-FPA-014), server-generated object keys, authorized download only, nosniff |
 | QR/barcode | forged QR, duplicate barcode fraud | Opaque UUID + checksum, revocable, duplicate warning policy, manual entry needs reason + audit |
 | Offline sync | replay/duplicate submission, tampered client status | Client UUID + Idempotency-Key replay protection, backend recalculates status, version conflicts 409 |
 | Reports | data exfiltration, formula injection | Permission-gated (Inspector own R6 only), owner-only download, audited |
@@ -148,19 +148,75 @@ written; it does not stop an attacker with DB write access from
 recomputing the whole chain — keep the INSERT/SELECT-only audit role
 and off-host backups below.
 
+## Web session restore after reload (DEF-008, decision 2026-12-27)
+
+Problem: web tokens were memory-only, so F5/reload destroyed the session
+and bounced the user to login, losing their place.
+
+Options evaluated:
+1. **httpOnly refresh cookie (preferred long-term)** — refresh token
+   unreadable by JS, so XSS cannot exfiltrate it; needs backend auth
+   changes (Set-Cookie on login/refresh/logout, CSRF defence for the
+   cookie-authenticated refresh endpoint, CORS/credentials review) plus
+   mobile parity decisions. Out of scope for the web/config fix; tracked
+   as the follow-up that should replace option 2.
+2. **Tab-scoped `sessionStorage` refresh token (implemented)** — access
+   token stays memory-only; only the refresh token is stored, under
+   `fpa.refresh_token.v1`. On reload `restoreSession()` rotates it
+   immediately (backend marks the presented token rotated; replaying it
+   triggers reuse detection and revokes the whole family), routing is
+   held on a spinner until restore settles, a rejected token is cleared,
+   and a network failure keeps it for the next reload instead of
+   destroying a valid session. Logout, password change and session
+   expiry clear it; closing the tab clears it (shared shop-floor PCs do
+   not retain sessions). Never `localStorage`.
+3. Keep memory-only — safest against token exfiltration, but the F5
+   defect remains.
+
+**Trade-off, explicit:** option 2 weakens XSS resistance versus
+memory-only — a same-origin XSS payload can read `sessionStorage` and
+exfiltrate the refresh token, then race the legitimate tab; reuse
+detection revokes the family when the spent token is replayed, which
+bounds but does not prevent misuse. This was accepted because React
+escaping + no `dangerouslySetInnerHTML` + CSP make XSS unlikely, the
+token is tab-scoped and short-lived in practice (rotated on every
+reload/401, 7-day family cap), and the F5 data-loss/UX defect was real.
+If the threat model changes, revert to option 3 or implement option 1;
+do not move the token to `localStorage`. Duplicating a tab copies
+`sessionStorage`, so two tabs can race one refresh token and trigger
+family revocation (both must sign in again) — known, accepted.
+
+## Dev CORS origins (DEF-007)
+
+Outside production, default `CORS_ORIGINS` is
+`http://localhost:5173, http://127.0.0.1:5173, http://localhost:8081,
+http://127.0.0.1:8081, http://localhost:8082, http://127.0.0.1:8082`
+(Vite + Expo web ports; both host spellings because CORS origins match
+exactly). Production gets **no default**: unset `CORS_ORIGINS` there is
+an empty allow-list and startup refuses to boot (fail-closed), as does
+`*`. Windows note: `localhost` often resolves to IPv6 `::1` first while
+uvicorn/Vite bind IPv4, causing slow or failed dev connections — prefer
+`http://127.0.0.1:5173` (or `:8082`) in the browser and
+`VITE_BACKEND_ORIGIN=http://127.0.0.1:8000` for the proxy target.
+
 ## Residual risks / deployment requirements
 - expo-crypto CSPRNG is installed and wired (FPA-QA-001); before
   production native release, verify on a real device that offline
   drafts persist encrypted across app kill + relaunch and are wiped
   on logout.
-- TLS must terminate at reverse proxy/load balancer in production (HSTS set).
-- Postgres: restrict audit_logs to INSERT/SELECT for app role; nightly
-  backups off-host; restore rehearsal quarterly.
+- TLS: base compose is loopback-HTTP only; production uses an external
+  TLS proxy (must set HSTS) or `docker-compose.tls.yml` (HSTS in
+  `web/nginx-tls.conf`) — SEC-FPA-008, verify live on the target host.
+- Postgres least privilege (SEC-FPA-007): migrator/app/backup roles,
+  `audit_logs` INSERT/SELECT only for the app role; encrypted nightly
+  backups + retention + restore-test (SEC-FPA-010). Live PG/TLS
+  verification still required on the deployment host (no Docker on the
+  authoring machine).
 - Photo storage: private bucket/volume, lifecycle tiering; antivirus scan
   hook recommended before go-live.
 - Push notifications sandbox only; real push needs provider + approval.
 - Rate limiting (login + API, finding 4) is per-process in-memory;
   multi-instance deploy needs Redis/shared limiter.
-- Demo users must be disabled in production (SEED_DEMO_USERS unset) and all
-  passwords rotated; JWT_SECRET >= 32 random chars.
+- Demo users are refused in production; first admin via one-time
+  `scripts/bootstrap_admin.py` (SEC-FPA-011); JWT_SECRET >= 32 random chars.
 - Dependency audit in CI; review findings before release.

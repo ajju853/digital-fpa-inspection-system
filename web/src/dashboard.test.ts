@@ -53,6 +53,18 @@ describe('dashboard counts and overflow guards', () => {
     expect(dashboardSrc).toContain('tickFormatter={(v: string) => v.slice(0, 5)}');
     expect(dashboardSrc).toContain('date: fmtDay(t.date)');
   });
+  it('DEF-011: Pending/In Review subtext components sum to the card total', () => {
+    // Total = UNDER_REVIEW + PENDING + SUBMITTED; the subtext must show
+    // those exact components (it previously omitted pending/submitted
+    // and showed drafts, which are not in the total).
+    expect(dashboardSrc).toContain(
+      'const pending = (s.UNDER_REVIEW ?? 0) + (s.PENDING ?? 0) + (s.SUBMITTED ?? 0)');
+    expect(dashboardSrc).toContain(
+      '{num(s.PENDING ?? 0)} pending · {num(s.UNDER_REVIEW ?? 0)} under review · {num(s.SUBMITTED ?? 0)} submitted');
+    expect(dashboardSrc).not.toContain('drafts open');
+    const s = { PENDING: 3, UNDER_REVIEW: 5, SUBMITTED: 2, DRAFT: 9 };
+    expect(s.PENDING + s.UNDER_REVIEW + s.SUBMITTED).toBe(10);
+  });
   it('review aging never shows a negative wait', () => {
     expect(dashboardSrc).toContain('Math.max(0, a.age_hours)');
   });

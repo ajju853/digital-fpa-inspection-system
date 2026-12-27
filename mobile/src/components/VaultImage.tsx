@@ -4,6 +4,8 @@
 import React, { useEffect, useState } from 'react';
 import { Image, ImageProps } from 'react-native';
 import { isVaultUri, resolvePhotoForUse } from '../lib/photoVault';
+import { isRemoteImageUri } from '../lib/authImage';
+import { AuthImage } from './AuthImage';
 
 export function VaultImage(
   { uri, ...props }: { uri: string } & Omit<ImageProps, 'source'>,
@@ -26,5 +28,8 @@ export function VaultImage(
       if (cleanup) void cleanup();
     };
   }, [uri]);
+  // Server-hosted photos need Bearer auth (SEC-FPA-027) and must never
+  // load from a non-API origin; AuthImage enforces both.
+  if (isRemoteImageUri(uri)) return <AuthImage uri={uri} {...props} />;
   return <Image {...props} source={displayUri ? { uri: displayUri } : undefined} />;
 }

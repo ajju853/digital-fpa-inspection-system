@@ -55,8 +55,12 @@ def _draft(client, tokens, user=INSPECTOR):
 
 
 def _put_barcodes(client, tokens, insp_id, items, user=INSPECTOR):
+    # SEC-FPA-003: expected_version is required for draft mutations.
+    version = _detail(client, tokens, insp_id, user)["version"]
     return client.put(f"/api/v1/inspections/{insp_id}/barcodes",
-                      headers=auth(tokens, user), json={"barcodes": items})
+                      headers=auth(tokens, user),
+                      json={"barcodes": items,
+                            "expected_version": version})
 
 
 def _three(suffix, **kw):
@@ -718,9 +722,12 @@ def test_grade_reference_photo_lifecycle(client, tokens):
     assert r.status_code == 201, r.text
     refs = r.json()["reference_photos"]
     assert len(refs) == before + 1
+    # SEC-FPA-028: object_key is no longer exposed; identify the new
+    # reference by its download_url / Location instead.
+    assert all("object_key" not in p for p in refs)
     ref = next(p for p in refs
-               if p["object_key"].endswith(
-                   hashlib.sha256(content).hexdigest() + ".png"))
+               if p["download_url"].endswith(
+                   r.headers["location"].rsplit("/", 1)[-1]))
     # The Location / reference is actually downloadable (regression:
     # upload returned a Location with no GET route behind it, and the
     # grade payload only exposed a raw object_key).

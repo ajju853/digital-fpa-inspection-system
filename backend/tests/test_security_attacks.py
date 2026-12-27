@@ -117,7 +117,9 @@ def test_brute_force_lockout(client, tokens):
     r = client.post("/api/v1/auth/login",
                     json={"username": "locktest", "password": "ChangeMe@123"})
     assert r.status_code == 401
-    assert "locked" in r.json()["error"]["message"].lower()
+    # SEC-FPA-023: locked response is indistinguishable from bad
+    # credentials (no account-existence oracle).
+    assert r.json()["error"]["message"] == "Invalid username or password"
 
 
 def test_qr_forgery_and_revoked(client, tokens):

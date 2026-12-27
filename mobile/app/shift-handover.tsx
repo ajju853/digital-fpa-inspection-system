@@ -29,7 +29,7 @@ function DemoPill() {
 function Stat({ label, value, color }: { label: string; value: number; color?: string }) {
   return (
     <View style={{ width: '31%', minHeight: 80, justifyContent: 'center', backgroundColor: C.surfaceMuted, borderRadius: R.ctrl, paddingVertical: 10, paddingHorizontal: 8, alignItems: 'center' }}>
-      <Text style={{ color: color ?? C.text, fontSize: 20, fontWeight: '900' }}>{value}</Text>
+      <Text style={{ color: color ?? C.text, fontSize: 20, fontWeight: '700' }}>{value}</Text>
       <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700', textAlign: 'center', lineHeight: 14, marginTop: 2 }}>{label}</Text>
     </View>
   );
@@ -122,7 +122,7 @@ export default function ShiftHandoverScreen() {
 
           <Card style={{ marginBottom: S.md }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
-              <Text style={{ color: C.text, fontSize: 19, fontWeight: '900', flexShrink: 1 }} numberOfLines={2}>
+              <Text style={{ color: C.text, fontSize: 19, fontWeight: '700', flexShrink: 1 }} numberOfLines={2}>
                 {selected.shift_name ?? 'Shift'}
               </Text>
               {selected.shift_is_demo ? <DemoPill /> : null}

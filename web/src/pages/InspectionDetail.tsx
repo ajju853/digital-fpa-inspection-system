@@ -6,7 +6,7 @@ import { useAuth } from '../auth';
 import { can } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, SkeletonRows, StatusPill, VerdictPill,
-  errText, fmtDate, inspectionRefLabel, useToast,
+  errText, fmtDate, inspectionRefLabel, titleCase, useToast,
 } from '../ui';
 import type { CursorPage, Inspection, InspectionPhoto } from '../types';
 import { nextReviewOutcome, shouldAutoNextReview, statusBannerClass, statusExplanation } from '../webUi';
@@ -34,7 +34,7 @@ function PhotoCard({ photo }: { photo: InspectionPhoto }) {
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; if (revoke) URL.revokeObjectURL(revoke); };
   }, [photo.id]);
-  const label = photo.photo_type.replace(/_/g, ' ');
+  const label = titleCase(photo.photo_type);
   const size = photo.size_bytes < 1024 ? `${photo.size_bytes} B` : `${Math.round(photo.size_bytes / 1024)} KB`;
   return (
     <div className="photo-card">
@@ -47,7 +47,7 @@ function PhotoCard({ photo }: { photo: InspectionPhoto }) {
           </div>}
       <div className="cap" style={wrapAnywhere}>
         <b>{label}</b>
-        <div className="muted">{photo.caption?.trim() || 'No caption'} · {size} · {photo.upload_status.replace(/_/g, ' ')}</div>
+        <div className="muted">{photo.caption?.trim() || 'No caption'} · {size} · {titleCase(photo.upload_status)}</div>
       </div>
     </div>
   );
@@ -85,7 +85,7 @@ export default function InspectionDetail() {
   const review = useMutation({
     mutationFn: (action: string) => api(`/inspections/${id}/reviews`, { method: 'POST', body: { action, comment: comment.trim() || null } }),
     onSuccess: async (_d, action) => {
-      toast('success', `Review recorded: ${action.replace(/_/g, ' ')}`);
+      toast('success', `Review recorded: ${titleCase(action)}`);
       setComment(''); setPendingAction(null);
       qc.invalidateQueries({ queryKey: ['inspection', id] });
       qc.invalidateQueries({ queryKey: ['review-queue'] });
@@ -171,7 +171,7 @@ export default function InspectionDetail() {
         <span style={{ flex: '0 0 auto', display: 'inline-flex' }}>
           <Icon name={r.status === 'APPROVED' ? 'check' : r.status === 'REJECTED' ? 'x' : 'alert'} size={18} />
         </span>
-        <div style={wrapAnywhere}><b>Why this status? — {r.status.replace(/_/g, ' ')}</b>
+        <div style={wrapAnywhere}><b>Why this status? — {titleCase(r.status)}</b>
           {reasons.length > 0
             ? reasons.join(' · ')
             : statusExplanation(r.status, { ok: okCount, ng: ngCount, total: enabledCps.length })}
@@ -224,13 +224,13 @@ export default function InspectionDetail() {
               <div className="mini-row" key={b.id}>
                 <span className="feed-dot info"><Icon name="qr" size={17} /></span>
                 <div style={{ ...wrapAnywhere, flex: 1 }}>
-                  <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{b.barcode_type.replace(/_/g, ' ')} <span className="tag">{b.scan_source.replace(/_/g, ' ')}</span></div>
+                  <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{titleCase(b.barcode_type)} <span className="tag">{titleCase(b.scan_source)}</span></div>
                   <div className="mono small" style={{ overflowWrap: 'anywhere' }}>{b.value}</div>
                   {b.manual_reason && <div className="small muted" style={wrapAnywhere}>Manual entry reason: {b.manual_reason}</div>}
                   {b.scanned_at && <div className="small muted">Scanned {fmtDate(b.scanned_at)}</div>}
                 </div>
                 <span style={{ marginLeft: 'auto', flex: '0 0 auto' }}>
-                  <span className={`pill ${b.validation_status === 'VALID' ? 'pill-ok' : b.validation_status === 'INVALID' ? 'pill-ng' : 'pill-warn'}`}>{b.validation_status.replace(/_/g, ' ')}</span>
+                  <span className={`pill ${b.validation_status === 'VALID' ? 'pill-ok' : b.validation_status === 'INVALID' ? 'pill-ng' : 'pill-warn'}`}><i className="pill-dot" />{titleCase(b.validation_status)}</span>
                 </span>
               </div>
             )))}
@@ -248,7 +248,7 @@ export default function InspectionDetail() {
                     <Icon name={rv.action === 'APPROVE' ? 'check' : rv.action === 'REJECT_CONFIRM' ? 'x' : 'eye'} size={16} />
                   </span>
                   <div style={{ ...wrapAnywhere, flex: 1 }}>
-                    <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{rv.action.replace(/_/g, ' ')} <span className="muted small">{rv.from_status} → {rv.to_status}</span></div>
+                    <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{titleCase(rv.action)} <span className="muted small">{rv.from_status ? titleCase(rv.from_status) : '—'} → {rv.to_status ? titleCase(rv.to_status) : '—'}</span></div>
                     {rv.comment && <div className="small" style={wrapAnywhere}>“{rv.comment}”</div>}
                     <div className="small muted">{fmtDate(rv.created_at)}{rv.reason_code ? ` · ${rv.reason_code}` : ''}</div>
                   </div>

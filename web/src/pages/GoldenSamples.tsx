@@ -143,7 +143,7 @@ export default function GoldenSamples() {
       </div>
 
       <div className="toolbar">
-        <div className="field" style={{ minWidth: 280 }}>
+        <div className="field" style={{ minWidth: 'min(280px, 100%)', flex: '1 1 280px' }}>
           <label htmlFor="gs-part">Part</label>
           <select id="gs-part" className="input" value={part?.id ?? ''}
             disabled={partsQ.isLoading || parts.length === 0}

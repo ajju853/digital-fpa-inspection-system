@@ -100,7 +100,7 @@ export default function Checklist() {
         {/* No in-page heading: the nav header already says "Inspection
             checklist". Only the progress chip stays. */}
         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' }}>
-          <View style={{ backgroundColor: '#E7F0FE', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}><Text style={{ color: C.primaryDeep, fontWeight: '900', fontSize: 14, fontVariant: ['tabular-nums'] }}>{t('checklist.done', { done, total: cps.length })}</Text></View>
+          <View style={{ backgroundColor: '#E7F0FE', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}><Text style={{ color: C.primaryDeep, fontWeight: '700', fontSize: 14, fontVariant: ['tabular-nums'] }}>{t('checklist.done', { done, total: cps.length })}</Text></View>
         </View>
         <View style={{ marginVertical: 6 }}><ProgressBar done={done} total={cps.length} /></View>
         <View style={{ marginBottom: 6 }}><LanguageSelector compact /></View>
@@ -206,7 +206,7 @@ export default function Checklist() {
             })}>
             <Icon name={pending.length ? 'arrowRight' : 'checkCircle'} size={16}
               color={pending.length ? C.primary : C.okDark} strokeWidth={2.2} />
-            <Text numberOfLines={1} style={{ color: pending.length ? C.primary : C.okDark, fontWeight: '900', fontSize: 12.5 }}>
+            <Text numberOfLines={1} style={{ color: pending.length ? C.primary : C.okDark, fontWeight: '700', fontSize: 12.5 }}>
               {pending.length ? t('checklist.nextPending') : t('checklist.allMarked')}
             </Text>
           </Pressable>

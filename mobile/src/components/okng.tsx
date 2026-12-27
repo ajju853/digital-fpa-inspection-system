@@ -40,7 +40,7 @@ export function OkNg({ value, onChange, compact, row, labels }: {
           shadowOffset: { width: 0, height: 5 }, elevation: s.selected ? 4 : 0,
         })}>
         <Icon name={v === 'OK' ? 'check' : 'x'} size={row ? 17 : compact ? 22 : 26} color={s.textColor} strokeWidth={2.4} />
-        <Text style={{ color: s.textColor, fontSize: row ? 14 : compact ? 19 : 23, fontWeight: '900', letterSpacing: 0.4 }}>
+        <Text style={{ color: s.textColor, fontSize: row ? 14 : compact ? 19 : 23, fontWeight: '700', letterSpacing: 0.4 }}>
           {row ? v : v === 'OK' ? (labels?.ok ?? v) : (labels?.ng ?? v)}
         </Text>
       </Pressable>

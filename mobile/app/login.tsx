@@ -40,7 +40,11 @@ const labelStyle = {
   color: '#33475F', fontSize: 13, fontWeight: '800' as const,
   letterSpacing: 1.1, marginBottom: 9, lineHeight: 17,
 };
-const inputStyle = { flex: 1, minWidth: 0, color: C.text, fontSize: 16.5, paddingVertical: 14, marginLeft: 14 };
+const inputStyle = { flex: 1, minWidth: 0, color: C.text, fontSize: 16.5, paddingVertical: 14, marginLeft: 14, backgroundColor: 'transparent' as const };
+// Explicit size + flexShrink:0 so the leading icon can never collapse to
+// zero width on Expo Web (Ajju's build showed empty space where the
+// user/lock icons belong while eye/shield/gear rendered fine).
+const leadingIconStyle = { width: 24, height: 24, flexShrink: 0, alignItems: 'center' as const, justifyContent: 'center' as const, zIndex: 2 };
 
 export default function Login() {
   const { login } = useApp(); const router = useRouter(); const insets = useSafeAreaInsets();
@@ -85,7 +89,7 @@ export default function Login() {
           }}>
             <Icon name="shieldCheck" size={48} color="#38BDF8" strokeWidth={1.6} />
           </View>
-          <Text style={{ color: '#fff', fontSize: 37, fontWeight: '900', letterSpacing: -0.7, marginTop: 30, lineHeight: 43 }}>Welcome back</Text>
+          <Text style={{ color: '#fff', fontSize: 37, fontWeight: '700', letterSpacing: -0.7, marginTop: 30, lineHeight: 43 }}>Welcome back</Text>
           <View style={{ alignSelf: 'flex-start', backgroundColor: 'rgba(13,148,136,0.38)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 6, marginTop: 12 }}>
             <Text style={{ color: '#2DD4BF', fontSize: 13, fontWeight: '800', letterSpacing: 1.7 }}>DIGITAL FPA INSPECTION</Text>
           </View>
@@ -102,7 +106,7 @@ export default function Login() {
             {error ? <ErrorBox message={error} /> : null}
             <Text style={labelStyle}>USERNAME</Text>
             <View style={inputWrap(focus === 'user')}>
-              <View style={{ width: 22, alignItems: 'center', zIndex: 1 }}><Icon name="user" size={22} color="#7C8DA6" strokeWidth={1.8} /></View>
+              <View style={leadingIconStyle}><Icon name="user" size={22} color="#5B7492" strokeWidth={2} /></View>
               <TextInput value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false}
                 autoComplete="username" textContentType="username" placeholder="e.g. inspector01" placeholderTextColor="#8496AE"
                 accessibilityLabel="Username" returnKeyType="next"
@@ -111,7 +115,7 @@ export default function Login() {
 
             <Text style={[labelStyle, { marginTop: 24 }]}>PASSWORD</Text>
             <View style={inputWrap(focus === 'pw')}>
-              <View style={{ width: 22, alignItems: 'center', zIndex: 1 }}><Icon name="lock" size={22} color="#7C8DA6" strokeWidth={1.8} /></View>
+              <View style={leadingIconStyle}><Icon name="lock" size={22} color="#5B7492" strokeWidth={2} /></View>
               <TextInput value={password} onChangeText={setPassword} secureTextEntry={!showPw}
                 autoCapitalize="none" autoCorrect={false} autoComplete="password" textContentType="password"
                 placeholder="••••••••" placeholderTextColor="#8496AE" accessibilityLabel="Password"

@@ -1,20 +1,35 @@
-# Production topology: ONLY `web` (nginx) publishes a host port. `api` and
-# `db` are reachable only on the internal Compose network; nginx reverse-
-# proxies /api/ to api:8000 (web/nginx.conf). Do not add `ports:` to api/db
-# here — for local debugging use docker-compose.local.yml (loopback only).
-# See docs/DEPLOYMENT.md.
+# SEC-FPA-007/008 production topology.
+#
+# * DB least privilege: the Postgres bootstrap superuser (`fpa`) is used by
+#   NOTHING at runtime. `migrate` connects as fpa_migrator (DDL, owns the
+#   schema), `api` as fpa_app (DML only; audit_logs INSERT/SELECT only —
+#   enforced by scripts/apply_db_grants.py after every migration), backups
+#   as fpa_backup (read-only, pg_read_all_data). Roles are created by
+#   scripts/db-init/01-roles.sh on first init of an empty volume; for an
+#   existing volume run it once manually (docs/DEPLOYMENT.md).
+# * HTTP is loopback-only by default: `web` publishes 127.0.0.1:8080, meant
+#   to sit behind a host TLS reverse proxy. For direct public HTTPS use
+#   docker-compose.tls.yml (80 redirect + 443, HSTS). Never publish plain
+#   HTTP on a public interface.
+# * `api`/`db` publish no host ports; nginx proxies /api/ internally.
+#   Local API debugging: docker-compose.local.yml (loopback only).
 services:
   db:
     image: postgres:16.6-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: fpa
+      # Bootstrap superuser: init + break-glass only, never used by the app.
       POSTGRES_USER: fpa
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      FPA_MIGRATOR_PASSWORD: ${FPA_MIGRATOR_PASSWORD:?set FPA_MIGRATOR_PASSWORD in .env}
+      FPA_APP_PASSWORD: ${FPA_APP_PASSWORD:?set FPA_APP_PASSWORD in .env}
+      FPA_BACKUP_PASSWORD: ${FPA_BACKUP_PASSWORD:?set FPA_BACKUP_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./scripts/db-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U fpa"]
+      test: ["CMD-SHELL", "pg_isready -U fpa -d fpa"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -25,24 +40,53 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # One-shot: schema migrations as fpa_migrator, then re-apply least-
+  # privilege grants (covers tables added by the migration, and re-revokes
+  # UPDATE/DELETE/TRUNCATE on audit_logs for fpa_app). `api` waits for this
+  # to complete successfully, so the app role never needs DDL rights.
+  migrate:
+    build: ./backend
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql+psycopg://fpa_migrator:${FPA_MIGRATOR_PASSWORD:?set FPA_MIGRATOR_PASSWORD in .env}@db:5432/fpa
+      APP_ENV: ${APP_ENV:-production}
+    command: >
+      sh -c "PYTHONPATH=. alembic upgrade head &&
+             python /scripts/apply_db_grants.py"
+    volumes:
+      - ./scripts:/scripts:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   api:
     build: ./backend
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql+psycopg://fpa:${POSTGRES_PASSWORD}@db:5432/fpa
+      # Runtime role: DML only, audit_logs INSERT/SELECT only (SEC-FPA-007).
+      DATABASE_URL: postgresql+psycopg://fpa_app:${FPA_APP_PASSWORD:?set FPA_APP_PASSWORD in .env}@db:5432/fpa
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       APP_ENV: ${APP_ENV:-production}
-      # FPA-QA-009: trust X-Forwarded-For/X-Real-IP only from the nginx
-      # hop on the internal Compose network (Docker bridge range), so
-      # per-IP rate limits key on the real client, not the proxy. The api
-      # port is not published, so only nginx can reach it. Override if
-      # your Compose network uses a different subnet; set empty to trust
-      # nobody. Do NOT enable uvicorn --proxy-headers (see rate_limit.py).
+      # Trust X-Forwarded-For/X-Real-IP only from the nginx hop on the
+      # internal Compose network. Override if your subnet differs; set
+      # empty to trust nobody. Do NOT enable uvicorn --proxy-headers.
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12}
       STORAGE_DIR: /data/storage
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost}
-    # Internal only: reachable as api:8000 from web (nginx /api/ proxy) and
-    # other Compose services. `expose` publishes nothing on the host.
+      # Production must set this to the public HTTPS origin; the default
+      # matches the loopback HTTP bind below for local evaluation only.
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:8080}
+      # Demo users are refused in production by the app; keep unset there.
+      SEED_DEMO_USERS: ${SEED_DEMO_USERS:-}
     expose:
       - "8000"
     volumes:
@@ -50,6 +94,13 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
       interval: 30s
@@ -63,17 +114,23 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
   web:
     build: ./web
     restart: unless-stopped
-    # Sole public entry point. To serve on a different host port change the
-    # left side only, e.g. "8080:80" (and set CORS_ORIGINS to match the
-    # public origin). For HTTPS see docs/DEPLOYMENT.md (TLS termination).
+    # SEC-FPA-008: loopback only by default (behind a host TLS proxy, or
+    # local evaluation). Public HTTPS: docker-compose.tls.yml.
     ports:
-      - "80:80"
+      - "127.0.0.1:${WEB_HTTP_PORT:-8080}:8080"
     depends_on:
       api:
         condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     logging:
