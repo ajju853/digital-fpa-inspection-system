@@ -241,8 +241,11 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
                 "by_status": area_rows.get(area.id, {})} for area in areas]
     # Tie-breaks added for determinism; totals/figures unchanged (tie
     # order was previously unspecified).
+    # No cap: capping at the 41 seeded machines silently dropped every
+    # inspection on machines added later, so by_machine stopped summing
+    # to total (flow-3 reconciliation: 5 extra machines x 113 hidden).
     by_machine = sorted(machine_map.values(),
-                        key=lambda x: (-x["total"], x["machine_code"]))[:41]
+                        key=lambda x: (-x["total"], x["machine_code"]))
     by_inspector = sorted(insp_map.values(),
                           key=lambda x: (-x["total"], x["inspector"]))
 
@@ -359,7 +362,12 @@ def aging(user: models.User = Depends(require_permission("dashboard:read")),
                      joinedload(models.Inspection.machine)
                      .load_only(models.Machine.code))
             .filter(models.Inspection.status.in_(("REJECTED", "UNDER_REVIEW", "PENDING", "SUBMITTED")))
-            .order_by(models.Inspection.submitted_at.asc()).limit(100).all())
+            # NULL submitted_at (legacy/anomaly rows) sorts LAST on both
+            # SQLite (NULLs first by default) and Postgres, so unknown-age
+            # rows never crowd genuinely old records out of the top 100;
+            # id breaks submitted_at ties deterministically.
+            .order_by(models.Inspection.submitted_at.asc().nulls_last(),
+                      models.Inspection.id.asc()).limit(100).all())
     out = []
     for r in rows:
         submitted = r.submitted_at

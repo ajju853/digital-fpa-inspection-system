@@ -123,9 +123,21 @@ def ensure_parts(db, rng, count=100):
             db.add(models.PartRevision(part_id=part.id, revision_code="A",
                                        is_current=True))
             db.flush()
-        rev = (db.query(models.PartRevision)
-               .filter_by(part_id=part.id, is_current=True).first())
-        revisions.append(rev)
+        # Repair pre-fix DBs where the base seed added a second current
+        # revision ("Rev A") next to this generator's "A": exactly one
+        # current revision per DEMO part, earliest wins.
+        currents = (db.query(models.PartRevision)
+                    .filter_by(part_id=part.id, is_current=True)
+                    .order_by(models.PartRevision.created_at).all())
+        for extra in currents[1:]:
+            extra.is_current = False
+        if not currents:
+            rev = models.PartRevision(part_id=part.id, revision_code="A",
+                                      is_current=True)
+            db.add(rev)
+            currents = [rev]
+        db.flush()
+        revisions.append(currents[0])
     return revisions
 
 

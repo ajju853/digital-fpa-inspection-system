@@ -84,7 +84,7 @@ export default function History() {
                     {offlineDisplayStatus(!!d.queuedSubmit)} · {formatDateTimeIST(d.updatedAt)}
                   </Text>
                 </View>
-                <StatusPill status={d.queuedSubmit ? 'QUEUED' : 'DRAFT'} />
+                <View style={{ flexShrink: 0 }}><StatusPill status={d.queuedSubmit ? 'QUEUED' : 'DRAFT'} /></View>
                 <Icon name="chevronRight" size={20} color={C.faint} />
               </Card>
             ))}
@@ -98,10 +98,17 @@ export default function History() {
           <Card accessibilityLabel={`Open inspection ${item.inspection_number || draftLabel(item as any)}, status ${item.status}`} onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })} style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
             <IconTile name="history" size={44} iconSize={22} />
             <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
-                <Text style={{ color: C.text, fontWeight: '800', fontVariant: ['tabular-nums'], flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{item.inspection_number || draftLabel(item as any)}</Text><StatusPill status={item.status} />
+              {/* Reference gets the full row width; the pill sits on the
+                  machine line. Sharing one row truncated BOTH at 390px
+                  ("FPA-DEMO-000…" / "APPROV…"), hiding the reference
+                  number the row exists for. */}
+              <Text style={{ color: C.text, fontWeight: '800', fontVariant: ['tabular-nums'] }} numberOfLines={1} ellipsizeMode="tail">{item.inspection_number || draftLabel(item as any)}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginTop: 4 }}>
+                {/* Machine code (MLD-23), not the long display name: the
+                    name ellipsized away lot + date beside the pill. */}
+                <Text style={{ color: C.muted, fontSize: 13, flex: 1, minWidth: 0 }} numberOfLines={3} ellipsizeMode="tail">{item.machine?.code || item.machine?.name || item.machine_name || ''}{item.batch_lot ? ` · ${item.batch_lot}` : ''}{item.created_at ? ` · ${formatDateIST(item.created_at)}` : ''}</Text>
+                <View style={{ flexShrink: 0 }}><StatusPill status={item.status} /></View>
               </View>
-              <Text style={{ color: C.muted, marginTop: 3 }} numberOfLines={1} ellipsizeMode="tail">{item.machine?.name || item.machine_name || ''}{item.batch_lot ? ` · Lot ${item.batch_lot}` : ''}{item.created_at ? ` · ${formatDateIST(item.created_at)}` : ''}</Text>
             </View>
             <Icon name="chevronRight" size={20} color={C.faint} />
           </Card>)} />
