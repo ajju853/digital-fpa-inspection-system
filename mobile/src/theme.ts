@@ -101,7 +101,7 @@ export function statusColor(status?: string | null, mode?: ThemeMode): string { 
   switch ((status || '').trim().toUpperCase()) {
     case 'APPROVED': case 'OK': case 'VALID': return C.ok;
     case 'REJECTED': case 'NG': case 'INVALID': case 'FAILED': case 'CONFLICT': return C.ng;
-    case 'UNDER_REVIEW': return C.amber;
+    case 'UNDER_REVIEW': case 'PENDING': case 'SUBMITTED': return C.amber;
     case 'DRAFT': return C.slate; // neutral grey — never lime/amber
     case 'QUEUED': case 'PENDING_SYNC': return C.orange;
     default: return C.slate;
@@ -112,7 +112,7 @@ export function statusTextColor(status?: string | null, mode?: ThemeMode): strin
   switch ((status || '').trim().toUpperCase()) {
     case 'APPROVED': case 'OK': case 'VALID': return C.okDark;
     case 'REJECTED': case 'NG': case 'INVALID': case 'FAILED': case 'CONFLICT': return C.ngDark;
-    case 'UNDER_REVIEW': return C.amberDark;
+    case 'UNDER_REVIEW': case 'PENDING': case 'SUBMITTED': return C.amberDark;
     case 'QUEUED': case 'PENDING_SYNC': return C.orangeDark;
     case 'DRAFT': return C.muted; // neutral grey text
     default: return C.muted;
@@ -123,7 +123,7 @@ export function statusBg(status?: string | null, mode?: ThemeMode): string { con
   switch ((status || '').trim().toUpperCase()) {
     case 'APPROVED': case 'OK': case 'VALID': return C.okBg;
     case 'REJECTED': case 'NG': case 'INVALID': case 'FAILED': case 'CONFLICT': return C.ngBg;
-    case 'UNDER_REVIEW': return C.amberBg;
+    case 'UNDER_REVIEW': case 'PENDING': case 'SUBMITTED': return C.amberBg;
     case 'QUEUED': case 'PENDING_SYNC': return C.orangeBg;
     case 'DRAFT': return C.slateBg; // neutral grey tint
     default: return C.slateBg;

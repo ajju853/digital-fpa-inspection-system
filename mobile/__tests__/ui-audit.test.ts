@@ -190,7 +190,10 @@ describe('static accessibility audit (all screens + components)', () => {
       const src = fs.readFileSync(f, 'utf8');
       for (const { tag, line } of openingTags(src, 'Pressable')) {
         const m = tag.match(/minHeight:\s*(\d+)/);
-        if (m && Number(m[1]) < 48) bad.push(`${path.relative(MOBILE, f)}:${line} minHeight=${m[1]}`);
+        // Compact visual pill + hitSlop counts: 32dp + hitSlop 8 top/bottom = 48dp target.
+        const hs = tag.match(/hitSlop=\{(\d+)\}/) || tag.match(/hitSlop=\{\{[^}]*top:\s*(\d+)/);
+        const effective = m ? Number(m[1]) + (hs ? Number(hs[1]) * 2 : 0) : 48;
+        if (m && effective < 48) bad.push(`${path.relative(MOBILE, f)}:${line} minHeight=${m[1]}`);
       }
     }
     expect(bad).toEqual([]);

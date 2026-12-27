@@ -163,6 +163,14 @@ export default function Profile() {
             </Text>
           </View>
         </View>
+        {blockedCopy.kind === 'admin' ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 7, marginTop: 12 }}>
+            <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', flex: 1, includeFontPadding: false }}>Start FPA: Inspector / QE / QM</Text>
+            <View style={{ backgroundColor: '#121412', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2.5, flexShrink: 0 }}>
+              <Text numberOfLines={1} style={{ color: '#DCFF00', fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.6, includeFontPadding: false }}>READ-ONLY</Text>
+            </View>
+          </View>
+        ) : null}
       </View>
       )}
 

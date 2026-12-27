@@ -16,11 +16,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTabBarInset } from '../../src/lib/layout';
 import { pendingCount } from '../../src/lib/outbox';
 import { safeErrorMessage } from '../../src/lib/validate';
-import { formatDateIST } from '../../src/lib/dates';
+import { formatDateIST, formatDateShortIST } from '../../src/lib/dates';
 import { formatRoles, greetingIST } from '../../src/lib/format';
 import { isAdminOnly } from '../../src/lib/roles';
 import { KEYS, getJSON, setJSON } from '../../src/lib/storage';
-import { draftLabel } from '../../src/lib/draftLabel';
+import { cleanMachineName, compactDraftLabel, draftLabel } from '../../src/lib/draftLabel';
 
 interface ShopFloorArea {
   area_code?: string; area_name?: string; machine_total?: number;
@@ -299,25 +299,56 @@ export default function Home() {
           {/* Clearance so the last area row is never under the tab pill
               when Recent is empty/short. */}
           <View style={{ height: 8 }} />
-          <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.1, textTransform: 'uppercase', marginTop: S.lg, marginBottom: S.sm }}>Recent inspections</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm, marginTop: S.lg, marginBottom: S.sm }}>
+            <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.1, textTransform: 'uppercase', flex: 1 }}>Recent inspections</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="See all inspections in History" hitSlop={8}
+              onPress={() => router.push('/(tabs)/history')}
+              style={({ pressed }) => ({ minHeight: 32, paddingHorizontal: 12, borderRadius: 999, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0, opacity: pressed ? 0.8 : 1 })}>
+              <Text style={{ color: C.text, fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>See all ›</Text>
+            </Pressable>
+          </View>
           {loading && !items.length ? <><Skeleton /><Skeleton /></> : null}
         </>}
         ListEmptyComponent={!loading && !hero && !error ? (items.length
           ? <EmptyState icon="inspections" title={`No ${ORBS.find((o) => o.value === filter)?.label ?? ''} inspections`} hint="Try another filter above." actionTitle="Show all" onAction={() => setFilter('ALL')} />
           : <EmptyState icon="inspections" title="No inspections yet" hint={canInspect ? 'Scan a machine QR to start your first FPA.' : 'Inspections created by Inspector / QE / QM will appear here.'} actionTitle={canInspect ? 'Scan Machine QR' : undefined} onAction={canInspect ? () => router.push('/(tabs)/scan') : undefined} />) : null}
-        renderItem={({ item }) => (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Open inspection ${item.inspection_number || draftLabel(item as any)}, status ${statusLabel(item.status)}`}
+        ListFooterComponent={filtered.length > rest.length ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, borderWidth: 1, borderStyle: 'dashed', borderColor: C.border, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, marginTop: 2 }}>
+            <Text style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', flex: 1, lineHeight: 17 }}>
+              Showing latest {rest.length} of {filtered.length} loaded inspections
+            </Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Open History" hitSlop={8}
+              onPress={() => router.push('/(tabs)/history')}
+              style={({ pressed }) => ({ minHeight: 32, paddingHorizontal: 14, borderRadius: 999, backgroundColor: C.text, alignItems: 'center', justifyContent: 'center', flexShrink: 0, opacity: pressed ? 0.85 : 1 })}>
+              <Text style={{ color: C.bg, fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>History ›</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        renderItem={({ item }) => {
+          const title = item.inspection_number || compactDraftLabel(item as any);
+          const meta = [item.machine?.code || cleanMachineName(item.machine?.name || item.machine_name), item.batch_lot || ''].filter(Boolean).join(' · ');
+          return (
+          <Pressable accessibilityRole="button" accessibilityLabel={`Open inspection ${title}, status ${statusLabel(item.status)}`}
             onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })}
             style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
-            <View style={{ marginBottom: S.sm, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.card, padding: S.md, minHeight: 48 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.sm }}>
-                <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'], flex: 1, lineHeight: 20 }}>{item.inspection_number || draftLabel(item as any)}</Text>
-                <View style={{ flexShrink: 0 }}><StatusPill status={item.status} /></View>
+            <View style={{ marginBottom: S.sm, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.card, padding: 12, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon name={areaIcon({ code: item.machine?.code, name: item.area_name })} size={18} color={C.neutralIcon} />
               </View>
-              <Text style={{ color: C.muted, marginTop: 3, lineHeight: 19 }} numberOfLines={2}>{[item.machine?.code || item.machine?.name || item.machine_name, item.batch_lot ? `Lot ${item.batch_lot}` : '', item.created_at ? formatDateIST(item.created_at) : ''].filter(Boolean).join(' · ')}</Text>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
+                  <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: C.text, fontSize: 13, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'], flex: 1, lineHeight: 18, includeFontPadding: false }}>{title}</Text>
+                  <View style={{ flexShrink: 0 }}><StatusPill status={item.status} /></View>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginTop: 2 }}>
+                  <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', flex: 1, lineHeight: 17, includeFontPadding: false }}>{meta}</Text>
+                  <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', fontVariant: ['tabular-nums'], flexShrink: 0, includeFontPadding: false }}>{formatDateShortIST(item.created_at)}</Text>
+                </View>
+              </View>
+              <Icon name="chevronRight" size={15} color={C.faint} />
             </View>
-          </Pressable>
-        )}
+          </Pressable>);
+        }}
       />
     </Screen>
   );
