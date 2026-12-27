@@ -161,6 +161,9 @@ const ICONS = {
     { r: [2, 6, 20, 12, 2] },
     { d: 'M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6' },
   ],
+  zap: [ // Zap — scanner torch toggle for dim shop-floor bays
+    { d: 'M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z' },
+  ],
   check: [{ d: 'M20 6 9 17l-5-5' }],
   checkCircle: [ // CircleCheck
     { c: [12, 12, 10] }, { d: 'm9 12 2 2 4-4' },
