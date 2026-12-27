@@ -44,11 +44,11 @@ describe('tab clearance + headers', () => {
 });
 
 describe('scanner / voice / language', () => {
-  it('web scanner: no CameraView, no Use camera toggle, merged manual footer', () => {
+  it('web scanner: no CameraView, no Use camera toggle, merged pick fallback', () => {
     const s = read('src/components/scanner.tsx');
     expect(s).toContain("Platform.OS !== 'web' && !showManual");
-    expect(s).toContain('manualFooter');
-    expect(read('app/(tabs)/scan.tsx')).toContain('manualFooter=');
+    expect(s).toContain('manualFooter'); // back-compat prop retained
+    expect(read('app/(tabs)/scan.tsx')).toContain('onPickFallback=');
   });
   it('language switchers labelled + lime highlight; voice record initial', () => {
     expect(read('src/components/LanguageSelector.tsx')).toContain('भाषा');

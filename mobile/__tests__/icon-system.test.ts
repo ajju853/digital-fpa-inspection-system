@@ -88,7 +88,7 @@ describe('overloaded meanings fixed', () => {
   it('machine-health + scan-qr use machine, not factory/shield', () => {
     expect(read('app/machine-health.tsx')).toContain('<IconTile name="machine"');
     const scan = read('app/(tabs)/scan.tsx');
-    expect(scan).toContain('icon="machine"');
+    expect(scan).toContain("icon: 'machine'"); // Pick-machine fallback glyph
     expect(scan).toContain('<IconTile name="machine"');
     expect(scan).not.toContain('bg={C.primary}');
   });

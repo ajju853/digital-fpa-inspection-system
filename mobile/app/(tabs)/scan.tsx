@@ -39,19 +39,18 @@ export default function ScanQr() {
   };
   return (
     <Screen>
-      <View style={{ paddingTop: insets.top + 8, paddingHorizontal: S.md, paddingBottom: S.sm }}>
+      <View style={{ paddingTop: insets.top + 8, paddingHorizontal: S.md, paddingBottom: 6 }}>
         <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, textAlign: 'center' }}>Scan QR</Text>
+        <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 3, textAlign: 'center' }} numberOfLines={1}>Point at the machine QR label to start FPA</Text>
       </View>
       {/* Scrollable with tab-bar clearance (this screen is also the
           centre Scan tab): content never hides under the floating pill. */}
       <ScrollView contentContainerStyle={{ paddingBottom: tabBarInset }}>
-      {/* One merged manual card: typed QR + pick-machine live together
-          inside the scanner's manual fallback, not two stacked cards. */}
-      <Scanner hint="Point the camera at the machine QR label." manualLabel="Machine QR payload" onCode={onCode}
-        manualFooter={<>
-          <Text style={{ color: C.muted, textAlign: 'center', marginBottom: S.sm, lineHeight: 19 }}>Can't scan? Pick the machine manually.</Text>
-          <GhostButton title="Pick machine manually" icon="machine" onPress={() => router.push('/areas')} />
-        </>} />
+      {/* One compact fallback card inside the scanner: Type code |
+          Pick machine side by side — never two stacked sections
+          clipping under the floating tab bar. */}
+      <Scanner hint="" manualLabel="Machine QR payload" onCode={onCode}
+        onPickFallback={{ label: 'Pick machine', icon: 'machine', onPress: () => router.push('/areas') }} />
       {busy ? <Text accessibilityLiveRegion="polite" style={{ color: C.text, textAlign: 'center', marginTop: S.sm, lineHeight: 20, fontFamily: FONT.heading, fontWeight: '700' }}>Validating QR with server…</Text> : null}
       </ScrollView>
       <Modal visible={!!machine} transparent animationType="slide" onRequestClose={() => setMachine(null)}>
