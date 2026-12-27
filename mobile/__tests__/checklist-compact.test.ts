@@ -158,10 +158,12 @@ describe('duplicate headings / home / history clean-up', () => {
     expect(s).not.toContain('title="Browse areas"');
     expect(s).toContain('Production areas');
   });
-  it('history filter chips flex-fit one row, never overflowing/wrapping', () => {
+  it('history filter chips are scrollable pills, never squeezed eggs', () => {
     const s = read('app/(tabs)/history.tsx');
-    expect(s).not.toContain('<ScrollView horizontal');
-    expect(s).toContain('flex: 1, minHeight: 48');
+    expect(s).toContain('<ScrollView horizontal');
+    expect(s).toContain('height: 36');
+    expect(s).toContain("hitSlop={{ top: 6, bottom: 6 }}");
+    expect(s).not.toContain('flex: 1, minHeight: 48');
     expect(s).not.toContain("flexWrap: 'wrap'");
   });
 });

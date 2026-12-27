@@ -127,7 +127,7 @@ describe('component contracts (source)', () => {
   it('StatusPill is borderless, flexShrink 0, never truncates', () => {
     const ui = read('src/components/ui.tsx');
     const pill = ui.slice(ui.indexOf('export function StatusPill'), ui.indexOf('export function ProgressRing'));
-    expect(pill).toContain('statusBg(status)');
+    expect(pill).toContain('statusBg(status, mode)');
     expect(pill).not.toContain('numberOfLines');
     expect(ui).toMatch(/pill: \{[^}]*flexShrink: 0/);
     expect(ui).toMatch(/pillText: \{[^}]*flexShrink: 0/);

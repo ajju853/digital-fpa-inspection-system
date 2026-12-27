@@ -68,9 +68,12 @@ describe('single scan route, offline, no jsQR/CDN', () => {
 
 describe('history chips + review filter', () => {
   const h = read('app/(tabs)/history.tsx');
-  it('chips flex-fit one row, no horizontal scroll overflow', () => {
-    expect(h).not.toContain('ScrollView horizontal');
-    expect(h).toContain('flex: 1, minHeight: 48');
+  it('chips are horizontal scrollable pills with count badge, no eggs', () => {
+    expect(h).toContain('<ScrollView horizontal');
+    expect(h).toContain('height: 36');
+    expect(h).not.toContain('flex: 1, minHeight: 48');
+    expect(h).toContain('Search FPA, machine or part');
+    expect(h).not.toContain('Draft · ${draftLabel');
   });
   it('Review includes pending + submitted, empty state is filter-aware', () => {
     expect(h).toContain("'UNDER_REVIEW,SUBMITTED,PENDING'");

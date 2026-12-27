@@ -23,12 +23,15 @@ describe('history row: reference + status never both truncate', () => {
       "<View style={{ flexShrink: 0 }}><StatusPill status={d.queuedSubmit ? 'QUEUED' : 'DRAFT'} /></View>");
   });
   it('reference text owns its row (not sharing width with the pill)', () => {
-    const refLine = history.split('\n').find((l) => l.includes("fontVariant: ['tabular-nums']"));
-    expect(refLine).toContain('item.inspection_number || `Draft · ${draftLabel(item as any)}`');
+    const refLine = history.split('\n').find((l) => l.includes('>{title}</Text>'));
+    expect(refLine).toContain('numberOfLines={1}');
+    expect(history).not.toContain('Draft · ${draftLabel');
     expect(refLine).not.toContain('flexShrink');
   });
-  it('machine/lot/date line wraps to 3 lines, not 1-line ellipsis', () => {
-    const line = history.split('\n').find((l) => l.includes('item.machine?.code'));
-    expect(line).toContain('numberOfLines={3}');
+  it('clean 2-line card: zone icon, subtitle, hairline footer', () => {
+    expect(history).toContain('areaIcon({ code: item.machine?.code');
+    expect(history).toContain('zoneLabel(item)');
+    expect(history).toContain("'Resume ›' : 'View ›'");
+    expect(history).toContain('TO CONFIRM');
   });
 });
