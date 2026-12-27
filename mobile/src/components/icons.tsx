@@ -177,6 +177,9 @@ const ICONS = {
     { d: 'M12 9v4M12 17h.01' },
   ],
   clock: [{ c: [12, 12, 10] }, { d: 'M12 6v6l4 2' }],
+  calendar: [ // Calendar — inspection date (never a duplicate clock)
+    { r: [3, 4, 18, 18, 2] }, { d: 'M16 2v4M8 2v4M3 10h18' },
+  ],
   eye: [
     { d: 'M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0' },
     { c: [12, 12, 3] },

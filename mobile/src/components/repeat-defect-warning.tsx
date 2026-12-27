@@ -46,7 +46,7 @@ export function RepeatDefectWarningPanel({
   if (loading && !data) {
     return (
       <View style={{ marginBottom: S.md }} accessibilityLabel="Loading previous defect history">
-        <Skeleton height={92} />
+        <Skeleton height={44} />
       </View>
     );
   }
@@ -60,21 +60,18 @@ export function RepeatDefectWarningPanel({
   }
   const summary = summarizeWarning(data);
   if (!summary.hasWarning) {
+    // Clear state: one slim green strip, not a tall card — the part
+    // list below is the job. Full warning card only when NGs exist.
+    const checked = data?.lookback_inspections ?? 5;
     return (
-      <View accessible accessibilityLabel="No previous NG in the warning window">
-      <Card style={{ marginBottom: S.md, borderLeftWidth: 5, borderLeftColor: C.ok }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
-          <Icon name="checkCircle" size={22} color={C.okDark} />
-          <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 15, flex: 1 }}>
-            No previous NG in the warning window
-          </Text>
-        </View>
-        <Text style={{ color: C.muted, marginTop: 4, lineHeight: 19, fontSize: 13 }}>
-          Last {data?.lookback_inspections ?? 5} inspections
-          {data ? ` within ${data.window_hours}h` : ''} checked
-          {partId ? ' for this machine and part' : ' for this machine'}.
+      <View accessible accessibilityLabel="No previous NG in the warning window"
+        style={{ marginBottom: S.md, backgroundColor: C.okBg, borderWidth: 1, borderColor: C.ok,
+                 borderRadius: 14, paddingHorizontal: 12, paddingVertical: 9,
+                 flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Icon name="checkCircle" size={18} color={C.okDark} />
+        <Text style={{ color: C.okDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 12.5, flex: 1, minWidth: 0 }} numberOfLines={2}>
+          {data ? `No recent NG · ${checked} checks within ${data.window_hours}h clear` : 'No recent NG in the warning window'}
         </Text>
-      </Card>
       </View>
     );
   }

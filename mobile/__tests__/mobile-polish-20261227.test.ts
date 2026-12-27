@@ -87,7 +87,9 @@ describe('error and empty never double-render', () => {
     'app/(tabs)/pending.tsx', 'app/areas.tsx', 'app/machines.tsx',
     'app/part-info.tsx', 'app/grades.tsx',
   ])('%s guards empty state with error', (f) => {
-    expect(read(f)).toMatch(/error \? null/);
+    // part-info: offline error banner + cached parts still list/search,
+    // so its guard is `error && !parts.length ? null`.
+    expect(read(f)).toMatch(/error (&& !parts\.length )?\? null/);
   });
 });
 

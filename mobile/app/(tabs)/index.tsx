@@ -17,7 +17,7 @@ import { useTabBarInset } from '../../src/lib/layout';
 import { pendingCount } from '../../src/lib/outbox';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateIST, formatDateShortIST } from '../../src/lib/dates';
-import { formatRoles, greetingIST } from '../../src/lib/format';
+import { formatDateWithYearIST, formatRoles, greetingDisplayName, greetingIST } from '../../src/lib/format';
 import { isAdminOnly } from '../../src/lib/roles';
 import { KEYS, getJSON, setJSON } from '../../src/lib/storage';
 import { cleanMachineName, compactDraftLabel, draftLabel } from '../../src/lib/draftLabel';
@@ -108,23 +108,26 @@ export default function Home() {
     { label: 'OK Passed', value: heroRows.filter((r) => (r?.result_value || r?.verdict) === 'OK').length, color: C.onPrimary },
     { label: 'NG Found', value: heroRows.filter((r) => (r?.result_value || r?.verdict) === 'NG').length, color: '#9E1B22' }, // dark red on lime hero (both themes)
   ] : null;
-  const heroMachine = hero ? (hero.machine?.code || hero.machine?.name || hero.machine_name || '') : '';
+  const heroMachine = hero ? cleanMachineName(hero.machine?.code || hero.machine?.name || hero.machine_name || '') : '';
+  // "Firewall Inspection" -> "Firewall" when paired with a machine code.
+  const shortArea = (hero?.area_name ?? '').replace(/\s+inspection\s*$/i, '').trim();
+  const heroTitle = heroMachine && shortArea ? `${heroMachine} · ${shortArea}` : heroMachine || shortArea || 'Latest inspection';
   const bento: { icon: IconName; iconColor: string; label: string; value: string }[] = hero ? [
     {
-      icon: (norm(hero.status) === 'APPROVED' ? 'checkCircle' : norm(hero.status) === 'REJECTED' ? 'xCircle' : 'clock') as IconName,
+      icon: (norm(hero.status) === 'APPROVED' ? 'checkCircle' : norm(hero.status) === 'REJECTED' ? 'xCircle' : norm(hero.status) === 'DRAFT' ? 'clipboard' : 'clock') as IconName,
       iconColor: norm(hero.status) === 'APPROVED' ? C.ok : norm(hero.status) === 'REJECTED' ? C.ng : norm(hero.status) === 'DRAFT' ? C.onNestedMuted : '#B45309', // dark amber icon on nested-white bento (both themes)
       label: 'Status', value: statusLabel(hero.status),
     },
     ...(heroMachine ? [{ icon: 'machine' as IconName, iconColor: C.onNested, label: 'Machine', value: heroMachine }] : []),
     ...(hero.area_name
-      ? [{ icon: 'area' as IconName, iconColor: C.onNested, label: 'Area', value: hero.area_name }]
+      ? [{ icon: areaIcon({ name: hero.area_name, code: heroMachine }), iconColor: C.onNested, label: 'Area', value: shortArea }]
       : hero.batch_lot ? [{ icon: 'part' as IconName, iconColor: C.onNested, label: 'Batch lot', value: hero.batch_lot }] : []),
     ...(hero.created_at
-      ? [{ icon: 'clock' as IconName, iconColor: C.onNested, label: 'Date', value: formatDateIST(hero.created_at) }]
+      ? [{ icon: 'calendar' as IconName, iconColor: C.onNested, label: 'Date', value: formatDateWithYearIST(hero.created_at) }]
       : hero.inspector?.full_name || hero.inspector_name
         ? [{ icon: 'profile' as IconName, iconColor: C.onNested, label: 'Inspector', value: hero.inspector?.full_name || hero.inspector_name || '' }] : []),
   ].slice(0, 4) : [];
-  const ringR = 22; const ringCirc = 2 * Math.PI * ringR;
+  const ringR = 24; const ringCirc = 2 * Math.PI * ringR;
   const ringPct = today.length ? Math.min(1, doneToday / today.length) : 0;
   return (
     <Screen>
@@ -134,28 +137,29 @@ export default function Home() {
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
         contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: tabBarInset, width: '100%', maxWidth: 760, alignSelf: 'center' }}
         ListHeaderComponent={<>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm }}>
-            <View style={{ width: 64 }} />
-            <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, flexShrink: 1, textAlign: 'center' }}>FPA Hub</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm, marginBottom: S.md }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4 }}>FPA Hub</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 3 }}>
+                <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: C.muted, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }}>
+                  {greetingIST()}, {greetingDisplayName(user?.full_name, user?.username, roleLabel)}
+                </Text>
+                <View accessible accessibilityLabel={isOffline ? 'Offline' : 'Live'}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 0, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
+                  <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: isOffline ? C.amber : C.ok }} />
+                  <Text style={{ color: isOffline ? C.amberDark : C.okDark, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{isOffline ? 'Offline' : 'Live'}</Text>
+                </View>
+              </View>
+            </View>
             <View accessible accessibilityLabel={`${doneToday} of ${today.length} inspections completed today`}
-              style={{ width: 64, height: 52, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <Svg width={52} height={52} style={{ position: 'absolute', transform: [{ rotate: '-90deg' }] }}>
-                <Circle cx={26} cy={26} r={ringR} stroke={C.card2} strokeWidth={4} fill="none" />
-                <Circle cx={26} cy={26} r={ringR} stroke={C.ok} strokeWidth={4} fill="none" strokeLinecap="round"
+              style={{ width: 58, height: 58, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Svg width={58} height={58} style={{ position: 'absolute', transform: [{ rotate: '-90deg' }] }}>
+                <Circle cx={29} cy={29} r={ringR} stroke={C.card2} strokeWidth={4.2} fill="none" />
+                <Circle cx={29} cy={29} r={ringR} stroke={C.ok} strokeWidth={4.2} fill="none" strokeLinecap="round"
                   strokeDasharray={`${ringCirc}`} strokeDashoffset={ringCirc * (1 - ringPct)} />
               </Svg>
-              <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 14, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'], lineHeight: 16 }}>{doneToday}/{today.length}</Text>
-              <Text maxFontSizeMultiplier={1.2} style={{ color: C.muted, fontSize: 8.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.4, lineHeight: 10 }}>TODAY</Text>
-            </View>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 4, marginBottom: S.md }}>
-            <Text style={{ color: C.muted, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1, textAlign: 'center' }}>
-              {greetingIST()}, {user?.full_name || user?.username || '—'} · {roleLabel}
-            </Text>
-            <View accessible accessibilityLabel={isOffline ? 'Offline' : 'Live'}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 0, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
-              <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: isOffline ? C.amber : C.ok }} />
-              <Text style={{ color: isOffline ? C.amberDark : C.okDark, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{isOffline ? 'Offline' : 'Live'}</Text>
+              <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 12.5, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'], lineHeight: 14 }}>{doneToday}/{today.length}</Text>
+              <Text maxFontSizeMultiplier={1.2} style={{ color: C.muted, fontSize: 7.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.4, lineHeight: 9 }}>TODAY</Text>
             </View>
           </View>
           {/* 5 circular filter orbs — lime active, charcoal inactive. */}
@@ -166,7 +170,7 @@ export default function Home() {
                 <Pressable key={o.value} accessibilityRole="button" accessibilityLabel={`Filter ${o.label}`}
                   accessibilityState={{ selected }} onPress={() => setFilter(o.value)}
                   style={({ pressed }) => ({ minHeight: 48, alignItems: 'center', gap: 5, opacity: pressed ? 0.85 : 1 })}>
-                  <View style={{ width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: selected ? C.primary : C.card, borderWidth: 1, borderColor: selected ? C.primary : C.border }}>
+                  <View style={{ width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: selected ? C.primary : C.card, borderWidth: 1, borderColor: selected ? C.primary : C.border }}>
                     <Icon name={o.icon} size={24} color={selected ? C.onPrimary : C.muted} />
                   </View>
                   <Text maxFontSizeMultiplier={1.2} style={{ color: selected ? C.text : C.muted, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600' }}>{o.label}</Text>
@@ -181,15 +185,20 @@ export default function Home() {
               onPress={() => router.push({ pathname: '/detail/[id]', params: { id: hero.id } })}
               style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.94 : 1 })}>
               <View style={{ backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md }}>
-                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.sm }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
                   <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={{ color: C.onPrimary, fontSize: 12, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{hero.inspection_number || `${statusLabel(hero.status)} inspection`}</Text>
-                    <Text style={{ color: C.onPrimary, fontSize: 23, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, lineHeight: 28, marginTop: 2 }} numberOfLines={2}>
-                      {hero.area_name ? `${hero.area_name} Run` : heroMachine || 'Latest inspection'}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                      <Text numberOfLines={1} style={{ color: C.onPrimary, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], flexShrink: 1 }}>{hero.inspection_number || 'Latest inspection'}</Text>
+                      <View style={{ backgroundColor: C.obsidian, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, flexShrink: 0 }}>
+                        <Text style={{ color: C.primary, fontSize: 9, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.6, includeFontPadding: false }}>{statusLabel(hero.status).toUpperCase()}</Text>
+                      </View>
+                    </View>
+                    <Text style={{ color: C.onPrimary, fontSize: 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, lineHeight: 24, marginTop: 3 }} numberOfLines={1} ellipsizeMode="tail">
+                      {heroTitle}
                     </Text>
                   </View>
-                  <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    <Icon name="arrowRight" size={20} color={C.lime} />
+                  <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Icon name="arrowRight" size={18} color={C.lime} />
                   </View>
                 </View>
                 {heroStats ? (
@@ -201,13 +210,13 @@ export default function Home() {
                       </View>))}
                   </View>) : null}
                 {/* 2x2 white bento — real fields only. */}
-                <View style={{ gap: 10, marginTop: 14 }}>
+                <View style={{ gap: 8, marginTop: 10 }}>
                   {Array.from({ length: Math.ceil(bento.length / 2) }, (_, r) => bento.slice(r * 2, r * 2 + 2)).map((row, r) => (
-                    <View key={r} style={{ flexDirection: 'row', gap: 10, alignItems: 'stretch' }}>
+                    <View key={r} style={{ flexDirection: 'row', gap: 8, alignItems: 'stretch' }}>
                       {row.map((cell) => (
-                        <View key={cell.label} style={{ flex: 1, backgroundColor: C.nested, borderRadius: 18, padding: 12, minHeight: 76 }}>
+                        <View key={cell.label} style={{ flex: 1, backgroundColor: C.nested, borderRadius: 16, paddingVertical: 10, paddingHorizontal: 11, minHeight: 64 }}>
                           <Icon name={cell.icon} size={19} color={cell.iconColor} />
-                          <Text style={{ color: C.onNested, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700', marginTop: 7, lineHeight: 19 }} numberOfLines={2}>{cell.value}</Text>
+                          <Text style={{ color: C.onNested, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700', marginTop: 5, lineHeight: 18 }} numberOfLines={1}>{cell.value}</Text>
                           <Text style={{ color: C.onNestedMuted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 1 }}>{cell.label}</Text>
                         </View>))}
                       {row.length === 1 ? <View style={{ flex: 1 }} /> : null}
