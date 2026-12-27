@@ -7,7 +7,7 @@ import { useRouter } from 'expo-router';
 import { api } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
 import { ErrorBox, KeyboardScreen } from '../src/components/ui';
-import { passwordRules, PasswordRule } from '../src/lib/password';
+import { PASSWORD_MIN_LENGTH, passwordRules, PasswordRule } from '../src/lib/password';
 import { C, S } from '../src/theme';
 import { Icon } from '../src/components/icons';
 import { safeErrorMessage } from '../src/lib/validate';
@@ -19,7 +19,7 @@ const INPUT_FILL = '#F1F2EF';
 const INPUT_BORDER = '#E3E5E0';
 
 const labelStyle = {
-  color: ON_WHITE_MUTED, fontSize: 11.5, fontWeight: '800' as const,
+  color: ON_WHITE_MUTED, fontSize: 11.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' as const,
   letterSpacing: 1.2, marginBottom: 8, lineHeight: 16,
 };
 
@@ -90,7 +90,7 @@ export default function ChangePassword() {
   const submit = async () => {
     if (busy) return;
     if (!current) return setError('Current password is required.');
-    if (next.length < 8 || next.length > 128) return setError('New password must be 8–128 characters.');
+    if (next.length < PASSWORD_MIN_LENGTH || next.length > 128) return setError(`New password must be ${PASSWORD_MIN_LENGTH}–128 characters.`);
     if (next === current) return setError('New password must be different from the current password.');
     if (next !== confirm) return setError('New password and confirmation do not match.');
     setBusy(true); setError('');
@@ -120,15 +120,15 @@ export default function ChangePassword() {
     <KeyboardScreen contentContainerStyle={{ padding: S.md, paddingBottom: 48, flexGrow: 1 }}>
       {/* Security heading + REQ pill */}
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md }}>
-        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 15, fontWeight: '800', letterSpacing: 0.4, flexShrink: 1 }}>
+        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 15, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.4, flexShrink: 1 }}>
           Security
         </Text>
         <View accessible accessibilityLabel="Required"
           style={{ backgroundColor: C.primary, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5, flexShrink: 0 }}>
-          <Text maxFontSizeMultiplier={1.3} style={{ color: INK, fontSize: 11.5, fontWeight: '800', letterSpacing: 1.2 }}>REQ</Text>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: INK, fontSize: 11.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1.2 }}>REQ</Text>
         </View>
       </View>
-      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 30, fontWeight: '800', letterSpacing: -0.7, lineHeight: 36, marginTop: S.lg }}>
+      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 30, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.7, lineHeight: 36, marginTop: S.lg }}>
         Update Password
       </Text>
       <Text style={{ color: C.muted, fontSize: 14.5, lineHeight: 20, marginTop: 6 }}>
@@ -143,7 +143,7 @@ export default function ChangePassword() {
         {error ? <ErrorBox message={error} /> : null}
         <WhitePasswordField label="Current password" value={current} onChangeText={setCurrent} autoComplete="current-password" textContentType="password" returnKeyType="next" placeholder="••••••••" />
         <WhitePasswordField label="New password" value={next} onChangeText={setNext} autoComplete="new-password" textContentType="newPassword" returnKeyType="next"
-          placeholder="Min 8 characters" rules={passwordRules(next, current, confirm)} />
+          placeholder="Min 12 characters" rules={passwordRules(next, current, confirm)} />
         <WhitePasswordField label="Confirm new password" value={confirm} onChangeText={setConfirm} autoComplete="new-password" textContentType="newPassword" returnKeyType="go" onSubmitEditing={submit} placeholder="Repeat new password" />
         {/* Lime CTA with black check orb */}
         <Pressable accessibilityRole="button" accessibilityLabel="Update and continue" accessibilityState={{ disabled: busy }}
@@ -156,7 +156,7 @@ export default function ChangePassword() {
           })}>
           {busy ? <ActivityIndicator color={INK} style={{ flex: 1 }} /> : (
             <>
-              <Text numberOfLines={1} style={{ color: INK, fontSize: 16.5, fontWeight: '800', flexShrink: 1 }}>Update &amp; Continue</Text>
+              <Text numberOfLines={1} style={{ color: INK, fontSize: 16.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', flexShrink: 1 }}>Update &amp; Continue</Text>
               <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: INK, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <Icon name="check" size={21} color={C.primary} />
               </View>
@@ -173,7 +173,7 @@ export default function ChangePassword() {
           paddingHorizontal: S.md, opacity: pressed ? 0.7 : 1,
         })}>
         <Icon name="logout" size={20} color={C.ng} />
-        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ng, fontSize: 16, fontWeight: '800' }}>Log out</Text>
+        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ng, fontSize: 16, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>Log out</Text>
       </Pressable>
     </KeyboardScreen>
   );

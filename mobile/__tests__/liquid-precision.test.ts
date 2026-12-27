@@ -142,7 +142,7 @@ describe('component contracts (source)', () => {
   it('tab bar floats dark, lime active + centre orb, headers hidden, badge + titles kept', () => {
     const layout = read('app/(tabs)/_layout.tsx');
     expect(layout).toContain("position: 'absolute'");
-    expect(layout).toContain('left: 14');
+    expect(layout).toContain('left: TAB_BAR_SIDE_GAP');
     expect(layout).toContain('borderRadius: 32');
     expect(layout).toContain("backgroundColor: 'rgba(30,32,30,0.92)'");
     expect(layout).toContain('tabBarActiveTintColor: C.primary');

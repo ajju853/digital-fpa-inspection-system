@@ -34,15 +34,19 @@ describe('v2 tokens', () => {
     expect(contrast(C.neutralIcon, C.card)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(C.onNestedMuted, '#FFFFFF')).toBeGreaterThanOrEqual(4.5);
   });
-  it('font token layer names intended families, no external fetch', () => {
-    expect(FONT.heading).toContain('Plus Jakarta Sans');
-    expect(FONT.body).toContain('Roboto');
-    expect(FONT.mono).toContain('Roboto Mono');
-    expect(FONT.devanagari).toContain('Noto Sans Devanagari');
-    // Every token carries a sans/mono fallback (bare unknown family
-    // falls back to serif on web).
-    for (const v of Object.values(FONT)) expect(v).toMatch(/sans-serif|monospace/);
+  it('bundled Inter/JetBrains/Noto fonts, zero CDN', () => {
+    expect(FONT.heading).toBe('Inter_700Bold');
+    expect(FONT.body).toBe('Inter_400Regular');
+    expect(FONT.mono).toBe('JetBrainsMono_400Regular');
+    expect(FONT.devanagari).toBe('NotoSansDevanagari_400Regular');
+    // TTFs bundled locally + expo-font loader, non-blocking.
+    const fs2 = require('fs'); const path2 = require('path');
+    for (const f of ['Inter_400Regular.ttf','Inter_800ExtraBold.ttf','JetBrainsMono_700Bold.ttf','NotoSansDevanagari_700Bold.ttf'])
+      expect(fs2.existsSync(path2.join(__dirname,'..','assets','fonts',f))).toBe(true);
+    expect(read('src/lib/fonts.ts')).toContain('loadBundledFonts');
+    expect(read('app/_layout.tsx')).toContain('loadBundledFonts()');
     const pkg = read('package.json');
+    expect(pkg).toContain('"expo-font"');
     expect(pkg).not.toContain('@expo-google-fonts');
     for (const f of uiFiles) {
       expect(fs.readFileSync(f, 'utf8')).not.toMatch(/fonts\.googleapis|fonts\.gstatic/);

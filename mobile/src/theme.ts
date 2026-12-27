@@ -142,27 +142,20 @@ export function statusLabel(status?: string | null): string {
   }
 }
 
-/**
- * v2 font token layer. Intended families: Plus Jakarta Sans (headings),
- * Roboto (body/controls), Roboto Mono (IDs/barcodes/metrics, tabular),
- * Noto Sans Devanagari (Hindi/Marathi). The @expo-google-fonts packages
- * are NOT in package.json/lockfile or the local npm cache, and adding
- * them would need a registry fetch + native rebuild — risky for LAN/
- * offline plant use. So these tokens name the families to register via
- * expo-font `useFonts({ 'Plus Jakarta Sans': ..., Roboto: ...,
- * 'Roboto Mono': ..., 'Noto Sans Devanagari': ... })` when the font
- * files are bundled locally; until then every platform falls back to
- * its system sans (Roboto on Android) with no external fetch and no
- * build break. Never load fonts from a CDN at runtime.
- */
+/** Font system: Inter UI / JetBrains Mono numerals / Noto Sans
+ * Devanagari, TTFs bundled in assets/fonts and loaded non-blocking
+ * via expo-font (src/lib/fonts.ts). Zero CDN, offline-safe. Each
+ * weight is its own family name (Android custom-font weights). */
 export const FONT = {
-  // Fallback stacks: web parses the list; native treats an unregistered
-  // family as unknown and uses the system sans. A bare unknown family
-  // name can fall back to serif on web — never use one alone.
-  heading: 'Plus Jakarta Sans, Roboto, system-ui, sans-serif',
-  body: 'Roboto, system-ui, sans-serif',
-  mono: 'Roboto Mono, ui-monospace, monospace',
-  devanagari: 'Noto Sans Devanagari, Roboto, system-ui, sans-serif',
+  heading: 'Inter_700Bold',
+  body: 'Inter_400Regular',
+  medium: 'Inter_500Medium',
+  semibold: 'Inter_600SemiBold',
+  extrabold: 'Inter_800ExtraBold',
+  mono: 'JetBrainsMono_400Regular',
+  monoSemibold: 'JetBrainsMono_600SemiBold',
+  devanagari: 'NotoSansDevanagari_400Regular',
+  devanagariSemibold: 'NotoSansDevanagari_600SemiBold',
 } as const;
 /** Tabular numerals for IDs/counts/metrics (pair with FONT.mono). */
 export const TABULAR = { fontVariant: ['tabular-nums'] } as const;

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { AuthProvider } from './auth';
 import { ToastProvider } from './ui';
+import './fonts.css';
 import './styles.css';
 import { initTheme } from './theme';
 

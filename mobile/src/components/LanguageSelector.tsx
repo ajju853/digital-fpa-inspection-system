@@ -17,7 +17,7 @@ export function LanguageSelector({ compact }: { compact?: boolean }) {
   return (
     <View>
       {/* Visible label so the switcher is never three mystery pills. */}
-      <Text style={{ color: C.muted, fontWeight: '800', fontSize: 11.5, letterSpacing: 1, marginBottom: 6 }}>
+      <Text style={{ color: C.muted, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 11.5, letterSpacing: 1, marginBottom: 6 }}>
         {t('language.title').toUpperCase()} / भाषा
       </Text>
       <View style={{

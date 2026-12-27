@@ -75,3 +75,10 @@ export function safeErrorMessage(e: any, fallback = 'Something went wrong. Pleas
   if (typeof m === 'string' && m.length > 0 && m.length < 240 && !/traceback|stack|sql|exception/i.test(m)) return m;
   return fallback;
 }
+
+/** Clean display label for the configured server base: host[:port] only,
+ * never the raw scheme + /api/v1 path on the login screen. */
+export function serverDisplayLabel(base: string | null | undefined): string {
+  if (!base) return '';
+  try { return new URL(base).host; } catch { return base.replace(/^https?:\/\//, '').replace(/\/.*$/, ''); }
+}

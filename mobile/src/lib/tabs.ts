@@ -12,7 +12,7 @@ export const BOTTOM_TABS: TabDef[] = [
   { name: 'index', title: 'Home', icon: 'home' },
   { name: 'history', title: 'History', icon: 'history' },
   { name: 'scan', title: 'Scan', icon: 'qr', centre: true },
-  { name: 'notifications', title: 'Notifications', icon: 'alerts' },
+  { name: 'notifications', title: 'Alerts', icon: 'alerts' }, // short label: 'Notifications' truncates in the 5-tab pill at 320-390pt
   { name: 'profile', title: 'Profile', icon: 'profile' },
 ];
 

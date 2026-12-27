@@ -7,6 +7,8 @@ import { Icon, IconName } from './icons';
 import { PasswordRule } from '../lib/password';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { goBackOrHome } from '../lib/navigation';
+import { keyboardBehavior } from '../lib/layout';
 
 export function Screen({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
   return <View style={[styles.screen, style]}>{children}</View>;
@@ -16,7 +18,7 @@ export function Screen({ children, style }: { children: React.ReactNode; style?:
  * falls back to Home when there is no history (deep link / reload). */
 export function ScreenHeader({ title, subtitle, right }: { title: string; subtitle?: string; right?: React.ReactNode }) {
   const router = useRouter(); const insets = useSafeAreaInsets();
-  const goBack = () => { if ((router as any).canGoBack?.()) router.back(); else router.replace('/(tabs)' as any); };
+  const goBack = () => goBackOrHome(router);
   return (
     <View style={{ paddingTop: insets.top + 8, paddingHorizontal: S.md, paddingBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
       <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={goBack}
@@ -45,7 +47,7 @@ export function StickyFooter({ children }: { children: React.ReactNode }) {
  * buttons register while the keyboard is open (handled, not swallowed). */
 export function KeyboardScreen({ children, contentContainerStyle }: { children: React.ReactNode; contentContainerStyle?: ViewStyle }) {
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: C.bg }}>
+    <KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)} style={{ flex: 1, backgroundColor: C.bg }}>
       <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         contentContainerStyle={[{ padding: S.md, paddingBottom: 40 }, contentContainerStyle]}>
         {children}
@@ -191,7 +193,7 @@ export function ManualBadge() {
         borderRadius: R.pill, paddingHorizontal: 8, paddingVertical: 2,
       }}>
       <Icon name="keyboard" size={12} color={C.amberDark} />
-      <Text maxFontSizeMultiplier={1.3} style={{ color: C.amberDark, fontSize: 10.5, fontWeight: '700', letterSpacing: 0.8 }}>MANUAL</Text>
+      <Text maxFontSizeMultiplier={1.3} style={{ color: C.amberDark, fontSize: 10.5, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: 0.8 }}>MANUAL</Text>
     </View>
   );
 }
@@ -224,10 +226,10 @@ export function ProgressRing({ done, total, size = 118, dark }: { done: number; 
         <Circle cx={size / 2} cy={size / 2} r={r} stroke="url(#ringGrad)" strokeWidth={11} fill="none" strokeLinecap="round"
           strokeDasharray={`${circ}`} strokeDashoffset={circ * (1 - pct)} />
       </Svg>
-      <Text style={{ color: dark ? C.onPrimary : C.text, fontSize: 26, fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
+      <Text style={{ color: dark ? C.onPrimary : C.text, fontSize: 26, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
         {done}<Text style={{ color: dark ? 'rgba(18,20,18,0.68)' : C.muted, fontSize: 15 }}>/{total}</Text>
       </Text>
-      <Text style={{ color: dark ? 'rgba(18,20,18,0.68)' : C.muted, fontSize: 11, fontWeight: '600' }}>completed</Text>
+      <Text style={{ color: dark ? 'rgba(18,20,18,0.68)' : C.muted, fontSize: 11, fontFamily: 'Inter_600SemiBold', fontWeight: '600' }}>completed</Text>
     </View>
   );
 }
@@ -262,7 +264,7 @@ export function EmptyState({ icon = 'clipboard', title, hint, actionTitle, onAct
   return (
     <View style={[{ alignItems: 'center', padding: S.lg }, style]}>
       <IconTile name={icon} size={68} iconSize={32} />
-      <Text style={{ color: C.text, fontSize: 17, fontWeight: '700', letterSpacing: -0.2, textAlign: 'center', marginTop: S.md, maxWidth: 340, lineHeight: 22 }}>{title}</Text>
+      <Text style={{ color: C.text, fontSize: 17, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: -0.2, textAlign: 'center', marginTop: S.md, maxWidth: 340, lineHeight: 22 }}>{title}</Text>
       {hint ? <Text style={{ color: C.muted, textAlign: 'center', marginTop: 6, lineHeight: 20, maxWidth: 340 }}>{hint}</Text> : null}
       {actionTitle && onAction ? <View style={{ marginTop: S.md, alignSelf: 'center', width: '100%', minWidth: 180, maxWidth: 280 }}><PrimaryButton size="small" title={actionTitle} onPress={onAction} /></View> : null}
     </View>
@@ -274,7 +276,7 @@ export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () =
       style={{ backgroundColor: C.ngBg, borderRadius: R.card, padding: S.md, marginBottom: S.md }}>
       <View style={{ flexDirection: 'row', gap: S.sm, alignItems: 'flex-start' }}>
         <Icon name="alertTriangle" size={20} color={C.ng} />
-        <Text style={{ color: C.ngDark, fontWeight: '700', flex: 1, lineHeight: 20 }}>{message}</Text>
+        <Text style={{ color: C.ngDark, fontFamily: 'Inter_700Bold', fontWeight: '700', flex: 1, lineHeight: 20 }}>{message}</Text>
       </View>
       {onRetry ? <View style={{ marginTop: S.sm, alignSelf: 'flex-start' }}><GhostButton size="small" title="Retry" icon="sync" onPress={onRetry} /></View> : null}
     </View>
@@ -285,7 +287,7 @@ export function OfflineBanner({ queued }: { queued: number }) {
   return (
     <View style={styles.offline} accessible accessibilityLiveRegion="polite" accessibilityLabel={`${queued} item(s) pending sync — not approved until server confirms`}>
       <Icon name="wifiOff" size={17} color={C.amber} />
-      <Text style={{ color: C.amberDark, fontWeight: '700', fontSize: 13, flex: 1 }}>
+      <Text style={{ color: C.amberDark, fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 13, flex: 1 }}>
         {queued} item(s) pending sync — not approved until server confirms
       </Text>
     </View>
@@ -334,13 +336,13 @@ const styles = StyleSheet.create({
     color: C.onNested, fontFamily: FONT.body, fontSize: 16, paddingHorizontal: 16, minHeight: 56,
   },
   inputFocused: { borderColor: C.obsidian, borderWidth: 1.5 },
-  error: { color: C.ngDark, fontSize: 13, fontWeight: '600', marginTop: 5 },
+  error: { color: C.ngDark, fontSize: 13, fontFamily: 'Inter_600SemiBold', fontWeight: '600', marginTop: 5 },
   pill: {
     flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',
     flexShrink: 0, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4,
   },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  pillText: { fontSize: 11.5, fontWeight: '700', letterSpacing: 0.1, flexShrink: 0 },
+  pillText: { fontSize: 11.5, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: 0.1, flexShrink: 0 },
   barTrack: { height: 8, borderRadius: 4, backgroundColor: C.card2, overflow: 'hidden' },
   barFill: { height: 8, borderRadius: 4 },
   skeleton: {

@@ -95,12 +95,12 @@ export function VoiceRemarkPanel({
     <Card style={{ marginTop: S.md, borderColor: C.ng + '55' }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
         <Icon name="mic" size={20} color={C.ngDark} />
-        <Text style={{ color: C.text, fontWeight: '700', fontSize: 15, flex: 1 }}>
+        <Text style={{ color: C.text, fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 15, flex: 1 }}>
           {t('voice.title')} · {checkpointCode}
         </Text>
       </View>
 
-      <Text style={{ color: C.muted, fontWeight: '800', fontSize: 12, marginTop: S.md, marginBottom: 6, letterSpacing: 0.6 }}>
+      <Text style={{ color: C.muted, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 12, marginTop: S.md, marginBottom: 6, letterSpacing: 0.6 }}>
         {t('voice.language').toUpperCase()}
       </Text>
       <View style={{ flexDirection: 'row', gap: S.sm }}>
@@ -118,7 +118,7 @@ export function VoiceRemarkPanel({
                 borderWidth: 1, borderColor: selected ? C.primary : C.border,
               }}>
               {selected ? <Icon name="check" size={13} color={C.onPrimary} /> : null}
-              <Text style={{ color: selected ? C.onPrimary : C.muted, fontWeight: '800', fontSize: 13, textAlign: 'center' }}>
+              <Text style={{ color: selected ? C.onPrimary : C.muted, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13, textAlign: 'center' }}>
                 {translate(code as Locale, labelKey)}
               </Text>
             </Pressable>
@@ -137,17 +137,17 @@ export function VoiceRemarkPanel({
           )}
         </View>
       ) : (
-        <Text style={{ color: C.amberDark, fontWeight: '700', marginTop: S.md, lineHeight: 20 }}>
+        <Text style={{ color: C.amberDark, fontFamily: 'Inter_700Bold', fontWeight: '700', marginTop: S.md, lineHeight: 20 }}>
           {t('voice.unavailable')}
         </Text>
       )}
       {state.phase === 'listening' ? (
-        <Text style={{ color: C.ngDark, fontWeight: '800', marginTop: S.sm }}>
+        <Text style={{ color: C.ngDark, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', marginTop: S.sm }}>
           {t('voice.listening')}{state.interim ? ` — ${state.interim}` : ''}
         </Text>
       ) : null}
       {errorText && state.phase === 'error' ? (
-        <Text style={{ color: C.ngDark, fontWeight: '700', marginTop: S.sm, lineHeight: 20 }}>
+        <Text style={{ color: C.ngDark, fontFamily: 'Inter_700Bold', fontWeight: '700', marginTop: S.sm, lineHeight: 20 }}>
           {errorText}
         </Text>
       ) : null}
@@ -167,12 +167,12 @@ export function VoiceRemarkPanel({
           loading={state.phase === 'saving'} />
       </View>
       {state.phase === 'saved' ? (
-        <Text style={{ color: C.okDark, fontWeight: '800', marginTop: S.sm }}>
+        <Text style={{ color: C.okDark, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', marginTop: S.sm }}>
           {t('voice.saved')}
         </Text>
       ) : null}
       {state.phase === 'queued' ? (
-        <Text style={{ color: C.amberDark, fontWeight: '800', marginTop: S.sm }}>
+        <Text style={{ color: C.amberDark, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', marginTop: S.sm }}>
           {t('voice.queuedOffline')}
         </Text>
       ) : null}

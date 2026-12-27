@@ -26,19 +26,19 @@ export default function Rejection() {
         style={{ width: 104, height: 104, borderRadius: 32, backgroundColor: C.ng, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name="x" size={52} color="#FFFFFF" />
       </View>
-      <Text style={{ color: C.ng, fontSize: 28, fontWeight: '800', letterSpacing: -0.5, lineHeight: 34, marginTop: S.lg, textAlign: 'center' }}>{rejected ? 'Inspection Rejected' : 'Inspection submitted'}</Text>
+      <Text style={{ color: C.ng, fontSize: 28, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.5, lineHeight: 34, marginTop: S.lg, textAlign: 'center' }}>{rejected ? 'Inspection Rejected' : 'Inspection submitted'}</Text>
       <View style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
         <StatusPill status={status || 'UNKNOWN'} />
-        {number ? <Text style={{ color: C.muted, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{number}</Text> : null}
+        {number ? <Text style={{ color: C.muted, fontFamily: 'Inter_700Bold', fontWeight: '700', fontVariant: ['tabular-nums'] }}>{number}</Text> : null}
       </View>
       <Card style={{ marginTop: S.lg, alignSelf: 'stretch', borderColor: C.ng, borderWidth: 1 }}>
-        <Text style={{ color: C.ng, fontWeight: '800', fontSize: 13, letterSpacing: 0.4 }}>Why this status</Text>
-        <Text style={{ color: C.muted, fontSize: 12, fontWeight: '800', letterSpacing: 1, marginTop: S.md }}>REFERENCE NUMBER</Text>
-        <Text style={{ color: C.text, fontSize: 20, fontWeight: '800', marginTop: 4, lineHeight: 25, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{number || '—'}</Text>
+        <Text style={{ color: C.ng, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13, letterSpacing: 0.4 }}>Why this status</Text>
+        <Text style={{ color: C.muted, fontSize: 12, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1, marginTop: S.md }}>REFERENCE NUMBER</Text>
+        <Text style={{ color: C.text, fontSize: 20, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', marginTop: 4, lineHeight: 25, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{number || '—'}</Text>
         {reasons ? reasons.split('\n').filter(Boolean).map((r, i) => (
           <Text key={i} style={{ color: C.muted, marginTop: 6, lineHeight: 20 }}>• {r}</Text>)) : null}
         {ngList.length ? <>
-          <Text style={{ color: C.ng, fontWeight: '700', lineHeight: 21, marginTop: S.md }}>NG checkpoints ({ngList.length})</Text>
+          <Text style={{ color: C.ng, fontFamily: 'Inter_700Bold', fontWeight: '700', lineHeight: 21, marginTop: S.md }}>NG checkpoints ({ngList.length})</Text>
           {ngList.map((c) => (
             <View key={c.checkpoint_id} style={{ flexDirection: 'row', gap: 8, marginTop: 8, alignItems: 'flex-start' }}>
               <Icon name="xCircle" size={17} color={C.ng} />

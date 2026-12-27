@@ -16,9 +16,9 @@ function walk(dir: string): string[] {
 }
 
 describe('alerts naming not duplicated', () => {
-  it('tab is Notifications; repeat-defect alerts keep their name', () => {
-    expect(BOTTOM_TABS.map((t) => t.title)).toContain('Notifications');
-    expect(BOTTOM_TABS.map((t) => t.title)).not.toContain('Alerts');
+  it('tab label is short Alerts (Notifications truncates at 320-390pt); screen title stays Notifications', () => {
+    expect(BOTTOM_TABS.map((t) => t.title)).toContain('Alerts');
+    expect(BOTTOM_TABS.map((t) => t.title)).not.toContain('Notifications');
     expect(read('app/(tabs)/notifications.tsx')).toContain('>Notifications</Text>');
     expect(read('app/alerts.tsx')).toContain('title="Repeat-defect alerts"');
   });

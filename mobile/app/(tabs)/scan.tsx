@@ -13,11 +13,12 @@ import { Machine } from '../../src/lib/types';
 import { Scanner } from '../../src/components/scanner';
 import { EmptyState, GhostButton, IconTile, PrimaryButton, Screen } from '../../src/components/ui';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTabBarInset } from '../../src/lib/layout';
 import { C, R, S } from '../../src/theme';
 import { safeErrorMessage, validateQrPayload } from '../../src/lib/validate';
 
 export default function ScanQr() {
-  const router = useRouter(); const { setDraft, canInspect } = useApp(); const insets = useSafeAreaInsets();
+  const router = useRouter(); const { setDraft, canInspect } = useApp(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
   const [machine, setMachine] = useState<Machine | null>(null); const [busy, setBusy] = useState(false);
   const onCode = async (raw: string) => {
     const v = validateQrPayload(raw);
@@ -38,11 +39,11 @@ export default function ScanQr() {
   return (
     <Screen>
       <View style={{ paddingTop: insets.top + 8, paddingHorizontal: S.md, paddingBottom: S.sm }}>
-        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, textAlign: 'center' }}>Scan QR</Text>
+        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.4, textAlign: 'center' }}>Scan QR</Text>
       </View>
       {/* Scrollable with tab-bar clearance (this screen is also the
           centre Scan tab): content never hides under the floating pill. */}
-      <ScrollView contentContainerStyle={{ paddingBottom: 115 + insets.bottom }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: tabBarInset }}>
       {/* One merged manual card: typed QR + pick-machine live together
           inside the scanner's manual fallback, not two stacked cards. */}
       <Scanner hint="Point the camera at the machine QR label." manualLabel="Machine QR payload" onCode={onCode}
@@ -50,7 +51,7 @@ export default function ScanQr() {
           <Text style={{ color: C.muted, textAlign: 'center', marginBottom: S.sm, lineHeight: 19 }}>Can't scan? Pick the machine manually.</Text>
           <GhostButton title="Pick machine manually" icon="machine" onPress={() => router.push('/areas')} />
         </>} />
-      {busy ? <Text accessibilityLiveRegion="polite" style={{ color: C.text, textAlign: 'center', marginTop: S.sm, lineHeight: 20, fontWeight: '700' }}>Validating QR with server…</Text> : null}
+      {busy ? <Text accessibilityLiveRegion="polite" style={{ color: C.text, textAlign: 'center', marginTop: S.sm, lineHeight: 20, fontFamily: 'Inter_700Bold', fontWeight: '700' }}>Validating QR with server…</Text> : null}
       </ScrollView>
       <Modal visible={!!machine} transparent animationType="slide" onRequestClose={() => setMachine(null)}>
         <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' }}>
@@ -59,8 +60,8 @@ export default function ScanQr() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
               <IconTile name="machine" size={52} iconSize={26} radius={14} bg={C.surfaceMuted} color={C.text} />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ color: C.okDark, fontWeight: '800', fontSize: 12, letterSpacing: 1.2 }}>MACHINE IDENTIFIED</Text>
-                <Text style={{ color: C.text, fontSize: 24, fontWeight: '700', letterSpacing: -0.4, marginTop: 3, lineHeight: 29 }} numberOfLines={2} ellipsizeMode="tail">{machine?.name}</Text>
+                <Text style={{ color: C.okDark, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 12, letterSpacing: 1.2 }}>MACHINE IDENTIFIED</Text>
+                <Text style={{ color: C.text, fontSize: 24, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: -0.4, marginTop: 3, lineHeight: 29 }} numberOfLines={2} ellipsizeMode="tail">{machine?.name}</Text>
                 <Text style={{ color: C.muted, marginTop: 2, lineHeight: 20 }} numberOfLines={2}>{machine?.code || ''}{(machine?.area?.name || machine?.area_name) ? ` · ${machine?.area?.name || machine?.area_name}` : ''}</Text>
               </View>
             </View>

@@ -48,8 +48,8 @@ export default function Summary() {
   ];
   const stat = (label: string, value: number) => (
     <View accessible accessibilityLabel={`${label}: ${value}`} style={{ flex: 1 }}>
-      <Text style={{ color: ON_LIGHT, fontSize: 30, fontWeight: '800', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>{value}</Text>
-      <Text style={{ color: ON_LIGHT, fontSize: 12, fontWeight: '700', opacity: 0.75 }}>{label}</Text>
+      <Text style={{ color: ON_LIGHT, fontSize: 30, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>{value}</Text>
+      <Text style={{ color: ON_LIGHT, fontSize: 12, fontFamily: 'Inter_700Bold', fontWeight: '700', opacity: 0.75 }}>{label}</Text>
     </View>);
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
@@ -57,8 +57,8 @@ export default function Summary() {
       <View style={{ backgroundColor: C.primary, borderRadius: 28, paddingVertical: 14, paddingHorizontal: S.md }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: S.sm }}>
           <View style={{ flex: 1 }}>
-            <Text style={{ color: ON_LIGHT, fontSize: 11, fontWeight: '800', letterSpacing: 1.2, opacity: 0.7 }}>READY CHECK</Text>
-            <Text style={{ color: ON_LIGHT, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, lineHeight: 27, marginTop: 4 }} numberOfLines={3} ellipsizeMode="tail">
+            <Text style={{ color: ON_LIGHT, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1.2, opacity: 0.7 }}>READY CHECK</Text>
+            <Text style={{ color: ON_LIGHT, fontSize: 22, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.4, lineHeight: 27, marginTop: 4 }} numberOfLines={3} ellipsizeMode="tail">
               {draft.machine?.name || 'Machine'}
             </Text>
           </View>
@@ -68,34 +68,34 @@ export default function Summary() {
           {stat('OK passed', ok)}{stat('NG found', ng)}{stat('Pending', pending)}
         </View>
       </View>
-      {draft.queuedSubmit ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 12, backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, borderRadius: R.ctrl, padding: S.md }}><Icon name="clock" size={17} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '800', flex: 1, lineHeight: 20 }}>Queued for sync — NOT approved until server confirms.</Text></View> : null}
+      {draft.queuedSubmit ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 12, backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, borderRadius: R.ctrl, padding: S.md }}><Icon name="clock" size={17} color={C.amberDark} /><Text style={{ color: C.amberDark, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', flex: 1, lineHeight: 20 }}>Queued for sync — NOT approved until server confirms.</Text></View> : null}
       {/* White checklist card — Done/Check pills from real draft state. */}
       <View style={{ marginTop: S.md, backgroundColor: '#FFFFFF', borderRadius: 28, padding: S.lg }}>
         {checklist.map((item, i) => (
           <View key={item.label} accessible accessibilityLabel={`${item.label}: ${item.value}, ${item.done ? 'done' : 'needs check'}`}
             style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.md, paddingVertical: 10, borderBottomWidth: i === checklist.length - 1 ? 0 : 1, borderBottomColor: '#EEF1F6' }}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ color: ON_LIGHT_MUTED, fontWeight: '600', fontSize: 13 }}>{item.label}</Text>
+              <Text style={{ color: ON_LIGHT_MUTED, fontFamily: 'Inter_600SemiBold', fontWeight: '600', fontSize: 13 }}>{item.label}</Text>
               {/* Smaller value font + flex:1 so long machine names wrap cleanly
                   onto their own lines instead of squeezing/ellipsising. */}
-              <Text style={{ color: ON_LIGHT, fontWeight: '700', fontSize: 14, lineHeight: 19, flex: 1, fontVariant: ['tabular-nums'] }}>{item.value}</Text>
+              <Text style={{ color: ON_LIGHT, fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 14, lineHeight: 19, flex: 1, fontVariant: ['tabular-nums'] }}>{item.value}</Text>
             </View>
             <View style={{ backgroundColor: item.done ? C.okBg : C.amberBg, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, marginTop: 2 }}>
-              <Text style={{ color: item.done ? C.okDark : C.amberDark, fontSize: 12, fontWeight: '800' }}>{item.done ? 'Done' : 'Check'}</Text>
+              <Text style={{ color: item.done ? C.okDark : C.amberDark, fontSize: 12, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>{item.done ? 'Done' : 'Check'}</Text>
             </View>
           </View>))}
       </View>
       {missing.length ? (
         <Card style={{ marginTop: S.md, borderColor: C.amber, backgroundColor: C.amberBg }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alertTriangle" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '700' }}>Missing before submit</Text></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alertTriangle" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontFamily: 'Inter_700Bold', fontWeight: '700' }}>Missing before submit</Text></View>
           {missing.map((m) => <Text key={m} style={{ color: C.amberDark, marginTop: 6, lineHeight: 19 }}>• {m}</Text>)}
         </Card>
-      ) : <Card style={{ marginTop: S.md, borderColor: C.ok, backgroundColor: C.okBg, flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="checkCircle" size={20} color={C.okDark} /><Text style={{ color: C.okDark, fontWeight: '700', flex: 1 }}>Everything complete — ready to submit</Text></Card>}
+      ) : <Card style={{ marginTop: S.md, borderColor: C.ok, backgroundColor: C.okBg, flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="checkCircle" size={20} color={C.okDark} /><Text style={{ color: C.okDark, fontFamily: 'Inter_700Bold', fontWeight: '700', flex: 1 }}>Everything complete — ready to submit</Text></Card>}
       <View style={{ gap: S.sm, marginTop: S.lg }}>
         {/* Greyed + disabled while missing items block submit; enabled
             only when complete (sync-resolvable items aside). */}
         <PrimaryButton title="Review & submit" icon="send" disabled={submitBlocked} onPress={() => router.push('/submit')} />
-        {submitBlocked ? <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontWeight: '700', fontSize: 13, textAlign: 'center' }}>Complete the missing items above to submit.</Text> : null}
+        {submitBlocked ? <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 13, textAlign: 'center' }}>Complete the missing items above to submit.</Text> : null}
         <GhostButton title="Back to checklist" icon="template" onPress={() => router.push('/checklist')} />
         {!draft.gradeId ? <GhostButton title="Select surface grade" icon="grade" onPress={() => router.push('/grades')} /> : null}
         {bcPhotos.some((s) => !s.present) ? <GhostButton title="Capture missing barcode photos" icon="barcode" onPress={() => router.push('/barcode-photos')} /> : null}

@@ -27,12 +27,12 @@ describe('cross-cutting colour semantics', () => {
 });
 
 describe('tab clearance + headers', () => {
-  it('every tab screen keeps 110-120 bottom padding', () => {
+  it('every tab screen keeps derived tab-bar bottom padding (=120 phones)', () => {
     for (const f of ['app/(tabs)/index.tsx', 'app/(tabs)/history.tsx', 'app/(tabs)/notifications.tsx', 'app/(tabs)/pending.tsx']) {
-      expect(read(f)).toContain('paddingBottom: 120');
+      expect(read(f)).toContain('paddingBottom: tabBarInset');
     }
-    expect(read('app/(tabs)/profile.tsx')).toContain('paddingBottom: 120');
-    expect(read('app/(tabs)/scan.tsx')).toContain('paddingBottom: 115');
+    expect(read('app/(tabs)/profile.tsx')).toContain('paddingBottom: tabBarInset');
+    expect(read('app/(tabs)/scan.tsx')).toContain('paddingBottom: tabBarInset');
   });
   it('checklist/settings/areas/grades/alerts use safe-area back header', () => {
     for (const f of ['app/checklist.tsx', 'app/settings.tsx', 'app/areas.tsx', 'app/grades.tsx', 'app/alerts.tsx']) {

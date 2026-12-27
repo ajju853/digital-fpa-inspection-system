@@ -8,13 +8,14 @@ import { BOTTOM_TABS } from '../../src/lib/tabs';
 import { C, GRAD } from '../../src/theme';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { TAB_BAR_BOTTOM_GAP, TAB_BAR_SIDE_GAP, useLayout } from '../../src/lib/layout';
 
 const icon = (name: IconName) => ({ color, focused }: any) => (
   <Icon name={name} size={24} color={color} />
 );
 
 /** Raised circular centre Scan orb — the inspector's main action. */
-function CentreScanButton({ onPress, accessibilityState }: any) {
+function CentreScanButton({ onPress, accessibilityState, orbSize = 54, labelFontSize = 11, hideLabel = false }: any) {
   const focused = !!accessibilityState?.selected;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR"
@@ -25,7 +26,7 @@ function CentreScanButton({ onPress, accessibilityState }: any) {
       })}>
       <LinearGradient colors={[...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
         style={{
-          width: 54, height: 54, borderRadius: 27, marginTop: -19,
+          width: orbSize, height: orbSize, borderRadius: orbSize / 2, marginTop: -(orbSize - 35),
           alignItems: 'center', justifyContent: 'center',
           borderWidth: 3, borderColor: C.bg,
           shadowColor: '#000000', shadowOpacity: 0.22,
@@ -33,7 +34,7 @@ function CentreScanButton({ onPress, accessibilityState }: any) {
         }}>
         <Icon name="qr" size={26} color={C.onPrimary} strokeWidth={2} />
       </LinearGradient>
-      <Text style={{ color: focused ? C.primary : C.faint, fontSize: 11, fontWeight: '600', lineHeight: 14, marginTop: 2 }}>Scan</Text>
+      {hideLabel ? null : <Text maxFontSizeMultiplier={1.3} style={{ color: focused ? C.primary : C.faint, fontSize: labelFontSize, fontFamily: 'Inter_600SemiBold', fontWeight: '600', lineHeight: 14, marginTop: 2 }}>Scan</Text>}
     </Pressable>
   );
 }
@@ -43,7 +44,7 @@ export default function TabsLayout() {
   const [unread, setUnread] = useState(0);
   useEffect(() => { if (ready && !user) router.replace('/login'); }, [ready, user, router]);
   const pathname = usePathname();
-  const insets = useSafeAreaInsets();
+  const insets = useSafeAreaInsets(); const layout = useLayout();
   // Refetch on navigation so the badge clears after reading notifications.
   useEffect(() => { if (user) api<any>('/notifications/unread-count').then((d) => setUnread(d?.count ?? d?.unread_count ?? 0)).catch(() => {}); }, [user, pathname]);
   const titles: Record<string, string> = {
@@ -62,15 +63,15 @@ export default function TabsLayout() {
       // accessibility / document title.
       headerShown: false,
       headerStyle: { backgroundColor: C.card }, headerTintColor: C.text,
-      headerTitleStyle: { fontWeight: '700', color: C.text, letterSpacing: -0.2 },
+      headerTitleStyle: { fontFamily: 'Inter_700Bold', fontWeight: '700', color: C.text, letterSpacing: -0.2 },
       headerShadowVisible: false,
       tabBarStyle: {
         // Constrained by the centred web shell (app/_layout.tsx); the
         // maxWidth cap keeps the pill phone-width even if the shell
         // width ever changes (560 shell - 14pt margins each side).
-        position: 'absolute', left: 14, right: 14, maxWidth: 532, alignSelf: 'center',
-        bottom: insets.bottom + 12,
-        height: 78, paddingTop: 8, paddingBottom: 12,
+        position: 'absolute', left: TAB_BAR_SIDE_GAP, right: TAB_BAR_SIDE_GAP, maxWidth: 532, alignSelf: 'center',
+        bottom: insets.bottom + TAB_BAR_BOTTOM_GAP,
+        height: layout.tabBarHeight, paddingTop: 8, paddingBottom: 12,
         borderRadius: 32, borderTopWidth: 0,
         borderWidth: 1, borderColor: C.border,
         backgroundColor: 'rgba(30,32,30,0.92)',
@@ -79,9 +80,10 @@ export default function TabsLayout() {
         ...frosted,
       } as any,
       tabBarActiveTintColor: C.primary, tabBarInactiveTintColor: C.faint,
-      tabBarLabelStyle: { fontSize: 10, letterSpacing: -0.2, fontWeight: '600', lineHeight: 14, marginTop: 2 },
-      tabBarAllowFontScaling: false,
-      tabBarBadgeStyle: { backgroundColor: C.ng, color: '#121412', fontSize: 10, fontWeight: '700' },
+      tabBarLabelStyle: { fontSize: layout.tabLabelFontSize, letterSpacing: -0.2, fontFamily: 'Inter_600SemiBold', fontWeight: '600', lineHeight: 14, marginTop: 2 },
+      tabBarAllowFontScaling: false, // dense chrome: labels must not wrap/clip at large font scales; body text scales freely
+      tabBarHideOnKeyboard: true,
+      tabBarBadgeStyle: { backgroundColor: C.ng, color: '#121412', fontSize: 10, fontFamily: 'Inter_700Bold', fontWeight: '700' },
     }}>
       {BOTTOM_TABS.map((t) => (
         <Tabs.Screen key={t.name} name={t.name}
@@ -89,7 +91,7 @@ export default function TabsLayout() {
             title: titles[t.name],
             tabBarLabel: t.title,
             tabBarIcon: t.centre ? () => <View /> : icon(t.icon as IconName),
-            ...(t.centre ? { tabBarButton: (props: any) => <CentreScanButton {...props} /> } : {}),
+            ...(t.centre ? { tabBarButton: (props: any) => <CentreScanButton {...props} orbSize={layout.scanOrbSize} labelFontSize={layout.tabLabelFontSize + 1} hideLabel={layout.isShortHeight} /> } : {}),
             ...(t.name === 'notifications' && unread > 0 ? { tabBarBadge: unread } : {}),
           }} />
       ))}

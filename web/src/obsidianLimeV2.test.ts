@@ -27,9 +27,13 @@ describe('v2 tokens', () => {
     expect(v2).toContain('color:#4A4F4A');
   });
   it('local font stacks only — no external fetch anywhere', () => {
-    expect(v2).toContain("'Plus Jakarta Sans'");
-    expect(v2).toContain("'Roboto'");
-    expect(v2).toContain("'Roboto Mono'");
+    expect(v2).toContain("'Inter'");
+    expect(v2).toContain("'JetBrains Mono'");
+    // Bundled woff2 @font-face, local /fonts only.
+    const fontsCss = require('fs').readFileSync(require('path').join(__dirname, 'fonts.css'), 'utf8');
+    expect(fontsCss).toContain("@font-face{font-family:'Inter'");
+    expect(fontsCss).toContain("url('/fonts/inter-latin-400-normal.woff2')");
+    expect(fontsCss).not.toMatch(/https?:/);
     expect(v2).toContain("'Noto Sans Devanagari'");
     for (const src of [cssSrc, dashCss, tvCss, loginCss]) {
       // (strip comments: the header mentions the removed Google Fonts import)

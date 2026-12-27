@@ -54,19 +54,19 @@ export default function BarcodeVerify() {
             <View key={s.type} style={{ paddingVertical: i === 0 ? 2 : S.sm, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: 'rgba(18,20,18,0.10)' }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontWeight: '800', letterSpacing: 1.1 }}>{s.title.toUpperCase()}</Text>
-                  <Text style={{ color: C.onNested, fontSize: 19, fontWeight: '800', marginTop: 2, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{b ? b.value : 'Not scanned yet'}</Text>
+                  <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1.1 }}>{s.title.toUpperCase()}</Text>
+                  <Text style={{ color: C.onNested, fontSize: 19, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', marginTop: 2, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{b ? b.value : 'Not scanned yet'}</Text>
                   {b?.manual_reason ? <Text style={{ color: C.onNested, opacity: 0.72, fontSize: 12, marginTop: 3, lineHeight: 17 }} numberOfLines={2} ellipsizeMode="tail">Reason: {b.manual_reason}</Text> : null}
                 </View>
                 {b?.scan_source === 'MANUAL' ? <ManualBadge />
                   : valid ? <View style={{ backgroundColor: C.okBg, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
-                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.okDark, fontSize: 11, fontWeight: '800' }}>Valid</Text>
+                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.okDark, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>Valid</Text>
                     </View>
                   : b ? <View style={{ backgroundColor: C.okBg, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
-                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.okDark, fontSize: 11, fontWeight: '800' }}>Captured</Text>
+                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.okDark, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>Captured</Text>
                     </View>
                   : <View style={{ backgroundColor: C.ngBg, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
-                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 11, fontWeight: '800' }}>Missing</Text>
+                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>Missing</Text>
                     </View>}
                 {/* Visible Edit label + pencil icon (never icon-only). */}
                 <Pressable accessibilityRole="button"
@@ -80,7 +80,7 @@ export default function BarcodeVerify() {
                     alignItems: 'center', justifyContent: 'center',
                   })}>
                   <Icon name="pencil" size={17} color={C.onNested} />
-                  <Text style={{ color: C.onNested, fontWeight: '800', fontSize: 13.5 }}>Edit</Text>
+                  <Text style={{ color: C.onNested, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13.5 }}>Edit</Text>
                 </Pressable>
               </View>
               {b?.validation_status && !valid ? <View style={{ marginTop: 6 }}><StatusPill status={b.validation_status} /></View> : null}
@@ -92,7 +92,7 @@ export default function BarcodeVerify() {
         <Text style={{ color: C.muted, flex: 1, lineHeight: 19 }}>All 3 labels must be captured, then photographed, before the checklist. The server validates duplicates and format on submit.</Text>
       </View>
       <PrimaryButton title="Continue to barcode photos" icon="arrowRight" onPress={proceed} loading={busy} disabled={!allDone} />
-      {!allDone ? <Text accessibilityLiveRegion="polite" style={{ color: C.amber, fontWeight: '700', textAlign: 'center', marginTop: 8, lineHeight: 19 }}>Scan all 3 barcodes to continue — use Edit on a missing row.</Text> : null}
+      {!allDone ? <Text accessibilityLiveRegion="polite" style={{ color: C.amber, fontFamily: 'Inter_700Bold', fontWeight: '700', textAlign: 'center', marginTop: 8, lineHeight: 19 }}>Scan all 3 barcodes to continue — use Edit on a missing row.</Text> : null}
     </ScrollView></Screen>
   );
 }

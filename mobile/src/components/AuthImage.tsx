@@ -22,7 +22,7 @@ export function ImagePlaceholder({ style, label, loading }: {
       }]}>
       {loading ? <ActivityIndicator color={C.muted} />
         : <Icon name="image" size={22} color={C.muted} />}
-      <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700', textAlign: 'center', lineHeight: 14 }}
+      <Text style={{ color: C.muted, fontSize: 11, fontFamily: 'Inter_700Bold', fontWeight: '700', textAlign: 'center', lineHeight: 14 }}
         numberOfLines={2}>{label}</Text>
     </View>
   );

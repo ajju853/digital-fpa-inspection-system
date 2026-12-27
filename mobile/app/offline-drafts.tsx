@@ -58,7 +58,7 @@ export default function OfflineDrafts() {
           style={{ backgroundColor: pendingSync.hasPending ? C.amberBg : C.okBg, borderWidth: 1, borderColor: pendingSync.hasPending ? C.amber : C.ok, borderRadius: R.ctrl, padding: S.md, marginBottom: S.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Icon name={pendingSync.hasPending ? 'alertTriangle' : 'checkCircle'} size={18} color={pendingSync.hasPending ? C.amberDark : C.okDark} />
-            <Text style={{ color: pendingSync.hasPending ? C.amberDark : C.okDark, fontWeight: '800', letterSpacing: 0.4, flex: 1 }}>
+            <Text style={{ color: pendingSync.hasPending ? C.amberDark : C.okDark, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.4, flex: 1 }}>
               {pendingSync.hasPending ? 'PENDING SYNC — NOT APPROVED' : 'ALL SYNCED'}
             </Text>
           </View>
@@ -71,11 +71,11 @@ export default function OfflineDrafts() {
         <PrimaryButton title={busyId === 'all' ? 'Syncing…' : `Sync All Now (${pendingSync.total} pending)`} icon="sync" onPress={() => sync('all')} loading={busyId === 'all'} disabled={!pendingSync.hasPending} />
         {voiceQueue.length ? <Text style={{ color: C.muted, marginTop: 4 }}>{voiceQueue.length} voice remark(s) queued for sync.</Text> : null}
         {outbox.length ? <Card style={{ marginTop: S.md }}>
-          <Text style={{ color: C.text, fontWeight: '800', marginBottom: 6 }}>Sync queue</Text>
+          <Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', marginBottom: 6 }}>Sync queue</Text>
           {outbox.map((op) => (
             <View key={op.id} style={{ paddingVertical: 8, borderTopWidth: 1, borderColor: C.border }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
-                <Text style={{ color: C.text, fontWeight: '700', flex: 1, lineHeight: 20 }}>{op.kind.replace(/_/g, ' ')}</Text>
+                <Text style={{ color: C.text, fontFamily: 'Inter_700Bold', fontWeight: '700', flex: 1, lineHeight: 20 }}>{op.kind.replace(/_/g, ' ')}</Text>
                 <StatusPill status={op.state === 'queued' ? 'QUEUED' : op.state.toUpperCase()} />
               </View>
               <Text style={{ color: C.muted, fontSize: 12, marginTop: 3, lineHeight: 17 }}>Attempts {op.attempts}{op.lastError ? ` · ${op.lastError}` : ''}</Text>
@@ -89,32 +89,32 @@ export default function OfflineDrafts() {
       ) : (() => { const item = row.item; return (
         <View style={{ marginBottom: S.sm, backgroundColor: '#FFFFFF', borderRadius: 24, padding: S.lg, borderWidth: item.queuedSubmit ? 1.5 : 1, borderColor: item.queuedSubmit ? C.amber : '#E3E5E0' }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
-            <Text style={{ color: '#14161A', fontWeight: '800', fontSize: 16, flex: 1, lineHeight: 21 }} numberOfLines={3} ellipsizeMode="tail">{draftLabel(item)}</Text>
+            <Text style={{ color: '#14161A', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 16, flex: 1, lineHeight: 21 }} numberOfLines={3} ellipsizeMode="tail">{draftLabel(item)}</Text>
             <StatusPill status={item.queuedSubmit ? 'QUEUED' : 'DRAFT'} />
           </View>
-          <Text style={{ color: item.queuedSubmit ? '#B54708' : '#4A4F4A', fontWeight: '700', marginTop: 4, fontSize: 12 }}>{offlineDisplayStatus(!!item.queuedSubmit)}</Text>
+          <Text style={{ color: item.queuedSubmit ? '#B54708' : '#4A4F4A', fontFamily: 'Inter_700Bold', fontWeight: '700', marginTop: 4, fontSize: 12 }}>{offlineDisplayStatus(!!item.queuedSubmit)}</Text>
           <Text style={{ color: '#4A4F4A', marginTop: 3, lineHeight: 20 }}>Lot {item.batchLot || '—'} · {Object.keys(item.results).length}/{item.checkpoints.length} checkpoint(s) · {item.photoUris.length} photo(s) ({item.photoUris.filter((p) => !p.serverPhotoId).length} local-only) · {formatDateTimeIST(item.updatedAt)}</Text>
-          {item.syncConflict ? <Text accessibilityLiveRegion="polite" style={{ color: '#B42318', fontWeight: '800', marginTop: 6, lineHeight: 18 }}>
+          {item.syncConflict ? <Text accessibilityLiveRegion="polite" style={{ color: '#B42318', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', marginTop: 6, lineHeight: 18 }}>
             {`Sync conflict — draft kept on this device: ${item.syncConflict}`}
           </Text> : null}
           {missingItems(item).length ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }} accessibilityLabel={`Missing: ${missingItems(item).join(', ')}`}>
               {missingItems(item).slice(0, 3).map((m) => (
                 <View key={m} style={{ backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: C.amber, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, maxWidth: '100%' }}>
-                  <Text style={{ color: '#92400E', fontWeight: '700', fontSize: 11.5, flexShrink: 1, lineHeight: 16 }}>Missing: {m}</Text>
+                  <Text style={{ color: '#92400E', fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 11.5, flexShrink: 1, lineHeight: 16 }}>Missing: {m}</Text>
                 </View>))}
               {missingItems(item).length > 3 ? (
                 <View style={{ backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: C.amber, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3 }}>
-                  <Text style={{ color: '#92400E', fontWeight: '800', fontSize: 11.5, lineHeight: 16 }}>+{missingItems(item).length - 3} more missing</Text>
+                  <Text style={{ color: '#92400E', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 11.5, lineHeight: 16 }}>+{missingItems(item).length - 3} more missing</Text>
                 </View>) : null}
             </View>) : null}
           <View style={{ marginTop: S.md, flexDirection: 'row', gap: S.sm }}>
             <Pressable accessibilityRole="button" accessibilityLabel={`Sync now, ${draftLabel(item)}`}
               accessibilityState={{ disabled: busy || !!discardingId, busy: busyId === item.localId }} disabled={busy || !!discardingId} onPress={() => sync(item.localId)}
               style={({ pressed }) => ({ flex: 1, minHeight: 48, borderRadius: R.pill, backgroundColor: '#14161A', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, opacity: busy && busyId !== item.localId ? 0.5 : pressed ? 0.85 : 1 })}>
-              {busyId === item.localId ? <><ActivityIndicator color="#FFFFFF" /><Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Syncing this draft…</Text></> : <>
+              {busyId === item.localId ? <><ActivityIndicator color="#FFFFFF" /><Text style={{ color: '#FFFFFF', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13 }}>Syncing this draft…</Text></> : <>
                 <Icon name="sync" size={16} color="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>{busy ? 'Syncing…' : 'Sync now'}</Text></>}
+                <Text style={{ color: '#FFFFFF', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13 }}>{busy ? 'Syncing…' : 'Sync now'}</Text></>}
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel={`Discard draft, ${draftLabel(item)}`}
               accessibilityState={{ disabled: busy || !!discardingId, busy: discardingId === item.localId }}
@@ -122,14 +122,14 @@ export default function OfflineDrafts() {
               onPress={() => confirmDiscard(item.localId, draftLabel(item))}
               style={({ pressed }) => ({ minHeight: 48, borderRadius: R.pill, borderWidth: 1.5, borderColor: C.ng, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, opacity: busy || discardingId ? 0.5 : pressed ? 0.8 : 1 })}>
               {discardingId === item.localId ? <ActivityIndicator color="#B42318" /> : null}
-              <Text style={{ color: '#B42318', fontWeight: '800', fontSize: 13 }}>{discardingId === item.localId ? 'Discarding…' : 'Discard'}</Text>
+              <Text style={{ color: '#B42318', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13 }}>{discardingId === item.localId ? 'Discarding…' : 'Discard'}</Text>
             </Pressable>
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel={`Resume draft, ${draftLabel(item)}`}
             accessibilityState={{ disabled: busy || !!discardingId }} disabled={busy || !!discardingId}
             onPress={() => { setDraft(item); router.push(item.part && item.revision ? '/summary' : '/part-info'); }}
             style={({ pressed }) => ({ minHeight: 48, marginTop: S.sm, borderRadius: R.pill, borderWidth: 1, borderColor: '#E5E9F2', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, opacity: busy || discardingId ? 0.5 : pressed ? 0.8 : 1 })}>
-            <Text style={{ color: '#14161A', fontWeight: '800', fontSize: 13 }}>Resume draft</Text>
+            <Text style={{ color: '#14161A', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13 }}>Resume draft</Text>
             <Icon name="arrowRight" size={16} color="#14161A" />
           </Pressable>
         </View>); })()} /></Screen>

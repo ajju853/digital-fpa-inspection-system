@@ -70,8 +70,8 @@ export default function Detail() {
   ];
   const stat = (label: string, value: number, color: string) => (
     <View accessible accessibilityLabel={`${label}: ${value}`} style={{ flex: 1 }}>
-      <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>{label}</Text>
-      <Text style={{ color, fontSize: 24, fontWeight: '800', marginTop: 2, fontVariant: ['tabular-nums'] }}>{value}</Text>
+      <Text style={{ color: C.muted, fontSize: 12, fontFamily: 'Inter_700Bold', fontWeight: '700' }}>{label}</Text>
+      <Text style={{ color, fontSize: 24, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', marginTop: 2, fontVariant: ['tabular-nums'] }}>{value}</Text>
     </View>);
   return (
     <Screen><Stack.Screen options={{ headerShown: false }} /><ScreenHeader title="Inspection detail" /><FlatList data={tab === 'checkpoints' ? enabled : []} keyExtractor={(c) => c.checkpoint_id} contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: 40 }}
@@ -80,11 +80,11 @@ export default function Detail() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
           <View accessible accessibilityLabel={inspectorName ? `Inspector ${inspectorName}` : 'Inspector'}
             style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ color: C.text, fontWeight: '800', fontSize: 14 }}>{initials}</Text>
+            <Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 14 }}>{initials}</Text>
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.6 }}>Batch Number</Text>
-            <Text style={{ color: C.text, fontSize: 18, fontWeight: '800', letterSpacing: -0.3, lineHeight: 23, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">
+            <Text style={{ color: C.muted, fontSize: 11, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: 0.6 }}>Batch Number</Text>
+            <Text style={{ color: C.text, fontSize: 18, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.3, lineHeight: 23, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">
               {insp.batch_lot || insp.inspection_number || 'Inspection'}
             </Text>
           </View>
@@ -99,7 +99,7 @@ export default function Detail() {
         {(insp.status_reasons ?? []).map((r, i) => (
           <View key={`${r.code}-${i}`} style={{ flexDirection: 'row', gap: 7, marginTop: 6, alignItems: 'flex-start' }}>
             <Icon name="alertTriangle" size={16} color={C.amberDark} />
-            <Text style={{ color: C.amberDark, fontWeight: '600', flex: 1, lineHeight: 19 }}>{r.message}</Text>
+            <Text style={{ color: C.amberDark, fontFamily: 'Inter_600SemiBold', fontWeight: '600', flex: 1, lineHeight: 19 }}>{r.message}</Text>
           </View>))}
         {/* Part / grade / dates — only fields the API actually returns. */}
         <Card style={{ marginTop: S.md }}>
@@ -114,8 +114,8 @@ export default function Detail() {
           ].filter(([, v]) => v).map(([k, v], i, arr) => (
             <View key={k} accessible accessibilityLabel={`${k}: ${v}`}
               style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: S.md, paddingVertical: 7, borderTopWidth: i ? 1 : 0, borderTopColor: C.border }}>
-              <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600' }}>{k}</Text>
-              <Text style={{ color: C.text, fontSize: 14, fontWeight: '700', flex: 1, textAlign: 'right', lineHeight: 19, fontVariant: ['tabular-nums'] }}>{v}</Text>
+              <Text style={{ color: C.muted, fontSize: 13, fontFamily: 'Inter_600SemiBold', fontWeight: '600' }}>{k}</Text>
+              <Text style={{ color: C.text, fontSize: 14, fontFamily: 'Inter_700Bold', fontWeight: '700', flex: 1, textAlign: 'right', lineHeight: 19, fontVariant: ['tabular-nums'] }}>{v}</Text>
             </View>))}
         </Card>
         {/* Tabs — white active pill (lime restraint). */}
@@ -130,7 +130,7 @@ export default function Detail() {
                   borderWidth: 1.5, borderColor: active ? C.white : C.border,
                   backgroundColor: active ? C.white : C.card, opacity: pressed ? 0.8 : 1,
                 })}>
-                <Text style={{ color: active ? '#14161A' : C.muted, fontWeight: '800', fontSize: 13 }}>{t.label}</Text>
+                <Text style={{ color: active ? '#14161A' : C.muted, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13 }}>{t.label}</Text>
               </Pressable>);
           })}
         </View>
@@ -166,29 +166,29 @@ export default function Detail() {
             onPress={() => setTab('evidence')}
             style={({ pressed }) => ({ flex: 1, minHeight: 96, borderRadius: 24, padding: S.md, backgroundColor: C.primary, opacity: pressed ? 0.9 : 1 })}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={{ color: '#14161A', fontWeight: '800', fontSize: 14 }}>Evidence</Text>
+              <Text style={{ color: '#14161A', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 14 }}>Evidence</Text>
               <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: '#14161A', alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="arrowRight" size={15} color={C.primary} />
               </View>
             </View>
-            <Text style={{ color: '#14161A', fontSize: 30, fontWeight: '800', marginTop: 8, fontVariant: ['tabular-nums'] }}>{evidenceCount}</Text>
+            <Text style={{ color: '#14161A', fontSize: 30, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', marginTop: 8, fontVariant: ['tabular-nums'] }}>{evidenceCount}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={`NG notes, ${ngNotes} remarks. Show checkpoints.`}
             onPress={() => setTab('checkpoints')}
             style={({ pressed }) => ({ flex: 1, minHeight: 96, borderRadius: 24, padding: S.md, backgroundColor: '#FFFFFF', opacity: pressed ? 0.9 : 1 })}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={{ color: '#14161A', fontWeight: '800', fontSize: 14 }}>NG Notes</Text>
+              <Text style={{ color: '#14161A', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 14 }}>NG Notes</Text>
               <View style={{ width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: '#E5E9F2', alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="arrowRight" size={15} color="#14161A" />
               </View>
             </View>
-            <Text style={{ color: '#14161A', fontSize: 30, fontWeight: '800', marginTop: 8, fontVariant: ['tabular-nums'] }}>{ngNotes}</Text>
+            <Text style={{ color: '#14161A', fontSize: 30, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', marginTop: 8, fontVariant: ['tabular-nums'] }}>{ngNotes}</Text>
           </Pressable>
         </View>
         {tab === 'barcodes' ? ((insp.barcodes ?? []).length ? <Card style={{ marginTop: S.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
             <Icon name="barcode" size={19} color={C.neutralIcon} />
-            <Text style={{ color: C.text, fontWeight: '800' }}>Barcodes</Text>
+            <Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>Barcodes</Text>
           </View>
           {(insp.barcodes ?? []).map((b, i) => <Text key={i} style={{ color: C.muted, marginTop: 4, lineHeight: 19, fontVariant: ['tabular-nums'] }}>{b.barcode_type}: {b.value} ({b.scan_source}){b.validation_status ? ` · ${b.validation_status}` : ''}</Text>)}
         </Card> : <EmptyState icon="barcode" title="No barcodes recorded" />) : null}
@@ -203,7 +203,7 @@ export default function Detail() {
       </>}
       ListEmptyComponent={tab === 'checkpoints' ? <EmptyState icon="template" title="No checkpoints recorded" /> : null}
       ListFooterComponent={(insp.reviews ?? []).length ? <Card style={{ marginTop: S.md }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}><Icon name="review" size={19} color={C.neutralIcon} /><Text style={{ color: C.text, fontWeight: '800' }}>Reviews</Text></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}><Icon name="review" size={19} color={C.neutralIcon} /><Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>Reviews</Text></View>
         {(insp.reviews ?? []).map((r) => <Text key={r.id} style={{ color: C.muted, marginTop: 4, lineHeight: 20 }}>{r.action} — {r.reviewer_name || ''}{r.created_at ? ` · ${formatDateTimeIST(r.created_at)}` : ''}{r.comment ? `: “${r.comment}”` : ''}</Text>)}
       </Card> : null}
       renderItem={({ item }) => {
@@ -212,7 +212,7 @@ export default function Detail() {
           <IconTile name={r?.result_value === 'OK' ? 'checkCircle' : r?.result_value === 'NG' ? 'xCircle' : 'circle'} size={42} iconSize={21}
             bg={r?.result_value === 'OK' ? C.okBg : r?.result_value === 'NG' ? C.ngBg : C.surfaceMuted}
             color={r?.result_value === 'OK' ? C.okDark : r?.result_value === 'NG' ? C.ngDark : C.faint} />
-          <View style={{ flex: 1 }}><Text style={{ color: C.text, fontWeight: '700', lineHeight: 20 }} numberOfLines={3} ellipsizeMode="tail">{item.code} — {item.label}</Text>
+          <View style={{ flex: 1 }}><Text style={{ color: C.text, fontFamily: 'Inter_700Bold', fontWeight: '700', lineHeight: 20 }} numberOfLines={3} ellipsizeMode="tail">{item.code} — {item.label}</Text>
             {r?.remark ? <Text style={{ color: C.muted, marginTop: 2, lineHeight: 19 }}>“{r.remark}”</Text> : null}</View>
           {r?.result_value ? <StatusPill status={r.result_value} /> : null}
         </Card>;

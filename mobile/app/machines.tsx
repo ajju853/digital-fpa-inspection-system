@@ -71,12 +71,12 @@ export default function Machines() {
         {/* Stack header says "Machines" — body title is the area, with a
             lime-ring count of the real (filtered) machine list. */}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, marginBottom: S.md }}>
-          <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, lineHeight: 27, fontWeight: '800', letterSpacing: -0.4, flex: 1 }} numberOfLines={2}>
+          <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, lineHeight: 27, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.4, flex: 1 }} numberOfLines={2}>
             {areaName || 'All machines'}
           </Text>
           <View accessible accessibilityLabel={`${filtered.length} machines shown`}
             style={{ width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: C.hairline, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{filtered.length}</Text>
+            <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 15, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontVariant: ['tabular-nums'] }}>{filtered.length}</Text>
           </View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 16, minHeight: 52, marginBottom: S.sm }}>
@@ -94,7 +94,7 @@ export default function Machines() {
         <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={() => router.push('/(tabs)/scan')}
           style={({ pressed }) => ({ minHeight: 56, borderRadius: 999, backgroundColor: C.primary, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 20, paddingRight: 8, marginBottom: S.md, opacity: pressed ? 0.9 : 1 })}>
           <Icon name="qr" size={22} color={C.onPrimary} />
-          <Text style={{ color: C.onPrimary, fontSize: 16, fontWeight: '800', flex: 1 }}>Scan machine QR</Text>
+          <Text style={{ color: C.onPrimary, fontSize: 16, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', flex: 1 }}>Scan machine QR</Text>
           <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="arrowRight" size={18} color={C.primary} />
           </View>
@@ -121,14 +121,14 @@ export default function Machines() {
               <View style={{ flex: 1, minWidth: 0 }}>
                 {/* Code prominent; full machine name wraps below it
                     (never 1-line truncated) with the whole row width. */}
-                <Text style={{ color: C.text, fontSize: 20, fontWeight: '800', letterSpacing: -0.3, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{item.code || item.name}</Text>
-                <Text style={{ color: C.muted, fontSize: 13.5, lineHeight: 18, fontWeight: '600', marginTop: 2 }} numberOfLines={2}>
+                <Text style={{ color: C.text, fontSize: 20, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.3, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{item.code || item.name}</Text>
+                <Text style={{ color: C.muted, fontSize: 13.5, lineHeight: 18, fontFamily: 'Inter_600SemiBold', fontWeight: '600', marginTop: 2 }} numberOfLines={2}>
                   {item.code ? item.name : (item.area?.name || item.area_name || '')}
                 </Text>
               </View>
               <View style={{ alignItems: 'flex-end', gap: 5, flexShrink: 0 }}>
                 {fpa.status ? <StatusPill status={fpa.status} /> : null}
-                <Text style={{ color: fpa.kind === 'today' ? C.text : C.faint, fontSize: 12, fontWeight: '800' }}>
+                <Text style={{ color: fpa.kind === 'today' ? C.text : C.faint, fontSize: 12, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>
                   {statusKnown ? fpa.caption : 'FPA status unavailable'}
                 </Text>
               </View>

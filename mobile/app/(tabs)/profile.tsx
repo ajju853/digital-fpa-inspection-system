@@ -19,6 +19,7 @@ import { LOCALE_OPTIONS, Locale, translate } from '../../src/i18n';
 import { C, S } from '../../src/theme';
 import { useLogoutFlow } from '../../src/components/useLogoutFlow';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLayout, useTabBarInset } from '../../src/lib/layout';
 
 const INK = '#121412'; // black text/icon on lime & white
 const ON_WHITE_MUTED = '#4A4F4A';
@@ -32,8 +33,8 @@ const MENU: { icon: IconName; label: string; href: string }[] = [
 const LANG_LABEL: Record<string, string> = { en: 'EN', hi: 'हिन्दी', mr: 'मराठी' };
 
 export default function Profile() {
-  const { user, pendingSync, lang, setLang, t } = useApp();
-  const router = useRouter(); const confirmLogout = useLogoutFlow(); const insets = useSafeAreaInsets();
+  const { user, pendingSync, lang, setLang, t, canInspect } = useApp();
+  const router = useRouter(); const confirmLogout = useLogoutFlow(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset(); const layout = useLayout();
   const [me, setMe] = useState<User | null>(user); const [loading, setLoading] = useState(!user);
   useEffect(() => { api<User>('/auth/me').then(setMe).catch(() => {}).finally(() => setLoading(false)); }, []);
   const doLogout = confirmLogout; // pending-sync aware: warns with counts, sync-or-discard
@@ -49,25 +50,25 @@ export default function Profile() {
     { label: 'Queued ops', value: pendingSync.outbox + pendingSync.voice },
   ];
   return (
-    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: 120 + insets.bottom }}>
-      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, lineHeight: 26, textAlign: 'center' }}>
+    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: tabBarInset, width: '100%', maxWidth: 760, alignSelf: 'center' }}>
+      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: -0.4, lineHeight: 26, textAlign: 'center' }}>
         Machine Pass
       </Text>
 
       {/* White identity card */}
       <View style={{
-        backgroundColor: C.white, borderRadius: 28, padding: 14, paddingBottom: 24, marginTop: S.sm,
+        backgroundColor: C.white, borderRadius: 28, padding: 16, marginTop: S.sm,
         flexDirection: 'row', alignItems: 'flex-start', gap: S.md,
         shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
       }}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Text style={{ color: INK, fontSize: 24, fontWeight: '800', letterSpacing: -0.6, lineHeight: 29, flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">
+            <Text style={{ color: INK, fontSize: layout.isNarrow ? 20 : 24, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.6, lineHeight: 29, flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">
               {displayName}
             </Text>
             {isDemo ? (
               <View style={{ backgroundColor: '#F1F2EF', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, flexShrink: 0 }}>
-                <Text style={{ color: ON_WHITE_MUTED, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.6 }}>DEMO</Text>
+                <Text style={{ color: ON_WHITE_MUTED, fontSize: 10.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.6 }}>DEMO</Text>
               </View>
             ) : null}
           </View>
@@ -79,7 +80,7 @@ export default function Profile() {
           ) : null}
           {me?.username ? (
             <View style={{ alignSelf: 'flex-start', backgroundColor: '#F1F2EF', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4, marginTop: 8, maxWidth: '100%' }}>
-              <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: INK, fontSize: 12.5, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+              <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: INK, fontSize: 12.5, fontFamily: 'Inter_700Bold', fontWeight: '700', fontVariant: ['tabular-nums'] }}>
                 @{me.username}
               </Text>
             </View>
@@ -91,31 +92,34 @@ export default function Profile() {
             width: 64, height: 64, borderRadius: 32, backgroundColor: INK,
             borderWidth: 2, borderColor: C.hairline, alignItems: 'center', justifyContent: 'center', flexShrink: 0,
           }}>
-          <Text maxFontSizeMultiplier={1.3} style={{ color: C.white, fontSize: 25, fontWeight: '800', letterSpacing: 0.5 }}>{monogram}</Text>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: C.white, fontSize: 25, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.5 }}>{monogram}</Text>
         </View>
       </View>
 
-      {/* Lime Machine QR card — compact honest empty state, no fake machine/QR,
-          no duplicated username/role (identity lives in the white card) */}
+      {/* Second card — role-aware: inspectors get the lime Machine QR card;
+          Administrator (canInspect=false) gets a calm dark explainer, no
+          scan hero (admin work lives on the Web Portal). Clean 12px dark
+          gap below the white card — no overlap seam / peeking corners. */}
+      {canInspect ? (
       <View style={{
-        backgroundColor: C.primary, borderRadius: 28, paddingVertical: 14, paddingHorizontal: 14, marginTop: -12,
+        backgroundColor: C.primary, borderRadius: 28, padding: 16, marginTop: 12,
         shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
       }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
           <View accessible accessibilityLabel="No machine QR linked yet"
             style={{
-              width: 56, height: 56, borderRadius: 16, flexShrink: 0,
+              width: layout.isNarrow ? 48 : 56, height: layout.isNarrow ? 48 : 56, borderRadius: 16, flexShrink: 0,
               borderWidth: 2, borderStyle: 'dashed', borderColor: INK,
               alignItems: 'center', justifyContent: 'center',
             }}>
             <Icon name="qr" size={30} color={INK} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={{ color: INK, fontSize: 11, fontWeight: '800', letterSpacing: 1.3 }}>TRACEABILITY DATA</Text>
+            <Text style={{ color: INK, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1.3 }}>TRACEABILITY DATA</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
-              <Text style={{ color: INK, fontSize: 20, fontWeight: '800', letterSpacing: -0.4 }}>Machine QR</Text>
+              <Text numberOfLines={1} style={{ color: INK, fontSize: layout.isNarrow ? 17 : 20, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.4 }}>Machine QR</Text>
               <View style={{ backgroundColor: INK, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
-                <Text style={{ color: C.white, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.4 }}>Not linked</Text>
+                <Text style={{ color: C.white, fontSize: 10.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.4 }}>Not linked</Text>
               </View>
             </View>
             <Text style={{ color: INK, fontSize: 13, lineHeight: 18, marginTop: 3 }}>
@@ -130,15 +134,37 @@ export default function Profile() {
             paddingLeft: 20, paddingRight: 6, opacity: pressed ? 0.88 : 1,
             transform: [{ scale: pressed ? 0.988 : 1 }],
           })}>
-          <Text style={{ color: C.white, fontSize: 15.5, fontWeight: '800' }}>Scan machine QR</Text>
+          <Text style={{ color: C.white, fontSize: 15.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>Scan machine QR</Text>
           <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="arrowRight" size={20} color={INK} />
           </View>
         </Pressable>
       </View>
+      ) : (
+      <View style={{
+        backgroundColor: C.card, borderWidth: 1, borderColor: C.border,
+        borderRadius: 24, padding: 16, marginTop: 12,
+        flexDirection: 'row', alignItems: 'center', gap: S.md,
+      }}>
+        <View accessible accessibilityLabel="Administrator account"
+          style={{
+            width: 48, height: 48, borderRadius: 14, flexShrink: 0,
+            backgroundColor: C.card2, borderWidth: 1, borderColor: C.border,
+            alignItems: 'center', justifyContent: 'center',
+          }}>
+          <Icon name="area" size={24} color={C.neutralIcon} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={{ color: C.text, fontSize: 16, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: -0.2 }}>Administrator account</Text>
+          <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 3 }}>
+            User, machine, template &amp; system management live on the Web Portal. Inspection creation is for Inspector / QE / QM.
+          </Text>
+        </View>
+      </View>
+      )}
 
       {/* Real on-device stat blocks */}
-      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2, marginTop: S.md, marginBottom: 6 }}>
+      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 16, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: -0.2, marginTop: S.md, marginBottom: 6 }}>
         On this device
       </Text>
       <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -151,10 +177,10 @@ export default function Profile() {
               backgroundColor: highlight ? C.amberBg : C.card,
               borderWidth: 1, borderColor: highlight ? C.amber : C.border,
             }}>
-            <Text style={{ color: highlight ? C.amberDark : C.text, fontSize: 26, fontWeight: '800', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
+            <Text style={{ color: highlight ? C.amberDark : C.text, fontSize: 26, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
               {st.value}
             </Text>
-            <Text numberOfLines={2} style={{ color: highlight ? C.amberDark : C.muted, fontSize: 12, fontWeight: '700', marginTop: 3, lineHeight: 16 }}>
+            <Text numberOfLines={2} style={{ color: highlight ? C.amberDark : C.muted, fontSize: 12, fontFamily: 'Inter_600SemiBold', fontWeight: '600', marginTop: 3, lineHeight: 16 }}>
               {st.label}
             </Text>
           </View>
@@ -171,14 +197,14 @@ export default function Profile() {
               opacity: pressed ? 0.7 : 1, borderTopWidth: i ? 1 : 0, borderTopColor: C.border,
             })}>
             <Icon name={icon} size={22} color={C.neutralIcon} />
-            <Text style={{ color: C.text, fontWeight: '700', fontSize: 15.5, flex: 1, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{label}</Text>
+            <Text style={{ color: C.text, fontFamily: 'Inter_600SemiBold', fontWeight: '600', fontSize: 15.5, flex: 1, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{label}</Text>
             <Icon name="chevronRight" size={20} color={C.muted} />
           </Pressable>
         ))}
       </View>
 
       {/* Language — lime-active segmented */}
-      <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 11.5, fontWeight: '800', letterSpacing: 1.2, marginTop: S.md, marginBottom: 6, marginLeft: 4 }}>
+      <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 11.5, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: 1.2, marginTop: S.md, marginBottom: 6, marginLeft: 4 }}>
         LANGUAGE
       </Text>
       <View style={{ flexDirection: 'row', backgroundColor: C.card2, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 4 }}
@@ -196,7 +222,7 @@ export default function Profile() {
                 opacity: pressed && !selected ? 0.6 : 1,
               })}>
               {selected ? <Icon name="check" size={13} color={INK} /> : null}
-              <Text style={{ color: selected ? INK : C.muted, fontWeight: selected ? '800' : '600', fontSize: 14, textAlign: 'center' }}>
+              <Text style={{ color: selected ? INK : C.muted, fontWeight: selected ? '700' : '500', fontSize: 14, textAlign: 'center' }}>
                 {LANG_LABEL[code] ?? code}
               </Text>
             </Pressable>
@@ -212,7 +238,7 @@ export default function Profile() {
           gap: 8, opacity: pressed ? 0.7 : 1,
         })}>
         <Icon name="logout" size={20} color={C.ng} />
-        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ng, fontSize: 16, fontWeight: '800' }}>Log out</Text>
+        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ng, fontSize: 16, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>Log out</Text>
       </Pressable>
     </ScrollView></Screen>
   );
