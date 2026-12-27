@@ -1,6 +1,7 @@
 /** Screen 17 — Camera capture: compress → POST photos → multipart upload */
 import React, { useRef, useState } from 'react';
-import { Alert, FlatList, Platform, Pressable, Text, View } from 'react-native';
+import { FlatList, Platform, Pressable, Text, View } from 'react-native';
+import { showAlert } from '../src/lib/alert';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -40,7 +41,7 @@ export default function CameraCapture() {
       uri = await persistCapturedPhoto(compressed, clientPhotoId);
     } catch (e: any) {
       setBusy(false);
-      Alert.alert('Photo could not be secured on this device',
+      showAlert('Photo could not be secured on this device',
         `${safeErrorMessage(e)} Please retake the photo.`);
       return;
     }
@@ -56,7 +57,7 @@ export default function CameraCapture() {
         next = { ...next, photoUris: next.photoUris.map((x) => (x.uri === uri ? { ...x, serverPhotoId: p.id } : x)) };
         setDraft(next);
       } catch (e: any) {
-        Alert.alert(isNetworkError(e) ? t('camera.savedLocally') : t('camera.uploadPending'), isNetworkError(e) ? t('camera.savedLocallyBody') : safeErrorMessage(e));
+        showAlert(isNetworkError(e) ? t('camera.savedLocally') : t('camera.uploadPending'), isNetworkError(e) ? t('camera.savedLocallyBody') : safeErrorMessage(e));
       }
     }
     setBusy(false);

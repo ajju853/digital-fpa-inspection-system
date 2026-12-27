@@ -12,7 +12,8 @@
  * viewing and the capture comes from the photo picker.
  */
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { Alert, Image, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Image, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { showAlert } from '../src/lib/alert';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
@@ -158,12 +159,12 @@ export default function GoldenCompare() {
           }],
           updatedAt: Date.now(),
         });
-        Alert.alert('Evidence saved',
+        showAlert('Evidence saved',
           `Original photo saved against golden sample revision ${result.goldenRevisionNumber} (${sample.view_label}).`);
         setCapturedUri(null);
       }
     } catch (e: any) {
-      Alert.alert('Upload pending', safeErrorMessage(e));
+      showAlert('Upload pending', safeErrorMessage(e));
     } finally { setBusy(false); }
   };
 

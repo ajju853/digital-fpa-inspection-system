@@ -1,6 +1,7 @@
 /** Screen 13 — Barcode verification → PUT /inspections/{id}/barcodes */
 import React, { useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
+import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
@@ -19,7 +20,7 @@ export default function BarcodeVerify() {
     if (!draft.serverId) {
       // Offline-created draft: barcodes stay local and are pushed by sync
       // after the server inspection is created. Never approved offline.
-      Alert.alert('Offline — barcodes saved locally',
+      showAlert('Offline — barcodes saved locally',
         'This inspection is not on the server yet. Barcodes will be sent when you sync; it is not approved offline.',
         [{ text: 'Continue', onPress: () => router.push('/barcode-photos') }]);
       return;
@@ -30,13 +31,13 @@ export default function BarcodeVerify() {
       const merged = draft.barcodes.map((b) => ({ ...b, validation_status: (d.barcodes ?? []).find((x: any) => x.barcode_type === b.barcode_type)?.validation_status }));
       setDraft({ ...draft, barcodes: merged, version: d.version ?? draft.version, updatedAt: Date.now() });
       const bad = merged.filter((b) => b.validation_status && /INVALID|MISMATCH|DUPLICATE/i.test(b.validation_status));
-      if (bad.length) Alert.alert('Barcode validation', `${bad.map((b) => `${b.barcode_type}: ${b.validation_status}`).join('\n')}\nYou can re-scan or continue — server decides final status.`,
+      if (bad.length) showAlert('Barcode validation', `${bad.map((b) => `${b.barcode_type}: ${b.validation_status}`).join('\n')}\nYou can re-scan or continue — server decides final status.`,
         [{ text: 'Re-scan', style: 'cancel' }, { text: 'Continue anyway', onPress: () => router.push('/barcode-photos') }]);
       else router.push('/barcode-photos');
     } catch (e: any) {
-      if (isNetworkError(e)) Alert.alert('Offline — saved locally', 'Barcodes saved in draft. They will be sent when you sync; inspection is not approved offline.',
+      if (isNetworkError(e)) showAlert('Offline — saved locally', 'Barcodes saved in draft. They will be sent when you sync; inspection is not approved offline.',
         [{ text: 'Continue', onPress: () => router.push('/barcode-photos') }]);
-      else Alert.alert('Barcode save failed', safeErrorMessage(e));
+      else showAlert('Barcode save failed', safeErrorMessage(e));
     } finally { setBusy(false); }
   };
   return (

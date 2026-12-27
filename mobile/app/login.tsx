@@ -1,6 +1,7 @@
 /** Screen 2 — Login. Role is assigned by backend (no self-select privilege). */
 import React, { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { showAlert } from '../src/lib/alert';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useApp } from '../src/lib/store';
@@ -26,7 +27,7 @@ export default function Login() {
       if (me.userSwitchWarning) {
         // FPA-QA-007: previous user's work was quarantined, not wiped.
         // Surface it before entering the new session.
-        Alert.alert('Previous user work preserved', me.userSwitchWarning, [
+        showAlert('Previous user work preserved', me.userSwitchWarning, [
           { text: 'Continue', onPress: () => router.replace('/(tabs)') },
         ]);
       } else {

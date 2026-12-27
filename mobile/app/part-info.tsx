@@ -1,6 +1,7 @@
 /** Screen 9 — Part information → POST /inspections (Idempotency-Key) */
 import React, { useEffect, useState } from 'react';
-import { Alert, FlatList, Pressable, Text, View } from 'react-native';
+import { FlatList, Pressable, Text, View } from 'react-native';
+import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
@@ -44,7 +45,7 @@ export default function PartInfo() {
     setDraft({ ...draft, part: p, revision: rev, updatedAt: Date.now() });
   };
   const proceed = async () => {
-    if (!draft.part || !draft.revision) return Alert.alert('Select a part', 'Choose the part being produced.');
+    if (!draft.part || !draft.revision) return showAlert('Select a part', 'Choose the part being produced.');
     const lot = validateBatchLot(draft.batchLot);
     if (!lot.ok) return setLotError(lot.error!);
     setLotError(''); setBusy(true);
@@ -66,11 +67,11 @@ export default function PartInfo() {
         // Offline-created inspection: keep working locally (barcodes,
         // photos, grade). Sync creates it on the server, pushes every
         // local change, then submits — never approved offline.
-        Alert.alert('Offline — draft saved on this device',
+        showAlert('Offline — draft saved on this device',
           'Continue capturing barcodes and photos. When connection returns, Sync creates this inspection on the server and uploads everything. It is NOT approved offline.',
           [{ text: 'Continue offline', onPress: () => router.push({ pathname: '/barcode/[step]', params: { step: '1' } }) },
            { text: 'Stay here', style: 'cancel' }]);
-      } else Alert.alert('Could not create inspection', safeErrorMessage(e));
+      } else showAlert('Could not create inspection', safeErrorMessage(e));
     } finally { setBusy(false); }
   };
   return (
