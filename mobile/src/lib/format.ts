@@ -116,3 +116,42 @@ export function greetingIST(now?: string | number | Date | null): string {
 export function stripDuplicateFpaPrefix(text?: string | null): string {
   return (text ?? '').replace(/\bFPA\s+(FPA-)/gi, '$1');
 }
+
+/**
+ * Greeting name with the role suffix de-duplicated: a full name that
+ * already embeds the role ("Demo Quality Engineer", role "Quality
+ * Engineer") renders concise ("Demo QE") instead of repeating
+ * "· Quality Engineer". Names without the role keep the suffix.
+ */
+export function greetingDisplayName(
+  fullName?: string | null,
+  username?: string | null,
+  roleLabel?: string | null,
+): string {
+  const full = (fullName || '').trim();
+  const name = full || (username || '').trim() || '—';
+  const role = (roleLabel || '').trim();
+  if (!role) return name;
+  // Username fallback ("inspector01") is not a name embedding the role.
+  if (!full) return `${name} · ${role}`;
+  const abbrev: Record<string, string> = {
+    'quality engineer': 'QE', 'quality manager': 'QM',
+  };
+  for (const part of role.split('·').map((x) => x.trim()).filter(Boolean)) {
+    const m = new RegExp(`\\b${part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').exec(name);
+    const idx = m ? m.index : -1;
+    if (idx >= 0) {
+      const short = abbrev[part.toLowerCase()];
+      return short
+        ? (name.slice(0, idx) + short + name.slice(idx + part.length)).trim()
+        : name;
+    }
+  }
+  return `${name} · ${role}`;
+}
+
+/** "27 Dec 2026" in IST for hero bento dates, '' for missing/invalid. */
+export function formatDateWithYearIST(value?: string | number | Date | null): string {
+  const d = toDate(value);
+  return d ? dayLabelFmt.format(d) : '';
+}

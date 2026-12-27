@@ -31,7 +31,9 @@ describe('obsidian inspection flow — tokens, not hex', () => {
   it('lime heroes carry black text (C.onPrimary), white cards C.onNested', () => {
     expect(read('app/part-info.tsx')).toContain('SELECTED MACHINE');
     expect(read('app/part-info.tsx')).toContain('backgroundColor: C.primary');
-    expect(read('app/part-info.tsx')).toContain('backgroundColor: C.nested');
+    // Part-info white form card → pinned StickyFooter (lot + CTA never
+    // buried below 100 part rows); lime hero contract unchanged.
+    expect(read('app/part-info.tsx')).toContain('<StickyFooter>');
     expect(read('app/barcode-photos.tsx')).toContain('MANDATORY EVIDENCE');
     expect(read('app/grades.tsx')).toContain('SELECTED FOR INSPECTION');
     for (const rel of ['app/part-info.tsx', 'app/barcode-photos.tsx', 'app/grades.tsx']) {
