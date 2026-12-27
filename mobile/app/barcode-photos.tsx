@@ -23,14 +23,14 @@ export default function BarcodePhotos() {
       {/* Mandatory-evidence hero — acid-lime, black text, count orb. */}
       <View style={{ backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.2 }}>MANDATORY EVIDENCE</Text>
-          <Text style={{ color: C.onPrimary, fontSize: 20, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.3, marginTop: 2, lineHeight: 25 }}>Capture all 3 barcode photos</Text>
+          <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 1.2 }}>MANDATORY EVIDENCE</Text>
+          <Text style={{ color: C.onPrimary, fontSize: 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.3, marginTop: 2, lineHeight: 25 }}>Capture all 3 barcode photos</Text>
           <Text style={{ color: C.onPrimary, opacity: 0.75, marginTop: 3, lineHeight: 19, fontFamily: FONT.semibold, fontWeight: '600' }}>
             Photograph each barcode label — internal, external and bin card. All 3 are required before submit ({present}/3 captured).
           </Text>
         </View>
         <View accessible accessibilityLabel={`${present} of 3 barcode photos captured`} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <Text style={{ color: C.primary, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 15, fontVariant: ['tabular-nums'] }}>{present}/3</Text>
+          <Text style={{ color: C.primary, fontFamily: FONT.heading, fontWeight: '700', fontSize: 15, fontVariant: ['tabular-nums'] }}>{present}/3</Text>
         </View>
       </View>
       {steps.map((s) => (
@@ -40,11 +40,11 @@ export default function BarcodePhotos() {
               ? <VaultImage uri={s.uri} style={{ width: 56, height: 56, borderRadius: 12, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
               : <IconTile name="camera" size={56} iconSize={27} bg={C.surfaceMuted} color={C.neutralIcon} />}
             <View style={{ flex: 1 }}>
-              <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 15 }} numberOfLines={2}>{s.title} photo</Text>
+              <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 15 }} numberOfLines={2}>{s.title} photo</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 }}>
                 <Icon name={s.uploaded ? 'checkCircle' : s.present ? 'clock' : 'alertTriangle'} size={15}
                   color={s.uploaded ? C.okDark : C.amberDark} />
-                <Text style={{ color: s.uploaded ? C.okDark : C.amberDark, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 13, flex: 1, lineHeight: 18 }}>
+                <Text style={{ color: s.uploaded ? C.okDark : C.amberDark, fontFamily: FONT.heading, fontWeight: '700', fontSize: 13, flex: 1, lineHeight: 18 }}>
                   {s.uploaded ? 'Done — uploaded' : s.present ? 'Captured — upload pending (needs connection)' : 'Required to proceed'}
                 </Text>
               </View>
@@ -52,7 +52,7 @@ export default function BarcodePhotos() {
             {/* Required = bright amber fill + black text (AA); black on
                 the dark amberBg tint was ~1.2:1 and unreadable. */}
             <View style={{ backgroundColor: s.uploaded ? C.okBg : s.present ? C.amberBg : C.amber, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 6, flexShrink: 0, alignSelf: 'center' }}>
-              <Text maxFontSizeMultiplier={1.3} style={{ color: s.uploaded ? C.okDark : s.present ? C.amberDark : C.onPrimary, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800' }}>
+              <Text maxFontSizeMultiplier={1.3} style={{ color: s.uploaded ? C.okDark : s.present ? C.amberDark : C.onPrimary, fontSize: 11, fontFamily: FONT.heading, fontWeight: '700' }}>
                 {s.uploaded ? 'Done' : s.present ? 'Pending' : 'Required'}
               </Text>
             </View>

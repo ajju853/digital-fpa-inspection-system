@@ -108,7 +108,7 @@ export function PrimaryButton({ title, onPress, loading, disabled, danger, icon,
             <Text style={[styles.primaryText, small ? { fontSize: 14 } : null, off ? { color: C.muted } : null]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
             {!small ? (
               <View style={[styles.primaryOrb, off ? { backgroundColor: C.card2 } : null]}>
-                <Icon name="arrowUpRight" size={17} color={off ? C.muted : danger ? C.ng : C.primary} />
+                <Icon name="arrowUpRight" size={17} color={off ? C.muted : danger ? C.ng : C.lime} />
               </View>
             ) : null}
           </>
@@ -193,7 +193,7 @@ export function ManualBadge() {
         borderRadius: R.pill, paddingHorizontal: 8, paddingVertical: 2,
       }}>
       <Icon name="keyboard" size={12} color={C.amberDark} />
-      <Text maxFontSizeMultiplier={1.3} style={{ color: C.amberDark, fontSize: 10.5, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.8 }}>MANUAL</Text>
+      <Text maxFontSizeMultiplier={1.3} style={{ color: C.amberDark, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.8, includeFontPadding: false }}>MANUAL</Text>
     </View>
   );
 }
@@ -287,7 +287,7 @@ export function OfflineBanner({ queued }: { queued: number }) {
   return (
     <View style={styles.offline} accessible accessibilityLiveRegion="polite" accessibilityLabel={`${queued} item(s) pending sync — not approved until server confirms`}>
       <Icon name="wifiOff" size={17} color={C.amberDark} />
-      <Text style={{ color: C.amberDark, fontFamily: FONT.heading, fontWeight: '700', fontSize: 13, flex: 1 }}>
+      <Text style={{ color: C.amberDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, flex: 1 }}>
         {queued} item(s) pending sync — not approved until server confirms
       </Text>
     </View>
@@ -315,7 +315,7 @@ const makeStyles = () => StyleSheet.create({
     minHeight: 58, paddingVertical: 8, borderRadius: R.pill, alignItems: 'center', justifyContent: 'center',
     paddingLeft: S.lg, paddingRight: 9, flexDirection: 'row', gap: 8,
   },
-  primaryText: { fontFamily: FONT.body, color: C.onPrimary, fontSize: 16, fontWeight: '700', letterSpacing: 0.1, flexShrink: 1, textAlign: 'center' },
+  primaryText: { fontFamily: FONT.semibold, color: C.onPrimary, fontSize: 16, fontWeight: '600', letterSpacing: 0.1, flexShrink: 1, textAlign: 'center', includeFontPadding: false },
   primaryOrb: {
     width: 40, height: 40, borderRadius: 20, backgroundColor: C.obsidian,
     alignItems: 'center', justifyContent: 'center', flexShrink: 0,
@@ -326,10 +326,10 @@ const makeStyles = () => StyleSheet.create({
     flexDirection: 'row', gap: 8,
   },
   ghostDanger: { borderColor: C.ng },
-  ghostText: { fontFamily: FONT.body, color: C.text, fontSize: 15, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
+  ghostText: { fontFamily: FONT.semibold, color: C.text, fontSize: 15, fontWeight: '600', flexShrink: 1, textAlign: 'center', includeFontPadding: false },
   primarySmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: R.pill },
   ghostSmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: R.pill },
-  label: { fontFamily: FONT.body, color: C.muted, fontSize: 12, fontWeight: '600', marginBottom: 6, letterSpacing: 0.8, textTransform: 'uppercase', lineHeight: 16 },
+  label: { fontFamily: FONT.medium, color: C.muted, fontSize: 12, fontWeight: '500', marginBottom: 6, letterSpacing: 0.8, textTransform: 'uppercase', lineHeight: 16 },
   // White nested-card input: white fill, obsidian text (18.5:1).
   input: {
     backgroundColor: C.nested, borderWidth: 1.5, borderColor: C.nested, borderRadius: R.ctrl,
@@ -342,7 +342,7 @@ const makeStyles = () => StyleSheet.create({
     flexShrink: 0, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4,
   },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  pillText: { fontSize: 11.5, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.1, flexShrink: 0 },
+  pillText: { fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.1, flexShrink: 0, includeFontPadding: false },
   barTrack: { height: 8, borderRadius: 4, backgroundColor: C.card2, overflow: 'hidden' },
   barFill: { height: 8, borderRadius: 4 },
   skeleton: {

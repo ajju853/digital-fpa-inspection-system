@@ -100,7 +100,7 @@ export function VoiceRemarkPanel({
         </Text>
       </View>
 
-      <Text style={{ color: C.muted, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 12, marginTop: S.md, marginBottom: 6, letterSpacing: 0.6 }}>
+      <Text style={{ color: C.muted, fontFamily: FONT.medium, fontWeight: '500', fontSize: 12, marginTop: S.md, marginBottom: 6, letterSpacing: 0.6 }}>
         {t('voice.language').toUpperCase()}
       </Text>
       <View style={{ flexDirection: 'row', gap: S.sm }}>
@@ -118,7 +118,7 @@ export function VoiceRemarkPanel({
                 borderWidth: 1, borderColor: selected ? C.primaryDeep : C.border,
               }}>
               {selected ? <Icon name="check" size={13} color={C.onPrimary} /> : null}
-              <Text style={{ color: selected ? C.onPrimary : C.muted, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 13, textAlign: 'center' }}>
+              <Text style={{ color: selected ? C.onPrimary : C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, textAlign: 'center' }}>
                 {translate(code as Locale, labelKey)}
               </Text>
             </Pressable>
@@ -142,7 +142,7 @@ export function VoiceRemarkPanel({
         </Text>
       )}
       {state.phase === 'listening' ? (
-        <Text style={{ color: C.ngDark, fontFamily: FONT.extrabold, fontWeight: '800', marginTop: S.sm }}>
+        <Text style={{ color: C.ngDark, fontFamily: FONT.heading, fontWeight: '700', marginTop: S.sm }}>
           {t('voice.listening')}{state.interim ? ` — ${state.interim}` : ''}
         </Text>
       ) : null}
@@ -167,12 +167,12 @@ export function VoiceRemarkPanel({
           loading={state.phase === 'saving'} />
       </View>
       {state.phase === 'saved' ? (
-        <Text style={{ color: C.okDark, fontFamily: FONT.extrabold, fontWeight: '800', marginTop: S.sm }}>
+        <Text style={{ color: C.okDark, fontFamily: FONT.heading, fontWeight: '700', marginTop: S.sm }}>
           {t('voice.saved')}
         </Text>
       ) : null}
       {state.phase === 'queued' ? (
-        <Text style={{ color: C.amberDark, fontFamily: FONT.extrabold, fontWeight: '800', marginTop: S.sm }}>
+        <Text style={{ color: C.amberDark, fontFamily: FONT.heading, fontWeight: '700', marginTop: S.sm }}>
           {t('voice.queuedOffline')}
         </Text>
       ) : null}

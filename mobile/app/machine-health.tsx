@@ -30,7 +30,7 @@ function CategoryPill({ category }: { category: string }) {
     <View accessible accessibilityLabel={`Health category ${m.label}`}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: m.bg, borderWidth: 1, borderColor: m.color + '59', borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
       <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: m.color }} />
-      <Text style={{ color: m.textColor, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.5 }}>{m.label.toUpperCase()}</Text>
+      <Text style={{ color: m.textColor, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.5 }}>{m.label.toUpperCase()}</Text>
     </View>
   );
 }
@@ -106,7 +106,7 @@ export default function MachineHealthScreen() {
                 <Text style={{ color: insufficient ? C.muted : m.textColor, fontSize: 34, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5 }}>
                   {scoreLabel(selected.score)}
                 </Text>
-                <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.heading, fontWeight: '700' }}>{insufficient ? 'NO SCORE' : 'HEALTH SCORE'}</Text>
+                <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600' }}>{insufficient ? 'NO SCORE' : 'HEALTH SCORE'}</Text>
               </View>
             </View>
             <View style={{ marginTop: S.sm }}><CategoryPill category={selected.category} /></View>
@@ -130,10 +130,10 @@ export default function MachineHealthScreen() {
                 <View key={key} style={{ marginBottom: S.md }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                     <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', flex: 1, paddingRight: S.sm, lineHeight: 20 }}>{componentLabel(key)}</Text>
-                    <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.heading, fontWeight: '700', marginRight: S.sm }}>
+                    <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600', marginRight: S.sm }}>
                       weight {Math.round((comp.weight ?? 0) * 100)}%
                     </Text>
-                    <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800' }}>{scoreLabel(comp.score)}</Text>
+                    <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700' }}>{scoreLabel(comp.score)}</Text>
                   </View>
                   <View accessible accessibilityLabel={`${componentLabel(key)} score ${scoreLabel(comp.score)} of 100`}
                     style={{ height: 8, borderRadius: 4, backgroundColor: C.surfaceMuted, overflow: 'hidden', marginTop: 6 }}>
@@ -183,10 +183,10 @@ export default function MachineHealthScreen() {
                   accessibilityLabel={`${p.label} period`} onPress={() => pickPeriod(p.key)}
                   style={({ pressed }) => ({
                     flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: R.pill, borderWidth: 1,
-                    minHeight: 48, paddingVertical: 11, paddingHorizontal: 4, backgroundColor: sel ? '#FFFFFF' : C.card,
-                    borderColor: sel ? '#FFFFFF' : C.border, opacity: pressed ? 0.85 : 1,
+                    minHeight: 48, paddingVertical: 11, paddingHorizontal: 4, backgroundColor: sel ? C.text : C.card,
+                    borderColor: sel ? C.text : C.border, opacity: pressed ? 0.85 : 1,
                   })}>
-                  <Text style={{ color: sel ? '#14161A' : C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 14 }} numberOfLines={1}>{p.label}</Text>
+                  <Text style={{ color: sel ? C.bg : C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 14 }} numberOfLines={1}>{p.label}</Text>
                 </Pressable>
               );
             })}
@@ -208,7 +208,7 @@ export default function MachineHealthScreen() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
                 <Text style={{ color: C.muted, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700', width: 26, textAlign: 'center' }} numberOfLines={1}>{index + 1}</Text>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ color: C.text, fontSize: 19, fontFamily: FONT.extrabold, fontWeight: '800', lineHeight: 24 }} numberOfLines={2}>
+                  <Text style={{ color: C.text, fontSize: 19, fontFamily: FONT.heading, fontWeight: '700', lineHeight: 24 }} numberOfLines={2}>
                     {item.machine_code ?? '—'}{item.area_code ? ` · ${item.area_code}` : ''}
                   </Text>
                   <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18 }} numberOfLines={2}>
@@ -221,7 +221,7 @@ export default function MachineHealthScreen() {
                       <View accessible accessibilityLabel={`${m.label}, score ${scoreLabel(item.score)}`}
                         style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: m.bg, borderWidth: 1, borderColor: m.color + '59', borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 5 }}>
                         <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: m.color }} />
-                        <Text style={{ color: m.textColor, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800' }}>{m.label} · {scoreLabel(item.score)}</Text>
+                        <Text style={{ color: m.textColor, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600' }}>{m.label} · {scoreLabel(item.score)}</Text>
                       </View>)}
                   </View>
                 </View>

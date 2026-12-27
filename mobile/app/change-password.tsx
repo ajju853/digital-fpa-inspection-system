@@ -13,13 +13,12 @@ import { Icon } from '../src/components/icons';
 import { safeErrorMessage } from '../src/lib/validate';
 import { useLogoutFlow } from '../src/components/useLogoutFlow';
 
-const INK = '#121412'; // black text/icon on lime & white
-const ON_WHITE_MUTED = '#5B605B';
+const ON_WHITE_MUTED = C.onNestedMuted;
 const INPUT_FILL = '#F1F2EF';
 const INPUT_BORDER = '#E3E5E0';
 
 const labelStyle = {
-  color: ON_WHITE_MUTED, fontSize: 11.5, fontFamily: FONT.extrabold, fontWeight: '800' as const,
+  color: ON_WHITE_MUTED, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600' as const,
   letterSpacing: 1.2, marginBottom: 8, lineHeight: 16,
 };
 
@@ -35,27 +34,27 @@ function WhitePasswordField({ label, rules, ...props }: {
       <View style={{
         flexDirection: 'row', alignItems: 'center', minHeight: 56,
         backgroundColor: INPUT_FILL, borderRadius: 999, paddingLeft: 18, paddingRight: 6,
-        borderWidth: focused ? 2 : 1, borderColor: focused ? INK : INPUT_BORDER,
+        borderWidth: focused ? 2 : 1, borderColor: focused ? C.onNested : INPUT_BORDER,
       }}>
-        <TextInput placeholderTextColor="#8A8F8A" accessibilityLabel={label}
+        <TextInput placeholderTextColor={C.onNestedMuted} accessibilityLabel={label}
           secureTextEntry={!show} autoCapitalize="none" autoCorrect={false}
           onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
           onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
-          style={{ flex: 1, minWidth: 0, color: INK, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' }}
+          style={{ flex: 1, minWidth: 0, color: C.onNested, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' }}
           {...props} />
         <Pressable accessibilityRole="button"
           accessibilityLabel={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
           accessibilityState={{ selected: show }}
           onPress={() => setShow(!show)} hitSlop={4}
           style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
-          <Icon name={show ? 'eyeOff' : 'eye'} size={22} color={show ? INK : '#7C807C'} />
+          <Icon name={show ? 'eyeOff' : 'eye'} size={22} color={show ? C.onNested : C.onNestedMuted} />
         </Pressable>
       </View>
       {rules?.length ? (
         <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel="Password rules">
           {rules.map((r) => (
             <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-              <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? '#1E7A34' : '#9AA09A'} />
+              <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? C.ok : C.onNestedMuted} />
               <Text style={{ color: r.met ? '#1E7A34' : ON_WHITE_MUTED, fontSize: 13, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 18 }}>{r.label}</Text>
             </View>
           ))}
@@ -120,15 +119,15 @@ export default function ChangePassword() {
     <KeyboardScreen contentContainerStyle={{ padding: S.md, paddingBottom: 48, flexGrow: 1 }}>
       {/* Security heading + REQ pill */}
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md }}>
-        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 15, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.4, flexShrink: 1 }}>
+        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.4, flexShrink: 1 }}>
           Security
         </Text>
         <View accessible accessibilityLabel="Required"
           style={{ backgroundColor: C.primary, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5, flexShrink: 0 }}>
-          <Text maxFontSizeMultiplier={1.3} style={{ color: INK, fontSize: 11.5, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.2 }}>REQ</Text>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 11.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2 }}>REQ</Text>
         </View>
       </View>
-      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 30, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.7, lineHeight: 36, marginTop: S.lg }}>
+      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 30, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.7, lineHeight: 36, marginTop: S.lg }}>
         Update Password
       </Text>
       <Text style={{ color: C.muted, fontSize: 14.5, lineHeight: 20, marginTop: 6 }}>
@@ -137,7 +136,7 @@ export default function ChangePassword() {
 
       {/* White form card */}
       <View style={{
-        backgroundColor: C.white, borderRadius: 28, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 20, marginTop: S.lg,
+        backgroundColor: C.nested, borderWidth: 1, borderColor: C.border, borderRadius: 28, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 20, marginTop: S.lg,
         shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
       }}>
         {error ? <ErrorBox message={error} /> : null}
@@ -154,11 +153,11 @@ export default function ChangePassword() {
             paddingLeft: 22, paddingRight: 8, opacity: busy ? 0.6 : pressed ? 0.9 : 1,
             transform: [{ scale: pressed ? 0.988 : 1 }],
           })}>
-          {busy ? <ActivityIndicator color={INK} style={{ flex: 1 }} /> : (
+          {busy ? <ActivityIndicator color={C.onPrimary} style={{ flex: 1 }} /> : (
             <>
-              <Text numberOfLines={1} style={{ color: INK, fontSize: 16.5, fontFamily: FONT.extrabold, fontWeight: '800', flexShrink: 1 }}>Update &amp; Continue</Text>
-              <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: INK, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <Icon name="check" size={21} color={C.primary} />
+              <Text numberOfLines={1} style={{ color: C.onPrimary, fontSize: 16.5, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }}>Update &amp; Continue</Text>
+              <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon name="check" size={21} color={C.lime} />
               </View>
             </>
           )}
@@ -173,7 +172,7 @@ export default function ChangePassword() {
           paddingHorizontal: S.md, opacity: pressed ? 0.7 : 1,
         })}>
         <Icon name="logout" size={20} color={C.ng} />
-        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 16, fontFamily: FONT.extrabold, fontWeight: '800' }}>Log out</Text>
+        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600' }}>Log out</Text>
       </Pressable>
     </KeyboardScreen>
   );

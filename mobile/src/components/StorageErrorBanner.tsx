@@ -18,11 +18,11 @@ export function StorageErrorBanner() {
       accessibilityLiveRegion="assertive"
       style={{
         flexDirection: 'row', alignItems: 'center', gap: S.sm,
-        backgroundColor: C.ngBg, borderBottomWidth: 1, borderBottomColor: '#FECDCA',
+        backgroundColor: C.ngBg, borderBottomWidth: 1, borderBottomColor: C.ng,
         paddingHorizontal: S.md, paddingVertical: 10,
       }}>
       <Icon name="alertTriangle" size={18} color={C.ngDark} />
-      <Text style={{ color: C.ngDark, fontFamily: FONT.heading, fontWeight: '700', fontSize: 13, lineHeight: 18, flex: 1 }}>
+      <Text style={{ color: C.ngDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, lineHeight: 18, flex: 1 }}>
         {`Not saved on this device: ${storageError}`}
       </Text>
       <Pressable

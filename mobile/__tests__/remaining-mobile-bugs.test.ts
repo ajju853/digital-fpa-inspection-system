@@ -52,8 +52,8 @@ describe('hub UUID + double lime', () => {
     expect(s).not.toContain('id.slice(0, 8)');
     expect(s).toContain('draftLabel');
   });
-  it('Scan CTA is white under the lime hero', () => {
-    expect(s).toContain('backgroundColor: C.white, flexDirection');
+  it('Scan CTA is nested-white under the lime hero (bordered for Daylight)', () => {
+    expect(s).toContain('backgroundColor: C.nested, borderWidth: 1, borderColor: C.border, flexDirection');
     expect(s).not.toContain("fontSize: 16.5, fontWeight: '800' }}>Scan Machine QR</Text>\n              <Text style={{ color: C.onPrimary");
   });
 });

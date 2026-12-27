@@ -66,12 +66,12 @@ export default function Grades() {
                 style={{ flex: 1, height: 72, borderRadius: R.pill, paddingVertical: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: tab === code ? C.nested : C.card, borderWidth: 1, borderColor: tab === code ? C.nested : C.border }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
                   <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: tab === code ? GRADE_COLORS[code] : GRADE_COLORS_ON_DARK[code], flexShrink: 0 }} />
-                  <Text style={{ color: tab === code ? C.onNested : C.muted, fontSize: 17, fontFamily: FONT.extrabold, fontWeight: '800' }} numberOfLines={1}>Grade {code}</Text>
+                  <Text style={{ color: tab === code ? C.onNested : C.muted, fontSize: 17, fontFamily: FONT.heading, fontWeight: '700' }} numberOfLines={1}>Grade {code}</Text>
                 </View>
                 {selected ? (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
                     <Icon name="check" size={13} color={tab === code ? C.onNested : C.neutralIcon} />
-                    <Text style={{ color: tab === code ? C.onNested : C.neutralIcon, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 11, letterSpacing: 0.5 }}>SELECTED</Text>
+                    <Text style={{ color: tab === code ? C.onNested : C.neutralIcon, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 11, letterSpacing: 0.5 }}>SELECTED</Text>
                   </View>
                 ) : null}
               </Pressable>);
@@ -84,10 +84,10 @@ export default function Grades() {
           <View style={{ backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.2 }}>
+                <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2 }}>
                   {draft && draft.gradeId === current.id ? 'SELECTED FOR INSPECTION' : 'REFERENCE GRADE'}
                 </Text>
-                <Text style={{ color: C.onPrimary, fontSize: 24, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.4, marginTop: 2, lineHeight: 30 }} numberOfLines={2} ellipsizeMode="tail">
+                <Text style={{ color: C.onPrimary, fontSize: 24, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, marginTop: 2, lineHeight: 30 }} numberOfLines={2} ellipsizeMode="tail">
                   Grade {tab}{current.name ? ` · ${current.name}` : ''}
                 </Text>
                 <Text style={{ color: C.onPrimary, opacity: 0.75, marginTop: 3, lineHeight: 20, fontFamily: FONT.semibold, fontWeight: '600' }}>
@@ -97,11 +97,11 @@ export default function Grades() {
               <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 {draft && draft.gradeId === current.id
                   ? <Icon name="check" size={21} color={C.white} />
-                  : <Text style={{ color: C.white, fontSize: 19, fontFamily: FONT.extrabold, fontWeight: '800' }}>{tab}</Text>}
+                  : <Text style={{ color: C.white, fontSize: 19, fontFamily: FONT.heading, fontWeight: '700' }}>{tab}</Text>}
               </View>
             </View>
             {draft && current ? (draft.gradeId === current.id
-              ? <Text style={{ color: C.onPrimary, fontFamily: FONT.extrabold, fontWeight: '800', marginTop: S.sm }}>Grade {tab} selected for this inspection</Text>
+              ? <Text style={{ color: C.onPrimary, fontFamily: FONT.heading, fontWeight: '700', marginTop: S.sm }}>Grade {tab} selected for this inspection</Text>
               : <Pressable accessibilityRole="button" accessibilityLabel={`Select Grade ${tab} for this inspection`}
                   onPress={() => setDraft({ ...draft, gradeId: current.id })}
                   style={({ pressed }) => ({
@@ -109,7 +109,7 @@ export default function Grades() {
                     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
                     paddingLeft: S.lg, paddingRight: 8, opacity: pressed ? 0.88 : 1,
                   })}>
-                  <Text style={{ color: C.white, fontSize: 15, fontFamily: FONT.extrabold, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>Select Grade {tab} for this inspection</Text>
+                  <Text style={{ color: C.white, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>Select Grade {tab} for this inspection</Text>
                   <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     <Icon name="check" size={18} color={C.onPrimary} />
                   </View>
@@ -125,7 +125,7 @@ export default function Grades() {
           <Card style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, padding: 12, backgroundColor: C.card }}>
             <IconTile name="grade" size={40} iconSize={20} bg={C.surfaceMuted} color={C.neutralIcon} />
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.extrabold, fontWeight: '800' }}>No Grade {tab} reference photos yet</Text>
+              <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700' }}>No Grade {tab} reference photos yet</Text>
               <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 2 }}>QE can upload reference photos from the web portal.</Text>
             </View>
           </Card> )}
@@ -135,7 +135,7 @@ export default function Grades() {
           </Pressable>)} />
       {draft ? <StickyFooter>
         {!draft.gradeId ? (
-          <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontFamily: FONT.heading, fontWeight: '700', fontSize: 13, lineHeight: 18, textAlign: 'center', marginBottom: 8 }}>
+          <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, lineHeight: 18, textAlign: 'center', marginBottom: 8 }}>
             Select Grade A, B or C above to save — viewing a tab does not select it.
           </Text>) : null}
         <PrimaryButton title="Save grade & capture photos" icon="camera" onPress={proceed} loading={busy} disabled={!draft.gradeId} />

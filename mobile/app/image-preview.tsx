@@ -22,9 +22,9 @@ export default function ImagePreview() {
       {/* Dark evidence viewer — metadata strip below, no invented data:
           only the real title/zoom state this screen actually knows. */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, padding: S.md, paddingBottom: S.sm }}>
-        <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 16, flex: 1 }} numberOfLines={1} ellipsizeMode="tail">{title || 'Photo'}</Text>
+        <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 16, flex: 1 }} numberOfLines={1} ellipsizeMode="tail">{title || 'Photo'}</Text>
         <View style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
-          <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800' }}>{zoomed ? 'ZOOMED' : 'TAP TO ZOOM'}</Text>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600' }}>{zoomed ? 'ZOOMED' : 'TAP TO ZOOM'}</Text>
         </View>
       </View>
       <ScrollView maximumZoomScale={4} minimumZoomScale={1} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingHorizontal: S.md }}>
@@ -41,12 +41,12 @@ export default function ImagePreview() {
       <View style={{ marginHorizontal: S.md, marginTop: S.sm, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.card, padding: S.md, gap: 8 }}>
         <View style={{ flexDirection: 'row', gap: S.sm }}>
           <Text style={{ color: C.muted, flex: 1 }}>Evidence</Text>
-          <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', flexShrink: 1, textAlign: 'right' }} numberOfLines={1} ellipsizeMode="tail">{title || 'Photo'}</Text>
+          <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', flexShrink: 1, textAlign: 'right' }} numberOfLines={1} ellipsizeMode="tail">{title || 'Photo'}</Text>
         </View>
         <View style={{ flexDirection: 'row', gap: S.sm }}>
           <Text style={{ color: C.muted, flex: 1 }}>View</Text>
           <View style={{ backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
-            <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800' }}>{zoomed ? 'ZOOMED' : 'FIT'}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600' }}>{zoomed ? 'ZOOMED' : 'FIT'}</Text>
           </View>
         </View>
       </View>

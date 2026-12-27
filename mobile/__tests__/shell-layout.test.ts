@@ -70,8 +70,8 @@ describe('always-visible back buttons', () => {
 
 describe('profile lime restraint', () => {
   const s = read('app/(tabs)/profile.tsx');
-  it('language-active pill is white, not lime', () => {
-    expect(s).toContain('backgroundColor: selected ? C.white');
+  it('language-active pill is inverted theme token, not lime (Daylight-visible)', () => {
+    expect(s).toContain('backgroundColor: selected ? C.text');
     expect(s).not.toContain('backgroundColor: selected ? C.primary');
   });
   it('menu icons stay neutral, never lime', () => {

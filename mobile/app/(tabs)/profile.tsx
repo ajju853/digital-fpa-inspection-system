@@ -79,10 +79,10 @@ export default function Profile() {
           <View style={{ position: 'absolute', right: -1, bottom: -1, width: 12, height: 12, borderRadius: 6, backgroundColor: isActive ? '#22C55E' : '#8A8F8A', borderWidth: 2, borderColor: cardBg }} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: '#A6ABA6', fontSize: 9.5, letterSpacing: 1.2, fontFamily: FONT.heading, fontWeight: '700' }}>{showScanCard ? 'OPERATOR PASS' : 'ADMIN PASS'}</Text>
+          <Text style={{ color: '#A6ABA6', fontSize: 9.5, letterSpacing: 1.2, fontFamily: FONT.medium, fontWeight: '500' }}>{showScanCard ? 'OPERATOR PASS' : 'ADMIN PASS'}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
             <Text style={{ color: '#FFFFFF', fontSize: layout.isNarrow ? 18 : 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{displayName}</Text>
-            {isDemo ? (<View style={{ backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, flexShrink: 0 }}><Text style={{ color: '#E5E8E5', fontSize: 9.5, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.6 }}>DEMO</Text></View>) : null}
+            {isDemo ? (<View style={{ backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, flexShrink: 0 }}><Text style={{ color: '#E5E8E5', fontSize: 9.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.6 }}>DEMO</Text></View>) : null}
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
             {roleLabel ? <Text accessible accessibilityLabel={`Role: ${roleLabel}`} style={{ color: '#C5CCC7', fontSize: 12.5, fontFamily: FONT.medium }} numberOfLines={1} ellipsizeMode="tail">{roleLabel}</Text> : null}
@@ -92,7 +92,7 @@ export default function Profile() {
         <View accessible accessibilityLabel={isActive ? 'Active' : 'Inactive'} style={{ flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1,
           backgroundColor: isActive ? 'rgba(34,197,94,0.14)' : 'rgba(138,143,138,0.14)', borderColor: isActive ? 'rgba(34,197,94,0.34)' : 'rgba(138,143,138,0.34)' }}>
           <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: isActive ? '#4ADE80' : '#8A8F8A' }} />
-          {layout.width >= 340 ? <Text style={{ color: isActive ? '#4ADE80' : '#A6ABA6', fontSize: 9.5, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.8 }}>{isActive ? 'ACTIVE' : 'INACTIVE'}</Text> : null}
+          {layout.width >= 340 ? <Text style={{ color: isActive ? '#4ADE80' : '#A6ABA6', fontSize: 9.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>{isActive ? 'ACTIVE' : 'INACTIVE'}</Text> : null}
         </View>
       </View>
 
@@ -119,7 +119,7 @@ export default function Profile() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
               <Text numberOfLines={1} style={{ color: INK, fontSize: layout.isNarrow ? 17 : 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4 }}>Machine QR</Text>
               <View style={{ backgroundColor: INK, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
-                <Text style={{ color: C.white, fontSize: 10.5, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.4 }}>Not linked</Text>
+                <Text style={{ color: C.white, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.4 }}>Not linked</Text>
               </View>
             </View>
             <Text style={{ color: INK, fontSize: 13, lineHeight: 18, marginTop: 3 }}>
@@ -134,7 +134,7 @@ export default function Profile() {
             paddingLeft: 20, paddingRight: 6, opacity: pressed ? 0.88 : 1,
             transform: [{ scale: pressed ? 0.988 : 1 }],
           })}>
-          <Text style={{ color: C.white, fontSize: 15.5, fontFamily: FONT.extrabold, fontWeight: '800' }}>Scan machine QR</Text>
+          <Text style={{ color: C.white, fontSize: 15.5, fontFamily: FONT.semibold, fontWeight: '600' }}>Scan machine QR</Text>
           <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="arrowRight" size={20} color={INK} />
           </View>
@@ -179,7 +179,7 @@ export default function Profile() {
               backgroundColor: highlight ? C.amberBg : C.card,
               borderWidth: 1, borderColor: highlight ? C.amber : C.border,
             }}>
-            <Text style={{ color: highlight ? C.amberDark : C.text, fontSize: 26, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
+            <Text style={{ color: highlight ? C.amberDark : C.text, fontSize: 26, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
               {st.value}
             </Text>
             <Text numberOfLines={2} style={{ color: highlight ? C.amberDark : C.muted, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 3, lineHeight: 16 }}>
@@ -206,7 +206,7 @@ export default function Profile() {
       </View>
 
       {/* Language — lime-active segmented */}
-      <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 1.2, marginTop: S.md, marginBottom: 6, marginLeft: 4 }}>
+      <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2, marginTop: S.md, marginBottom: 6, marginLeft: 4 }}>
         LANGUAGE
       </Text>
       <View style={{ flexDirection: 'row', backgroundColor: C.card2, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 4 }}
@@ -220,11 +220,11 @@ export default function Profile() {
               onPress={() => setLang(code as Locale)}
               style={({ pressed }) => ({
                 flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
-                paddingHorizontal: 6, backgroundColor: selected ? C.white : 'transparent',
+                paddingHorizontal: 6, backgroundColor: selected ? C.text : 'transparent',
                 opacity: pressed && !selected ? 0.6 : 1,
               })}>
-              {selected ? <Icon name="check" size={13} color={INK} /> : null}
-              <Text style={{ color: selected ? INK : C.muted, fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold, fontWeight: selected ? '700' : '500', fontSize: 14, textAlign: 'center' }}>
+              {selected ? <Icon name="check" size={13} color={C.bg} /> : null}
+              <Text style={{ color: selected ? C.bg : C.muted, fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold, fontWeight: selected ? '700' : '500', fontSize: 14, textAlign: 'center' }}>
                 {LANG_LABEL[code] ?? code}
               </Text>
             </Pressable>
@@ -240,7 +240,7 @@ export default function Profile() {
           gap: 8, opacity: pressed ? 0.7 : 1,
         })}>
         <Icon name="logout" size={20} color={C.ng} />
-        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 16, fontFamily: FONT.extrabold, fontWeight: '800' }}>Log out</Text>
+        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600' }}>Log out</Text>
       </Pressable>
     </ScrollView></Screen>
   );

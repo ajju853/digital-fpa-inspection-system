@@ -40,7 +40,7 @@ export default function ScanQr() {
   return (
     <Screen>
       <View style={{ paddingTop: insets.top + 8, paddingHorizontal: S.md, paddingBottom: S.sm }}>
-        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.4, textAlign: 'center' }}>Scan QR</Text>
+        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, textAlign: 'center' }}>Scan QR</Text>
       </View>
       {/* Scrollable with tab-bar clearance (this screen is also the
           centre Scan tab): content never hides under the floating pill. */}
@@ -61,7 +61,7 @@ export default function ScanQr() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
               <IconTile name="machine" size={52} iconSize={26} radius={14} bg={C.surfaceMuted} color={C.text} />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ color: C.okDark, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 12, letterSpacing: 1.2 }}>MACHINE IDENTIFIED</Text>
+                <Text style={{ color: C.okDark, fontFamily: FONT.medium, fontWeight: '500', fontSize: 12, letterSpacing: 1.2 }}>MACHINE IDENTIFIED</Text>
                 <Text style={{ color: C.text, fontSize: 24, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, marginTop: 3, lineHeight: 29 }} numberOfLines={2} ellipsizeMode="tail">{machine?.name}</Text>
                 <Text style={{ color: C.muted, marginTop: 2, lineHeight: 20 }} numberOfLines={2}>{machine?.code || ''}{(machine?.area?.name || machine?.area_name) ? ` · ${machine?.area?.name || machine?.area_name}` : ''}</Text>
               </View>

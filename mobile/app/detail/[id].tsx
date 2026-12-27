@@ -70,8 +70,8 @@ export default function Detail() {
   ];
   const stat = (label: string, value: number, color: string) => (
     <View accessible accessibilityLabel={`${label}: ${value}`} style={{ flex: 1 }}>
-      <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.heading, fontWeight: '700' }}>{label}</Text>
-      <Text style={{ color, fontSize: 24, fontFamily: FONT.extrabold, fontWeight: '800', marginTop: 2, fontVariant: ['tabular-nums'] }}>{value}</Text>
+      <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>{label}</Text>
+      <Text style={{ color, fontSize: 24, fontFamily: FONT.heading, fontWeight: '700', marginTop: 2, fontVariant: ['tabular-nums'] }}>{value}</Text>
     </View>);
   return (
     <Screen><Stack.Screen options={{ headerShown: false }} /><ScreenHeader title="Inspection detail" /><FlatList data={tab === 'checkpoints' ? enabled : []} keyExtractor={(c) => c.checkpoint_id} contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: 40 }}
@@ -80,11 +80,11 @@ export default function Detail() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
           <View accessible accessibilityLabel={inspectorName ? `Inspector ${inspectorName}` : 'Inspector'}
             style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 14 }}>{initials}</Text>
+            <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 14 }}>{initials}</Text>
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.6 }}>Batch Number</Text>
-            <Text style={{ color: C.text, fontSize: 18, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.3, lineHeight: 23, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">
+            <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.6 }}>Batch Number</Text>
+            <Text style={{ color: C.text, fontSize: 18, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.3, lineHeight: 23, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">
               {insp.batch_lot || insp.inspection_number || 'Inspection'}
             </Text>
           </View>
@@ -127,10 +127,10 @@ export default function Detail() {
                 accessibilityState={{ selected: active }} onPress={() => setTab(t.key)}
                 style={({ pressed }) => ({
                   minHeight: 48, justifyContent: 'center', borderRadius: R.pill, paddingHorizontal: 16,
-                  borderWidth: 1.5, borderColor: active ? C.white : C.border,
-                  backgroundColor: active ? C.white : C.card, opacity: pressed ? 0.8 : 1,
+                  borderWidth: 1.5, borderColor: active ? C.text : C.border,
+                  backgroundColor: active ? C.text : C.card, opacity: pressed ? 0.8 : 1,
                 })}>
-                <Text style={{ color: active ? '#14161A' : C.muted, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 13 }}>{t.label}</Text>
+                <Text style={{ color: active ? C.bg : C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13 }}>{t.label}</Text>
               </Pressable>);
           })}
         </View>
@@ -139,7 +139,7 @@ export default function Detail() {
           <Svg width={230} height={190} viewBox="0 0 230 190">
             {[0, 60, 120].map((deg) => (
               <Ellipse key={deg} cx={115} cy={95} rx={92} ry={38}
-                fill={C.white} fillOpacity={0.05} stroke={C.neutralIcon} strokeOpacity={0.45} strokeWidth={1.5}
+                fill={C.text} fillOpacity={0.05} stroke={C.neutralIcon} strokeOpacity={0.45} strokeWidth={1.5}
                 transform={`rotate(${deg} 115 95)`} />
             ))}
           </Svg>
@@ -148,11 +148,11 @@ export default function Detail() {
               style={({ pressed }) => ({
                 position: 'absolute', width: 48, height: 48, minHeight: 48, borderRadius: 24,
                 alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1,
-                backgroundColor: n.dark ? C.card : '#FFFFFF',
-                borderWidth: 1, borderColor: n.dark ? C.border : '#EEF1F6',
+                backgroundColor: n.dark ? C.card : C.surfaceMuted,
+                borderWidth: 1, borderColor: C.border,
                 ...n.style,
               })}>
-              <Icon name={n.icon} size={21} color={n.dark ? C.text : '#14161A'} />
+              <Icon name={n.icon} size={21} color={C.text} />
             </Pressable>))}
         </View>
         <View style={{ flexDirection: 'row', gap: S.md }}>
@@ -166,29 +166,29 @@ export default function Detail() {
             onPress={() => setTab('evidence')}
             style={({ pressed }) => ({ flex: 1, minHeight: 96, borderRadius: 24, padding: S.md, backgroundColor: C.primary, opacity: pressed ? 0.9 : 1 })}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={{ color: '#14161A', fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 14 }}>Evidence</Text>
-              <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: '#14161A', alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="arrowRight" size={15} color={C.primary} />
+              <Text style={{ color: C.onPrimary, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 14 }}>Evidence</Text>
+              <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="arrowRight" size={15} color={C.lime} />
               </View>
             </View>
-            <Text style={{ color: '#14161A', fontSize: 30, fontFamily: FONT.extrabold, fontWeight: '800', marginTop: 8, fontVariant: ['tabular-nums'] }}>{evidenceCount}</Text>
+            <Text style={{ color: C.onPrimary, fontSize: 30, fontFamily: FONT.heading, fontWeight: '700', marginTop: 8, fontVariant: ['tabular-nums'] }}>{evidenceCount}</Text>
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={`NG notes, ${ngNotes} remarks. Show checkpoints.`}
             onPress={() => setTab('checkpoints')}
-            style={({ pressed }) => ({ flex: 1, minHeight: 96, borderRadius: 24, padding: S.md, backgroundColor: '#FFFFFF', opacity: pressed ? 0.9 : 1 })}>
+            style={({ pressed }) => ({ flex: 1, minHeight: 96, borderRadius: 24, padding: S.md, backgroundColor: C.card, opacity: pressed ? 0.9 : 1 })}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={{ color: '#14161A', fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 14 }}>NG Notes</Text>
-              <View style={{ width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: '#E5E9F2', alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="arrowRight" size={15} color="#14161A" />
+              <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 14 }}>NG Notes</Text>
+              <View style={{ width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="arrowRight" size={15} color={C.text} />
               </View>
             </View>
-            <Text style={{ color: '#14161A', fontSize: 30, fontFamily: FONT.extrabold, fontWeight: '800', marginTop: 8, fontVariant: ['tabular-nums'] }}>{ngNotes}</Text>
+            <Text style={{ color: C.text, fontSize: 30, fontFamily: FONT.heading, fontWeight: '700', marginTop: 8, fontVariant: ['tabular-nums'] }}>{ngNotes}</Text>
           </Pressable>
         </View>
         {tab === 'barcodes' ? ((insp.barcodes ?? []).length ? <Card style={{ marginTop: S.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
             <Icon name="barcode" size={19} color={C.neutralIcon} />
-            <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800' }}>Barcodes</Text>
+            <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700' }}>Barcodes</Text>
           </View>
           {(insp.barcodes ?? []).map((b, i) => <Text key={i} style={{ color: C.muted, marginTop: 4, lineHeight: 19, fontVariant: ['tabular-nums'] }}>{b.barcode_type}: {b.value} ({b.scan_source}){b.validation_status ? ` · ${b.validation_status}` : ''}</Text>)}
         </Card> : <EmptyState icon="barcode" title="No barcodes recorded" />) : null}
@@ -203,7 +203,7 @@ export default function Detail() {
       </>}
       ListEmptyComponent={tab === 'checkpoints' ? <EmptyState icon="template" title="No checkpoints recorded" /> : null}
       ListFooterComponent={(insp.reviews ?? []).length ? <Card style={{ marginTop: S.md }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}><Icon name="review" size={19} color={C.neutralIcon} /><Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800' }}>Reviews</Text></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}><Icon name="review" size={19} color={C.neutralIcon} /><Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700' }}>Reviews</Text></View>
         {(insp.reviews ?? []).map((r) => <Text key={r.id} style={{ color: C.muted, marginTop: 4, lineHeight: 20 }}>{r.action} — {r.reviewer_name || ''}{r.created_at ? ` · ${formatDateTimeIST(r.created_at)}` : ''}{r.comment ? `: “${r.comment}”` : ''}</Text>)}
       </Card> : null}
       renderItem={({ item }) => {

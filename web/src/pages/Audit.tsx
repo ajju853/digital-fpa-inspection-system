@@ -3,7 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, qs } from '../api';
 import { useAuth } from '../auth';
 import { can } from '../permissions';
-import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, fmtDate } from '../ui';
+import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, fmtDate, fmtDay } from '../ui';
 import type { AuditLog, CursorPage, Page, User } from '../types';
 import { auditActorLabel } from '../listFilters';
 import {
@@ -70,15 +70,21 @@ export default function Audit() {
             <option key={o.value} value={o.value}>{o.label}</option>
           ))}
         </select>
-        <label className="date-filter" htmlFor="audit-date-from">From
+        {/* IMP-08: see Inspections — DD/MM/YYYY in label/aria/hint so
+            an en-US mm/dd/yyyy placeholder never conflicts; ISO values. */}
+        <label className="date-filter" htmlFor="audit-date-from">From (DD/MM/YYYY)
           <input id="audit-date-from" type="date" lang="en-GB" className="input" value={dateFrom} max={dateTo || undefined}
-            onChange={(e) => { setDateFrom(e.target.value); resetPage(); }} aria-label="Audit from date" />
+            title="Date format: DD/MM/YYYY (day/month/year)"
+            aria-describedby="audit-date-format"
+            onChange={(e) => { setDateFrom(e.target.value); resetPage(); }} aria-label="Audit from date, format DD/MM/YYYY" />
         </label>
-        <label className="date-filter" htmlFor="audit-date-to">to
+        <label className="date-filter" htmlFor="audit-date-to">to (DD/MM/YYYY)
           <input id="audit-date-to" type="date" lang="en-GB" className="input" value={dateTo} min={dateFrom || undefined}
-            onChange={(e) => { setDateTo(e.target.value); resetPage(); }} aria-label="Audit to date" />
+            title="Date format: DD/MM/YYYY (day/month/year)"
+            aria-describedby="audit-date-format"
+            onChange={(e) => { setDateTo(e.target.value); resetPage(); }} aria-label="Audit to date, format DD/MM/YYYY" />
         </label>
-        <span className="date-hint" aria-hidden="true">DD/MM/YYYY</span>
+        <span className="date-hint" id="audit-date-format">Format: DD/MM/YYYY{dateFrom || dateTo ? ` · ${dateFrom ? fmtDay(dateFrom) : '…'} to ${dateTo ? fmtDay(dateTo) : '…'}` : ''}</span>
         {filtering && (
           <button type="button" className="btn btn-sm"
             onClick={() => { setSearch(''); setEntityType(''); setDateFrom(''); setDateTo(''); resetPage(); }}>

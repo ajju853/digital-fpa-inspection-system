@@ -104,12 +104,12 @@ describe('smaller buttons on alerts and empty states', () => {
     expect(ui).toContain('primarySmall: { minHeight: 44');
     expect(ui).toContain('ghostSmall: { minHeight: 44');
   });
-  it('empty-state action uses the small variant; alert ack is the black Obsidian CTA', () => {
+  it('empty-state action uses the small variant; alert ack is the inverted theme CTA', () => {
     expect(read('src/components/ui.tsx')).toContain('<PrimaryButton size="small" title={actionTitle}');
     const alerts = read('app/alerts.tsx');
-    // Obsidian & Acid-Lime: black Acknowledge on the white severity card.
+    // WAVE2: inverted C.text Acknowledge on the C.card severity card (both themes).
     expect(alerts).toContain('accessibilityLabel="Acknowledge alert"');
-    expect(alerts).toContain("backgroundColor: '#14161A'");
+    expect(alerts).toContain('backgroundColor: C.text');
     expect(alerts).toContain('<GhostButton size="small" title="Cancel"');
   });
 });

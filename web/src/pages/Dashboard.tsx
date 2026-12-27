@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
-  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart,
+  Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, LineChart, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { api } from '../api';
@@ -14,7 +14,7 @@ import {
 import { fillTrendDays, istWindowStartISO } from '../dates';
 import { inspectionsPath } from '../listFilters';
 import type { AgingRow, DashboardSummary, ParetoRow } from '../types';
-import { chartPalette, useThemeName } from '../theme';
+import { chartPalette, useThemeName, type ChartPalette } from '../theme';
 import './dashboard.css';
 
 /* Obsidian Lime v2 chart palette (theme.ts chartPalette): Approved/OK
@@ -23,6 +23,75 @@ import './dashboard.css';
    series/axis so nothing is pale-on-white. */
 /** Indian digit grouping for counts (1,00,000), matching the IST dates. */
 const num = (v: number) => v.toLocaleString('en-IN');
+
+/* IMP-06 trend: stacked rounded daily bars by default, Lines on toggle.
+   Stack order bottom-to-top; only the outermost non-zero segments get
+   rounded corners, so a day with no Rejected still rounds its top. */
+const TREND_STACK = ['Approved', 'Under Review', 'Rejected'] as const;
+type TrendRow = { date: string; Approved: number; Rejected: number; 'Under Review': number; Total: number };
+
+function roundedStackShape(key: (typeof TREND_STACK)[number]) {
+  return (props: unknown) => {
+    const p = props as { x?: number; y?: number; width?: number; height?: number; fill?: string; payload?: TrendRow };
+    const { x = 0, y = 0, width = 0, height = 0 } = p;
+    if (!width || height <= 0) return <g />;
+    const row = p.payload;
+    const idx = TREND_STACK.indexOf(key);
+    const isTop = !row || TREND_STACK.slice(idx + 1).every((k) => !(row[k] > 0));
+    const isBottom = !row || TREND_STACK.slice(0, idx).every((k) => !(row[k] > 0));
+    const r = Math.min(7, width / 2, height);
+    const rt = isTop ? r : 0;
+    const rb = isBottom ? Math.min(4, width / 2, height) : 0;
+    const d = [
+      `M ${x} ${y + height - rb}`,
+      rb ? `Q ${x} ${y + height} ${x + rb} ${y + height}` : `L ${x} ${y + height}`,
+      `L ${x + width - rb} ${y + height}`,
+      rb ? `Q ${x + width} ${y + height} ${x + width} ${y + height - rb}` : '',
+      `L ${x + width} ${y + rt}`,
+      rt ? `Q ${x + width} ${y} ${x + width - rt} ${y}` : '',
+      `L ${x + rt} ${y}`,
+      rt ? `Q ${x} ${y} ${x} ${y + rt}` : '',
+      'Z',
+    ].join(' ');
+    return <path d={d} fill={p.fill} />;
+  };
+}
+
+/** Trend tooltip: every outcome + Total + Pass % (Approved of decided),
+ *  coloured from the daylight-aware palette like the series. */
+function TrendTooltip({ active, payload, label, palette }: {
+  active?: boolean; label?: string; palette: ChartPalette;
+  payload?: { payload: TrendRow }[];
+}) {
+  if (!active || !payload?.length) return null;
+  const row = payload[0].payload;
+  const decidedDay = row.Approved + row.Rejected;
+  const rows: [string, string, string][] = [
+    ['Approved', palette.ok, num(row.Approved)],
+    ['Rejected', palette.ng, num(row.Rejected)],
+    ['Under Review', palette.warn, num(row['Under Review'])],
+  ];
+  return (
+    <div style={{ ...palette.tooltip, padding: '10px 12px', minWidth: 168 }}>
+      <div style={{ ...palette.tooltipLabel, marginBottom: 6 }}>{label}</div>
+      {rows.map(([name, color, value]) => (
+        <div key={name} style={{ display: 'flex', alignItems: 'center', gap: 8, lineHeight: 1.55 }}>
+          <span style={{ width: 9, height: 9, borderRadius: 3, background: color, flex: '0 0 auto' }} />
+          <span>{name}</span>
+          <b className="num" style={{ marginLeft: 'auto', paddingLeft: 14 }}>{value}</b>
+        </div>
+      ))}
+      <div style={{ display: 'flex', gap: 8, lineHeight: 1.55, marginTop: 5, paddingTop: 5, borderTop: `1px solid ${palette.grid}` }}>
+        <span style={{ fontWeight: 700 }}>Total</span>
+        <b className="num" style={{ marginLeft: 'auto', paddingLeft: 14 }}>{num(row.Total)}</b>
+      </div>
+      <div style={{ display: 'flex', gap: 8, lineHeight: 1.55 }}>
+        <span>Pass % <span style={{ opacity: 0.72 }}>(of decided)</span></span>
+        <b className="num" style={{ marginLeft: 'auto', paddingLeft: 14 }}>{decidedDay > 0 ? pct(row.Approved / decidedDay) : '—'}</b>
+      </div>
+    </div>
+  );
+}
 
 /** Big hero total (Indian-grouped by caller). */
 function HeroTotal({ value }: { value: string }) {
@@ -48,6 +117,7 @@ export default function Dashboard() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [range, setRange] = useState<'30' | '7' | 'all'>('30');
+  const [trendView, setTrendView] = useState<'bars' | 'lines'>('bars');
   const palette = chartPalette(useThemeName());
   const C = palette; const AXIS = palette.axis; const GRID = palette.grid;
   const tooltipStyle = palette.tooltip; const tooltipLabel = palette.tooltipLabel;
@@ -156,29 +226,46 @@ export default function Dashboard() {
           <div className="card dash-card">
             <div className="card-head" style={{ flexWrap: 'wrap' }}>
               <div><h2>Inspection Trends</h2><div className="sub">Daily volume by outcome ({range === 'all' ? 'all time' : `last ${range} days`})</div></div>
-              <div className="right dash-legend">
-                <span className="pill pill-ok"><i className="pill-dot" />Approved</span><span className="pill pill-ng"><i className="pill-dot" />Rejected</span><span className="pill pill-warn"><i className="pill-dot" />Under Review</span>
+              <div className="right dash-trend-tools">
+                <div className="dash-legend">
+                  <span className="pill pill-ok"><i className="pill-dot" />Approved</span><span className="pill pill-ng"><i className="pill-dot" />Rejected</span><span className="pill pill-warn"><i className="pill-dot" />Under Review</span>
+                </div>
+                <div className="dash-segmented dash-chart-toggle" role="group" aria-label="Trend chart type">
+                  <button type="button" aria-label="Stacked daily bars" aria-pressed={trendView === 'bars'}
+                    className={trendView === 'bars' ? 'active' : ''} onClick={() => setTrendView('bars')}>Bars</button>
+                  <button type="button" aria-label="Lines" aria-pressed={trendView === 'lines'}
+                    className={trendView === 'lines' ? 'active' : ''} onClick={() => setTrendView('lines')}>Lines</button>
+                </div>
               </div>
             </div>
             {!trendHasData
               ? <EmptyState icon="analytics" title="No inspections yet" hint="Trends appear as soon as inspectors submit First Piece Approvals from the mobile app." />
               : (
+                <div role="img" aria-label={`Inspection trends, ${trendView === 'bars' ? 'stacked daily bars' : 'lines'}: Approved, Rejected and Under Review per day`}>
                 <ResponsiveContainer width="100%" height={290}>
-                  <AreaChart data={trend} margin={{ top: 8, right: 12, left: -14, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="gOk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={C.ok} stopOpacity={0.32} /><stop offset="1" stopColor={C.ok} stopOpacity={0.02} /></linearGradient>
-                      <linearGradient id="gNg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={C.ng} stopOpacity={0.3} /><stop offset="1" stopColor={C.ng} stopOpacity={0.02} /></linearGradient>
-                      <linearGradient id="gWarn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={C.warn} stopOpacity={0.28} /><stop offset="1" stopColor={C.warn} stopOpacity={0.02} /></linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="2 6" stroke={GRID} vertical={false} />
-                    <XAxis dataKey="date" tickFormatter={(v: string) => v.slice(0, 5)} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} minTickGap={28} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
-                    <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ stroke: palette.cursor }} />
-                    <Area type="monotone" dataKey="Approved" stroke={C.ok} strokeWidth={2.6} fill="url(#gOk)" dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
-                    <Area type="monotone" dataKey="Rejected" stroke={C.ng} strokeWidth={2.4} strokeDasharray="6 5" fill="url(#gNg)" dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
-                    <Area type="monotone" dataKey="Under Review" stroke={C.warn} strokeWidth={2.2} fill="url(#gWarn)" dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
-                  </AreaChart>
+                  {trendView === 'bars' ? (
+                    <BarChart data={trend} margin={{ top: 8, right: 12, left: -14, bottom: 0 }} barCategoryGap="30%" maxBarSize={30}>
+                      <CartesianGrid strokeDasharray="2 6" stroke={GRID} vertical={false} />
+                      <XAxis dataKey="date" tickFormatter={(v: string) => v.slice(0, 5)} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} minTickGap={28} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
+                      <Tooltip content={<TrendTooltip palette={palette} />} cursor={{ fill: palette.grid }} />
+                      <Bar dataKey="Approved" stackId="trend" fill={C.ok} shape={roundedStackShape('Approved')} isAnimationActive={false} />
+                      <Bar dataKey="Under Review" stackId="trend" fill={C.warn} shape={roundedStackShape('Under Review')} isAnimationActive={false} />
+                      <Bar dataKey="Rejected" stackId="trend" fill={C.ng} shape={roundedStackShape('Rejected')} isAnimationActive={false} />
+                    </BarChart>
+                  ) : (
+                    <LineChart data={trend} margin={{ top: 8, right: 12, left: -14, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="2 6" stroke={GRID} vertical={false} />
+                      <XAxis dataKey="date" tickFormatter={(v: string) => v.slice(0, 5)} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} minTickGap={28} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
+                      <Tooltip content={<TrendTooltip palette={palette} />} cursor={{ stroke: palette.cursor }} />
+                      <Line type="monotone" dataKey="Approved" stroke={C.ok} strokeWidth={2.6} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+                      <Line type="monotone" dataKey="Rejected" stroke={C.ng} strokeWidth={2.4} strokeDasharray="6 5" dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+                      <Line type="monotone" dataKey="Under Review" stroke={C.warn} strokeWidth={2.2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+                    </LineChart>
+                  )}
                 </ResponsiveContainer>
+                </div>
               )}
           </div>
 

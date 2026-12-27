@@ -65,7 +65,7 @@ export function RepeatDefectWarningPanel({
       <Card style={{ marginBottom: S.md, borderLeftWidth: 5, borderLeftColor: C.ok }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
           <Icon name="checkCircle" size={22} color={C.okDark} />
-          <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 15, flex: 1 }}>
+          <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 15, flex: 1 }}>
             No previous NG in the warning window
           </Text>
         </View>
@@ -104,16 +104,16 @@ export function RepeatDefectWarningPanel({
             style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border,
                      borderRadius: R.ctrl, padding: S.sm + 4 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
-              <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 15 }}>
+              <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 15 }}>
                 Checkpoint {row.checkpoint_code ?? '—'}
               </Text>
               <View style={{ backgroundColor: C.ngBg, borderWidth: 1, borderColor: C.ng + '59',
                              borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3 }}>
-                <Text style={{ color: C.ngDark, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800' }}>
+                <Text style={{ color: C.ngDark, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600' }}>
                   {repeatBadge(row)}
                 </Text>
               </View>
-              <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.heading, fontWeight: '700' }}>
+              <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>
                 {resolutionLabel(row.resolution_state)}
               </Text>
             </View>

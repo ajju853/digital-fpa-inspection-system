@@ -68,8 +68,8 @@ export default function Areas() {
           <View accessible accessibilityLabel={stationTotal != null ? `Active plant, ${stationTotal} stations` : `${areas.length} production areas`}
             style={{ backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ color: C.onPrimary, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.2 }}>ACTIVE PLANT</Text>
-              <Text style={{ color: C.onPrimary, fontSize: 30, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.6, marginTop: 2, fontVariant: ['tabular-nums'] }}>
+              <Text style={{ color: C.onPrimary, fontSize: 11, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2 }}>ACTIVE PLANT</Text>
+              <Text style={{ color: C.onPrimary, fontSize: 30, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.6, marginTop: 2, fontVariant: ['tabular-nums'] }}>
                 {stationTotal != null ? `${stationTotal} Stations` : `${areas.length} Areas`}
               </Text>
             </View>
@@ -90,7 +90,7 @@ export default function Areas() {
               <Icon name={areaIcon(item)} size={22} color={C.neutralIcon} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.2 }} numberOfLines={3} ellipsizeMode="tail">{item.name}</Text>
+              <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2 }} numberOfLines={3} ellipsizeMode="tail">{item.name}</Text>
               <Text style={{ color: C.muted, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 2 }}>
                 {[item.machine_count != null ? `${item.machine_count} machines` : item.code || '',
                   health ? `${health.approved} OK` : ''].filter(Boolean).join(' · ')}
