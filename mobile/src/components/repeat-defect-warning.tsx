@@ -11,7 +11,7 @@ import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Card, ErrorBox, GhostButton, Skeleton } from './ui';
 import { Icon } from './icons';
-import { C, R, S } from '../theme';
+import { C, FONT, R, S } from '../theme';
 import { safeErrorMessage } from '../lib/validate';
 import { formatDateTime } from '../lib/intelligence';
 import {
@@ -65,7 +65,7 @@ export function RepeatDefectWarningPanel({
       <Card style={{ marginBottom: S.md, borderLeftWidth: 5, borderLeftColor: C.ok }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
           <Icon name="checkCircle" size={22} color={C.okDark} />
-          <Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 15, flex: 1 }}>
+          <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 15, flex: 1 }}>
             No previous NG in the warning window
           </Text>
         </View>
@@ -86,10 +86,10 @@ export function RepeatDefectWarningPanel({
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
         <Icon name="alertTriangle" size={24} color={C.amberDark} />
         <View style={{ flex: 1 }}>
-          <Text style={{ color: C.text, fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 16 }}>
+          <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 16 }}>
             Previous NG — check carefully
           </Text>
-          <Text style={{ color: C.amberDark, fontFamily: 'Inter_700Bold', fontWeight: '700', marginTop: 1 }}>
+          <Text style={{ color: C.amberDark, fontFamily: FONT.heading, fontWeight: '700', marginTop: 1 }}>
             {summary.headline}
           </Text>
         </View>
@@ -104,16 +104,16 @@ export function RepeatDefectWarningPanel({
             style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border,
                      borderRadius: R.ctrl, padding: S.sm + 4 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
-              <Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 15 }}>
+              <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 15 }}>
                 Checkpoint {row.checkpoint_code ?? '—'}
               </Text>
               <View style={{ backgroundColor: C.ngBg, borderWidth: 1, borderColor: C.ng + '59',
                              borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3 }}>
-                <Text style={{ color: C.ngDark, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>
+                <Text style={{ color: C.ngDark, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800' }}>
                   {repeatBadge(row)}
                 </Text>
               </View>
-              <Text style={{ color: C.muted, fontSize: 12, fontFamily: 'Inter_700Bold', fontWeight: '700' }}>
+              <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.heading, fontWeight: '700' }}>
                 {resolutionLabel(row.resolution_state)}
               </Text>
             </View>

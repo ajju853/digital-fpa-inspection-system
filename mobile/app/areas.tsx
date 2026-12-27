@@ -9,10 +9,11 @@ import { api, isNetworkError } from '../src/lib/api';
 import { Area } from '../src/lib/types';
 import { Card, EmptyState, ErrorBox, Screen, ScreenHeader, Skeleton } from '../src/components/ui';
 import { Icon, areaIcon } from '../src/components/icons';
-import { C, R, S } from '../src/theme';
+import { C, FONT, R, S } from '../src/theme';
 import { KEYS, getJSON, setJSON } from '../src/lib/storage';
 import { safeErrorMessage } from '../src/lib/validate';
 import { useApp } from '../src/lib/store';
+import { inspectBlockedCopy } from '../src/lib/roles';
 
 interface ShopFloorArea {
   area_code?: string; area_name?: string; machine_total?: number;
@@ -21,7 +22,7 @@ interface ShopFloorArea {
 const norm = (v?: string | null) => (v ?? '').trim().toUpperCase();
 
 export default function Areas() {
-  const router = useRouter(); const { canInspect } = useApp(); const [areas, setAreas] = useState<Area[]>([]);
+  const router = useRouter(); const { canInspect, user } = useApp(); const [areas, setAreas] = useState<Area[]>([]);
   const [loading, setLoading] = useState(true); const [error, setError] = useState('');
   const [shopFloor, setShopFloor] = useState<ShopFloorArea[] | null>(null);
   const load = useCallback(async () => {
@@ -42,7 +43,7 @@ export default function Areas() {
     } finally { setLoading(false); }
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
-  if (!canInspect) return <Screen><EmptyState icon="lock" title="Not available for Administrator" hint="Inspection creation is for Inspector / QE / QM. Admin user & system management is on the web portal." actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!canInspect) { const blocked = inspectBlockedCopy(user); return <Screen><EmptyState icon="lock" title={blocked.title} hint={blocked.hint} actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>; }
   const healthFor = (a: Area) => {
     const match = (shopFloor ?? []).find((s) =>
       (a.code && norm(s.area_code) === norm(a.code)) || norm(s.area_name) === norm(a.name));
@@ -67,13 +68,13 @@ export default function Areas() {
           <View accessible accessibilityLabel={stationTotal != null ? `Active plant, ${stationTotal} stations` : `${areas.length} production areas`}
             style={{ backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ color: C.onPrimary, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1.2 }}>ACTIVE PLANT</Text>
-              <Text style={{ color: C.onPrimary, fontSize: 30, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.6, marginTop: 2, fontVariant: ['tabular-nums'] }}>
+              <Text style={{ color: C.onPrimary, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.2 }}>ACTIVE PLANT</Text>
+              <Text style={{ color: C.onPrimary, fontSize: 30, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.6, marginTop: 2, fontVariant: ['tabular-nums'] }}>
                 {stationTotal != null ? `${stationTotal} Stations` : `${areas.length} Areas`}
               </Text>
             </View>
             <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: C.obsidian, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <Icon name="area" size={22} color={C.text} />
+              <Icon name="area" size={22} color={C.white} />
             </View>
           </View>) : null}
         {error ? <ErrorBox message={error} onRetry={load} /> : null}
@@ -89,8 +90,8 @@ export default function Areas() {
               <Icon name={areaIcon(item)} size={22} color={C.neutralIcon} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.2 }} numberOfLines={3} ellipsizeMode="tail">{item.name}</Text>
-              <Text style={{ color: C.muted, fontSize: 13, fontFamily: 'Inter_600SemiBold', fontWeight: '600', marginTop: 2 }}>
+              <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.2 }} numberOfLines={3} ellipsizeMode="tail">{item.name}</Text>
+              <Text style={{ color: C.muted, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 2 }}>
                 {[item.machine_count != null ? `${item.machine_count} machines` : item.code || '',
                   health ? `${health.approved} OK` : ''].filter(Boolean).join(' · ')}
               </Text>
@@ -111,7 +112,7 @@ export default function Areas() {
               {([['ok', 'Approved', health.approved], ['amber', 'Pending', health.pending], ['ng', 'Rejected', health.rejected]] as const).map(([tone, label, n]) => (
                 <View key={tone} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                   <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: C[tone] }} />
-                  <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: 'Inter_700Bold', fontWeight: '700', fontVariant: ['tabular-nums'] }}>{label} {n}</Text>
+                  <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{label} {n}</Text>
                 </View>
               ))}
             </View></>) : null}

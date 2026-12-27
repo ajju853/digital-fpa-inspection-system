@@ -7,15 +7,36 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { Platform, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from '../src/lib/store';
-import { C } from '../src/theme';
+import { C, FONT } from '../src/theme';
 import { ThemeProvider, useTheme } from '../src/lib/themeContext';
 import { passwordChangeRedirect } from '../src/lib/session';
 import { StorageErrorBanner } from '../src/components/StorageErrorBanner';
 import { WEB_SHELL_MAX_WIDTH } from '../src/lib/layout';
 import { loadBundledFonts } from '../src/lib/fonts';
+import { goBackOrHome } from '../src/lib/navigation';
+import { Icon } from '../src/components/icons';
+
+/** Native-header back for stack screens that rely on it (part-info,
+ * barcode, camera, summary, submit, ...). The default header back
+ * dispatches POP, which is unhandled when the screen was deep-linked /
+ * reloaded as the initial route (empty stack) and absent/stuck on some
+ * platforms — route every header back through goBackOrHome instead. */
+function HeaderBackButton() {
+  const router = useRouter();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel="Go back"
+      onPress={() => goBackOrHome(router)} hitSlop={8}
+      style={({ pressed }) => ({
+        width: 48, height: 48, borderRadius: 24, alignItems: 'center',
+        justifyContent: 'center', opacity: pressed ? 0.7 : 1,
+      })}>
+      <Icon name="arrowLeft" size={22} color={C.text} />
+    </Pressable>
+  );
+}
 
 const PUBLIC_SEGMENTS = ['', 'index', 'login', 'forgot-password', 'settings'];
 /** Deep-link guard: every non-public stack screen requires a session.
@@ -57,11 +78,11 @@ function ThemedShell() {
         <StatusBar style={isDaylight ? 'dark' : 'light'} />
         <AuthGuard />
         <StorageErrorBanner />
-        <Stack screenOptions={{ headerStyle: { backgroundColor: C.bg }, headerTintColor: C.text, headerTitleStyle: { fontFamily: 'Inter_800ExtraBold', fontWeight: '800', color: C.text, letterSpacing: -0.2 }, headerShadowVisible: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
+        <Stack screenOptions={{ headerStyle: { backgroundColor: C.bg }, headerTintColor: C.text, headerTitleStyle: { fontFamily: FONT.extrabold, fontWeight: '800', color: C.text, letterSpacing: -0.2 }, headerShadowVisible: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right', headerLeft: () => <HeaderBackButton /> }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="login" options={{ headerShown: false }} />
           <Stack.Screen name="forgot-password" options={{ title: 'Forgot password' }} />
-          <Stack.Screen name="change-password" options={{ title: 'Change password', headerBackVisible: false, gestureEnabled: false }} />
+          <Stack.Screen name="change-password" options={{ title: 'Change password', headerBackVisible: false, headerLeft: () => null, gestureEnabled: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="areas" options={{ title: 'Production areas', headerShown: false }} />
           <Stack.Screen name="machines" options={{ title: 'Machines', headerShown: false }} />

@@ -7,7 +7,7 @@
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useApp } from '../lib/store';
-import { C, S } from '../theme';
+import { C, FONT, S } from '../theme';
 import { Icon } from './icons';
 
 export function StorageErrorBanner() {
@@ -22,7 +22,7 @@ export function StorageErrorBanner() {
         paddingHorizontal: S.md, paddingVertical: 10,
       }}>
       <Icon name="alertTriangle" size={18} color={C.ngDark} />
-      <Text style={{ color: C.ngDark, fontFamily: 'Inter_700Bold', fontWeight: '700', fontSize: 13, lineHeight: 18, flex: 1 }}>
+      <Text style={{ color: C.ngDark, fontFamily: FONT.heading, fontWeight: '700', fontSize: 13, lineHeight: 18, flex: 1 }}>
         {`Not saved on this device: ${storageError}`}
       </Text>
       <Pressable

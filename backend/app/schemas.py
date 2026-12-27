@@ -632,6 +632,12 @@ class DashboardSummaryOut(BaseModel):
     total: int
     by_status: dict[str, int]
     approval_rate: float | None
+    # PRD first-pass: approved without review / submitted (see
+    # routers_platform.dashboard_summary). Counts ride along so the
+    # UI can label the denominator instead of guessing it.
+    first_pass_rate: float | None = None
+    first_pass_approved: int = 0
+    submitted_count: int = 0
     ok_vs_ng: dict[str, int]
     by_area: list[dict[str, Any]]
     by_machine: list[dict[str, Any]]

@@ -1,6 +1,7 @@
 """Dashboard analytics for Quality Intelligence — every figure derived
 from real DB records (cross-checked against SQL in tests)."""
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -11,10 +12,29 @@ from ..schemas import utc_iso
 from .common import aware
 from .defect_detection import NG_CONDITION, _superseded_inspection_ids
 
+# Plant calendar timezone, same rule as the main dashboard
+# (routers_platform): trend buckets are IST calendar days, instants
+# stay UTC. Bucketing by UTC day mislabelled every inspection
+# submitted 18:30-24:00 UTC (00:00-05:30 IST next day).
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _ist_day_expr(db: Session, column):
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        return func.date(func.timezone("Asia/Kolkata", column))
+    # SQLite stores naive UTC; IST is UTC+05:30 year-round.
+    return func.date(column, "+5 hours", "+30 minutes")
+
 
 def intelligence_dashboard(db: Session, days: int = 7) -> dict:
     now = datetime.now(timezone.utc)
-    since = now - timedelta(days=days)
+    # Window = last `days` IST calendar days including today (IST),
+    # matching the trend buckets below and the main dashboard.
+    today_ist = now.astimezone(IST).date()
+    first_day = today_ist - timedelta(days=days - 1)
+    since = datetime.combine(first_day, time.min, tzinfo=IST).astimezone(
+        timezone.utc)
+    window_end = since + timedelta(days=days)
     open_alerts = (db.query(im.RepeatDefectAlert)
                    .filter(im.RepeatDefectAlert.status.in_(im.OPEN_ALERT_STATUSES)).all())
     by_severity = {}
@@ -37,31 +57,41 @@ def intelligence_dashboard(db: Session, days: int = 7) -> dict:
                    .filter(NG_CONDITION,
                            models.Inspection.submitted_at.isnot(None),
                            models.Inspection.submitted_at >= since,
+                           models.Inspection.submitted_at < window_end,
                            models.Inspection.status != "DRAFT",
                            ~models.Inspection.id.in_(_superseded_inspection_ids(db)))
                    .group_by(models.Checkpoint.code)
                    .order_by(func.count(func.distinct(models.Inspection.id)).desc())
                    .limit(10).all())
+    # One grouped query per series for the whole window. The old
+    # per-day loop issued 2 queries/day (plus a superseded-ids
+    # subquery each) — 180+ queries at days=90 — and bucketed by UTC
+    # day while the UI renders the bucket as an IST date.
+    ng_day = _ist_day_expr(db, models.Inspection.submitted_at)
+    ng_by_day = {str(k): v for k, v in (
+        db.query(ng_day, func.count(func.distinct(models.Inspection.id)))
+        .join(models.InspectionCheckpoint,
+              models.InspectionCheckpoint.inspection_id == models.Inspection.id)
+        .filter(NG_CONDITION,
+                models.Inspection.submitted_at.isnot(None),
+                models.Inspection.submitted_at >= since,
+                models.Inspection.submitted_at < window_end,
+                models.Inspection.status != "DRAFT",
+                ~models.Inspection.id.in_(_superseded_inspection_ids(db)))
+        .group_by(ng_day).all())}
+    alert_day = _ist_day_expr(db, im.RepeatDefectAlert.created_at)
+    alerts_by_day = {str(k): v for k, v in (
+        db.query(alert_day, func.count(im.RepeatDefectAlert.id))
+        .filter(im.RepeatDefectAlert.created_at >= since,
+                im.RepeatDefectAlert.created_at < window_end)
+        .group_by(alert_day).all())}
     trends = []
-    for d in range(days - 1, -1, -1):
-        day_start = (now - timedelta(days=d)).replace(hour=0, minute=0, second=0, microsecond=0)
-        day_end = day_start + timedelta(days=1)
-        ng = (db.query(func.count(func.distinct(models.Inspection.id)))
-              .join(models.InspectionCheckpoint,
-                    models.InspectionCheckpoint.inspection_id == models.Inspection.id)
-              .filter(NG_CONDITION,
-                      models.Inspection.submitted_at.isnot(None),
-                      models.Inspection.submitted_at >= day_start,
-                      models.Inspection.submitted_at < day_end,
-                      models.Inspection.status != "DRAFT",
-                      ~models.Inspection.id.in_(_superseded_inspection_ids(db)))
-              .scalar() or 0)
-        alerts_raised = (db.query(func.count(im.RepeatDefectAlert.id))
-                         .filter(im.RepeatDefectAlert.created_at >= day_start,
-                                 im.RepeatDefectAlert.created_at < day_end).scalar() or 0)
-        trends.append({"date": day_start.date().isoformat(),
-                       "inspections_with_ng": int(ng),
-                       "alerts_raised": int(alerts_raised)})
+    for offset in range(days):
+        day = first_day + timedelta(days=offset)
+        key = day.isoformat()
+        trends.append({"date": key,
+                       "inspections_with_ng": int(ng_by_day.get(key, 0)),
+                       "alerts_raised": int(alerts_by_day.get(key, 0))})
     unresolved_patterns = (db.query(im.DefectPattern)
                            .filter_by(status="ACTIVE")
                            .order_by(im.DefectPattern.last_seen_at.desc()).limit(20).all())

@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { EmptyState, GhostButton, Screen } from '../src/components/ui';
-import { C, R, S } from '../src/theme';
+import { C, FONT, R, S } from '../src/theme';
 import { VaultImage } from '../src/components/VaultImage';
 import { isAllowedPreviewUri, safeParamText } from '../src/lib/deeplink';
 import { goBackOrHome } from '../src/lib/navigation';
@@ -22,9 +22,9 @@ export default function ImagePreview() {
       {/* Dark evidence viewer — metadata strip below, no invented data:
           only the real title/zoom state this screen actually knows. */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, padding: S.md, paddingBottom: S.sm }}>
-        <Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 16, flex: 1 }} numberOfLines={1} ellipsizeMode="tail">{title || 'Photo'}</Text>
+        <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 16, flex: 1 }} numberOfLines={1} ellipsizeMode="tail">{title || 'Photo'}</Text>
         <View style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
-          <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>{zoomed ? 'ZOOMED' : 'TAP TO ZOOM'}</Text>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800' }}>{zoomed ? 'ZOOMED' : 'TAP TO ZOOM'}</Text>
         </View>
       </View>
       <ScrollView maximumZoomScale={4} minimumZoomScale={1} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingHorizontal: S.md }}>
@@ -32,7 +32,7 @@ export default function ImagePreview() {
           style={{ borderRadius: R.hero, overflow: 'hidden', borderWidth: 1, borderColor: C.border, backgroundColor: C.obsidian }}>
           <VaultImage uri={uri} resizeMode={zoomed ? 'cover' : 'contain'} style={{ width: width - S.md * 2, height: zoomed ? height * 0.85 : Math.min(height * 0.58, width * 1.25), backgroundColor: C.obsidian }} />
           <View pointerEvents="none" style={{ position: 'absolute', bottom: 12, alignSelf: 'center', backgroundColor: 'rgba(18,20,18,0.78)', borderWidth: 1, borderColor: C.border, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 5, maxWidth: '92%' }}>
-            <Text style={{ color: C.white, fontSize: 11.5, fontFamily: 'Inter_700Bold', fontWeight: '700', fontVariant: ['tabular-nums'] }} numberOfLines={1} ellipsizeMode="tail">
+            <Text style={{ color: C.white, fontSize: 11.5, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }} numberOfLines={1} ellipsizeMode="tail">
               {(title || 'EVIDENCE').toUpperCase()} · tap image to {zoomed ? 'fit' : 'zoom'}
             </Text>
           </View>
@@ -41,12 +41,12 @@ export default function ImagePreview() {
       <View style={{ marginHorizontal: S.md, marginTop: S.sm, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.card, padding: S.md, gap: 8 }}>
         <View style={{ flexDirection: 'row', gap: S.sm }}>
           <Text style={{ color: C.muted, flex: 1 }}>Evidence</Text>
-          <Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', flexShrink: 1, textAlign: 'right' }} numberOfLines={1} ellipsizeMode="tail">{title || 'Photo'}</Text>
+          <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', flexShrink: 1, textAlign: 'right' }} numberOfLines={1} ellipsizeMode="tail">{title || 'Photo'}</Text>
         </View>
         <View style={{ flexDirection: 'row', gap: S.sm }}>
           <Text style={{ color: C.muted, flex: 1 }}>View</Text>
           <View style={{ backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
-            <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' }}>{zoomed ? 'ZOOMED' : 'FIT'}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800' }}>{zoomed ? 'ZOOMED' : 'FIT'}</Text>
           </View>
         </View>
       </View>

@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, qs } from '../api';
 import { useAuth } from '../auth';
 import { can } from '../permissions';
-import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, fmtDate } from '../ui';
+import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, fmtDate } from '../ui';
 import type { AuditLog, CursorPage, Page, User } from '../types';
 import { auditActorLabel } from '../listFilters';
 import {
   AUDIT_ENTITY_OPTIONS, auditActionLabel, auditActionTone, auditActorDisplay,
-  auditDateRangeInvalid, auditEntityLabel,
+  auditChainSummary, auditDateRangeInvalid, auditEntityLabel, type AuditChainResult,
 } from '../auditUi';
 
 export default function Audit() {
@@ -44,6 +44,12 @@ export default function Audit() {
     () => new Map((usersQ.data?.data ?? []).map((u) => [u.id, u])),
     [usersQ.data],
   );
+  // Read-only chain verification (audit:read): recomputes every
+  // entry_hash server-side. Result stays until re-run; a broken chain
+  // is a red banner, never a toast that disappears.
+  const verify = useMutation({
+    mutationFn: () => api<AuditChainResult>('/audit-logs/verify-chain'),
+  });
   const rows = q.data?.data ?? [];
   const filtering = !!search.trim() || !!entityType || !!dateFrom || !!dateTo;
 
@@ -79,8 +85,29 @@ export default function Audit() {
             <Icon name="x" size={14} /> Clear
           </button>
         )}
-        <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => q.refetch()}><Icon name="sync" size={15} /> Refresh</button>
+        <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="btn" disabled={verify.isPending} onClick={() => verify.mutate()}>
+            {verify.isPending ? <span className="spinner" /> : <Icon name="shield" size={15} />}
+            {verify.isPending ? 'Verifying chain…' : 'Verify hash chain'}
+          </button>
+          <button type="button" className="btn" onClick={() => q.refetch()}><Icon name="sync" size={15} /> Refresh</button>
+        </span>
       </div>
+
+      {verify.isError && (
+        <div className="banner banner-warn" role="alert"><Icon name="alertTriangle" size={18} />
+          <div><b>Chain verification could not run</b> — {errText(verify.error)}</div>
+        </div>
+      )}
+      {verify.data && (
+        <div className={`banner ${verify.data.ok ? 'banner-info' : 'banner-warn'}`} role={verify.data.ok ? 'status' : 'alert'}>
+          <Icon name={verify.data.ok ? 'checkCircle' : 'alertTriangle'} size={18} />
+          <div><b>{verify.data.ok ? 'Audit chain verified' : 'Audit chain broken'}</b>
+            {' '}{auditChainSummary(verify.data)}
+            <span className="muted"> Verified {fmtDate(verify.data.verified_at)}.</span>
+          </div>
+        </div>
+      )}
 
       {invalidRange && (
         <div className="banner banner-warn" role="alert"><Icon name="alertTriangle" size={18} />

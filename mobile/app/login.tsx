@@ -8,7 +8,7 @@ import { useApp } from '../src/lib/store';
 import { getBase } from '../src/lib/api';
 import { ErrorBox } from '../src/components/ui';
 import { PASSWORD_MIN_LENGTH } from '../src/lib/password';
-import { C, S } from '../src/theme';
+import { C, FONT, S } from '../src/theme';
 import { Icon } from '../src/components/icons';
 import { safeErrorMessage, serverDisplayLabel } from '../src/lib/validate';
 import { StatusBar } from 'expo-status-bar';
@@ -26,7 +26,7 @@ const inputWrap = (focused: boolean) => ({
   borderWidth: focused ? 2 : 1, borderColor: focused ? INK : INPUT_BORDER,
 });
 const labelStyle = {
-  color: ON_WHITE_MUTED, fontSize: 11.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' as const,
+  color: ON_WHITE_MUTED, fontSize: 11.5, fontFamily: FONT.extrabold, fontWeight: '800' as const,
   letterSpacing: 1.2, marginBottom: 8, lineHeight: 16,
 };
 const inputStyle = { flex: 1, minWidth: 0, color: INK, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' as const };
@@ -77,12 +77,12 @@ export default function Login() {
               borderWidth: 1, borderColor: C.border, borderRadius: 999,
               paddingHorizontal: 14, opacity: pressed ? 0.65 : 1,
             })}>
-            <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 11.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1.2 }}>SERVER</Text>
+            <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 11.5, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.2 }}>SERVER</Text>
             <Icon name="chevronRight" size={15} color={C.muted} />
           </Pressable>
         </View>
 
-        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 38, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -1, marginTop: 28, lineHeight: 42 }}>
+        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 38, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -1, marginTop: 28, lineHeight: 42 }}>
           Welcome{'\n'}back.
         </Text>
         <Text style={{ color: C.muted, fontSize: 14.5, marginTop: 10, lineHeight: 20 }}>
@@ -131,7 +131,7 @@ export default function Login() {
             })}>
             {busy ? <ActivityIndicator color={INK} style={{ flex: 1 }} /> : (
               <>
-                <Text style={{ color: INK, fontSize: 17, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.2 }}>Sign in</Text>
+                <Text style={{ color: INK, fontSize: 17, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.2 }}>Sign in</Text>
                 <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: INK, alignItems: 'center', justifyContent: 'center' }}>
                   <Icon name="arrowRight" size={21} color={C.primary} />
                 </View>
@@ -141,7 +141,7 @@ export default function Login() {
 
           <Pressable accessibilityRole="button" accessibilityLabel="Forgot password" onPress={() => router.push('/forgot-password')}
             style={({ pressed }) => ({ alignItems: 'center', justifyContent: 'center', minHeight: 48, marginTop: 4, paddingHorizontal: S.md, alignSelf: 'center', opacity: pressed ? 0.65 : 1 })}>
-            <Text style={{ color: INK, fontSize: 15, fontFamily: 'Inter_600SemiBold', fontWeight: '600' }}>Forgot password?</Text>
+            <Text style={{ color: INK, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600' }}>Forgot password?</Text>
           </Pressable>
         </View>
 

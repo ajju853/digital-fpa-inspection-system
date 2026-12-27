@@ -1,7 +1,7 @@
 """Auth dependencies, permission enforcement, standard error envelope."""
 import base64
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 import jwt as pyjwt
 from fastapi import Depends, Request
@@ -91,6 +91,10 @@ def get_current_user(request: Request,
     if jti:
         issued = (db.query(models.IssuedAccessToken)
                   .filter_by(jti=str(jti)).first())
+        if issued is not None and issued.user_id != user.id:
+            # A jti registered to another user never authenticates as
+            # this subject, revoked or not.
+            raise ApiError(401, "UNAUTHENTICATED", "Invalid access token")
         if issued is not None and issued.revoked_at is not None:
             raise ApiError(401, "UNAUTHENTICATED",
                            "Session revoked; please log in again")
@@ -174,12 +178,26 @@ def decode_cursor(cursor: str) -> list[str]:
                        {"fields": {"cursor": ["invalid"]}})
 
 
+def cursor_datetime(raw: str) -> datetime:
+    """Parse a cursor timestamp as an aware UTC instant.
+
+    Cursors are minted from DB values: naive on SQLite (stored UTC),
+    aware on Postgres. A naive value must be read as UTC, never as
+    server/session local time — on Postgres a naive comparison
+    against timestamptz silently uses the session timezone and
+    shifts the page boundary (skipped/duplicated rows)."""
+    value = datetime.fromisoformat(raw)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def decode_created_id_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
     """Decode the common newest-first cursor: (created_at, id)."""
     parts = decode_cursor(cursor)
     try:
         created_raw, id_raw = parts[-2], parts[-1]
-        return datetime.fromisoformat(created_raw), uuid.UUID(id_raw)
+        return cursor_datetime(created_raw), uuid.UUID(id_raw)
     except Exception:
         raise ApiError(422, "VALIDATION_ERROR", "Invalid cursor",
                        {"fields": {"cursor": ["invalid"]}})

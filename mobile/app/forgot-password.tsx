@@ -15,7 +15,7 @@ import { PASSWORD_MIN_LENGTH, passwordRules, PasswordRule } from '../src/lib/pas
 import { safeErrorMessage } from '../src/lib/validate';
 import { ErrorBox, KeyboardScreen } from '../src/components/ui';
 import { Icon, IconName } from '../src/components/icons';
-import { C, S } from '../src/theme';
+import { C, FONT, S } from '../src/theme';
 
 const INK = '#121412'; // black text/icon on lime & white
 const ON_WHITE_MUTED = '#5B605B';
@@ -23,7 +23,7 @@ const INPUT_FILL = '#F1F2EF';
 const INPUT_BORDER = '#E3E5E0';
 
 const labelStyle = {
-  color: ON_WHITE_MUTED, fontSize: 11.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800' as const,
+  color: ON_WHITE_MUTED, fontSize: 11.5, fontFamily: FONT.extrabold, fontWeight: '800' as const,
   letterSpacing: 1.2, marginBottom: 8, lineHeight: 16,
 };
 
@@ -86,7 +86,7 @@ function BlackCta({ title, icon, onPress, loading }: {
       })}>
       {loading ? <ActivityIndicator color={C.muted} style={{ flex: 1 }} /> : (
         <>
-          <Text numberOfLines={1} style={{ color: C.white, fontSize: 16, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', flexShrink: 1 }}>{title}</Text>
+          <Text numberOfLines={1} style={{ color: C.white, fontSize: 16, fontFamily: FONT.extrabold, fontWeight: '800', flexShrink: 1 }}>{title}</Text>
           <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
             <Icon name={icon} size={21} color={INK} />
           </View>
@@ -100,7 +100,7 @@ function TextLink({ title, onPress }: { title: string; onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
       style={({ pressed }) => ({ alignItems: 'center', justifyContent: 'center', minHeight: 48, paddingHorizontal: S.md, alignSelf: 'center', opacity: pressed ? 0.65 : 1 })}>
-      <Text style={{ color: INK, fontSize: 15, fontFamily: 'Inter_600SemiBold', fontWeight: '600', textAlign: 'center' }}>{title}</Text>
+      <Text style={{ color: INK, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600', textAlign: 'center' }}>{title}</Text>
     </Pressable>
   );
 }
@@ -178,8 +178,8 @@ export default function ForgotPassword() {
     <KeyboardScreen contentContainerStyle={{ padding: S.md, paddingBottom: 48, flexGrow: 1 }}>
       {/* Lime hero card */}
       <View style={{ backgroundColor: C.primary, borderRadius: 28, paddingVertical: 14, paddingHorizontal: S.md }}>
-        <Text style={{ color: INK, fontSize: 11.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1.4 }}>ACCOUNT RECOVERY</Text>
-        <Text accessibilityRole="header" style={{ color: INK, fontSize: 27, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.6, lineHeight: 33, marginTop: 8 }}>
+        <Text style={{ color: INK, fontSize: 11.5, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.4 }}>ACCOUNT RECOVERY</Text>
+        <Text accessibilityRole="header" style={{ color: INK, fontSize: 27, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.6, lineHeight: 33, marginTop: 8 }}>
           {heroTitle}
         </Text>
         <Text style={{ color: INK, fontSize: 14.5, lineHeight: 21, marginTop: 8 }}>{heroCopy}</Text>
@@ -233,7 +233,7 @@ export default function ForgotPassword() {
         <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" onPress={() => goBackOrHome(router, '/login')}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, marginTop: S.sm, paddingHorizontal: 4, alignSelf: 'flex-start', opacity: pressed ? 0.65 : 1 })}>
           <Icon name="arrowLeft" size={19} color={C.neutralIcon} />
-          <Text style={{ color: C.text, fontSize: 15, fontFamily: 'Inter_700Bold', fontWeight: '700' }}>Back to sign in</Text>
+          <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700' }}>Back to sign in</Text>
         </Pressable>
       ) : null}
     </KeyboardScreen>

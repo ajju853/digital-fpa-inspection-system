@@ -123,9 +123,9 @@ export default function Dashboard() {
           </div>
           <div className="dash-hero-pass">
             <div className="dash-hero-pass-text">
-              <span className="dash-hero-pass-label">Pass Rate</span>
-              <b className="dash-hero-pass-value">{pct(d.approval_rate)}</b>
-              <span className="dash-hero-pass-sub">{decided > 0 ? `of ${num(decided)} decided` : 'no decided inspections yet'}</span>
+              <span className="dash-hero-pass-label">First-Pass Rate</span>
+              <b className="dash-hero-pass-value">{pct(d.first_pass_rate)}</b>
+              <span className="dash-hero-pass-sub">{(d.submitted_count ?? 0) > 0 ? `${num(d.first_pass_approved ?? 0)} of ${num(d.submitted_count ?? 0)} submitted · approved without review` : 'no submitted inspections yet'}</span>
             </div>
             <button type="button" className="dash-hero-arrow" aria-label="View all inspections in range"
               onClick={() => navigate(inspectionsPath(undefined, kpiCreatedFrom))}>

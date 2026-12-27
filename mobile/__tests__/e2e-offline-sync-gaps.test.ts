@@ -263,7 +263,7 @@ describe('outbox deterministic failures', () => {
     expect(noStatus[0].state).toBe('queued');
   });
 
-  it('a 422-poisoned op does not block later drafts on the next drain', async () => {
+  it('a 422-poisoned op does not block later drafts in the same drain', async () => {
     let q: OutboxOp[] = enqueue(
       enqueue([], base('poison', 'locA'), 0), base('good', 'locB'), 1);
     const exec = async (op: OutboxOp) => {
@@ -274,8 +274,11 @@ describe('outbox deterministic failures', () => {
     const first = await drain(q, exec, 100);
     expect(first.queue.find((o) => o.idempotencyKey === 'poison')?.state)
       .toBe('conflict');
+    // Scope-3 audit: the good draft syncs in the SAME drain instead of
+    // waiting for the user to tap Sync again.
+    expect(first.sent).toBe(1);
     const second = await drain(first.queue, exec, 200);
-    expect(second.sent).toBe(1);
+    expect(second.sent).toBe(0);
     expect(second.queue).toHaveLength(1); // conflict retained for review
     q = second.queue;
     expect(q[0].state).toBe('conflict');

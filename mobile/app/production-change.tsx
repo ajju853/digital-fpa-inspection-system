@@ -22,7 +22,7 @@ import {
   ScreenHeader, SectionTitle, Skeleton,
 } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
-import { C, R, S } from '../src/theme';
+import { C, FONT, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { formatDateTime } from '../src/lib/intelligence';
 import {
@@ -54,13 +54,13 @@ const VALUE_FIELDS: Partial<Record<ChangeType, {
 function WhiteField({ label, error, ...props }: any) {
   return (
     <View style={{ marginBottom: S.md }}>
-      <Text style={{ color: '#4A4F4A', fontSize: 12, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.6, marginBottom: 6 }}>{label.toUpperCase()}</Text>
+      <Text style={{ color: '#4A4F4A', fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.6, marginBottom: 6 }}>{label.toUpperCase()}</Text>
       <TextInput placeholderTextColor="#8A94A6" accessibilityLabel={label}
         style={{ minHeight: 52, borderRadius: 16, backgroundColor: '#EEF1F6', borderWidth: 1,
           borderColor: error ? C.ng : '#E5E9F2', paddingHorizontal: 14, paddingVertical: 12,
           color: '#14161A', fontSize: 15, ...(props.multiline ? { minHeight: 84, textAlignVertical: 'top' as const } : null) }}
         {...props} />
-      {error ? <Text accessibilityLiveRegion="polite" style={{ color: '#B42318', fontSize: 13, fontFamily: 'Inter_600SemiBold', fontWeight: '600', marginTop: 5 }}>{error}</Text> : null}
+      {error ? <Text accessibilityLiveRegion="polite" style={{ color: '#B42318', fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 5 }}>{error}</Text> : null}
     </View>
   );
 }
@@ -183,7 +183,7 @@ export default function ProductionChange() {
     borderColor: selected ? '#14161A' : '#E5E9F2',
   });
   const chipText = (selected: boolean) => ({
-    color: selected ? '#FFFFFF' : '#14161A', fontFamily: 'Inter_700Bold', fontWeight: '700' as const, fontSize: 13,
+    color: selected ? '#FFFFFF' : '#14161A', fontFamily: FONT.heading, fontWeight: '700' as const, fontSize: 13,
   });
   const machineMatches = machines.filter((m) =>
     !machineQuery.trim()
@@ -211,12 +211,12 @@ export default function ProductionChange() {
         {outcome ? (
           <Card style={{ marginBottom: S.md, borderLeftWidth: 5, borderLeftColor: C.ok,
                          backgroundColor: '#E6F7F3' }}>
-            <Text style={{ color: '#14161A', fontFamily: 'Inter_700Bold', fontWeight: '700', lineHeight: 20 }}>{outcome}</Text>
+            <Text style={{ color: '#14161A', fontFamily: FONT.heading, fontWeight: '700', lineHeight: 20 }}>{outcome}</Text>
           </Card>
         ) : null}
 
         <View style={{ backgroundColor: '#FFFFFF', borderRadius: 28, padding: S.lg }}>
-        <Text style={{ color: '#4A4F4A', fontSize: 12, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>MACHINE *</Text>
+        <Text style={{ color: '#4A4F4A', fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>MACHINE *</Text>
         {loading && !machines.length ? <Skeleton height={56} /> : (<>
           <WhiteField label="Search machine" value={machineQuery} onChangeText={setMachineQuery}
             placeholder="Type machine code, e.g. MLD-02" autoCapitalize="characters" autoCorrect={false} />
@@ -240,17 +240,17 @@ export default function ProductionChange() {
               accessibilityState={{ expanded: showAllMachines }}
               onPress={() => setShowAllMachines(!showAllMachines)}
               style={({ pressed }) => ({ minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 4, marginBottom: S.sm, opacity: pressed ? 0.7 : 1 })}>
-              <Text style={{ color: '#14161A', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13.5 }}>
+              <Text style={{ color: '#14161A', fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 13.5 }}>
                 {showAllMachines ? 'Show fewer machines' : `Show all ${machineMatches.length} machines`}
               </Text>
             </Pressable>
           ) : <View style={{ height: S.sm }} />}
         </>)}
         {errors.machine_id ? (
-          <Text style={{ color: '#B42318', fontFamily: 'Inter_600SemiBold', fontWeight: '600', marginBottom: S.md }}>{errors.machine_id}</Text>
+          <Text style={{ color: '#B42318', fontFamily: FONT.semibold, fontWeight: '600', marginBottom: S.md }}>{errors.machine_id}</Text>
         ) : null}
 
-        <Text style={{ color: '#4A4F4A', fontSize: 12, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>PART (OPTIONAL)</Text>
+        <Text style={{ color: '#4A4F4A', fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>PART (OPTIONAL)</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginBottom: S.md }}>
           <Pressable accessibilityRole="button" accessibilityLabel="No specific part"
             accessibilityState={{ selected: !part }} onPress={() => setPart(null)}
@@ -274,13 +274,13 @@ export default function ProductionChange() {
             accessibilityState={{ expanded: showAllParts }}
             onPress={() => setShowAllParts(!showAllParts)}
             style={({ pressed }) => ({ minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 4, marginBottom: S.sm, opacity: pressed ? 0.7 : 1 })}>
-            <Text style={{ color: '#14161A', fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 13.5 }}>
+            <Text style={{ color: '#14161A', fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 13.5 }}>
               {showAllParts ? 'Show fewer parts' : `Show all ${parts.length} parts`}
             </Text>
           </Pressable>
         ) : null}
 
-        <Text style={{ color: '#4A4F4A', fontSize: 12, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>CHANGE TYPE *</Text>
+        <Text style={{ color: '#4A4F4A', fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.6, marginBottom: S.sm }}>CHANGE TYPE *</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginBottom: S.md }}>
           {CHANGE_TYPES.map((type) => (
             <Pressable key={type} accessibilityRole="button"
@@ -293,7 +293,7 @@ export default function ProductionChange() {
           ))}
         </View>
         {errors.change_types ? (
-          <Text style={{ color: '#B42318', fontFamily: 'Inter_600SemiBold', fontWeight: '600', marginBottom: S.md }}>{errors.change_types}</Text>
+          <Text style={{ color: '#B42318', fontFamily: FONT.semibold, fontWeight: '600', marginBottom: S.md }}>{errors.change_types}</Text>
         ) : null}
 
         {types.map((type) => {
@@ -337,11 +337,11 @@ export default function ProductionChange() {
                                       borderLeftColor: C.amber }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
               <Icon name="change4m" size={20} color={C.amberDark} />
-              <Text style={{ color: C.text, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 15, flex: 1, lineHeight: 20 }} numberOfLines={2}>
+              <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 15, flex: 1, lineHeight: 20 }} numberOfLines={2}>
                 {req.machine_code ?? 'Machine'}
                 {req.part_number ? ` · ${req.part_number}` : ''}
               </Text>
-              <Text style={{ color: C.amberDark, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 12, flexShrink: 1, textAlign: 'right' }} numberOfLines={2}>
+              <Text style={{ color: C.amberDark, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 12, flexShrink: 1, textAlign: 'right' }} numberOfLines={2}>
                 {requirementStatusLabel(req.status).toUpperCase()}
               </Text>
             </View>

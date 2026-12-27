@@ -9,7 +9,7 @@ import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { LOCALE_OPTIONS, Locale, translate } from '../i18n';
 import { useApp } from '../lib/store';
-import { C } from '../theme';
+import { C, FONT } from '../theme';
 import { Icon } from './icons';
 
 export function LanguageSelector({ compact }: { compact?: boolean }) {
@@ -17,7 +17,7 @@ export function LanguageSelector({ compact }: { compact?: boolean }) {
   return (
     <View>
       {/* Visible label so the switcher is never three mystery pills. */}
-      <Text style={{ color: C.muted, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', fontSize: 11.5, letterSpacing: 1, marginBottom: 6 }}>
+      <Text style={{ color: C.muted, fontFamily: FONT.devanagariSemibold, fontWeight: '800', fontSize: 11.5, letterSpacing: 1, marginBottom: 6 }}>
         {t('language.title').toUpperCase()} / भाषा
       </Text>
       <View style={{
@@ -46,6 +46,7 @@ export function LanguageSelector({ compact }: { compact?: boolean }) {
               })}>
               {selected ? <Icon name="check" size={13} color={C.onPrimary} /> : null}
               <Text style={{
+                fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold,
                 color: selected ? C.onPrimary : C.muted,
                 fontWeight: selected ? '800' : '600',
                 fontSize: compact ? 13 : 15, textAlign: 'center',

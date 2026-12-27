@@ -25,6 +25,7 @@ import {
   QueuedVoiceRemark, drainVoiceQueue, enqueueVoiceRemark, retryVoiceQueue,
 } from '../voice/queue';
 import { VoiceSource } from '../voice/transcript';
+import { applyLocaleFonts } from '../theme';
 
 export interface SaveVoiceRemarkArgs {
   inspectionLocalId: string; inspectionServerId?: string | null;
@@ -121,13 +122,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [persist]);
 
   useEffect(() => { (async () => {
+    // IMP-09: boot must always reach ready — a storage/auth failure must
+    // never leave the app stuck on the splash/loading state.
+    try {
     const [savedDrafts, savedOutbox, savedLang, savedUser, savedVoiceQueue,
       savedQuarantine] = await Promise.all([
       getJSON<Draft[]>(KEYS.drafts, []), getJSON<OutboxOp[]>(KEYS.outbox, []),
       getJSON<Locale>(KEYS.lang, 'en'), getJSON<User | null>(KEYS.userCache, null),
       getJSON<QueuedVoiceRemark[]>(KEYS.voiceQueue, []),
       getJSON<Quarantine>(KEYS.quarantine, [])]);
-    setLangState(normalizeLocale(savedLang));
+    applyLocaleFonts(normalizeLocale(savedLang)); setLangState(normalizeLocale(savedLang));
     let current = {
       drafts: savedDrafts, outbox: recoverStuckSending(savedOutbox),
       voiceQueue: savedVoiceQueue,
@@ -136,10 +140,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let me: User | null = null;
     const t = await tokens.getAccess();
     if (t) {
-      try { me = await api<User>('/auth/me'); }
+      // Fast 5s timeout (IMP-09): a hung/slow server must not block
+      // startup; abort surfaces as a network error, so the offline
+      // cached-user fallback below still applies.
+      try { me = await api<User>('/auth/me', { timeoutMs: 5000 }); }
       catch (e: any) {
         if (isNetworkError(e) && savedUser) me = savedUser;
-        else await tokens.clear();
+        // Only an auth/server rejection clears tokens — a network
+        // failure/timeout with no cached user keeps them for next boot.
+        else if (!isNetworkError(e)) await tokens.clear();
       }
     }
     if (me) {
@@ -188,7 +197,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     void persist(KEYS.outbox, current.outbox);
     void persist(KEYS.voiceQueue, current.voiceQueue);
     void persist(KEYS.quarantine, nextQuarantine);
-    setReady(true);
+    } catch (e: any) {
+      // Local data on disk is left untouched (no persist ran past the
+      // failure point that could overwrite it with empty state).
+      setStorageError(`Could not finish loading local data on this device: ${e?.message ?? e}`);
+    } finally {
+      setReady(true);
+    }
   })(); }, [persist]);
 
   const setDraft = useCallback((d: Draft | null) => {
@@ -246,7 +261,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Display-only switch: draft/results are never touched, so changing
   // language mid-inspection cannot lose progress or alter results.
   const setLang = useCallback((l: Locale) => {
-    const next = normalizeLocale(l); setLangState(next); void persist(KEYS.lang, next);
+    const next = normalizeLocale(l); applyLocaleFonts(next); setLangState(next); void persist(KEYS.lang, next);
   }, [persist]);
   const t = useMemo<Translator>(() => makeTranslator(lang), [lang]);
 

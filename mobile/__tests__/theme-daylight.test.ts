@@ -33,7 +33,7 @@ describe('daylight theme', () => {
   });
   it('daylight status text darkened AA variants', () => {
     expect(statusTextColor('APPROVED', 'daylight')).toBe('#15803D');
-    expect(statusTextColor('REJECTED', 'daylight')).toBe('#D92D20');
+    expect(statusTextColor('REJECTED', 'daylight')).toBe('#B4232A'); // AA on ngBg/canvas
     expect(statusTextColor('UNDER_REVIEW', 'daylight')).toBe('#B45309');
     expect(statusBg('APPROVED', 'daylight')).toBe('#DCFCE7');
     expect(statusTextColor('APPROVED')).toBe(OBSIDIAN.okDark);

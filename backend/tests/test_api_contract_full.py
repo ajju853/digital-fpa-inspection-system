@@ -1692,7 +1692,9 @@ def test_notifications_and_push_token_shape(client, tokens):
 def test_dashboard_shape(client, tokens):
     summary = assert_ok(client.get("/api/v1/dashboard/summary",
                                    headers=auth(tokens, "qm01"))).json()
-    assert_keys(summary, {"total", "by_status", "approval_rate", "ok_vs_ng",
+    assert_keys(summary, {"total", "by_status", "approval_rate",
+                          "first_pass_rate", "first_pass_approved",
+                          "submitted_count", "ok_vs_ng",
                           "by_area", "by_machine", "by_inspector", "trend",
                           "recent"}, "dashboard summary")
     assert_int(summary["total"], "summary.total")

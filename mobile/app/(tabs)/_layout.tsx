@@ -5,7 +5,7 @@ import { Icon, IconName } from '../../src/components/icons';
 import { useApp } from '../../src/lib/store';
 import { api } from '../../src/lib/api';
 import { BOTTOM_TABS } from '../../src/lib/tabs';
-import { C, GRAD } from '../../src/theme';
+import { C, FONT, GRAD } from '../../src/theme';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TAB_BAR_BOTTOM_GAP, TAB_BAR_SIDE_GAP, useLayout } from '../../src/lib/layout';
@@ -34,7 +34,7 @@ function CentreScanButton({ onPress, accessibilityState, orbSize = 54, labelFont
         }}>
         <Icon name="qr" size={26} color={C.onPrimary} strokeWidth={2} />
       </LinearGradient>
-      {hideLabel ? null : <Text maxFontSizeMultiplier={1.3} style={{ color: focused ? C.primary : C.faint, fontSize: labelFontSize, fontFamily: 'Inter_600SemiBold', fontWeight: '600', lineHeight: 14, marginTop: 2 }}>Scan</Text>}
+      {hideLabel ? null : <Text maxFontSizeMultiplier={1.3} style={{ color: focused ? C.accentText : C.faint, fontSize: labelFontSize, fontFamily: FONT.semibold, fontWeight: '600', lineHeight: 14, marginTop: 2 }}>Scan</Text>}
     </Pressable>
   );
 }
@@ -63,7 +63,7 @@ export default function TabsLayout() {
       // accessibility / document title.
       headerShown: false,
       headerStyle: { backgroundColor: C.card }, headerTintColor: C.text,
-      headerTitleStyle: { fontFamily: 'Inter_700Bold', fontWeight: '700', color: C.text, letterSpacing: -0.2 },
+      headerTitleStyle: { fontFamily: FONT.heading, fontWeight: '700', color: C.text, letterSpacing: -0.2 },
       headerShadowVisible: false,
       tabBarStyle: {
         // Constrained by the centred web shell (app/_layout.tsx); the
@@ -80,10 +80,10 @@ export default function TabsLayout() {
         ...frosted,
       } as any,
       tabBarActiveTintColor: C.accentText, tabBarInactiveTintColor: C.faint,
-      tabBarLabelStyle: { fontSize: layout.tabLabelFontSize, letterSpacing: -0.2, fontFamily: 'Inter_600SemiBold', fontWeight: '600', lineHeight: 14, marginTop: 2 },
+      tabBarLabelStyle: { fontSize: layout.tabLabelFontSize, letterSpacing: -0.2, fontFamily: FONT.semibold, fontWeight: '600', lineHeight: 14, marginTop: 2 },
       tabBarAllowFontScaling: false, // dense chrome: labels must not wrap/clip at large font scales; body text scales freely
       tabBarHideOnKeyboard: true,
-      tabBarBadgeStyle: { backgroundColor: C.ng, color: '#121412', fontSize: 10, fontFamily: 'Inter_700Bold', fontWeight: '700' },
+      tabBarBadgeStyle: { backgroundColor: C.ng, color: C.onNg, fontSize: 10, fontFamily: FONT.heading, fontWeight: '700' },
     }}>
       {BOTTOM_TABS.map((t) => (
         <Tabs.Screen key={t.name} name={t.name}

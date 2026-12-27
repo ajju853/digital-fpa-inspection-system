@@ -158,15 +158,22 @@ export const HEALTH_DISCLAIMER_FALLBACK =
 
 export interface Meta { label: string; color: string; textColor: string; bg: string }
 
-const SEVERITY_META: Record<string, Meta> = {
-  CRITICAL: { label: 'Critical', color: C.ng, textColor: C.ngDark, bg: C.ngBg },
-  HIGH: { label: 'High', color: C.orange, textColor: C.orangeDark, bg: '#FFF4E5' },
-  MEDIUM: { label: 'Medium', color: C.amber, textColor: C.amberDark, bg: C.amberBg },
-  LOW: { label: 'Low', color: C.sky, textColor: '#026AA2', bg: '#EFF8FF' },
-};
+/* Built per call, never module-level: C.* values are swapped in
+ * place on Appearance change, so a captured Meta would freeze the
+ * palette from import time. bg/textColor are theme token pairs
+ * (AA in both) — the old hardcoded light bgs (#FFF4E5/#EFF8FF)
+ * paired with bright dark-theme text at ~2:1 in Obsidian. */
+function severityMetaMap(): Record<string, Meta> {
+  return {
+    CRITICAL: { label: 'Critical', color: C.ng, textColor: C.ngDark, bg: C.ngBg },
+    HIGH: { label: 'High', color: C.orange, textColor: C.orangeDark, bg: C.orangeBg },
+    MEDIUM: { label: 'Medium', color: C.amber, textColor: C.amberDark, bg: C.amberBg },
+    LOW: { label: 'Low', color: C.sky, textColor: C.sky, bg: C.surfaceMuted },
+  };
+}
 
 export function severityMeta(severity?: string | null): Meta {
-  return SEVERITY_META[(severity || '').toUpperCase()] ??
+  return severityMetaMap()[(severity || '').toUpperCase()] ??
     { label: prettyEnum(severity) || 'Unknown', color: C.slate, textColor: C.muted, bg: C.surfaceMuted };
 }
 
@@ -187,17 +194,19 @@ export function sortAlertsByUrgency<T extends { severity: string; created_at: st
     String(b.created_at).localeCompare(String(a.created_at)));
 }
 
-const CATEGORY_META: Record<string, Meta> = {
-  EXCELLENT: { label: 'Excellent', color: C.ok, textColor: C.okDark, bg: C.okBg },
-  GOOD: { label: 'Good', color: C.teal, textColor: C.teal, bg: '#E6F7F3' },
-  NEEDS_ATTENTION: { label: 'Needs attention', color: C.amber, textColor: C.amberDark, bg: C.amberBg },
-  POOR: { label: 'Poor', color: C.orange, textColor: C.orangeDark, bg: '#FFF4E5' },
-  CRITICAL: { label: 'Critical', color: C.ng, textColor: C.ngDark, bg: C.ngBg },
-  INSUFFICIENT_DATA: { label: 'Insufficient data', color: C.slate, textColor: C.muted, bg: C.surfaceMuted },
-};
+function categoryMetaMap(): Record<string, Meta> {
+  return {
+    EXCELLENT: { label: 'Excellent', color: C.ok, textColor: C.okDark, bg: C.okBg },
+    GOOD: { label: 'Good', color: C.teal, textColor: C.teal, bg: C.okBg },
+    NEEDS_ATTENTION: { label: 'Needs attention', color: C.amber, textColor: C.amberDark, bg: C.amberBg },
+    POOR: { label: 'Poor', color: C.orange, textColor: C.orangeDark, bg: C.orangeBg },
+    CRITICAL: { label: 'Critical', color: C.ng, textColor: C.ngDark, bg: C.ngBg },
+    INSUFFICIENT_DATA: { label: 'Insufficient data', color: C.slate, textColor: C.muted, bg: C.surfaceMuted },
+  };
+}
 
 export function categoryMeta(category?: string | null): Meta {
-  return CATEGORY_META[(category || '').toUpperCase()] ??
+  return categoryMetaMap()[(category || '').toUpperCase()] ??
     { label: prettyEnum(category) || 'Unknown', color: C.slate, textColor: C.muted, bg: C.surfaceMuted };
 }
 

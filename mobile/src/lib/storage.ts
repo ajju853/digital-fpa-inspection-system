@@ -43,7 +43,17 @@ import {
 
 const ACCESS = 'fpa_access_token'; const REFRESH = 'fpa_refresh_token';
 const OFFLINE_KEY = 'fpa_offline_key_v2';
+// Logout wipe vs in-flight writes: a setJSON/key-creation that started
+// before the wipe must finish BEFORE the deletes (wipe awaits it), and
+// no new sensitive write/key/token may start during the wipe — either
+// ordering otherwise resurrects the previous user's ciphertext, key or
+// token after the wipe on a shared device.
+let wipeInProgress = false;
+const inFlightWrites = new Set<Promise<unknown>>();
 async function secureSet(k: string, v: string | null) {
+  if (wipeInProgress && v) {
+    throw new Error('Logout wipe in progress — write refused.');
+  }
   if (Platform.OS === 'web') { if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); return; }
   if (v) await SecureStore.setItemAsync(k, v, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
   else await SecureStore.deleteItemAsync(k);
@@ -53,7 +63,12 @@ async function secureGet(k: string): Promise<string | null> {
   return SecureStore.getItemAsync(k);
 }
 export const tokens = {
-  getAccess: () => secureGet(ACCESS),
+  // Defensive (IMP-09): SecureStore/sessionStorage can throw (locked
+  // keychain, corrupted entry, unavailable storage). Treat as logged out
+  // instead of crashing/hanging boot or every api() call.
+  async getAccess(): Promise<string | null> {
+    try { return await secureGet(ACCESS); } catch { return null; }
+  },
   getRefresh: () => secureGet(REFRESH),
   async save(access: string, refresh: string) { await secureSet(ACCESS, access); await secureSet(REFRESH, refresh); },
   async clear() { await secureSet(ACCESS, null); await secureSet(REFRESH, null); },
@@ -95,6 +110,9 @@ export const isSensitiveKey = (key: string): boolean => SENSITIVE_KEYS.has(key);
 let keyCache: Uint8Array | null = null;
 let keyPromise: Promise<Uint8Array> | null = null;
 async function getOrCreateKey(): Promise<Uint8Array> {
+  if (wipeInProgress) {
+    throw new Error('Logout wipe in progress — encryption key not recreated.');
+  }
   if (keyCache) return keyCache;
   if (!keyPromise) {
     keyPromise = (async () => {
@@ -126,8 +144,12 @@ export const getOfflineMasterKey = (): Promise<Uint8Array> => getOrCreateKey();
 export const getExistingOfflineMasterKey =
   (): Promise<Uint8Array | null> => getExistingKey();
 async function getExistingKey(): Promise<Uint8Array | null> {
+  if (wipeInProgress) return null; // never repopulate keyCache mid-wipe
   if (keyCache) return keyCache;
-  const saved = await secureGet(OFFLINE_KEY).catch(() => null);
+  // SecureStore errors PROPAGATE (not "no key"): callers must tell a
+  // transient keystore failure apart from a wiped key, or a fallback
+  // empty state gets persisted over the real encrypted record.
+  const saved = await secureGet(OFFLINE_KEY);
   if (!saved) return null;
   try {
     const key = base64Decode(saved);
@@ -145,18 +167,32 @@ function warnPersistFailure(key: string, e: unknown) {
     'The error is also thrown to the caller for UI surfacing.', e);
 }
 
+/** Records whose last read failed TRANSIENTLY (AsyncStorage/SecureStore
+ * error, not corruption/tamper). The caller got the fallback (e.g. []
+ * drafts); persisting that fallback would overwrite the real encrypted
+ * record. setJSON refuses these keys until a read succeeds again (or
+ * logout wipe clears the mark). */
+const loadFailedKeys = new Set<string>();
+
 export async function getJSON<T>(key: string, fallback: T): Promise<T> {
+  let raw: string | null;
   try {
-    const raw = await AsyncStorage.getItem(key);
-    if (!raw) return fallback;
+    raw = await AsyncStorage.getItem(key);
+  } catch { loadFailedKeys.add(key); return fallback; }
+  try {
+    if (!raw) { loadFailedKeys.delete(key); return fallback; }
     const parsed: unknown = JSON.parse(raw);
     if (isEnvelope(parsed)) {
-      const master = await getExistingKey();
+      let master: Uint8Array | null;
+      try { master = await getExistingKey(); } catch {
+        loadFailedKeys.add(key); return fallback; // transient keystore failure: preserve record
+      }
       if (!master) return fallback; // key wiped (logout) → record unrecoverable by design
       try {
         // AAD = storage key: a v3 record swapped into another slot
         // fails MAC verification here (SEC-FPA-031).
         const value = JSON.parse(decryptEnvelope(master, parsed, key)) as T;
+        loadFailedKeys.delete(key);
         if (parsed.v === 2) {
           // Legacy envelope without identity binding → migrate to v3
           // (best effort; the value is already authenticated by MAC).
@@ -172,6 +208,7 @@ export async function getJSON<T>(key: string, fallback: T): Promise<T> {
       try { await AsyncStorage.removeItem(key); } catch { /* best effort */ }
       return fallback;
     }
+    loadFailedKeys.delete(key);
     return parsed as T;
   } catch { return fallback; }
 }
@@ -180,7 +217,16 @@ export async function getJSON<T>(key: string, fallback: T): Promise<T> {
  * UI state; silently pretending an offline draft was saved loses data.
  * NEVER falls back to plaintext for sensitive records. */
 export async function setJSON(key: string, value: unknown): Promise<void> {
+  const run = (async (): Promise<void> => {
   try {
+    if (wipeInProgress) {
+      throw new Error('Logout wipe in progress — write refused.');
+    }
+    if (loadFailedKeys.has(key)) {
+      throw new Error('the existing on-device record could not be read '
+        + '(temporary storage/keystore error), so it was preserved '
+        + 'instead of overwritten. Restart the app to retry loading it.');
+    }
     if (SENSITIVE_KEYS.has(key)) {
       const master = await getOrCreateKey();
       const envelope = encryptToEnvelope(master, JSON.stringify(value), key);
@@ -192,8 +238,23 @@ export async function setJSON(key: string, value: unknown): Promise<void> {
     if (SENSITIVE_KEYS.has(key)) warnPersistFailure(key, e);
     throw new StorageError(key, e);
   }
+  })();
+  inFlightWrites.add(run);
+  try { await run; } finally { inFlightWrites.delete(run); }
 }
 export async function wipeLocalData() {
+  // Refuse new writes/key creation from here on, and let writes that
+  // already started land BEFORE the deletes below — otherwise a late
+  // setJSON/secureSet resurrects ciphertext/key/token after the wipe.
+  wipeInProgress = true;
+  try {
+    await Promise.allSettled([...inFlightWrites]);
+    if (keyPromise) await keyPromise.catch(() => {});
+    await wipeLocalDataInner();
+  } finally { wipeInProgress = false; }
+}
+async function wipeLocalDataInner() {
+  loadFailedKeys.clear(); // wipe intent supersedes read-preservation
   // Encrypted photo vault (FPA-QA-018): delete the files too, not just
   // the key. Best-effort — key deletion below crypto-shreds leftovers.
   try {

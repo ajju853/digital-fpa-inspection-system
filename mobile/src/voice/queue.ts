@@ -81,7 +81,13 @@ export async function drainVoiceQueue(
     } catch (e: any) {
       q = markVoiceFailed(q, item.clientMutationId,
                           String(e?.message ?? 'sync failed'));
-      break;
+      // Deterministic 4xx (e.g. inspection already submitted, remark
+      // rejected): park this item and keep draining later remarks —
+      // breaking here head-of-line blocked the whole voice queue on
+      // every sync. Transient failures (network/408/429/5xx) stop.
+      const status = e?.status;
+      if (!(typeof status === 'number' && status >= 400 && status < 500
+        && status !== 408 && status !== 429)) break;
     }
   }
   return { queue: q, sent };

@@ -28,6 +28,12 @@ describe('dashboard empty states', () => {
     expect(dashboardSrc).toContain('const areaHasData = d.by_area.some((a) => a.total > 0)');
     expect(dashboardSrc).toContain('title="No area activity yet"');
   });
+  it('hero is the PRD first-pass rate (approved without review / submitted), not approval/decided', () => {
+    expect(dashboardSrc).toContain('First-Pass Rate');
+    expect(dashboardSrc).toContain('pct(d.first_pass_rate)');
+    expect(dashboardSrc).toContain('approved without review');
+    expect(dashboardSrc).not.toContain('>Pass Rate<');
+  });
   it('donut centre shows total inspections, not "— APPROVED", when nothing is decided', () => {
     expect(dashboardSrc).toContain('d.approval_rate === null');
     expect(dashboardSrc).toContain('>TOTAL</div>');
