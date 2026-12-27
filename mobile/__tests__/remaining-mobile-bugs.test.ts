@@ -97,8 +97,8 @@ describe('offline sync + profile pending + scan back + DEF-014', () => {
   });
   it('scan is a tab with no back arrow; no root profile shadow (DEF-014)', () => {
     expect(read('app/(tabs)/scan.tsx')).not.toContain('ScreenHeader');
-    expect(existsSync(join(root, 'app/scan-qr.tsx'))).toBe(false);
-    expect(existsSync(join(root, 'app/profile.tsx'))).toBe(false);
+    expect(read('app/scan-qr.tsx')).toContain('<Redirect href="/(tabs)/scan" />');
+    expect(read('app/profile.tsx')).toContain('<Redirect href="/(tabs)/profile" />');
     expect(existsSync(join(root, 'app/(tabs)/profile.tsx'))).toBe(true);
   });
 });
