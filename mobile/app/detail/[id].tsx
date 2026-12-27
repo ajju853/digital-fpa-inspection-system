@@ -3,12 +3,14 @@
  * lime-ellipse orbital with 4 live nodes, real stats, lime Evidence +
  * white NG Notes bento. All counts from the API record. */
 import React, { useCallback, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Svg, { Ellipse } from 'react-native-svg';
 import { api, getBase } from '../../src/lib/api';
 import { Inspection } from '../../src/lib/types';
-import { Card, EmptyState, ErrorBox, IconTile, Screen, ScreenHeader, SectionTitle, Skeleton, StatusPill } from '../../src/components/ui';
+import { Card, EmptyState, ErrorBox, Screen, ScreenHeader, Skeleton, StatusPill } from '../../src/components/ui';
+import { useTheme } from '../../src/lib/themeContext';
+import { formatCheckpointRow } from '../../src/lib/checkpointLabel';
 import { Icon, IconName } from '../../src/components/icons';
 import { C, FONT, R, S } from '../../src/theme';
 import { safeErrorMessage } from '../../src/lib/validate';
@@ -17,6 +19,7 @@ import { validUuidParam } from '../../src/lib/deeplink';
 import { formatDateTimeIST } from '../../src/lib/dates';
 
 type Tab = 'checkpoints' | 'barcodes' | 'evidence';
+type CpFilter = 'ALL' | 'OK' | 'PENDING' | 'NG';
 const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'checkpoints', label: 'Checkpoints', icon: 'template' },
   { key: 'barcodes', label: 'Barcodes', icon: 'barcode' },
@@ -30,6 +33,8 @@ export default function Detail() {
   const [insp, setInsp] = useState<Inspection | null>(null); const [loading, setLoading] = useState(true);
   const [error, setError] = useState(''); const [base, setBase] = useState('');
   const [tab, setTab] = useState<Tab>('checkpoints');
+  const [cpFilter, setCpFilter] = useState<CpFilter>('ALL');
+  const { isDaylight } = useTheme();
   const [gradeCode, setGradeCode] = useState('');
   const load = useCallback(async () => {
     setLoading(true); setError(''); setBase(await getBase());
@@ -57,6 +62,20 @@ export default function Detail() {
   const enabled = (insp.checkpoints ?? []).filter((c) => c.is_enabled !== false);
   const okCount = enabled.filter((c) => c.result_value === 'OK').length;
   const ngCount = enabled.filter((c) => c.result_value === 'NG').length;
+  const checkedCount = okCount + ngCount;
+  const pendingCount = enabled.length - checkedCount;
+  const filteredCheckpoints = enabled.filter((c) =>
+    cpFilter === 'ALL' ? true
+      : cpFilter === 'OK' ? c.result_value === 'OK'
+        : cpFilter === 'NG' ? c.result_value === 'NG'
+          : c.result_value !== 'OK' && c.result_value !== 'NG');
+  const hasUnapproved = enabled.some((c) => /\[UNAPPROVED\]/i.test(c.label || ''));
+  const cpFilters: { key: CpFilter; label: string; count: number }[] = [
+    { key: 'ALL', label: 'All', count: enabled.length },
+    { key: 'OK', label: 'OK', count: okCount },
+    { key: 'PENDING', label: 'Pending', count: pendingCount },
+    { key: 'NG', label: 'NG', count: ngCount },
+  ];
   const ngNotes = enabled.filter((c) => c.result_value === 'NG' && c.remark).length;
   const evidenceCount = (insp.photos ?? []).length;
   const inspectorName = insp.inspector?.full_name || insp.inspector_name || '';
@@ -74,7 +93,7 @@ export default function Detail() {
       <Text style={{ color, fontSize: 24, fontFamily: FONT.heading, fontWeight: '700', marginTop: 2, fontVariant: ['tabular-nums'] }}>{value}</Text>
     </View>);
   return (
-    <Screen><Stack.Screen options={{ headerShown: false }} /><ScreenHeader title="Inspection detail" /><FlatList data={tab === 'checkpoints' ? enabled : []} keyExtractor={(c) => c.checkpoint_id} contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: 40 }}
+    <Screen><Stack.Screen options={{ headerShown: false }} /><ScreenHeader title="Inspection detail" /><FlatList data={tab === 'checkpoints' ? filteredCheckpoints : []} keyExtractor={(c) => c.checkpoint_id} contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: 40 }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
       ListHeaderComponent={<>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
@@ -199,23 +218,105 @@ export default function Detail() {
               <AuthImage uri={uri} style={{ width: '100%', aspectRatio: 1, borderRadius: 14, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} /></Pressable>;
           })}
         </View> : <EmptyState icon="image" title="No evidence photos" />) : null}
-        {tab === 'checkpoints' ? <SectionTitle style={{ marginTop: S.lg, marginBottom: S.sm }}>Checkpoints</SectionTitle> : null}
+        {tab === 'checkpoints' ? <View style={{ marginTop: S.lg, marginBottom: S.sm }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm }}>
+            <Text style={{ color: C.text, fontSize: 17, fontFamily: FONT.heading, fontWeight: '700' }}>Checkpoints</Text>
+            <View accessible accessibilityLabel={`${checkedCount} of ${enabled.length} checkpoints checked`}
+              style={{ borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, borderWidth: 1,
+                backgroundColor: enabled.length > 0 && checkedCount === enabled.length ? C.okBg : C.surfaceMuted,
+                borderColor: enabled.length > 0 && checkedCount === enabled.length ? (isDaylight ? '#BBF7D0' : 'rgba(74,222,128,0.28)') : C.border }}>
+              <Text maxFontSizeMultiplier={1.25} style={{ color: enabled.length > 0 && checkedCount === enabled.length ? C.okDark : C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], includeFontPadding: false }}>
+                {checkedCount} / {enabled.length} checked
+              </Text>
+            </View>
+          </View>
+          {/* Stacked OK/NG progress — widths straight from API counts. */}
+          <View accessible accessibilityLabel={`Progress: ${okCount} OK, ${ngCount} NG, ${pendingCount} pending`}
+            style={{ height: 4, borderRadius: 999, backgroundColor: C.border, marginTop: 10, flexDirection: 'row', overflow: 'hidden' }}>
+            {enabled.length > 0 && okCount > 0 ? <View style={{ width: `${(okCount / enabled.length) * 100}%`, backgroundColor: C.ok }} /> : null}
+            {enabled.length > 0 && ngCount > 0 ? <View style={{ width: `${(ngCount / enabled.length) * 100}%`, backgroundColor: C.ng }} /> : null}
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }} contentContainerStyle={{ gap: 8, paddingRight: 4 }}>
+            {cpFilters.map((f) => {
+              const active = cpFilter === f.key;
+              return (
+                <Pressable key={f.key} accessibilityRole="button" accessibilityLabel={`Filter checkpoints: ${f.label}, ${f.count}`}
+                  accessibilityState={{ selected: active }} onPress={() => setCpFilter(f.key)} hitSlop={6}
+                  style={({ pressed }) => ({
+                    height: 32, paddingHorizontal: 13, borderRadius: 999, flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 0,
+                    borderWidth: 1, opacity: pressed ? 0.8 : 1,
+                    backgroundColor: active ? (isDaylight ? '#121412' : C.white) : C.card,
+                    borderColor: active ? (isDaylight ? '#121412' : C.white) : C.border,
+                  })}>
+                  <Text maxFontSizeMultiplier={1.25} style={{ color: active ? (isDaylight ? '#FFFFFF' : '#121412') : C.text, fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>{f.label}</Text>
+                  <Text maxFontSizeMultiplier={1.25} style={{ color: active ? (isDaylight ? '#DCFF00' : '#3F6212') : C.muted, fontSize: 12, fontFamily: FONT.monoSemibold, fontVariant: ['tabular-nums'], includeFontPadding: false }}>{f.count}</Text>
+                </Pressable>);
+            })}
+          </ScrollView>
+        </View> : null}
       </>}
-      ListEmptyComponent={tab === 'checkpoints' ? <EmptyState icon="template" title="No checkpoints recorded" /> : null}
-      ListFooterComponent={(insp.reviews ?? []).length ? <Card style={{ marginTop: S.md }}>
+      ListEmptyComponent={tab === 'checkpoints'
+        ? (enabled.length === 0
+          ? <EmptyState icon="template" title="No checkpoints recorded" />
+          : <EmptyState icon="template" title={cpFilter === 'NG' ? 'No NG checkpoints' : cpFilter === 'OK' ? 'No OK checkpoints' : 'No pending checkpoints'} />)
+        : null}
+      ListFooterComponent={<>
+        {tab === 'checkpoints' && hasUnapproved && filteredCheckpoints.length > 0 ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 10, borderWidth: 1, borderStyle: 'dashed', borderColor: C.border, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9 }}>
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: C.amber }} />
+            <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.medium, fontWeight: '500', flex: 1 }}>Amber tag marks criteria awaiting QE/QM approval.</Text>
+          </View>) : null}
+        {(insp.reviews ?? []).length ? <Card style={{ marginTop: S.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}><Icon name="review" size={19} color={C.neutralIcon} /><Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700' }}>Reviews</Text></View>
         {(insp.reviews ?? []).map((r) => <Text key={r.id} style={{ color: C.muted, marginTop: 4, lineHeight: 20 }}>{r.action} — {r.reviewer_name || ''}{r.created_at ? ` · ${formatDateTimeIST(r.created_at)}` : ''}{r.comment ? `: “${r.comment}”` : ''}</Text>)}
       </Card> : null}
-      renderItem={({ item }) => {
+      </>}
+      renderItem={({ item, index }) => {
         const r = resultOf(item.checkpoint_id);
-        return <Card style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-          <IconTile name={r?.result_value === 'OK' ? 'checkCircle' : r?.result_value === 'NG' ? 'xCircle' : 'circle'} size={42} iconSize={21}
-            bg={r?.result_value === 'OK' ? C.okBg : r?.result_value === 'NG' ? C.ngBg : C.surfaceMuted}
-            color={r?.result_value === 'OK' ? C.okDark : r?.result_value === 'NG' ? C.ngDark : C.faint} />
-          <View style={{ flex: 1 }}><Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', lineHeight: 20 }} numberOfLines={3} ellipsizeMode="tail">{item.code} — {item.label}</Text>
-            {r?.remark ? <Text style={{ color: C.muted, marginTop: 2, lineHeight: 19 }}>“{r.remark}”</Text> : null}</View>
-          {r?.result_value ? <StatusPill status={r.result_value} /> : null}
-        </Card>;
+        const { code, title, isUnapproved } = formatCheckpointRow(item.code, item.label);
+        const isOk = r?.result_value === 'OK'; const isNg = r?.result_value === 'NG';
+        const first = index === 0; const last = index === filteredCheckpoints.length - 1;
+        return (
+          <View accessible accessibilityLabel={`${code} ${title}${isUnapproved ? ', criteria unapproved' : ''}, ${r?.result_value || 'Not checked'}`}
+            style={{
+              flexDirection: 'row', alignItems: 'center', gap: 10,
+              paddingVertical: 10.5, paddingHorizontal: 12,
+              backgroundColor: C.card,
+              borderLeftWidth: 1, borderRightWidth: 1, borderColor: C.border,
+              borderTopWidth: first ? 1 : 0, borderBottomWidth: last ? 1 : 0,
+              borderTopLeftRadius: first ? 18 : 0, borderTopRightRadius: first ? 18 : 0,
+              borderBottomLeftRadius: last ? 18 : 0, borderBottomRightRadius: last ? 18 : 0,
+              borderBottomColor: C.border,
+            }}>
+            {!last ? <View style={{ position: 'absolute', left: 12, right: 12, bottom: 0, height: 1, backgroundColor: C.border }} /> : null}
+            <View style={{
+              width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+              backgroundColor: isOk ? C.okBg : isNg ? C.ngBg : C.surfaceMuted,
+              borderWidth: 1,
+              borderColor: isOk ? (isDaylight ? '#BBF7D0' : 'rgba(74,222,128,0.28)')
+                : isNg ? (isDaylight ? '#FECACA' : 'rgba(255,122,112,0.28)') : C.border,
+            }}>
+              <Icon name={isOk ? 'checkCircle' : isNg ? 'xCircle' : 'circle'} size={17}
+                color={isOk ? C.okDark : isNg ? C.ngDark : C.faint} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                <View style={{ backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1, flexShrink: 0 }}>
+                  <Text maxFontSizeMultiplier={1.25} style={{ color: C.muted, fontSize: 10.5, fontFamily: FONT.monoSemibold, fontVariant: ['tabular-nums'], includeFontPadding: false }}>{code}</Text>
+                </View>
+                <Text style={{ color: C.text, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', flex: 1 }} numberOfLines={1} ellipsizeMode="tail">{title}</Text>
+              </View>
+              {isUnapproved ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 }}>
+                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: C.amber }} />
+                  <Text style={{ color: C.amberDark, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500' }}>Criteria unapproved</Text>
+                </View>) : null}
+              {r?.remark ? <Text style={{ color: C.muted, fontSize: 11.5, marginTop: 3, lineHeight: 16 }} numberOfLines={2}>“{r.remark}”</Text> : null}
+            </View>
+            <View style={{ flexShrink: 0 }}>
+              <StatusPill status={r?.result_value || 'NOT_CHECKED'} />
+            </View>
+          </View>);
       }} /></Screen>
   );
 }

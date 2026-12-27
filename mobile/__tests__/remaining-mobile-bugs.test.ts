@@ -74,7 +74,7 @@ describe('review duplicate pills + tab clearance', () => {
 describe('detail green check + padding', () => {
   it('OK/NG icons use AA dark variants on their tints', () => {
     const s = read('app/detail/[id].tsx');
-    expect(s).toContain("? C.okDark : r?.result_value === 'NG' ? C.ngDark");
+    expect(s).toContain("color={isOk ? C.okDark : isNg ? C.ngDark : C.faint}");
     expect(s).not.toContain('id.slice(0, 8)');
   });
   it('settings + checkpoint use tight top padding', () => {

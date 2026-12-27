@@ -199,12 +199,24 @@ export function ManualBadge() {
   );
 }
 
+/** 1px tinted pill border so pills pop crisply on white Daylight cards
+ * (and stay subtle on Obsidian). Mirrors statusBg semantics. */
+function statusPillBorder(status: string | null | undefined, daylight: boolean): string {
+  switch ((status || '').trim().toUpperCase()) {
+    case 'APPROVED': case 'OK': case 'VALID': return daylight ? '#BBF7D0' : 'rgba(74,222,128,0.28)';
+    case 'REJECTED': case 'NG': case 'INVALID': case 'FAILED': case 'CONFLICT': return daylight ? '#FECACA' : 'rgba(255,122,112,0.28)';
+    case 'UNDER_REVIEW': case 'PENDING': case 'SUBMITTED': return daylight ? '#FCD34D' : 'rgba(251,191,36,0.28)';
+    case 'QUEUED': case 'PENDING_SYNC': return daylight ? '#FDBA74' : 'rgba(251,146,60,0.28)';
+    default: return daylight ? '#D5DBD3' : 'rgba(255,255,255,0.14)';
+  }
+}
+
 export function StatusPill({ status }: { status?: string | null }) {
   const { mode } = useTheme();
   const col = statusColor(status, mode);
   return (
     <View accessible accessibilityLabel={`Status ${statusLabel(status)}`}
-      style={[styles.pill, { backgroundColor: statusBg(status, mode) }]}>
+      style={[styles.pill, { backgroundColor: statusBg(status, mode), borderWidth: 1, borderColor: statusPillBorder(status, mode === 'daylight') }]}>
       <View style={[styles.dot, { backgroundColor: col }]} />
       <Text maxFontSizeMultiplier={1.25} style={[styles.pillText, { color: statusTextColor(status, mode) }]}>{statusLabel(status)}</Text>
     </View>
