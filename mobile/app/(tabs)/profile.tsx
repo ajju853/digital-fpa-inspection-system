@@ -55,7 +55,7 @@ export default function Profile() {
   const isActive = me?.is_active !== false;
   const cardBg = isDaylight ? '#121412' : '#1C1F1C';
   const stats = [
-    { label: 'Pending sync', value: pendingSync.total },
+    { label: 'Pending', value: pendingSync.total },
     { label: 'Drafts', value: pendingSync.drafts },
     { label: 'Queued ops', value: pendingSync.outbox + pendingSync.voice },
   ];
@@ -144,23 +144,24 @@ export default function Profile() {
       <View style={{
         backgroundColor: C.card, borderWidth: 1, borderColor: C.border,
         borderRadius: 24, padding: 16, marginTop: 12,
-        flexDirection: 'row', alignItems: 'center', gap: S.md,
       }}>
-        <View accessible accessibilityLabel={blockedCopy.kind === 'admin' ? 'Administrator account' : 'Inspection creation not enabled'}
-          style={{
-            width: 48, height: 48, borderRadius: 14, flexShrink: 0,
-            backgroundColor: C.card2, borderWidth: 1, borderColor: C.border,
-            alignItems: 'center', justifyContent: 'center',
-          }}>
-          <Icon name="area" size={24} color={C.neutralIcon} />
-        </View>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2 }}>{blockedCopy.kind === 'admin' ? 'Administrator account' : 'Inspection creation not enabled'}</Text>
-          <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 3 }}>
-            {blockedCopy.kind === 'admin'
-              ? 'User, machine, template & system management live on the Web Portal. Inspection creation is for Inspector / QE / QM.'
-              : blockedCopy.hint}
-          </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.md }}>
+          <View accessible accessibilityLabel={blockedCopy.kind === 'admin' ? 'Administrator account' : 'Inspection creation not enabled'}
+            style={{
+              width: 44, height: 44, borderRadius: 12, flexShrink: 0,
+              backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border,
+              alignItems: 'center', justifyContent: 'center',
+            }}>
+            <Icon name="tv" size={22} color={C.text} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2 }}>{blockedCopy.kind === 'admin' ? 'Administrator account' : 'Inspection creation not enabled'}</Text>
+            <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 3 }}>
+              {blockedCopy.kind === 'admin'
+                ? 'Users, machines, parts & templates are managed on the Web Portal.'
+                : blockedCopy.hint}
+            </Text>
+          </View>
         </View>
       </View>
       )}
@@ -182,7 +183,7 @@ export default function Profile() {
             <Text style={{ color: highlight ? C.amberDark : C.text, fontSize: 26, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
               {st.value}
             </Text>
-            <Text numberOfLines={2} style={{ color: highlight ? C.amberDark : C.muted, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 3, lineHeight: 16 }}>
+            <Text numberOfLines={1} style={{ color: highlight ? C.amberDark : C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 3, lineHeight: 16 }}>
               {st.label}
             </Text>
           </View>
@@ -220,22 +221,26 @@ export default function Profile() {
               onPress={() => setLang(code as Locale)}
               style={({ pressed }) => ({
                 flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
-                paddingHorizontal: 6, backgroundColor: selected ? C.text : 'transparent',
+                paddingHorizontal: 6, backgroundColor: selected ? (isDaylight ? '#121412' : '#FFFFFF') : 'transparent',
                 opacity: pressed && !selected ? 0.6 : 1,
               })}>
-              {selected ? <Icon name="check" size={13} color={C.bg} /> : null}
-              <Text style={{ color: selected ? C.bg : C.muted, fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold, fontWeight: selected ? '700' : '500', fontSize: 14, textAlign: 'center' }}>
+              {selected ? <Icon name="check" size={13} color={isDaylight ? '#FFFFFF' : '#121412'} /> : null}
+              <Text style={{ color: selected ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold, fontWeight: selected ? '700' : '500', fontSize: 14, textAlign: 'center' }}>
                 {LANG_LABEL[code] ?? code}
               </Text>
             </Pressable>
           );
         })}
       </View>
+      <Text style={{ color: C.faint, fontSize: 11, lineHeight: 15, marginTop: 6, marginLeft: 6 }}>
+        Applies to inspection checklists, prompts &amp; voice remarks.
+      </Text>
 
       {/* Guarded logout — red outline */}
       <Pressable accessibilityRole="button" accessibilityLabel="Log out" onPress={doLogout}
         style={({ pressed }) => ({
           marginTop: 12, minHeight: 52, borderRadius: 999, borderWidth: 1.5, borderColor: C.ng,
+          backgroundColor: isDaylight ? 'rgba(217,45,32,0.06)' : 'transparent',
           flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
           gap: 8, opacity: pressed ? 0.7 : 1,
         })}>
