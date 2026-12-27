@@ -7,7 +7,7 @@
  * machine, template, area or QR code. Stat blocks are real on-device
  * pending-sync counts. Menu, language and guarded logout preserved. */
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
 import { useApp } from '../../src/lib/store';
@@ -20,6 +20,7 @@ import { C, S } from '../../src/theme';
 import { useLogoutFlow } from '../../src/components/useLogoutFlow';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLayout, useTabBarInset } from '../../src/lib/layout';
+import { useTheme } from '../../src/lib/themeContext';
 
 const INK = '#121412'; // black text/icon on lime & white
 const ON_WHITE_MUTED = '#4A4F4A';
@@ -34,7 +35,7 @@ const LANG_LABEL: Record<string, string> = { en: 'EN', hi: 'हिन्दी',
 
 export default function Profile() {
   const { user, pendingSync, lang, setLang, t, canInspect } = useApp();
-  const router = useRouter(); const confirmLogout = useLogoutFlow(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset(); const layout = useLayout();
+  const router = useRouter(); const confirmLogout = useLogoutFlow(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset(); const layout = useLayout(); const { isDaylight } = useTheme();
   const [me, setMe] = useState<User | null>(user); const [loading, setLoading] = useState(!user);
   useEffect(() => { api<User>('/auth/me').then(setMe).catch(() => {}).finally(() => setLoading(false)); }, []);
   const doLogout = confirmLogout; // pending-sync aware: warns with counts, sync-or-discard
@@ -44,6 +45,8 @@ export default function Profile() {
   const displayName = rawName.replace(/\s*\(DEMO\)\s*$/i, '').trim() || rawName;
   const monogram = displayName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
   const roleLabel = formatRoles(me?.roles ?? []);
+  const isActive = me?.is_active !== false;
+  const cardBg = isDaylight ? '#121412' : '#1C1F1C';
   const stats = [
     { label: 'Pending sync', value: pendingSync.total },
     { label: 'Drafts', value: pendingSync.drafts },
@@ -55,51 +58,41 @@ export default function Profile() {
         Machine Pass
       </Text>
 
-      {/* White identity card */}
+      {/* Option A — Obsidian dark identity card (both themes) */}
       <View style={{
-        backgroundColor: C.white, borderRadius: 28, padding: 16, marginTop: S.sm,
-        flexDirection: 'row', alignItems: 'flex-start', gap: S.md,
-        shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
+        backgroundColor: cardBg, borderRadius: 24, padding: layout.isNarrow ? 14 : 16, marginTop: S.sm,
+        flexDirection: 'row', alignItems: 'center', gap: 13,
+        borderWidth: isDaylight ? 0 : 1, borderColor: 'rgba(255,255,255,0.12)',
+        shadowColor: '#000', shadowOpacity: isDaylight ? 0.18 : 0.22, shadowRadius: isDaylight ? 12 : 6,
+        shadowOffset: { width: 0, height: 2 }, elevation: isDaylight ? 4 : 2,
       }}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Text style={{ color: INK, fontSize: layout.isNarrow ? 20 : 24, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.6, lineHeight: 29, flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">
-              {displayName}
-            </Text>
-            {isDemo ? (
-              <View style={{ backgroundColor: '#F1F2EF', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, flexShrink: 0 }}>
-                <Text style={{ color: ON_WHITE_MUTED, fontSize: 10.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.6 }}>DEMO</Text>
-              </View>
-            ) : null}
-          </View>
-          {roleLabel ? (
-            <Text accessible accessibilityLabel={`Role: ${roleLabel}`}
-              style={{ color: ON_WHITE_MUTED, fontSize: 14.5, marginTop: 4 }} numberOfLines={1} ellipsizeMode="tail">
-              {roleLabel}
-            </Text>
-          ) : null}
-          {me?.username ? (
-            <View style={{ alignSelf: 'flex-start', backgroundColor: '#F1F2EF', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4, marginTop: 8, maxWidth: '100%' }}>
-              <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: INK, fontSize: 12.5, fontFamily: 'Inter_700Bold', fontWeight: '700', fontVariant: ['tabular-nums'] }}>
-                @{me.username}
-              </Text>
-            </View>
-          ) : null}
-        </View>
-        {/* Monogram: black disc, lime ring + initials */}
         <View accessible accessibilityLabel={`Profile photo placeholder for ${displayName}`}
-          style={{
-            width: 64, height: 64, borderRadius: 32, backgroundColor: INK,
-            borderWidth: 2, borderColor: C.hairline, alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-          }}>
-          <Text maxFontSizeMultiplier={1.3} style={{ color: C.white, fontSize: 25, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.5 }}>{monogram}</Text>
+          style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: '#1F231F', borderWidth: 2, borderColor: '#DCFF00', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: '#DCFF00', fontSize: 19, fontFamily: 'Inter_700Bold', fontWeight: '700', includeFontPadding: Platform.OS === 'android' ? false : undefined }}>{monogram}</Text>
+          <View style={{ position: 'absolute', right: -1, bottom: -1, width: 12, height: 12, borderRadius: 6, backgroundColor: isActive ? '#22C55E' : '#8A8F8A', borderWidth: 2, borderColor: cardBg }} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={{ color: '#A6ABA6', fontSize: 9.5, letterSpacing: 1.2, fontFamily: 'Inter_700Bold', fontWeight: '700' }}>{canInspect ? 'OPERATOR PASS' : 'ADMIN PASS'}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+            <Text style={{ color: '#FFFFFF', fontSize: layout.isNarrow ? 18 : 20, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: -0.4, flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{displayName}</Text>
+            {isDemo ? (<View style={{ backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, flexShrink: 0 }}><Text style={{ color: '#E5E8E5', fontSize: 9.5, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: 0.6 }}>DEMO</Text></View>) : null}
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+            {roleLabel ? <Text accessible accessibilityLabel={`Role: ${roleLabel}`} style={{ color: '#C5CCC7', fontSize: 12.5, fontFamily: 'Inter_500Medium' }} numberOfLines={1} ellipsizeMode="tail">{roleLabel}</Text> : null}
+            {me?.username ? (<View style={{ backgroundColor: 'rgba(220,255,0,0.12)', borderWidth: 1, borderColor: 'rgba(220,255,0,0.28)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, maxWidth: '100%' }}><Text numberOfLines={1} ellipsizeMode="tail" style={{ color: '#DCFF00', fontSize: 10.5, fontFamily: 'JetBrainsMono_600SemiBold', fontVariant: ['tabular-nums'] }}>@{me.username}</Text></View>) : null}
+          </View>
+        </View>
+        <View accessible accessibilityLabel={isActive ? 'Active' : 'Inactive'} style={{ flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1,
+          backgroundColor: isActive ? 'rgba(34,197,94,0.14)' : 'rgba(138,143,138,0.14)', borderColor: isActive ? 'rgba(34,197,94,0.34)' : 'rgba(138,143,138,0.34)' }}>
+          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: isActive ? '#4ADE80' : '#8A8F8A' }} />
+          {layout.width >= 340 ? <Text style={{ color: isActive ? '#4ADE80' : '#A6ABA6', fontSize: 9.5, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: 0.8 }}>{isActive ? 'ACTIVE' : 'INACTIVE'}</Text> : null}
         </View>
       </View>
 
       {/* Second card — role-aware: inspectors get the lime Machine QR card;
-          Administrator (canInspect=false) gets a calm dark explainer, no
+          A user who cannot inspect gets a calm dark explainer, no
           scan hero (admin work lives on the Web Portal). Clean 12px dark
-          gap below the white card — no overlap seam / peeking corners. */}
+          gap below the identity card — no overlap seam / peeking corners. */}
       {canInspect ? (
       <View style={{
         backgroundColor: C.primary, borderRadius: 28, padding: 16, marginTop: 12,
@@ -115,9 +108,9 @@ export default function Profile() {
             <Icon name="qr" size={30} color={INK} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={{ color: INK, fontSize: 11, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 1.3 }}>TRACEABILITY DATA</Text>
+            <Text style={{ color: INK, fontSize: 11, fontFamily: 'Inter_600SemiBold', fontWeight: '600', letterSpacing: 1.3 }}>TRACEABILITY DATA</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
-              <Text numberOfLines={1} style={{ color: INK, fontSize: layout.isNarrow ? 17 : 20, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: -0.4 }}>Machine QR</Text>
+              <Text numberOfLines={1} style={{ color: INK, fontSize: layout.isNarrow ? 17 : 20, fontFamily: 'Inter_700Bold', fontWeight: '700', letterSpacing: -0.4 }}>Machine QR</Text>
               <View style={{ backgroundColor: INK, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
                 <Text style={{ color: C.white, fontSize: 10.5, fontFamily: 'Inter_800ExtraBold', fontWeight: '800', letterSpacing: 0.4 }}>Not linked</Text>
               </View>
