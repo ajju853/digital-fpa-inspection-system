@@ -7,7 +7,7 @@ import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
 import { Area } from '../src/lib/types';
-import { Card, EmptyState, ErrorBox, Screen, Skeleton } from '../src/components/ui';
+import { Card, EmptyState, ErrorBox, Screen, ScreenHeader, Skeleton } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, R, S } from '../src/theme';
 import { KEYS, getJSON, setJSON } from '../src/lib/storage';
@@ -60,7 +60,7 @@ export default function Areas() {
   const stationTotal = areas.length && areas.every((a) => a.machine_count != null)
     ? areas.reduce((sum, a) => sum + (a.machine_count ?? 0), 0) : null;
   return (
-    <Screen><FlatList data={areas} keyExtractor={(a) => a.id} contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
+    <Screen><ScreenHeader title="Production areas" /><FlatList data={areas} keyExtractor={(a) => a.id} contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 115 }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
       ListHeaderComponent={<>
         {areas.length ? (

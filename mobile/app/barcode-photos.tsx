@@ -5,7 +5,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useApp } from '../src/lib/store';
 import { barcodePhotoStatus } from '../src/lib/barcodePhotos';
-import { Card, EmptyState, GhostButton, IconTile, PrimaryButton, Screen } from '../src/components/ui';
+import { Card, EmptyState, GhostButton, IconTile, PrimaryButton, Screen, StickyFooter } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, R, S } from '../src/theme';
 import { VaultImage } from '../src/components/VaultImage';
@@ -18,7 +18,7 @@ export default function BarcodePhotos() {
   const missing = steps.filter((s) => !s.present);
   const pendingUpload = steps.filter((s) => s.present && !s.uploaded);
   return (
-    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
+    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 32 }}>
       {/* No in-page heading: the nav header already says "Barcode photos". */}
       {/* Mandatory-evidence hero — acid-lime, black text, count orb. */}
       <View style={{ backgroundColor: C.primary, borderRadius: R.hero, padding: S.md, marginBottom: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
@@ -66,13 +66,18 @@ export default function BarcodePhotos() {
           {pendingUpload.map((s) => s.title).join(', ')} photo(s) are on this device only — submit needs them uploaded, so reconnect before submitting.
         </Text>
       ) : null}
-      <PrimaryButton title="Continue to checklist" icon="arrowRight" disabled={missing.length > 0}
-        onPress={() => router.push('/checklist')} />
+    </ScrollView>
+    {/* Sticky footer: Continue + blocked reason always visible, never
+        clipped at the scroll end; disabled state is AA neutral. */}
+    <StickyFooter>
       {missing.length ? (
-        <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontWeight: '700', textAlign: 'center', marginTop: 8, lineHeight: 19 }}>
+        <Text accessibilityLiveRegion="polite" style={{ color: C.amber, fontWeight: '700', textAlign: 'center', marginBottom: 8, lineHeight: 19 }}>
           Capture {missing.map((s) => s.title.toLowerCase()).join(', ')} photo{missing.length > 1 ? 's' : ''} to continue.
         </Text>
       ) : null}
-    </ScrollView></Screen>
+      <PrimaryButton title="Continue to checklist" icon="arrowRight" disabled={missing.length > 0}
+        onPress={() => router.push('/checklist')} />
+    </StickyFooter>
+    </Screen>
   );
 }

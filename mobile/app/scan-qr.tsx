@@ -1,6 +1,6 @@
 /** Screen 8 — Machine QR scanner → POST /machines/qr/validate → Machine Identified sheet */
 import React, { useState } from 'react';
-import { Modal, Text, View } from 'react-native';
+import { Modal, ScrollView, Text, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { api } from '../src/lib/api';
@@ -33,16 +33,18 @@ export default function ScanQr() {
   };
   return (
     <Screen>
-      {/* Header already carries the title — no in-page duplicate. */}
-      <Scanner hint="Point the camera at the machine QR label." manualLabel="Machine QR payload" onCode={onCode} />
-      {/* Manual fallback — dark card under the lime-bracket viewfinder. */}
-      <View style={{ paddingHorizontal: S.md, paddingBottom: S.lg }}>
-        <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.card, padding: S.md }}>
+      {/* Scrollable with tab-bar clearance (this screen is also the
+          centre Scan tab): content never hides under the floating pill. */}
+      <ScrollView contentContainerStyle={{ paddingBottom: 115 }}>
+      {/* One merged manual card: typed QR + pick-machine live together
+          inside the scanner's manual fallback, not two stacked cards. */}
+      <Scanner hint="Point the camera at the machine QR label." manualLabel="Machine QR payload" onCode={onCode}
+        manualFooter={<>
           <Text style={{ color: C.muted, textAlign: 'center', marginBottom: S.sm, lineHeight: 19 }}>Can't scan? Pick the machine manually.</Text>
           <GhostButton title="Pick machine manually" icon="factory" onPress={() => router.push('/areas')} />
-        </View>
-        {busy ? <Text accessibilityLiveRegion="polite" style={{ color: C.primary, textAlign: 'center', marginTop: S.sm, lineHeight: 20, fontWeight: '700' }}>Validating QR with server…</Text> : null}
-      </View>
+        </>} />
+      {busy ? <Text accessibilityLiveRegion="polite" style={{ color: C.primary, textAlign: 'center', marginTop: S.sm, lineHeight: 20, fontWeight: '700' }}>Validating QR with server…</Text> : null}
+      </ScrollView>
       <Modal visible={!!machine} transparent animationType="slide" onRequestClose={() => setMachine(null)}>
         <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' }}>
           <View style={{ backgroundColor: C.card, borderTopLeftRadius: R.hero, borderTopRightRadius: R.hero, borderWidth: 1, borderColor: C.border, padding: S.lg, paddingBottom: S.xl }}>

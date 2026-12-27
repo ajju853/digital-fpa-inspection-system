@@ -8,12 +8,12 @@ import { Icon } from './icons';
 import { C, R, S } from '../theme';
 import { shouldShowManualReason } from '../lib/barcodes';
 
-export function Scanner({ title, hint, onCode, manualLabel, belowHeading }: { title?: string; hint: string; onCode: (code: string, source: 'SCAN' | 'MANUAL') => void; manualLabel: string; belowHeading?: React.ReactNode }) {
+export function Scanner({ title, hint, onCode, manualLabel, belowHeading, manualFooter }: { title?: string; hint: string; onCode: (code: string, source: 'SCAN' | 'MANUAL') => void; manualLabel: string; belowHeading?: React.ReactNode; manualFooter?: React.ReactNode }) {
   const [perm, requestPerm] = useCameraPermissions();
-  const [manual, setManual] = useState(''); const [showManual, setShowManual] = useState(false);
+  const [manual, setManual] = useState(''); const [showManual, setShowManual] = useState(Platform.OS === 'web'); // web: manual entry open by default
   const lock = useRef(false);
   const handle = (code: string, source: 'SCAN' | 'MANUAL') => { if (lock.current) return; lock.current = true; onCode(code, source); setTimeout(() => { lock.current = false; }, 1200); };
-  const cameraLive = !showManual && perm?.granted;
+  const cameraLive = Platform.OS !== 'web' && !showManual && perm?.granted; // never mount CameraView on web (mirrored/green preview)
   return (
     <View style={{ flex: 1, padding: S.md }}>
       {title ? <Text style={{ color: C.text, fontSize: 22, fontWeight: '700', letterSpacing: -0.4 }}>{title}</Text> : null}
@@ -41,14 +41,21 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading }: { ti
             <Text style={{ color: C.white, fontSize: 12, fontWeight: '700' }}>Align the code inside the frame</Text>
           </View>
         </View>
+      ) : Platform.OS === 'web' ? (
+        /* Clean dark frame on web — no live preview, no mirrored/green
+           video; manual entry below is the web path. */
+        <View accessible accessibilityLabel="Camera scanning works in the mobile app. Enter the code manually below."
+          style={{ borderRadius: R.hero, height: 220, backgroundColor: C.obsidian, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.border, alignItems: 'center', justifyContent: 'center', padding: S.lg }}>
+          <IconTile name="qr" size={64} iconSize={30} radius={20} bg={C.card} color={C.muted} />
+          <Text style={{ color: C.text, fontWeight: '800', fontSize: 16, marginTop: S.md, textAlign: 'center' }}>Camera scanning works in the mobile app</Text>
+          <Text style={{ color: C.muted, textAlign: 'center', marginTop: 4, lineHeight: 20 }}>On web, type or paste the code manually below.</Text>
+        </View>
       ) : (
         <Card style={{ alignItems: 'center', paddingVertical: S.lg }}>
           <IconTile name="camera" size={68} iconSize={32} radius={22} />
-          <Text style={{ color: C.text, fontWeight: '800', fontSize: 16, marginTop: S.md, textAlign: 'center' }}>
-            {Platform.OS === 'web' ? 'Camera scanning works in the mobile app' : 'Camera permission needed'}
-          </Text>
-          <Text style={{ color: C.muted, textAlign: 'center', marginTop: 4 }}>{Platform.OS !== 'web' && perm && !perm.granted && !perm.canAskAgain ? 'Camera is blocked in device Settings — enable it there, or type the code manually below.' : 'You can always type the code manually below.'}</Text>
-          {Platform.OS !== 'web' && !perm?.granted ? <View style={{ marginTop: S.md, alignSelf: 'stretch' }}><PrimaryButton title="Allow camera" icon="camera" onPress={requestPerm} /></View> : null}
+          <Text style={{ color: C.text, fontWeight: '800', fontSize: 16, marginTop: S.md, textAlign: 'center' }}>Camera permission needed</Text>
+          <Text style={{ color: C.muted, textAlign: 'center', marginTop: 4 }}>{perm && !perm.granted && !perm.canAskAgain ? 'Camera is blocked in device Settings — enable it there, or type the code manually below.' : 'You can always type the code manually below.'}</Text>
+          {!perm?.granted ? <View style={{ marginTop: S.md, alignSelf: 'stretch' }}><PrimaryButton title="Allow camera" icon="camera" onPress={requestPerm} /></View> : null}
         </Card>
       )}
       {/* Manual fallback — dark card, outline pill toggle, white input. */}
@@ -56,7 +63,7 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading }: { ti
         <Text style={{ color: C.muted, textAlign: 'center', marginBottom: S.sm, lineHeight: 19 }}>
           {showManual ? 'Type the code exactly as printed on the label.' : "Can't scan? Enter the code manually."}
         </Text>
-        <Pressable onPress={() => setShowManual(!showManual)} accessibilityRole="button"
+        {Platform.OS !== 'web' ? <Pressable onPress={() => setShowManual(!showManual)} accessibilityRole="button"
           accessibilityLabel={showManual ? 'Use camera instead' : 'Enter code manually'}
           accessibilityState={{ expanded: showManual }}
           style={({ pressed }) => ({
@@ -66,11 +73,12 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading }: { ti
           })}>
           <Icon name={showManual ? 'camera' : 'keyboard'} size={19} color={C.primary} />
           <Text style={{ color: C.text, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>{showManual ? 'Use camera instead' : 'Enter code manually'}</Text>
-        </Pressable>
+        </Pressable> : null}
         {showManual ? <View style={{ marginTop: S.md }}>
           <Field label={manualLabel} value={manual} onChangeText={setManual} autoCapitalize="characters" autoCorrect={false} placeholder="Type / paste code" />
           <PrimaryButton title="Use this code" icon="check" onPress={() => manual.trim() && handle(manual.trim(), 'MANUAL')} disabled={!manual.trim()} />
         </View> : null}
+        {manualFooter ? <View style={{ marginTop: S.md, borderTopWidth: 1, borderColor: C.border, paddingTop: S.md }}>{manualFooter}</View> : null}
       </View>
     </View>
   );

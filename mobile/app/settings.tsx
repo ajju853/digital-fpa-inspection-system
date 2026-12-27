@@ -7,9 +7,9 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
-import { api, getBase, setBase } from '../src/lib/api';
+import { DEFAULT_BASE, api, getBase, setBase } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
-import { Screen } from '../src/components/ui';
+import { Screen, ScreenHeader, StickyFooter } from '../src/components/ui';
 import { Icon, IconName } from '../src/components/icons';
 import { passwordRules, PasswordRule } from '../src/lib/password';
 import { C, S } from '../src/theme';
@@ -99,14 +99,14 @@ function LimeCta({ title, icon, onPress, loading, disabled }: {
     <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled: !!off }}
       disabled={off} onPress={onPress}
       style={({ pressed }) => ({
-        minHeight: 58, borderRadius: 999, backgroundColor: C.primary,
+        minHeight: 58, borderRadius: 999,
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-        paddingLeft: 22, paddingRight: 7, opacity: disabled ? 0.45 : loading ? 0.65 : pressed ? 0.9 : 1,
+        paddingLeft: 22, paddingRight: 7, opacity: loading ? 0.65 : pressed && !disabled ? 0.9 : 1, backgroundColor: disabled ? '#2A2D2A' : C.primary,
         transform: [{ scale: pressed ? 0.988 : 1 }],
       })}>
       {loading ? <ActivityIndicator color={INK} style={{ flex: 1 }} /> : (
         <>
-          <Text numberOfLines={1} style={{ color: INK, fontSize: 16, fontWeight: '800', flexShrink: 1 }}>{title}</Text>
+          <Text numberOfLines={1} style={{ color: disabled ? C.muted : INK, fontSize: 16, fontWeight: '800', flexShrink: 1 }}>{title}</Text>
           <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: INK, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
             <Icon name={icon} size={21} color={C.primary} strokeWidth={2.5} />
           </View>
@@ -171,18 +171,18 @@ export default function Settings() {
     { icon: 'layers', label: 'Surface grade refs', href: '/grades' },
   ];
   return (
-    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
+    <Screen><ScreenHeader title="Settings" /><ScrollView contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
       {/* Server API base */}
       <Group>
         <GroupLabel>Server API base</GroupLabel>
         <DarkField label="API base URL" value={url} onChangeText={setUrl} error={urlError}
-          placeholder="https://fpa.example.com/api/v1" />
+          placeholder={DEFAULT_BASE} />
         <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 19, marginBottom: S.md }}>
-          Production must use HTTPS — plain HTTP is rejected. Development builds only:
+          Default (dev): {DEFAULT_BASE}. Production must use HTTPS — plain HTTP is rejected. Development builds only:
           {' '}http://localhost:8000/api/v1, Android emulator http://10.0.2.2:8000/api/v1, or a LAN dev server.
           {' '}Backend running on your Windows PC: use http://127.0.0.1:8000/api/v1 only with USB
           {' '}adb reverse (127.0.0.1 on a physical phone is the phone itself) — otherwise enter the
-          {' '}PC's LAN IP, e.g. http://192.168.1.10:8000/api/v1, on the same Wi-Fi.
+          {' '}PC's LAN IP, e.g. http://192.168.1.20:8000/api/v1, on the same Wi-Fi.
         </Text>
         <LimeCta title="Save Server URL" icon="check" onPress={saveUrl} />
       </Group>
@@ -205,7 +205,7 @@ export default function Settings() {
                   opacity: pressed && !selected ? 0.6 : 1,
                 })}>
                 <Text style={{ color: selected ? INK : C.muted, fontWeight: selected ? '800' : '600', fontSize: 14.5, textAlign: 'center' }}>
-                  {LANG_LABEL[code] ?? code}
+                  {selected ? '✓ ' : ''}{LANG_LABEL[code] ?? code}
                 </Text>
               </Pressable>
             );
@@ -255,10 +255,15 @@ export default function Settings() {
         </Text>
       </Group>
 
+    </ScrollView>
+      {/* Logout always visible in the sticky footer; tapping opens the
+          confirmation modal (web modal / native alert) — never clipped
+          at the end of the scroll. */}
+      <StickyFooter>
       {user ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Log out and clear local data" onPress={confirmLogout}
           style={({ pressed }) => ({
-            marginTop: S.lg, minHeight: 56, borderRadius: 999, borderWidth: 1.5, borderColor: C.ng,
+            minHeight: 56, borderRadius: 999, borderWidth: 1.5, borderColor: C.ng,
             flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
             gap: 8, paddingHorizontal: S.md, opacity: pressed ? 0.7 : 1,
           })}>
@@ -269,11 +274,12 @@ export default function Settings() {
         </Pressable>
       ) : (
         <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" onPress={() => router.back()}
-          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, marginTop: S.lg, paddingHorizontal: 4, alignSelf: 'flex-start', opacity: pressed ? 0.65 : 1 })}>
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, paddingHorizontal: 4, alignSelf: 'flex-start', opacity: pressed ? 0.65 : 1 })}>
           <Icon name="arrowLeft" size={19} color={C.primary} strokeWidth={2.2} />
           <Text style={{ color: C.text, fontSize: 15, fontWeight: '700' }}>Back to sign in</Text>
         </Pressable>
       )}
-    </ScrollView></Screen>
+      </StickyFooter>
+    </Screen>
   );
 }

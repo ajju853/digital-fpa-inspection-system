@@ -5,9 +5,41 @@ import Svg, { Circle, Defs, LinearGradient as SvgGradient, Stop } from 'react-na
 import { C, GRAD, GRAD_DANGER, GRAD_HERO, R, S, SHADOW, statusBg, statusColor, statusLabel, statusTextColor } from '../theme';
 import { Icon, IconName } from './icons';
 import { PasswordRule } from '../lib/password';
+import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export function Screen({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
   return <View style={[styles.screen, style]}>{children}</View>;
+}
+/** In-page header for stack screens: safe-area top padding (never under
+ * the notch/status bar on web or native) + a real 48px back button that
+ * falls back to Home when there is no history (deep link / reload). */
+export function ScreenHeader({ title, subtitle, right }: { title: string; subtitle?: string; right?: React.ReactNode }) {
+  const router = useRouter(); const insets = useSafeAreaInsets();
+  const goBack = () => { if ((router as any).canGoBack?.()) router.back(); else router.replace('/(tabs)' as any); };
+  return (
+    <View style={{ paddingTop: insets.top + 8, paddingHorizontal: S.md, paddingBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={goBack}
+        style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0, opacity: pressed ? 0.8 : 1 })}>
+        <Icon name="arrowLeft" size={21} color={C.text} strokeWidth={2.2} />
+      </Pressable>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text accessibilityRole="header" numberOfLines={2} style={{ color: C.text, fontSize: 21, fontWeight: '700', letterSpacing: -0.4, lineHeight: 26 }}>{title}</Text>
+        {subtitle ? <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 1 }}>{subtitle}</Text> : null}
+      </View>
+      {right ?? null}
+    </View>
+  );
+}
+/** Sticky bottom action bar: always visible above the home indicator,
+ * so primary actions/reasons are never clipped by scroll content. */
+export function StickyFooter({ children }: { children: React.ReactNode }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={{ paddingHorizontal: S.md, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12) + 4, borderTopWidth: 1, borderColor: C.border, backgroundColor: C.obsidian }}>
+      {children}
+    </View>
+  );
 }
 /** Form screen wrapper: keyboard never covers fields/buttons, and taps on
  * buttons register while the keyboard is open (handled, not swallowed). */
@@ -52,24 +84,27 @@ export function PrimaryButton({ title, onPress, loading, disabled, danger, icon,
   title: string; onPress: () => void; loading?: boolean; disabled?: boolean; danger?: boolean; icon?: IconName; size?: ButtonSize;
 }) {
   const small = size === 'small';
+  const off = !!disabled && !loading;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled: !!(disabled || loading) }}
       disabled={disabled || loading} onPress={onPress}
       style={({ pressed }) => ({
-        opacity: disabled ? 0.45 : pressed ? 0.92 : 1,
-        transform: [{ scale: pressed ? 0.985 : 1 }],
-        shadowColor: danger ? C.ng : C.primary, shadowOpacity: disabled ? 0 : 0.28,
-        shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: disabled ? 0 : 4,
+        opacity: pressed && !off ? 0.92 : 1,
+        transform: [{ scale: pressed && !off ? 0.985 : 1 }],
+        shadowColor: danger ? C.ng : C.primary, shadowOpacity: off ? 0 : 0.28,
+        shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: off ? 0 : 4,
         borderRadius: R.pill,
       })}>
-      <LinearGradient colors={danger ? [...GRAD_DANGER] : [...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.primary, small ? styles.primarySmall : null]}>
+      {/* Disabled = solid neutral charcoal with AA muted text (never
+          washed-out lime at 45% opacity, which failed contrast). */}
+      <LinearGradient colors={off ? ['#2A2D2A', '#2A2D2A'] : danger ? [...GRAD_DANGER] : [...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.primary, small ? styles.primarySmall : null, off ? { borderWidth: 1, borderColor: C.border } : null]}>
         {loading ? <ActivityIndicator color={C.onPrimary} /> : (
           <>
-            {icon ? <Icon name={icon} size={small ? 17 : 20} color={C.onPrimary} strokeWidth={2} /> : null}
-            <Text style={[styles.primaryText, small ? { fontSize: 14 } : null]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
+            {icon ? <Icon name={icon} size={small ? 17 : 20} color={off ? C.muted : C.onPrimary} strokeWidth={2} /> : null}
+            <Text style={[styles.primaryText, small ? { fontSize: 14 } : null, off ? { color: C.muted } : null]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
             {!small ? (
-              <View style={styles.primaryOrb}>
-                <Icon name="arrowUpRight" size={17} color={danger ? C.ng : C.primary} strokeWidth={2.2} />
+              <View style={[styles.primaryOrb, off ? { backgroundColor: C.card2 } : null]}>
+                <Icon name="arrowUpRight" size={17} color={off ? C.muted : danger ? C.ng : C.primary} strokeWidth={2.2} />
               </View>
             ) : null}
           </>

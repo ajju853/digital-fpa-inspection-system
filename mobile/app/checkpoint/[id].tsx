@@ -8,7 +8,7 @@ import { useApp } from '../../src/lib/store';
 import { Grade } from '../../src/lib/types';
 import { OkNg } from '../../src/components/okng';
 import { GRADE_COLORS_ON_DARK } from '../../src/lib/grades';
-import { Card, EmptyState, Field, GhostButton, PrimaryButton, ProgressBar, Screen } from '../../src/components/ui';
+import { Card, EmptyState, Field, GhostButton, PrimaryButton, ProgressBar, Screen, StickyFooter } from '../../src/components/ui';
 import { Icon } from '../../src/components/icons';
 import { checkpointInstruction, checkpointLabel } from '../../src/i18n';
 import { LanguageSelector } from '../../src/components/LanguageSelector';
@@ -22,7 +22,7 @@ import { safeErrorMessage } from '../../src/lib/validate';
 import { validUuidParam } from '../../src/lib/deeplink';
 import { C, R, S } from '../../src/theme';
 
-const GRADE_COLORS = GRADE_COLORS_ON_DARK; // AA on charcoal; C violet, distinct from amber B
+const GRADE_COLORS = GRADE_COLORS_ON_DARK; // AA on charcoal; C red family
 export default function CheckpointDetail() {
   const params = useLocalSearchParams<{ id: string; voice?: string }>();
   // SEC-FPA-030: checkpoint id must be a UUID; voice is a strict flag.
@@ -74,7 +74,7 @@ export default function CheckpointDetail() {
     else router.replace('/checklist');
   };
   return (
-    <Screen><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
+    <Screen><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: S.md, paddingBottom: 32 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
         <Text style={{ color: C.primary, fontWeight: '800', fontSize: 12, letterSpacing: 1.3, flexShrink: 1 }} numberOfLines={1}>{cp.code}</Text>
         <View accessible accessibilityLabel={`Checkpoint ${idx + 1} of ${draft.checkpoints.length}`} style={{ borderWidth: 1.5, borderColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
@@ -192,10 +192,14 @@ export default function CheckpointDetail() {
       </Card>
       <View style={{ marginTop: S.md }} />
       <GhostButton title={t('checkpoint.capturePhoto', { count: draft.photoUris.length })} icon="camera" onPress={() => router.push({ pathname: '/camera', params: { photoType: 'CHECKPOINT', checkpointId: cp.checkpoint_id } })} />
-      <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.lg }}>
+    </ScrollView>
+    {/* Sticky Prev/Next: never clipped below the fold. */}
+    <StickyFooter>
+      <View style={{ flexDirection: 'row', gap: S.sm }}>
         <View style={{ flex: 1 }}><GhostButton title={t('common.previous')} icon="arrowLeft" onPress={() => go(idx - 1)} /></View>
         <View style={{ flex: 1 }}><PrimaryButton title={idx + 1 < draft.checkpoints.length ? t('common.next') : t('common.done')} icon={idx + 1 < draft.checkpoints.length ? 'arrowRight' : 'check'} onPress={() => go(idx + 1)} /></View>
       </View>
-    </ScrollView></Screen>
+    </StickyFooter>
+    </Screen>
   );
 }

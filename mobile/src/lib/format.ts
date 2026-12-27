@@ -109,3 +109,10 @@ export function greetingIST(now?: string | number | Date | null): string {
   if (hour < 17) return 'Good afternoon';
   return 'Good evening';
 }
+
+/** Backend notification titles embed "FPA FPA-2026-000001 …" (the word
+ * FPA + the FPA-prefixed inspection number). Collapse the duplicate
+ * prefix for display only; the stored title is untouched. */
+export function stripDuplicateFpaPrefix(text?: string | null): string {
+  return (text ?? '').replace(/\bFPA\s+(FPA-)/gi, '$1');
+}

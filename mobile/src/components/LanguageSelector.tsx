@@ -15,6 +15,10 @@ export function LanguageSelector({ compact }: { compact?: boolean }) {
   const { lang, setLang, t } = useApp();
   return (
     <View>
+      {/* Visible label so the switcher is never three mystery pills. */}
+      <Text style={{ color: C.muted, fontWeight: '800', fontSize: 11.5, letterSpacing: 1, marginBottom: 6 }}>
+        {t('language.title').toUpperCase()} / भाषा
+      </Text>
       <View style={{
         flexDirection: 'row', backgroundColor: C.card2,
         borderRadius: 14, padding: 3,
@@ -32,7 +36,7 @@ export function LanguageSelector({ compact }: { compact?: boolean }) {
                 flex: 1, minHeight: compact ? 44 : 48, borderRadius: 11,
                 alignItems: 'center', justifyContent: 'center',
                 paddingHorizontal: 6,
-                backgroundColor: selected ? C.card : 'transparent',
+                backgroundColor: selected ? C.primary : 'transparent',
                 opacity: pressed && !selected ? 0.6 : 1,
                 ...(selected ? {
                   shadowColor: '#0A1B33', shadowOpacity: 0.12, shadowRadius: 6,
@@ -40,10 +44,10 @@ export function LanguageSelector({ compact }: { compact?: boolean }) {
                 } : null),
               })}>
               <Text style={{
-                color: selected ? C.text : C.muted,
-                fontWeight: selected ? '700' : '600',
+                color: selected ? C.onPrimary : C.muted,
+                fontWeight: selected ? '800' : '600',
                 fontSize: compact ? 13 : 15, textAlign: 'center',
-              }}>{compact ? ({ en: 'EN', hi: 'हिन्दी', mr: 'मराठी' } as Record<string,string>)[code] : translate(code as Locale, labelKey)}</Text>
+              }}>{selected ? '✓ ' : ''}{compact ? ({ en: 'EN', hi: 'हिन्दी', mr: 'मराठी' } as Record<string,string>)[code] : translate(code as Locale, labelKey)}</Text>
             </Pressable>
           );
         })}

@@ -154,10 +154,11 @@ describe('component contracts (source)', () => {
     expect(layout).toContain('/notifications/unread-count');
     expect(layout).toContain('CentreScanButton');
   });
-  it('LanguageSelector is a segmented track with a white thumb', () => {
+  it('LanguageSelector is a labelled segmented track with a lime thumb', () => {
     const sel = read('src/components/LanguageSelector.tsx');
     expect(sel).toContain('backgroundColor: C.card2');
-    expect(sel).toContain("backgroundColor: selected ? C.card : 'transparent'");
+    expect(sel).toContain("backgroundColor: selected ? C.primary : 'transparent'");
+    expect(sel).toContain('भाषा');
     expect(sel).toContain('accessibilityRole="radio"');
     expect(sel).not.toContain('borderWidth');
   });

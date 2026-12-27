@@ -1,6 +1,5 @@
 /** Screen 5 — FPA Hub (Obsidian Lime): title + real today ring count,
- * 5 circular filter orbs (lime active), All/In Review/Approved pills
- * (white active), lime hero for the latest real inspection matching the
+ * 5 circular filter orbs (lime active, the single filter row), lime hero for the latest real inspection matching the
  * filter with a 2x2 white bento. Real data only — checkpoint stats and
  * bento cells render only when the payload actually carries them. */
 import React, { useCallback, useState } from 'react';
@@ -13,6 +12,7 @@ import { Area, Inspection } from '../../src/lib/types';
 import { Card, EmptyState, ErrorBox, IconTile, OfflineBanner, Screen, Skeleton, StatusPill } from '../../src/components/ui';
 import { Icon, IconName } from '../../src/components/icons';
 import { C, R, S, statusLabel } from '../../src/theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { pendingCount } from '../../src/lib/outbox';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateIST } from '../../src/lib/dates';
@@ -33,14 +33,9 @@ const ORBS: { value: string; label: string; icon: IconName }[] = [
   { value: 'REJECTED', label: 'Rejected', icon: 'xCircle' },
   { value: 'DRAFT', label: 'Draft', icon: 'clipboard' },
 ];
-const PILLS: { value: string; label: string }[] = [
-  { value: 'ALL', label: 'All' },
-  { value: 'UNDER_REVIEW', label: 'In Review' },
-  { value: 'APPROVED', label: 'Approved' },
-];
 
 export default function Home() {
-  const { user, outbox, drafts, isReviewer, canInspect, online, setOnline } = useApp(); const router = useRouter();
+  const { user, outbox, drafts, isReviewer, canInspect, online, setOnline } = useApp(); const router = useRouter(); const insets = useSafeAreaInsets();
   const [items, setItems] = useState<Inspection[]>([]); const [areas, setAreas] = useState<Area[]>([]);
   const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [offline, setOffline] = useState(false);
   const [filter, setFilter] = useState('ALL');
@@ -56,7 +51,8 @@ export default function Home() {
       api<any>('/reviews/queue')
         .then((d) => {
           const n = Array.isArray(d?.data) ? d.data.length : Array.isArray(d) ? d.length : null;
-          setReviewCount(n == null ? null : d?.has_more ? `${n}+` : `${n}`);
+          const total = typeof d?.total === 'number' ? d.total : null;
+          setReviewCount(total != null ? `${total}` : n == null ? null : d?.has_more ? `${n}+ shown` : `${n}`);
         })
         .catch(() => setReviewCount(null));
     } else setReviewCount(null);
@@ -132,7 +128,7 @@ export default function Home() {
       <FlatList
         data={rest} keyExtractor={(i) => i.id}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
-        contentContainerStyle={{ padding: S.md, paddingBottom: 120 }}
+        contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: 120 }}
         ListHeaderComponent={<>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm }}>
             <View style={{ width: 52 }} />
@@ -169,18 +165,6 @@ export default function Home() {
                     <Icon name={o.icon} size={24} color={selected ? C.onPrimary : C.muted} strokeWidth={2} />
                   </View>
                   <Text maxFontSizeMultiplier={1.2} style={{ color: selected ? C.text : C.muted, fontSize: 11, fontWeight: '700' }}>{o.label}</Text>
-                </Pressable>);
-            })}
-          </View>
-          {/* All / In Review / Approved pills — white active. */}
-          <View style={{ flexDirection: 'row', gap: 8, marginBottom: S.md }}>
-            {PILLS.map((p) => {
-              const selected = filter === p.value;
-              return (
-                <Pressable key={p.value} accessibilityRole="button" accessibilityLabel={`Show ${p.label}`}
-                  accessibilityState={{ selected }} onPress={() => setFilter(p.value)}
-                  style={({ pressed }) => ({ minHeight: 48, paddingHorizontal: 18, justifyContent: 'center', borderRadius: 999, borderWidth: 1, borderColor: selected ? C.white : C.border, backgroundColor: selected ? C.white : C.card, opacity: pressed ? 0.85 : 1 })}>
-                  <Text maxFontSizeMultiplier={1.3} style={{ color: selected ? C.onNested : C.muted, fontSize: 13.5, fontWeight: '800' }}>{p.label}</Text>
                 </Pressable>);
             })}
           </View>
@@ -254,6 +238,7 @@ export default function Home() {
               <Icon name="chevronRight" size={20} color={C.faint} />
             </Card>
           ) : null}
+          <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontWeight: '800', letterSpacing: 1.1, marginTop: S.md }}>TODAY</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={`View drafts and sync. ${today.length} started today, ${doneToday} done, ${drafts.length} drafts on this device, ${queued} pending sync`}
             onPress={() => router.push('/offline-drafts')}
             style={({ pressed }) => ({ marginTop: S.sm, minHeight: 48, opacity: pressed ? 0.88 : 1 })}>
@@ -306,6 +291,9 @@ export default function Home() {
                   {row.length === 1 ? <View style={{ flex: 1 }} /> : null}
                 </View>))}
             </View> : <EmptyState icon="factory" title="No areas loaded" hint="Connect to the server or check server URL in Settings." actionTitle="Retry" onAction={load} />}
+          {/* Clearance so the last area row is never under the tab pill
+              when Recent is empty/short. */}
+          <View style={{ height: 8 }} />
           <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontWeight: '800', letterSpacing: 1.1, textTransform: 'uppercase', marginTop: S.lg, marginBottom: S.sm }}>Recent inspections</Text>
           {loading && !items.length ? <><Skeleton /><Skeleton /></> : null}
         </>}

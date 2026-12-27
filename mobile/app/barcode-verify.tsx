@@ -1,6 +1,6 @@
 /** Screen 13 — Barcode verification → PUT /inspections/{id}/barcodes */
 import React, { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
@@ -41,7 +41,7 @@ export default function BarcodeVerify() {
     } finally { setBusy(false); }
   };
   return (
-    <Screen><View style={{ padding: S.md }}>
+    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
       {/* No in-page heading: the nav header already says
           "Barcode verification". White codes card (design p.08): real
           captured values, MANUAL amber pill, server Valid pill when the
@@ -68,17 +68,19 @@ export default function BarcodeVerify() {
                   : <View style={{ backgroundColor: C.ngBg, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
                       <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 11, fontWeight: '800' }}>Missing</Text>
                     </View>}
-                {/* Icon-only re-scan (label lives in accessibilityLabel). */}
+                {/* Visible Edit label + pencil icon (never icon-only). */}
                 <Pressable accessibilityRole="button"
-                  accessibilityLabel={b ? `Re-scan ${s.title}` : `Scan ${s.title}`}
+                  accessibilityLabel={b ? `Edit ${s.title} barcode` : `Scan ${s.title} barcode`}
                   onPress={() => router.push({ pathname: '/barcode/[step]', params: { step: String(i + 1) } })}
                   style={({ pressed }) => ({
-                    width: 48, height: 48, borderRadius: 24, borderWidth: 1,
+                    minHeight: 48, borderRadius: 24, borderWidth: 1, paddingHorizontal: 14,
                     borderColor: 'rgba(18,20,18,0.22)', flexShrink: 0,
                     backgroundColor: pressed ? 'rgba(18,20,18,0.06)' : C.nested,
+                    flexDirection: 'row', gap: 6,
                     alignItems: 'center', justifyContent: 'center',
                   })}>
-                  <Icon name={b ? 'sync' : 'barcode'} size={21} color={C.onNested} strokeWidth={2} />
+                  <Icon name="pencil" size={17} color={C.onNested} strokeWidth={2} />
+                  <Text style={{ color: C.onNested, fontWeight: '800', fontSize: 13.5 }}>Edit</Text>
                 </Pressable>
               </View>
               {b?.validation_status && !valid ? <View style={{ marginTop: 6 }}><StatusPill status={b.validation_status} /></View> : null}
@@ -90,6 +92,7 @@ export default function BarcodeVerify() {
         <Text style={{ color: C.muted, flex: 1, lineHeight: 19 }}>All 3 labels must be captured, then photographed, before the checklist. The server validates duplicates and format on submit.</Text>
       </View>
       <PrimaryButton title="Continue to barcode photos" icon="arrowRight" onPress={proceed} loading={busy} disabled={!allDone} />
-    </View></Screen>
+      {!allDone ? <Text accessibilityLiveRegion="polite" style={{ color: C.amber, fontWeight: '700', textAlign: 'center', marginTop: 8, lineHeight: 19 }}>Scan all 3 barcodes to continue — use Edit on a missing row.</Text> : null}
+    </ScrollView></Screen>
   );
 }

@@ -7,7 +7,7 @@ import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
-import { Card, EmptyState, GhostButton, IconTile, PrimaryButton, Screen } from '../src/components/ui';
+import { Card, EmptyState, GhostButton, IconTile, PrimaryButton, Screen, StickyFooter } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 import { missingItems } from '../src/lib/completeness';
@@ -61,13 +61,17 @@ export default function Submit() {
       } else showAlert('Submit failed', safeErrorMessage(e));
     } finally { setBusy(false); }
   };
+  const photoMissing = barcodePhotoStatus(draft.photoUris).filter((s) => !s.present);
+  const blockedReason = photoMissing.length
+    ? `Blocked: capture ${photoMissing.map((s) => s.title.toLowerCase()).join(', ')} barcode photo(s) first.`
+    : missing.length ? `Still missing: ${missing.join(' · ')} — server may reject (422).` : '';
   const detailRow = (k: string, v: string) => (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: S.md, paddingVertical: 8 }}>
       <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600' }}>{k}</Text>
       <Text style={{ color: C.text, fontSize: 14, fontWeight: '800', flex: 1, textAlign: 'right', lineHeight: 19, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{v}</Text>
     </View>);
   return (
-    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl, alignItems: 'center' }}>
+    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 32, alignItems: 'center' }}>
       <IconTile name="send" size={72} iconSize={34} radius={24} bg={C.primary} color="#14161A" />
       <Text style={{ color: C.text, fontSize: 28, fontWeight: '800', letterSpacing: -0.5, lineHeight: 34, marginTop: S.md, textAlign: 'center' }}>Lock &amp; Submit?</Text>
       <Text style={{ color: C.muted, marginTop: 6, lineHeight: 21, textAlign: 'center' }}>Backend calculates final status. Submitted records are audit-locked.</Text>
@@ -85,10 +89,17 @@ export default function Submit() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alert" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '700', flex: 1 }}>Still missing</Text></View>
         {missing.map((m) => <Text key={m} style={{ color: C.amberDark, marginTop: 6, lineHeight: 19 }}>• {m}</Text>)}
       </Card> : null}
-      <View style={{ gap: S.sm, marginTop: S.lg, alignSelf: 'stretch' }}>
+    </ScrollView>
+    {/* Sticky footer: submit action + blocked reason always visible. */}
+    <StickyFooter>
+      {blockedReason ? (
+        <Text accessibilityLiveRegion="polite" style={{ color: C.amber, fontWeight: '700', fontSize: 13, lineHeight: 18, marginBottom: 8 }}>{blockedReason}</Text>
+      ) : null}
+      <View style={{ gap: S.sm }}>
         <PrimaryButton title="Submit now" icon="send" onPress={confirmSubmit} loading={busy} />
         <GhostButton title="Back to summary" icon="arrowLeft" onPress={() => router.back()} />
       </View>
-    </ScrollView></Screen>
+    </StickyFooter>
+    </Screen>
   );
 }

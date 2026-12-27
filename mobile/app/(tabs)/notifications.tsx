@@ -6,10 +6,13 @@ import { api } from '../../src/lib/api';
 import { AppNotification } from '../../src/lib/types';
 import { EmptyState, ErrorBox, Screen, Skeleton } from '../../src/components/ui';
 import { C, S } from '../../src/theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { stripDuplicateFpaPrefix } from '../../src/lib/format';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateTimeIST } from '../../src/lib/dates';
 
 export default function Notifications() {
+  const insets = useSafeAreaInsets();
   const [items, setItems] = useState<AppNotification[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -22,7 +25,7 @@ export default function Notifications() {
   const hasUnread = items.some((n) => !n.is_read);
   return (
     <Screen>
-      <FlatList data={items} keyExtractor={(n) => n.id} contentContainerStyle={{ padding: S.md, paddingBottom: 120 }}
+      <FlatList data={items} keyExtractor={(n) => n.id} contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: 120 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
         ListHeaderComponent={<>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm, marginBottom: S.md }}>
@@ -41,7 +44,7 @@ export default function Notifications() {
         </>}
         ListEmptyComponent={loading ? <><Skeleton /><Skeleton /></> : <EmptyState icon="bell" title="No notifications" hint="Approvals, rejections and review requests will appear here." />}
         renderItem={({ item }) => (
-          <Pressable accessibilityRole="button" accessibilityLabel={`${item.is_read ? '' : 'Unread: '}${item.title}`} onPress={() => markRead(item.id, item.is_read)}
+          <Pressable accessibilityRole="button" accessibilityLabel={`${item.is_read ? '' : 'Unread: '}${stripDuplicateFpaPrefix(item.title)}`} onPress={() => markRead(item.id, item.is_read)}
             style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.9 : 1 })}>
             <View style={{
               marginBottom: S.sm, borderRadius: 20, padding: S.md, minHeight: 48,
@@ -50,10 +53,10 @@ export default function Notifications() {
             }}>
               <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
                 {!item.is_read ? <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: C.primary, marginTop: 6, flexShrink: 0 }} /> : null}
-                <Text style={{ color: C.text, fontWeight: item.is_read ? '600' : '800', fontSize: 15, lineHeight: 20, flex: 1 }} numberOfLines={2} ellipsizeMode="tail">{item.title}</Text>
+                <Text style={{ color: C.text, fontWeight: item.is_read ? '600' : '800', fontSize: 15, lineHeight: 20, flex: 1 }} numberOfLines={2} ellipsizeMode="tail">{stripDuplicateFpaPrefix(item.title)}</Text>
                 {item.created_at ? <Text style={{ color: C.muted, fontSize: 11.5, fontWeight: '600', flexShrink: 0, marginTop: 2 }}>{formatDateTimeIST(item.created_at)}</Text> : null}
               </View>
-              {item.body ? <Text style={{ color: C.muted, marginTop: 4, lineHeight: 20, paddingLeft: item.is_read ? 0 : 17 }} numberOfLines={4} ellipsizeMode="tail">{item.body}</Text> : null}
+              {item.body ? <Text style={{ color: C.muted, marginTop: 4, lineHeight: 20, paddingLeft: item.is_read ? 0 : 17 }} numberOfLines={4} ellipsizeMode="tail">{stripDuplicateFpaPrefix(item.body)}</Text> : null}
             </View>
           </Pressable>)} />
     </Screen>

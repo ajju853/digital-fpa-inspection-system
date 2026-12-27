@@ -6,9 +6,9 @@
  * server-side — there is no manual escalate endpoint to call). */
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
-import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
-  EmptyState, ErrorBox, Field, GhostButton, IconTile, Screen, Skeleton, StatusPill,
+  EmptyState, ErrorBox, Field, GhostButton, IconTile, Screen, ScreenHeader, Skeleton, StatusPill,
 } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, R, S } from '../src/theme';
@@ -67,9 +67,9 @@ export default function Alerts() {
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: 'Repeat-defect alerts' }} />
+      <ScreenHeader title="Repeat-defect alerts" />
       <FlatList data={alerts} keyExtractor={(a) => a.id}
-        contentContainerStyle={{ padding: S.md, paddingBottom: S.lg }}
+        contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 115 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(filter, true)} tintColor={C.primary} />}
         ListHeaderComponent={<>
           {/* Header already titles this screen — no duplicate heading. */}

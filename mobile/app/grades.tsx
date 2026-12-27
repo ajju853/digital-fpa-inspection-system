@@ -6,7 +6,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { api, getBase, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
 import { Grade } from '../src/lib/types';
-import { Card, ErrorBox, IconTile, PrimaryButton, Screen, Skeleton } from '../src/components/ui';
+import { Card, ErrorBox, IconTile, PrimaryButton, Screen, ScreenHeader, Skeleton } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
@@ -54,9 +54,8 @@ export default function Grades() {
   };
   return (
     <Screen>
-      <View style={{ padding: S.md, paddingBottom: 0 }}>
-        {/* No in-page heading: the nav header already says
-            "Surface grade references". */}
+      <ScreenHeader title="Surface grade references" />
+      <View style={{ padding: S.md, paddingTop: 0, paddingBottom: 0 }}>
         <Text style={{ color: C.muted, marginTop: 2, marginBottom: 6, lineHeight: 19 }}>Compare the part surface with reference grades. Reference only — grade never auto-decides approval.</Text>
         <View style={{ flexDirection: 'row', gap: S.sm, marginVertical: S.sm, alignItems: 'stretch' }}>
           {['A', 'B', 'C'].map((code) => {
@@ -118,7 +117,7 @@ export default function Grades() {
           </View>
         ) : draft ? <Text style={{ color: C.muted, marginBottom: S.sm, lineHeight: 20 }}>Grade {tab} is not configured yet — QE setup pending.</Text> : null}
       </View>
-      <FlatList data={photos} keyExtractor={(p) => p.id} numColumns={2} contentContainerStyle={{ padding: S.md, paddingTop: S.sm }}
+      <FlatList data={photos} keyExtractor={(p) => p.id} numColumns={2} contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 32 }}
         ListEmptyComponent={loading ? <Skeleton height={120} /> : (
           /* Compact, top-aligned empty state — no huge blank block
              when QE has not uploaded reference photos yet. */

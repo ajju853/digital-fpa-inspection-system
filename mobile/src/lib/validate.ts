@@ -50,7 +50,7 @@ export function validateServerUrl(
 ): { ok: boolean; value: string; error?: string } {
   const value = (raw ?? '').trim().replace(/\/+$/, '');
   let u: URL;
-  try { u = new URL(value); } catch { return { ok: false, value, error: 'Enter a valid URL, e.g. https://fpa.example.com/api/v1' }; }
+  try { u = new URL(value); } catch { return { ok: false, value, error: 'Enter a valid URL, e.g. http://localhost:8000/api/v1 (dev) or https://fpa.example.com/api/v1 (production)' }; }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') {
     return { ok: false, value, error: 'Server URL must start with https://' };
   }

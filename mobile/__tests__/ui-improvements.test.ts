@@ -1,6 +1,6 @@
 /**
  * Expo UI improvements (Ajju 2026-12-26): bottom tabs with centre Scan,
- * drafts inside History, distinct Grade C, amber MANUAL badge, icon-only
+ * drafts inside History, distinct Grade C, amber MANUAL badge, labelled Edit
  * re-scan, eye-inside password fields + visible rules, smaller buttons
  * on alerts/empty states. No API or theme change; no bulk marking.
  */
@@ -59,9 +59,11 @@ describe('grade colours / MANUAL badge / re-scan', () => {
     expect(read('app/barcode-verify.tsx')).toContain('<ManualBadge />');
     expect(read('app/barcode/[step].tsx')).toContain('<ManualBadge />');
   });
-  it('re-scan is icon-only with an accessibility label, no text button', () => {
+  it('re-scan has a visible Edit label + pencil icon and accessibility label', () => {
     const s = read('app/barcode-verify.tsx');
-    expect(s).toContain('accessibilityLabel={b ? `Re-scan ${s.title}`');
+    expect(s).toContain('accessibilityLabel={b ? `Edit ${s.title} barcode`');
+    expect(s).toContain('>Edit</Text>');
+    expect(s).toContain('name="pencil"');
     expect(s).not.toContain("title={b ? 'Re-scan'");
     expect(s).not.toContain("title={b ? 'Re-scan' : 'Scan now'}");
   });

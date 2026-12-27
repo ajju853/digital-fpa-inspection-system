@@ -16,6 +16,7 @@ import { Card, EmptyState, ErrorBox, GhostButton, Screen, Skeleton, StatusPill }
 import { Icon, IconName } from '../../src/components/icons';
 import { AuthImage } from '../../src/components/AuthImage';
 import { C, R, S } from '../../src/theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateTimeIST } from '../../src/lib/dates';
 import { draftLabel } from '../../src/lib/draftLabel';
@@ -49,13 +50,13 @@ function DecisionButton({ title, icon, bg, border, color, busy, disabled, onPres
 }
 
 export default function Pending() {
-  const { isReviewer, canInspect, drafts, user } = useApp(); const router = useRouter(); const navigation = useNavigation();
+  const { isReviewer, canInspect, drafts, user } = useApp(); const router = useRouter(); const navigation = useNavigation(); const insets = useSafeAreaInsets();
   const [items, setItems] = useState<Inspection[]>([]); const [loading, setLoading] = useState(true);
-  const [hasMore, setHasMore] = useState(false); const [base, setBase] = useState('');
+  const [hasMore, setHasMore] = useState(false); const [total, setTotal] = useState<number | null>(null); const [base, setBase] = useState('');
   const [error, setError] = useState(''); const [comment, setComment] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const load = useCallback(async () => {
-    if (!isReviewer && !canInspect) { setItems([]); setHasMore(false); setLoading(false); return; }
+    if (!isReviewer && !canInspect) { setItems([]); setHasMore(false); setTotal(null); setLoading(false); return; }
     setLoading(true); setError('');
     try {
       const [d, b] = await Promise.all([
@@ -64,7 +65,7 @@ export default function Pending() {
       ]);
       setBase(b);
       setItems(d.data ?? d ?? []);
-      setHasMore(d?.has_more === true);
+      setHasMore(d?.has_more === true); setTotal(typeof d?.total === 'number' ? d.total : null);
     } catch (e: any) { setError(safeErrorMessage(e)); } finally { setLoading(false); }
   }, [isReviewer, canInspect]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -80,17 +81,17 @@ export default function Pending() {
     finally { setBusyId(null); }
   };
   const title = isReviewer ? 'Review queue' : 'Pending drafts';
-  const openCount = `${items.length}${hasMore ? '+' : ''}`;
+  const openCount = total != null ? `${total} total` : hasMore ? `${items.length}+ shown` : `${items.length}`;
   return (
     <Screen>
-      <FlatList data={items} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: S.md, paddingBottom: 120 }}
+      <FlatList data={items} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: 120 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
         ListHeaderComponent={<>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm }}>
             <View style={{ width: 56 }} />
             <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, lineHeight: 28, flexShrink: 1, textAlign: 'center' }}>{title}</Text>
             <View style={{ width: 56, alignItems: 'flex-end' }}>
-              <View accessible accessibilityLabel={`${openCount} open`}
+              <View accessible accessibilityLabel={total != null ? `${total} open in total` : hasMore ? `${items.length} shown, more available` : `${items.length} open`}
                 style={{ backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 4, minHeight: 28, justifyContent: 'center' }}>
                 <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{openCount}</Text>
               </View>
@@ -127,8 +128,8 @@ export default function Pending() {
               <View style={{ flexDirection: 'row', gap: 6, marginTop: S.sm, flexWrap: 'wrap' }}>
                 {gradeCode ? (
                   <View accessible accessibilityLabel={`Surface grade ${gradeCode}`}
-                    style={{ backgroundColor: gradeCode.toUpperCase() === 'C' ? '#F4F3FF' : gradeCode.toUpperCase() === 'A' ? '#E6F4EA' : '#FEF3C7', borderWidth: 1, borderColor: gradeCode.toUpperCase() === 'C' ? '#5925DC' : gradeCode.toUpperCase() === 'A' ? C.ok : C.amber, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
-                    <Text maxFontSizeMultiplier={1.3} style={{ color: gradeCode.toUpperCase() === 'C' ? '#5925DC' : gradeCode.toUpperCase() === 'A' ? '#05603A' : '#92400E', fontSize: 11.5, fontWeight: '800', letterSpacing: 0.4 }}>Grade {gradeCode}</Text>
+                    style={{ backgroundColor: gradeCode.toUpperCase() === 'C' ? '#FDECEA' : gradeCode.toUpperCase() === 'A' ? '#E6F4EA' : '#FEF3C7', borderWidth: 1, borderColor: gradeCode.toUpperCase() === 'C' ? '#FF3B30' : gradeCode.toUpperCase() === 'A' ? C.ok : C.amber, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
+                    <Text maxFontSizeMultiplier={1.3} style={{ color: gradeCode.toUpperCase() === 'C' ? '#B42318' : gradeCode.toUpperCase() === 'A' ? '#05603A' : '#92400E', fontSize: 11.5, fontWeight: '800', letterSpacing: 0.4 }}>Grade {gradeCode}</Text>
                   </View>) : null}
                 {ngCount !== null ? (
                   <View accessible accessibilityLabel={`${ngCount} NG checkpoint${ngCount === 1 ? '' : 's'}`}
@@ -162,6 +163,19 @@ export default function Pending() {
                     <Text maxFontSizeMultiplier={1.2} style={{ color: C.white, fontSize: 13, fontWeight: '800', letterSpacing: 0.8 }}>{slot.key}</Text>
                   </View>
                 );
+              })}
+            </View>
+            {/* INT/EXT/BIN evidence pills — present only when the payload
+                actually carries that photo; otherwise "open detail". */}
+            <View style={{ flexDirection: 'row', gap: 6, marginTop: S.sm, flexWrap: 'wrap' }}>
+              {EVIDENCE_SLOTS.map((slot) => {
+                const present = (item.photos ?? []).some((ph) => (slot.types as readonly string[]).includes(ph.photo_type));
+                return (
+                  <View key={slot.key} accessible accessibilityLabel={`${slot.label}: ${present ? 'photo present' : 'not in list payload, open detail to view'}`}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: present ? '#E6F4EA' : '#F1F2EF', borderWidth: 1, borderColor: present ? C.ok : '#C9CDC9', borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
+                    <Icon name={present ? 'check' : 'clock'} size={12} color={present ? '#05603A' : '#4B524B'} strokeWidth={2.4} />
+                    <Text maxFontSizeMultiplier={1.3} style={{ color: present ? '#05603A' : '#4B524B', fontSize: 11.5, fontWeight: '800', letterSpacing: 0.4 }}>{slot.key}{present ? '' : ' · detail'}</Text>
+                  </View>);
               })}
             </View>
             <View style={{ marginTop: S.sm, alignSelf: 'flex-start' }}><GhostButton size="small" title="Open detail" icon="file" onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })} /></View>

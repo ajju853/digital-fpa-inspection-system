@@ -9,7 +9,7 @@ import { api, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
 import { Checkpoint, CheckpointResult } from '../src/lib/types';
 import { OkNg } from '../src/components/okng';
-import { Card, EmptyState, GhostButton, PrimaryButton, ProgressBar, Screen } from '../src/components/ui';
+import { Card, EmptyState, GhostButton, PrimaryButton, ProgressBar, Screen, ScreenHeader } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
@@ -96,9 +96,8 @@ export default function Checklist() {
 
   return (
     <Screen>
-      <View style={{ padding: S.md, paddingBottom: 0 }}>
-        {/* No in-page heading: the nav header already says "Inspection
-            checklist". Only the progress chip stays. */}
+      <ScreenHeader title="Inspection checklist" />
+      <View style={{ padding: S.md, paddingTop: 0, paddingBottom: 0 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: S.sm }}>
           {ngCount ? (
             <View accessible accessibilityLabel={`${ngCount} NG marked`} style={{ backgroundColor: C.ng, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, flexShrink: 0 }}>
@@ -115,7 +114,7 @@ export default function Checklist() {
         </View>
       </View>
       <FlatList ref={listRef} data={cps} keyExtractor={(c) => c.checkpoint_id}
-        contentContainerStyle={{ padding: S.md, paddingTop: 0 }}
+        contentContainerStyle={{ padding: S.md, paddingTop: 0, paddingBottom: 24 }}
         onScrollToIndexFailed={(info) => listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true })}
         ListEmptyComponent={<EmptyState icon="file" title={t('checklist.emptyTitle')} hint={t('checklist.emptyHint')} />}
         renderItem={({ item, index }) => {

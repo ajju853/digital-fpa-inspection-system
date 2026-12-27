@@ -2,7 +2,7 @@
  * UI polish regressions: duplicate in-page headings removed (nav header
  * already titles the screen), checklist footer fits 390px, compact
  * checkpoint rows / OK-NG targets, manual-entry reason only in manual
- * mode, compact grades empty state + violet Grade C, summary Review &
+ * mode, compact grades empty state + red Grade C, summary Review &
  * submit disabled while missing items block submit. No bulk marking.
  */
 import * as fs from 'fs';
@@ -79,7 +79,7 @@ describe('manual-entry reason only in manual mode', () => {
   });
 });
 
-describe('grades empty state + Grade C violet + equal cards', () => {
+describe('grades empty state + Grade C red + equal cards', () => {
   it('compact top-aligned empty state, fixed-height equal cards', () => {
     const s = read('app/grades.tsx');
     expect(s).toContain('No Grade {tab} reference photos yet');
@@ -87,10 +87,9 @@ describe('grades empty state + Grade C violet + equal cards', () => {
     expect(s).toContain('height: 72');
     expect(s).not.toContain('<EmptyState');
   });
-  it('Grade C is violet, distinct from amber B and NG red', () => {
-    expect(GRADE_COLORS.C).toBe('#5925DC');
+  it('Grade C is red #FF3B30, distinct from amber B', () => {
+    expect(GRADE_COLORS.C).toBe('#FF3B30');
     expect(GRADE_COLORS.C).not.toBe(GRADE_COLORS.B);
-    expect(GRADE_COLORS.C).not.toBe(C.ngDark);
   });
 });
 

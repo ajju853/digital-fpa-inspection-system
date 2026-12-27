@@ -67,7 +67,7 @@ export default function TabsLayout() {
       tabBarStyle: {
         position: 'absolute', left: 14, right: 14,
         bottom: insets.bottom + 12,
-        height: 68, paddingTop: 6, paddingBottom: 8,
+        height: 78, paddingTop: 8, paddingBottom: 12,
         borderRadius: 32, borderTopWidth: 0,
         borderWidth: 1, borderColor: C.border,
         backgroundColor: 'rgba(30,32,30,0.92)',
