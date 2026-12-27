@@ -27,13 +27,13 @@ function CentreScanButton({ onPress, accessibilityState }: any) {
         style={{
           width: 54, height: 54, borderRadius: 27, marginTop: -19,
           alignItems: 'center', justifyContent: 'center',
-          borderWidth: 3, borderColor: C.card,
+          borderWidth: 3, borderColor: C.bg,
           shadowColor: C.primary, shadowOpacity: focused ? 0.45 : 0.3,
           shadowRadius: 12, shadowOffset: { width: 0, height: 5 }, elevation: 6,
         }}>
-        <Icon name="qr" size={26} color="#fff" strokeWidth={2} />
+        <Icon name="qr" size={26} color={C.onPrimary} strokeWidth={2} />
       </LinearGradient>
-      <Text style={{ color: focused ? C.primaryDeep : C.faint, fontSize: 11, fontWeight: '600', marginTop: 1 }}>Scan</Text>
+      <Text style={{ color: focused ? C.primary : C.faint, fontSize: 11, fontWeight: '600', marginTop: 1 }}>Scan</Text>
     </Pressable>
   );
 }
@@ -50,7 +50,8 @@ export default function TabsLayout() {
     index: 'Home', history: 'History', scan: 'Scan machine QR',
     notifications: 'Alerts', profile: 'Profile', pending: 'Review queue',
   };
-  // Floating frosted pill: absolute, 14pt margin, radius 32. Screens own
+  // Floating dark pill: absolute, 14pt margin, radius 32, charcoal fill
+  // with a hairline; lime active tint + lime centre QR orb. Screens own
   // their bottom padding so content scrolls clear of / under the pill.
   const frosted = Platform.OS === 'web'
     ? { backdropFilter: 'blur(20px) saturate(180%)', WebkitBackdropFilter: 'blur(20px) saturate(180%)' }
@@ -69,15 +70,15 @@ export default function TabsLayout() {
         height: 64, paddingTop: 7, paddingBottom: 7,
         borderRadius: 32, borderTopWidth: 0,
         borderWidth: 1, borderColor: C.border,
-        backgroundColor: 'rgba(255,255,255,0.92)',
-        shadowColor: '#0A1B33', shadowOpacity: 0.12, shadowRadius: 24,
+        backgroundColor: 'rgba(30,32,30,0.92)',
+        shadowColor: '#000000', shadowOpacity: 0.45, shadowRadius: 24,
         shadowOffset: { width: 0, height: 8 }, elevation: 10,
         ...frosted,
       } as any,
-      tabBarActiveTintColor: C.primaryDeep, tabBarInactiveTintColor: C.faint,
+      tabBarActiveTintColor: C.primary, tabBarInactiveTintColor: C.faint,
       tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
       tabBarAllowFontScaling: false,
-      tabBarBadgeStyle: { backgroundColor: C.ng, color: '#fff', fontSize: 10, fontWeight: '700' },
+      tabBarBadgeStyle: { backgroundColor: C.ng, color: C.onPrimary, fontSize: 10, fontWeight: '700' },
     }}>
       {BOTTOM_TABS.map((t) => (
         <Tabs.Screen key={t.name} name={t.name}

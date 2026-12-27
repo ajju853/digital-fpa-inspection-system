@@ -69,7 +69,7 @@ docker compose exec db psql -U fpa -d fpa -c "\du" \
 ## Required environment variables
 
 Copy `.env.example` to `.env`, `chmod 600 .env`, replace every `change-me`
-value, and add the three role passwords (`.env.example` predates them).
+value (including the three least-privilege role passwords).
 Compose fails fast if any required secret is unset. Generate each with
 `openssl rand -hex 32`; never reuse one password across roles.
 

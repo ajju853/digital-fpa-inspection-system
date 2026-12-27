@@ -1,12 +1,11 @@
-/** Screen 4 — Profile (GET /auth/me).
- * DEF-014: this screen lives ONLY under (tabs). It used to also exist as
- * app/profile.tsx (root stack) with this file re-exporting it, so a direct
- * navigation to /profile resolved to the root-stack copy — outside the
- * tab navigator — and the bottom tab bar disappeared. Keeping a single
- * route under (tabs) makes /profile always render inside the tabs.
- * Reference layout: in-page title, centred identity card with the sapphire
- * monogram overlapping its top edge, grouped menu with squircle tiles,
- * LANGUAGE card, standalone white Log out row. */
+/** Screen 5 — Machine Pass / Profile (GET /auth/me, Obsidian Lime).
+ * DEF-014: this screen lives ONLY under (tabs) so /profile always
+ * renders inside the tab navigator with the tab bar.
+ * Stacked white identity card + lime Machine QR card. There is no
+ * machine linked to the user profile, so the lime card shows the real
+ * user/role with an honest placeholder and a Scan CTA — never a fake
+ * machine, template, area or QR code. Stat blocks are real on-device
+ * pending-sync counts. Menu, language and guarded logout preserved. */
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -14,21 +13,26 @@ import { api } from '../../src/lib/api';
 import { useApp } from '../../src/lib/store';
 import { User } from '../../src/lib/types';
 import { formatRoles } from '../../src/lib/format';
-import { Card, IconTile, Screen, Skeleton } from '../../src/components/ui';
+import { Screen, Skeleton } from '../../src/components/ui';
 import { Icon, IconName } from '../../src/components/icons';
-import { LanguageSelector } from '../../src/components/LanguageSelector';
-import { LinearGradient } from 'expo-linear-gradient';
-import { C, GRAD, R, S, SHADOW } from '../../src/theme';
+import { LOCALE_OPTIONS, Locale, translate } from '../../src/i18n';
+import { C, S } from '../../src/theme';
 import { useLogoutFlow } from '../../src/components/useLogoutFlow';
 
-const MENU: { icon: IconName; label: string; href: string; bg: string; color: string }[] = [
-  { icon: 'gear', label: 'Settings', href: '/settings', bg: '#E7F0FE', color: C.primary },
-  { icon: 'wifiOff', label: 'Offline drafts & sync', href: '/offline-drafts', bg: '#FFF4E5', color: C.orangeDark },
-  { icon: 'layers', label: 'Grade references', href: '/grades', bg: '#E0E7FF', color: '#4338CA' },
+const INK = '#121412'; // black text/icon on lime & white
+const ON_WHITE_MUTED = '#5B605B';
+
+const MENU: { icon: IconName; label: string; href: string }[] = [
+  { icon: 'gear', label: 'Settings', href: '/settings' },
+  { icon: 'wifiOff', label: 'Offline drafts & sync', href: '/offline-drafts' },
+  { icon: 'layers', label: 'Grade references', href: '/grades' },
 ];
 
+const LANG_LABEL: Record<string, string> = { en: 'EN', hi: 'हिन्दी', mr: 'मराठी' };
+
 export default function Profile() {
-  const { user } = useApp(); const router = useRouter(); const confirmLogout = useLogoutFlow();
+  const { user, pendingSync, lang, setLang, t } = useApp();
+  const router = useRouter(); const confirmLogout = useLogoutFlow();
   const [me, setMe] = useState<User | null>(user); const [loading, setLoading] = useState(!user);
   useEffect(() => { api<User>('/auth/me').then(setMe).catch(() => {}).finally(() => setLoading(false)); }, []);
   const doLogout = confirmLogout; // pending-sync aware: warns with counts, sync-or-discard
@@ -36,53 +40,167 @@ export default function Profile() {
   const displayName = me?.full_name || me?.username || '—';
   const monogram = displayName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
   const roleLabel = formatRoles(me?.roles ?? []);
+  const stats = [
+    { label: 'Pending sync', value: pendingSync.total },
+    { label: 'Drafts', value: pendingSync.drafts },
+    { label: 'Queued ops', value: pendingSync.outbox + pendingSync.voice },
+  ];
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 120 }}>
-      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 28, fontWeight: '700', letterSpacing: -0.6, lineHeight: 34 }}>Profile</Text>
-      {/* Sapphire monogram overlapping the identity card's top edge. */}
-      <View style={{ alignItems: 'center', marginTop: S.lg, zIndex: 1 }}>
-        <LinearGradient colors={[...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-          accessible accessibilityLabel={`Profile photo placeholder for ${displayName}`}
+      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, lineHeight: 28, textAlign: 'center' }}>
+        Machine Pass
+      </Text>
+
+      {/* White identity card */}
+      <View style={{
+        backgroundColor: C.white, borderRadius: 28, padding: 22, paddingBottom: 40, marginTop: S.md,
+        flexDirection: 'row', alignItems: 'flex-start', gap: S.md,
+        shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 6,
+      }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={{ color: INK, fontSize: 26, fontWeight: '800', letterSpacing: -0.6, lineHeight: 31 }} numberOfLines={2} ellipsizeMode="tail">
+            {displayName}
+          </Text>
+          {roleLabel ? (
+            <Text accessible accessibilityLabel={`Role: ${roleLabel}`}
+              style={{ color: ON_WHITE_MUTED, fontSize: 14.5, marginTop: 4 }} numberOfLines={1} ellipsizeMode="tail">
+              {roleLabel}
+            </Text>
+          ) : null}
+          {me?.username ? (
+            <View style={{ alignSelf: 'flex-start', backgroundColor: '#F1F2EF', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5, marginTop: 12, maxWidth: '100%' }}>
+              <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: INK, fontSize: 12.5, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+                @{me.username}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        {/* Monogram: black disc, lime ring + initials */}
+        <View accessible accessibilityLabel={`Profile photo placeholder for ${displayName}`}
           style={{
-            width: 88, height: 88, borderRadius: 44, alignItems: 'center', justifyContent: 'center',
-            borderWidth: 4, borderColor: C.card, marginBottom: -44, zIndex: 1, elevation: 4,
-            shadowColor: C.primary, shadowOpacity: 0.35, shadowRadius: 14, shadowOffset: { width: 0, height: 6 },
+            width: 72, height: 72, borderRadius: 36, backgroundColor: INK,
+            borderWidth: 3, borderColor: C.primary, alignItems: 'center', justifyContent: 'center', flexShrink: 0,
           }}>
-          <Text maxFontSizeMultiplier={1.3} style={{ color: '#fff', fontSize: 32, fontWeight: '700', letterSpacing: 0.5 }}>{monogram}</Text>
-        </LinearGradient>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: C.primary, fontSize: 25, fontWeight: '800', letterSpacing: 0.5 }}>{monogram}</Text>
+        </View>
       </View>
-      <Card style={{ alignItems: 'center', paddingTop: 58, paddingBottom: S.lg }}>
-        <Text style={{ color: C.text, fontSize: 21, fontWeight: '700', letterSpacing: -0.4, textAlign: 'center' }} numberOfLines={1} ellipsizeMode="tail">{displayName}</Text>
-        {me?.username ? <Text style={{ color: C.muted, marginTop: 3, fontVariant: ['tabular-nums'] }} numberOfLines={1} ellipsizeMode="tail">@{me.username}</Text> : null}
-        {roleLabel ? (
-          <View accessible accessibilityLabel={`Role: ${roleLabel}`}
-            style={{ backgroundColor: '#E7F0FE', borderWidth: 1, borderColor: '#B9D2FB', borderRadius: R.pill, paddingHorizontal: 13, paddingVertical: 5, marginTop: 12, maxWidth: '100%' }}>
-            <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: C.primaryDeep, fontWeight: '800', fontSize: 12, letterSpacing: 0.3 }}>{roleLabel}</Text>
+
+      {/* Lime Machine QR card — real user/role, honest placeholder */}
+      <View style={{
+        backgroundColor: C.primary, borderRadius: 28, padding: 22, marginTop: -22,
+        shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 7,
+      }}>
+        <Text style={{ color: INK, fontSize: 11.5, fontWeight: '800', letterSpacing: 1.3 }}>TRACEABILITY DATA</Text>
+        <Text style={{ color: INK, fontSize: 21, fontWeight: '800', letterSpacing: -0.4, marginTop: 4 }}>Machine QR</Text>
+        <View style={{ flexDirection: 'row', gap: S.md, marginTop: S.md, alignItems: 'flex-start' }}>
+          <View accessible accessibilityLabel="No machine QR linked yet"
+            style={{ width: 84, height: 84, borderRadius: 20, backgroundColor: INK, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Icon name="qr" size={48} color={C.primary} strokeWidth={1.9} />
           </View>
-        ) : null}
-      </Card>
-      <Card style={{ marginTop: S.md, paddingVertical: 4 }}>
-        {MENU.map(({ icon, label, href, bg, color }, i) => (
+          <View style={{ flex: 1, minWidth: 0 }}>
+            {me?.username ? (
+              <>
+                <Text style={{ color: INK, fontSize: 11, fontWeight: '700', letterSpacing: 0.8 }}>USER</Text>
+                <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: INK, fontSize: 15.5, fontWeight: '800', marginTop: 1 }}>{me.username}</Text>
+              </>
+            ) : null}
+            {roleLabel ? (
+              <>
+                <Text style={{ color: INK, fontSize: 11, fontWeight: '700', letterSpacing: 0.8, marginTop: 10 }}>ROLE</Text>
+                <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: INK, fontSize: 15.5, fontWeight: '800', marginTop: 1 }}>{roleLabel}</Text>
+              </>
+            ) : null}
+          </View>
+        </View>
+        <Text style={{ color: INK, fontSize: 13.5, lineHeight: 19, marginTop: S.md }}>
+          No machine is linked to this pass yet. Scan a machine QR to load its traceability data.
+        </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={() => router.push('/scan-qr' as any)}
+          style={({ pressed }) => ({
+            marginTop: S.md, minHeight: 52, borderRadius: 999, backgroundColor: INK,
+            flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+            paddingLeft: 20, paddingRight: 6, opacity: pressed ? 0.88 : 1,
+            transform: [{ scale: pressed ? 0.988 : 1 }],
+          })}>
+          <Text style={{ color: C.white, fontSize: 15.5, fontWeight: '800' }}>Scan machine QR</Text>
+          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="qr" size={20} color={INK} strokeWidth={2.2} />
+          </View>
+        </Pressable>
+      </View>
+
+      {/* Real on-device stat blocks */}
+      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2, marginTop: S.lg, marginBottom: S.sm }}>
+        On this device
+      </Text>
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        {stats.map((st, i) => (
+          <View key={st.label} accessible accessibilityLabel={`${st.label}: ${st.value}`}
+            style={{
+              flex: 1, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 16,
+              backgroundColor: i === 0 ? C.white : C.card,
+              borderWidth: i === 0 ? 0 : 1, borderColor: C.border,
+            }}>
+            <Text style={{ color: i === 0 ? INK : C.text, fontSize: 26, fontWeight: '800', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
+              {st.value}
+            </Text>
+            <Text numberOfLines={1} style={{ color: i === 0 ? ON_WHITE_MUTED : C.muted, fontSize: 12, fontWeight: '700', marginTop: 3 }}>
+              {st.label}
+            </Text>
+          </View>
+        ))}
+      </View>
+
+      {/* Dark grouped menu */}
+      <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 24, paddingHorizontal: 18, paddingVertical: 4, marginTop: S.lg }}>
+        {MENU.map(({ icon, label, href }, i) => (
           <Pressable key={href} accessibilityRole="button" accessibilityLabel={label} onPress={() => router.push(href as any)}
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 60, paddingVertical: 8, opacity: pressed ? 0.7 : 1, borderTopWidth: i ? 1 : 0, borderTopColor: C.surfaceMuted })}>
-            <IconTile name={icon} size={44} iconSize={22} radius={13} bg={bg} color={color} />
+            style={({ pressed }) => ({
+              flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 60, paddingVertical: 8,
+              opacity: pressed ? 0.7 : 1, borderTopWidth: i ? 1 : 0, borderTopColor: C.border,
+            })}>
+            <Icon name={icon} size={22} color={C.primary} strokeWidth={1.9} />
             <Text style={{ color: C.text, fontWeight: '700', fontSize: 15.5, flex: 1 }} numberOfLines={1} ellipsizeMode="tail">{label}</Text>
-            <Icon name="chevronRight" size={20} color={C.faint} />
+            <Icon name="chevronRight" size={20} color={C.muted} />
           </Pressable>
         ))}
-      </Card>
-      <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12, fontWeight: '800', letterSpacing: 1, marginTop: S.lg, marginBottom: S.sm, marginLeft: 4 }}>LANGUAGE</Text>
-      <Card>
-        <LanguageSelector compact />
-      </Card>
+      </View>
+
+      {/* Language — lime-active segmented */}
+      <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 11.5, fontWeight: '800', letterSpacing: 1.2, marginTop: S.lg, marginBottom: S.sm, marginLeft: 4 }}>
+        LANGUAGE
+      </Text>
+      <View style={{ flexDirection: 'row', backgroundColor: C.card2, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 4 }}
+        accessibilityRole="radiogroup" accessibilityLabel={t('language.title')}>
+        {LOCALE_OPTIONS.map(({ code, labelKey }) => {
+          const selected = lang === code;
+          return (
+            <Pressable key={code} accessibilityRole="radio"
+              accessibilityLabel={translate(code as Locale, labelKey)}
+              accessibilityState={{ selected }}
+              onPress={() => setLang(code as Locale)}
+              style={({ pressed }) => ({
+                flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+                paddingHorizontal: 6, backgroundColor: selected ? C.primary : 'transparent',
+                opacity: pressed && !selected ? 0.6 : 1,
+              })}>
+              <Text style={{ color: selected ? INK : C.muted, fontWeight: selected ? '800' : '600', fontSize: 14, textAlign: 'center' }}>
+                {LANG_LABEL[code] ?? code}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {/* Guarded logout — red outline */}
       <Pressable accessibilityRole="button" accessibilityLabel="Log out" onPress={doLogout}
         style={({ pressed }) => ({
-          marginTop: S.lg, minHeight: 56, borderRadius: R.card, borderWidth: 1, borderColor: C.border,
-          backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-          gap: 8, opacity: pressed ? 0.75 : 1, ...SHADOW,
+          marginTop: S.lg, minHeight: 56, borderRadius: 999, borderWidth: 1.5, borderColor: C.ng,
+          flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+          gap: 8, opacity: pressed ? 0.7 : 1,
         })}>
-        <Icon name="logout" size={20} color={C.ngDark} strokeWidth={2} />
-        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 16, fontWeight: '800' }}>Log out</Text>
+        <Icon name="logout" size={20} color={C.ng} strokeWidth={2} />
+        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ng, fontSize: 16, fontWeight: '800' }}>Log out</Text>
       </Pressable>
     </ScrollView></Screen>
   );

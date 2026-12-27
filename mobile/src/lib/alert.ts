@@ -34,13 +34,15 @@ function showWebModal(title: string, message: string | undefined, buttons: Alert
   Object.assign(overlay.style, {
     position: 'fixed', inset: '0', zIndex: '9999', display: 'flex',
     alignItems: 'center', justifyContent: 'center', padding: '20px',
-    background: 'rgba(10, 18, 32, 0.55)', boxSizing: 'border-box',
+    background: 'rgba(6, 8, 6, 0.72)', boxSizing: 'border-box',
+    backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)',
   });
   const card = doc.createElement('div');
   Object.assign(card.style, {
-    background: '#ffffff', color: '#0f1c2e', borderRadius: '16px',
+    background: '#1e201e', color: '#ffffff', borderRadius: '28px',
+    border: '1px solid #2e332e',
     padding: '22px', maxWidth: '420px', width: '100%', boxSizing: 'border-box',
-    boxShadow: '0 18px 50px rgba(0,0,0,0.28)', fontFamily: 'system-ui, sans-serif',
+    boxShadow: '0 18px 50px rgba(0,0,0,0.55)', fontFamily: 'system-ui, sans-serif',
   });
   const heading = doc.createElement('div');
   heading.textContent = title;
@@ -50,7 +52,7 @@ function showWebModal(title: string, message: string | undefined, buttons: Alert
     const body = doc.createElement('div');
     body.textContent = message;
     Object.assign(body.style, {
-      fontSize: '15px', lineHeight: '1.45', color: '#42536a',
+      fontSize: '15px', lineHeight: '1.45', color: '#b4bcb4',
       whiteSpace: 'pre-line', marginBottom: '18px',
     });
     card.appendChild(body);
@@ -77,10 +79,11 @@ function showWebModal(title: string, message: string | undefined, buttons: Alert
     const destructive = button.style === 'destructive';
     const cancel = button.style === 'cancel';
     Object.assign(el.style, {
-      display: 'block', width: '100%', minHeight: '48px', marginTop: '10px',
-      borderRadius: '12px', border: cancel ? '1px solid #cbd6e4' : 'none',
-      background: destructive ? '#c62828' : cancel ? '#ffffff' : '#0b5ed7',
-      color: cancel ? '#0f1c2e' : '#ffffff',
+      display: 'block', width: '100%', minHeight: '52px', marginTop: '10px',
+      borderRadius: '999px',
+      border: destructive ? '1.5px solid #ff3b30' : cancel ? '1px solid #3a3f3a' : 'none',
+      background: destructive || cancel ? 'transparent' : '#dcff00',
+      color: destructive ? '#ff7a70' : cancel ? '#ffffff' : '#121412',
       fontSize: '16px', fontWeight: '700', cursor: 'pointer',
     });
     el.addEventListener('click', () => close(button));

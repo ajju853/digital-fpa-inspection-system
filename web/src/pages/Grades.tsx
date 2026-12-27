@@ -7,10 +7,10 @@ import { EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, u
 import type { Grade } from '../types';
 import { referencePhotoError } from '../validation';
 
-const GRADE_STYLE: Record<string, { grad: string; bg: string; color: string }> = {
-  A: { grad: 'linear-gradient(135deg,#079455,#00A88F)', bg: 'var(--ok-bg)', color: 'var(--ok)' },
-  B: { grad: 'linear-gradient(135deg,#DC8A03,#E8A317)', bg: 'var(--warn-bg)', color: 'var(--warn)' },
-  C: { grad: 'linear-gradient(135deg,#D95D26,#E5484D)', bg: '#FDF0E7', color: '#C24E1E' },
+const GRADE_STYLE: Record<string, { grad: string; bg: string; color: string; fg: string }> = {
+  A: { grad: '#DCFF00', bg: 'var(--ok-bg)', color: 'var(--ok)', fg: '#121412' },
+  B: { grad: '#1C1F1C', bg: 'var(--warn-bg)', color: 'var(--warn)', fg: '#FFFFFF' },
+  C: { grad: '#1C1F1C', bg: 'var(--ng-bg)', color: 'var(--ng)', fg: '#FF3B30' },
 };
 
 export default function Grades() {
@@ -71,7 +71,7 @@ export default function Grades() {
                 const st = GRADE_STYLE[g.code] ?? GRADE_STYLE.B;
                 return (
                   <div className="card" key={g.id} style={{ padding: 0, overflow: 'hidden' }}>
-                    <div style={{ background: st.grad, color: '#fff', padding: '22px 24px' }}>
+                    <div style={{ background: st.grad, color: st.fg, padding: '22px 24px' }}>
                       <div className="grade-hero">{g.code}</div>
                       <div style={{ fontWeight: 750, fontSize: 16, marginTop: 4 }}>{g.label}</div>
                       <div style={{ opacity: 0.88, fontSize: 13 }}>{g.reference_photos.length} reference photo{g.reference_photos.length === 1 ? '' : 's'}</div>

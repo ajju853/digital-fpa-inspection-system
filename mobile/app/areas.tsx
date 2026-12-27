@@ -1,21 +1,36 @@
-/** Screen 6 — Area selection (cached for offline) */
+/** Screen 6 — Area selection (cached for offline).
+ * Obsidian Lime: lime Stations hero (real summed machine_count only —
+ * never a hardcoded 41), charcoal area cards, health bars from the real
+ * shop-floor feed (best-effort; omitted when unavailable). */
 import React, { useCallback, useState } from 'react';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
 import { Area } from '../src/lib/types';
-import { Card, EmptyState, ErrorBox, IconTile, Screen, Skeleton } from '../src/components/ui';
+import { Card, EmptyState, ErrorBox, Screen, Skeleton } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
-import { C, S } from '../src/theme';
+import { C, R, S } from '../src/theme';
 import { KEYS, getJSON, setJSON } from '../src/lib/storage';
 import { safeErrorMessage } from '../src/lib/validate';
 import { useApp } from '../src/lib/store';
 
+interface ShopFloorArea {
+  area_code?: string; area_name?: string; machine_total?: number;
+  machine_status_counts?: Record<string, number>;
+}
+const norm = (v?: string | null) => (v ?? '').trim().toUpperCase();
+
 export default function Areas() {
   const router = useRouter(); const { canInspect } = useApp(); const [areas, setAreas] = useState<Area[]>([]);
   const [loading, setLoading] = useState(true); const [error, setError] = useState('');
+  const [shopFloor, setShopFloor] = useState<ShopFloorArea[] | null>(null);
   const load = useCallback(async () => {
     setLoading(true); setError('');
+    // Secondary, best-effort feed: failure omits health bars, never
+    // blocks or errors area selection itself.
+    api<any>('/dashboard/shop-floor')
+      .then((d) => setShopFloor(Array.isArray(d?.areas) ? d.areas : null))
+      .catch(() => setShopFloor(null));
     try {
       const d = await api<any>('/production-areas'); const a: Area[] = d.data ?? d ?? []; setAreas(a);
       try { await setJSON(KEYS.refCache, { areas: a }); }
@@ -28,19 +43,71 @@ export default function Areas() {
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   if (!canInspect) return <Screen><EmptyState icon="lock" title="Not available for Administrator" hint="Inspection creation is for Inspector / QE / QM. Admin user & system management is on the web portal." actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  const healthFor = (a: Area) => {
+    const match = (shopFloor ?? []).find((s) =>
+      (a.code && norm(s.area_code) === norm(a.code)) || norm(s.area_name) === norm(a.name));
+    if (!match?.machine_status_counts) return null;
+    const c = match.machine_status_counts;
+    const approved = c.APPROVED ?? 0;
+    const pending = (c.PENDING ?? 0) + (c.UNDER_REVIEW ?? 0) + (c.UNDER_INSPECTION ?? 0);
+    const rejected = c.REJECTED ?? 0;
+    const total = match.machine_total ?? a.machine_count ?? (approved + pending + rejected);
+    if (!total || approved + pending + rejected === 0) return null;
+    return { approved, pending, rejected, rest: Math.max(0, total - approved - pending - rejected) };
+  };
+  // Real station total only when every area reports a machine_count;
+  // otherwise the hero counts areas instead of inventing a total.
+  const stationTotal = areas.length && areas.every((a) => a.machine_count != null)
+    ? areas.reduce((sum, a) => sum + (a.machine_count ?? 0), 0) : null;
   return (
     <Screen><FlatList data={areas} keyExtractor={(a) => a.id} contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
-      ListHeaderComponent={error ? <ErrorBox message={error} onRetry={load} /> : null}
+      ListHeaderComponent={<>
+        {areas.length ? (
+          <View accessible accessibilityLabel={stationTotal != null ? `Active plant, ${stationTotal} stations` : `${areas.length} production areas`}
+            style={{ backgroundColor: C.primary, borderRadius: R.hero, padding: S.lg, marginBottom: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={{ color: C.onPrimary, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 }}>ACTIVE PLANT</Text>
+              <Text style={{ color: C.onPrimary, fontSize: 30, fontWeight: '800', letterSpacing: -0.6, marginTop: 2, fontVariant: ['tabular-nums'] }}>
+                {stationTotal != null ? `${stationTotal} Stations` : `${areas.length} Areas`}
+              </Text>
+            </View>
+            <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Icon name="factory" size={24} color={C.primary} strokeWidth={2} />
+            </View>
+          </View>) : null}
+        {error ? <ErrorBox message={error} onRetry={load} /> : null}
+      </>}
       ListEmptyComponent={loading ? <><Skeleton height={76} /><Skeleton height={76} /></> : <EmptyState icon="factory" title="No production areas" hint="Areas are created by Admin/QM on the web portal." actionTitle="Retry" onAction={load} />}
-      renderItem={({ item }) => (
-        <Card accessibilityLabel={`Browse machines in ${item.name}`} onPress={() => router.push({ pathname: '/machines', params: { areaId: item.id, areaName: item.name } })} style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-          <IconTile name="factory" size={52} iconSize={26} radius={16} />
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontWeight: '800', letterSpacing: -0.2 }} numberOfLines={3} ellipsizeMode="tail">{item.name}</Text>
-            <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600', marginTop: 2 }}>{item.machine_count != null ? `${item.machine_count} machines` : item.code || ''}</Text>
+      renderItem={({ item, index }) => {
+        const health = healthFor(item);
+        return (
+        <Card accessibilityLabel={`Browse machines in ${item.name}`} onPress={() => router.push({ pathname: '/machines', params: { areaId: item.id, areaName: item.name } })}
+          style={{ marginBottom: S.sm, borderRadius: R.card, backgroundColor: C.card, borderColor: C.border, minHeight: 48 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+            <View style={{ width: 48, height: 48, borderRadius: 24, flexShrink: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: index === 0 ? C.primary : C.surfaceMuted }}>
+              <Icon name="factory" size={24} color={index === 0 ? C.onPrimary : C.muted} strokeWidth={2} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontWeight: '800', letterSpacing: -0.2 }} numberOfLines={3} ellipsizeMode="tail">{item.name}</Text>
+              <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600', marginTop: 2 }}>
+                {[item.machine_count != null ? `${item.machine_count} machines` : item.code || '',
+                  health ? `${health.approved} OK` : ''].filter(Boolean).join(' · ')}
+              </Text>
+            </View>
+            <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: C.surfaceMuted, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Icon name="arrowRight" size={17} color={C.muted} strokeWidth={2.2} />
+            </View>
           </View>
-          <Icon name="chevronRight" size={21} color={C.faint} />
-        </Card>)} /></Screen>
+          {health ? (
+            <View accessible accessibilityLabel={`Machine health: ${health.approved} approved, ${health.pending} pending, ${health.rejected} rejected`}
+              style={{ flexDirection: 'row', height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: C.card2, marginTop: 12 }}>
+              {health.approved ? <View style={{ flex: health.approved, backgroundColor: C.ok }} /> : null}
+              {health.pending ? <View style={{ flex: health.pending, backgroundColor: C.amber }} /> : null}
+              {health.rejected ? <View style={{ flex: health.rejected, backgroundColor: C.ng }} /> : null}
+              {health.rest ? <View style={{ flex: health.rest, backgroundColor: 'transparent' }} /> : null}
+            </View>) : null}
+        </Card>);
+      }} /></Screen>
   );
 }

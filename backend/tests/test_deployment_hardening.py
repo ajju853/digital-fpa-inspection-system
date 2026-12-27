@@ -1,7 +1,8 @@
 """Production-hardening guards (infra items 2/4/6):
 
-- Item 2: docker-compose.yml publishes ONLY web:80; api/db publish no host
-  ports (api is reached via the nginx /api/ reverse proxy). The local-debug
+- Item 2: docker-compose.yml publishes ONLY web on loopback
+  127.0.0.1:8080 (SEC-FPA-008; public HTTPS via docker-compose.tls.yml);
+  api/db publish no host ports (api via the nginx /api/ reverse proxy). The local-debug
   override binds api to loopback only and is not auto-loaded by Compose.
 - Item 6: backend/Dockerfile installs the pinned runtime-only lockfile;
   every requirements.txt package has an exact pin in it, all entries are
@@ -91,7 +92,7 @@ def test_runtime_lockfile_has_no_dev_deps_and_matches_full_lock():
 
 
 # ============================================================ Item 2: ports
-def test_compose_publishes_only_web_port_80():
+def test_compose_publishes_only_web_loopback_8080():
     compose = (ROOT / "docker-compose.yml").read_text()
     api = _service_block(compose, "api")
     db = _service_block(compose, "db")
@@ -99,7 +100,11 @@ def test_compose_publishes_only_web_port_80():
     assert not re.search(r"^\s+ports:", api, re.M), "api must not publish host ports"
     assert not re.search(r"^\s+ports:", db, re.M), "db must not publish host ports"
     assert re.search(r'^\s+expose:\s*\n\s+- "8000"', api, re.M), "api expose: 8000 missing"
-    assert '"80:80"' in web, "web must publish 80:80 as sole public entry"
+    # SEC-FPA-008: plain HTTP is loopback-only by default, behind a host
+    # TLS proxy; the tls override is the only public 80/443 entry.
+    assert '"127.0.0.1:${WEB_HTTP_PORT:-8080}:8080"' in web, \
+        "web must publish loopback 127.0.0.1:8080 as sole entry"
+    assert '"80:80"' not in compose and '"0.0.0.0' not in compose
     assert '"8000:8000"' not in compose and '"5173:80"' not in compose
     # Required production env is wired (fail-fast secrets + APP_ENV).
     assert "${POSTGRES_PASSWORD:?" in compose

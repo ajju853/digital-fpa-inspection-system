@@ -1,4 +1,6 @@
-/** Screen 23 — Inspection history (cursor pagination, status filter) */
+/** Screen 23 — Inspection history (cursor pagination, status filter).
+ * Obsidian Lime: centred title, white-active pills, date groups of
+ * charcoal rows with status pills. */
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -10,7 +12,7 @@ import { offlineDisplayStatus } from '../../src/lib/outbox';
 import { formatDateTimeIST } from '../../src/lib/dates';
 import { dateGroupLabel } from '../../src/lib/format';
 import { Icon } from '../../src/components/icons';
-import { C, S, SHADOW } from '../../src/theme';
+import { C, S } from '../../src/theme';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateIST } from '../../src/lib/dates';
 import { draftLabel } from '../../src/lib/draftLabel';
@@ -79,10 +81,11 @@ export default function History() {
   return (
     <Screen>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, paddingHorizontal: S.md, paddingTop: S.md }}>
-        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 30, fontWeight: '700', letterSpacing: -0.6, flexShrink: 1 }}>History</Text>
+        <View style={{ width: 48 }} />
+        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, flexShrink: 1, textAlign: 'center' }}>History</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Reset filter to All" onPress={() => setFilter('ALL')}
-          style={({ pressed }) => ({ width: 48, height: 48, minHeight: 48, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.85 : 1, ...SHADOW })}>
-          <Icon name="sliders" size={21} color={filter === 'ALL' ? C.muted : C.primaryDeep} strokeWidth={2} />
+          style={({ pressed }) => ({ width: 48, height: 48, minHeight: 48, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.85 : 1 })}>
+          <Icon name="sliders" size={21} color={filter === 'ALL' ? C.muted : C.primary} strokeWidth={2} />
           {filter !== 'ALL' ? <View style={{ position: 'absolute', top: 9, right: 9, width: 8, height: 8, borderRadius: 4, backgroundColor: C.primary }} /> : null}
         </Pressable>
       </View>
@@ -90,13 +93,13 @@ export default function History() {
           (never wraps) when font scaling needs more room. */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }}
         contentContainerStyle={{ flexGrow: 1, paddingHorizontal: S.md, paddingVertical: S.md }}>
-        <View style={{ flex: 1, flexDirection: 'row', backgroundColor: C.card2, borderRadius: 999, padding: 4 }}>
+        <View style={{ flex: 1, flexDirection: 'row', gap: 8 }}>
           {FILTERS.map((f) => {
             const selected = filter === f.value;
             return (
               <Pressable key={f.value} accessibilityRole="button" accessibilityLabel={`Filter ${f.label}`} accessibilityState={{ selected }} onPress={() => setFilter(f.value)}
-                style={({ pressed }) => ({ flex: 1, minWidth: 68, minHeight: 48, paddingHorizontal: 10, justifyContent: 'center', alignItems: 'center', borderRadius: 999, backgroundColor: selected ? C.card : 'transparent', opacity: pressed ? 0.85 : 1, ...(selected ? SHADOW : null) })}>
-                <Text style={{ color: selected ? C.text : C.muted, fontWeight: selected ? '800' : '700', fontSize: 13.5 }}>{f.label}</Text>
+                style={({ pressed }) => ({ flex: 1, minWidth: 68, minHeight: 48, paddingHorizontal: 10, justifyContent: 'center', alignItems: 'center', borderRadius: 999, borderWidth: 1, borderColor: selected ? C.white : C.border, backgroundColor: selected ? C.white : C.card, opacity: pressed ? 0.85 : 1 })}>
+                <Text maxFontSizeMultiplier={1.3} style={{ color: selected ? C.onNested : C.muted, fontWeight: '800', fontSize: 13.5 }}>{f.label}</Text>
               </Pressable>);
           })}
         </View>
@@ -107,11 +110,11 @@ export default function History() {
           <View style={{ marginBottom: S.md }}>
             <Card accessibilityLabel={`Drafts on this device, ${drafts.length}. Open drafts and sync queue`}
               onPress={() => router.push('/offline-drafts')}
-              style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, borderColor: '#FEDF89', backgroundColor: C.amberBg }}>
-              <IconTile name="wifiOff" size={44} iconSize={22} bg="#FEF0C7" color={C.amberDark} />
+              style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, borderColor: C.amber, backgroundColor: C.card }}>
+              <IconTile name="wifiOff" size={44} iconSize={22} radius={22} bg={C.amberBg} color={C.amber} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2 }}>Drafts on this device ({drafts.length})</Text>
-                <Text style={{ color: C.amberDark, fontWeight: '700', fontSize: 13, marginTop: 2, lineHeight: 18 }}>
+                <Text style={{ color: C.amber, fontWeight: '700', fontSize: 13, marginTop: 2, lineHeight: 18 }}>
                   {outbox.length ? `${outbox.length} item(s) in the sync queue — tap to review` : 'Not submitted yet — tap to review & sync'}
                 </Text>
               </View>
@@ -120,8 +123,8 @@ export default function History() {
             {drafts.map((d) => (
               <Card key={d.localId} accessibilityLabel={`Resume draft ${draftLabel(d)}`}
                 onPress={() => { setDraft(d); router.push(d.part && d.revision ? '/summary' : '/part-info'); }}
-                style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48 }}>
-                <IconTile name="clipboard" size={42} iconSize={21} />
+                style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
+                <IconTile name="clipboard" size={42} iconSize={21} radius={21} bg={C.surfaceMuted} color={C.primary} />
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ color: C.text, fontWeight: '800', lineHeight: 20 }}>{draftLabel(d)}</Text>
                   <Text style={{ color: C.muted, fontWeight: '600', fontSize: 12.5, marginTop: 2, lineHeight: 17 }}>
@@ -152,14 +155,12 @@ export default function History() {
               style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
               <View style={{
                 backgroundColor: C.card, borderWidth: 1, borderColor: C.border, padding: S.md,
-                borderTopLeftRadius: row.first ? 22 : 0, borderTopRightRadius: row.first ? 22 : 0,
-                borderBottomLeftRadius: row.last ? 22 : 0, borderBottomRightRadius: row.last ? 22 : 0,
+                borderTopLeftRadius: row.first ? 24 : 0, borderTopRightRadius: row.first ? 24 : 0,
+                borderBottomLeftRadius: row.last ? 24 : 0, borderBottomRightRadius: row.last ? 24 : 0,
                 borderTopWidth: row.first ? 1 : 0,
                 borderBottomWidth: row.last ? 1 : 0,
-                ...(row.first ? SHADOW : null),
               }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-                  <IconTile name="history" size={44} iconSize={22} />
                   <View style={{ flex: 1, minWidth: 0 }}>
                     {/* ID + pill share the row: ID wraps (flex:1, no
                         truncation), pill is flexShrink:0 so it never
@@ -175,9 +176,8 @@ export default function History() {
                         is invented. */}
                     <Text style={{ color: C.muted, fontSize: 13, marginTop: 3, lineHeight: 18 }} numberOfLines={3}>{item.machine?.code || item.machine?.name || item.machine_name || ''}{item.batch_lot ? ` · ${item.batch_lot}` : ''}{item.created_at ? ` · ${formatDateIST(item.created_at)}` : ''}{item.checkpoints?.length ? ` · ${item.checkpoints.length} checkpoints` : ''}{item.photos?.length ? ` · ${item.photos.length} photos` : ''}</Text>
                   </View>
-                  <Icon name="chevronRight" size={20} color={C.faint} />
                 </View>
-                {!row.last ? <View style={{ position: 'absolute', bottom: 0, left: 76, right: 0, height: 1, backgroundColor: C.border }} /> : null}
+                {!row.last ? <View style={{ position: 'absolute', bottom: 0, left: S.md, right: S.md, height: 1, backgroundColor: C.border }} /> : null}
               </View>
             </Pressable>);
         }} />

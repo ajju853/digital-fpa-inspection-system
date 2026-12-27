@@ -7,7 +7,7 @@ import { useApp } from '../src/lib/store';
 import { barcodePhotoStatus } from '../src/lib/barcodePhotos';
 import { Card, EmptyState, GhostButton, IconTile, PrimaryButton, Screen } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
-import { C, S } from '../src/theme';
+import { C, R, S } from '../src/theme';
 import { VaultImage } from '../src/components/VaultImage';
 
 export default function BarcodePhotos() {
@@ -20,24 +20,39 @@ export default function BarcodePhotos() {
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
       {/* No in-page heading: the nav header already says "Barcode photos". */}
-      <Text style={{ color: C.muted, marginTop: 2, marginBottom: 6, lineHeight: 20 }}>
-        Photograph each barcode label — internal, external and bin card. All 3 are required before submit ({present}/3 captured).
-      </Text>
+      {/* Mandatory-evidence hero — acid-lime, black text, count orb. */}
+      <View style={{ backgroundColor: C.primary, borderRadius: R.hero, padding: S.md, marginBottom: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 }}>MANDATORY EVIDENCE</Text>
+          <Text style={{ color: C.onPrimary, fontSize: 20, fontWeight: '800', letterSpacing: -0.3, marginTop: 2, lineHeight: 25 }}>Capture all 3 barcode photos</Text>
+          <Text style={{ color: C.onPrimary, opacity: 0.75, marginTop: 3, lineHeight: 19, fontWeight: '600' }}>
+            Photograph each barcode label — internal, external and bin card. All 3 are required before submit ({present}/3 captured).
+          </Text>
+        </View>
+        <View accessible accessibilityLabel={`${present} of 3 barcode photos captured`} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <Text style={{ color: C.primary, fontWeight: '800', fontSize: 15, fontVariant: ['tabular-nums'] }}>{present}/3</Text>
+        </View>
+      </View>
       {steps.map((s) => (
-        <Card key={s.photoType} style={{ marginBottom: S.sm, borderColor: s.uploaded ? '#A6F4C5' : s.present ? '#FEDF89' : '#FECDCA' }}>
+        <Card key={s.photoType} style={{ marginBottom: S.sm, backgroundColor: C.card, borderWidth: s.present ? 1 : 1.5, borderStyle: s.present ? 'solid' : 'dashed', borderColor: s.uploaded ? C.ok : s.present ? C.amber : C.primary }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
             {s.uri
               ? <VaultImage uri={s.uri} style={{ width: 56, height: 56, borderRadius: 12, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
-              : <IconTile name="barcode" size={56} iconSize={27} bg={C.ngBg} color={C.ng} />}
+              : <IconTile name="camera" size={56} iconSize={27} bg={C.primaryTint} color={C.primary} />}
             <View style={{ flex: 1 }}>
-              <Text style={{ color: C.text, fontWeight: '800', fontSize: 15 }}>{s.title} photo</Text>
+              <Text style={{ color: C.text, fontWeight: '800', fontSize: 15 }} numberOfLines={2}>{s.title} photo</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 }}>
                 <Icon name={s.uploaded ? 'checkCircle' : s.present ? 'clock' : 'alert'} size={15}
-                  color={s.uploaded ? C.okDark : s.present ? C.amberDark : C.ngDark} />
-                <Text style={{ color: s.uploaded ? C.okDark : s.present ? C.amberDark : C.ngDark, fontWeight: '800', fontSize: 13 }}>
-                  {s.uploaded ? 'Done — uploaded' : s.present ? 'Captured — upload pending (needs connection)' : 'Missing — photo required'}
+                  color={s.uploaded ? C.okDark : s.present ? C.amberDark : C.primary} />
+                <Text style={{ color: s.uploaded ? C.okDark : s.present ? C.amberDark : C.primary, fontWeight: '800', fontSize: 13, flex: 1, lineHeight: 18 }}>
+                  {s.uploaded ? 'Done — uploaded' : s.present ? 'Captured — upload pending (needs connection)' : 'Required to proceed'}
                 </Text>
               </View>
+            </View>
+            <View style={{ backgroundColor: s.uploaded ? C.okBg : s.present ? C.amberBg : C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
+              <Text maxFontSizeMultiplier={1.3} style={{ color: s.uploaded ? C.okDark : s.present ? C.amberDark : C.onPrimary, fontSize: 11, fontWeight: '800' }}>
+                {s.uploaded ? 'Done' : s.present ? 'Pending' : 'Required'}
+              </Text>
             </View>
           </View>
           <View style={{ marginTop: S.sm }}>
@@ -47,14 +62,14 @@ export default function BarcodePhotos() {
         </Card>
       ))}
       {pendingUpload.length ? (
-        <Text style={{ color: C.amberDark, fontWeight: '700', lineHeight: 19, marginBottom: S.sm }}>
+        <Text style={{ color: C.amber, fontWeight: '700', lineHeight: 19, marginBottom: S.sm }}>
           {pendingUpload.map((s) => s.title).join(', ')} photo(s) are on this device only — submit needs them uploaded, so reconnect before submitting.
         </Text>
       ) : null}
       <PrimaryButton title="Continue to checklist" icon="arrowRight" disabled={missing.length > 0}
         onPress={() => router.push('/checklist')} />
       {missing.length ? (
-        <Text style={{ color: C.ngDark, fontWeight: '700', textAlign: 'center', marginTop: 8 }}>
+        <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontWeight: '700', textAlign: 'center', marginTop: 8, lineHeight: 19 }}>
           Capture {missing.map((s) => s.title.toLowerCase()).join(', ')} photo{missing.length > 1 ? 's' : ''} to continue.
         </Text>
       ) : null}

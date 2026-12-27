@@ -80,9 +80,10 @@ export default function ShopFloorTv() {
     <div className="tv" data-testid="shop-floor-tv">
       <header className="tv-head">
         <div>
-          <h1>Shop Floor — First Piece Approval</h1>
+          <h1>Digital FPA · Shop-Floor Wallboard</h1>
           <p className="tv-sub">
-            {data ? `${data.machine_total} machines · live status by area`
+            {data ? `All ${data.machine_total} stations · ` + data.areas.map((a) =>
+                `${a.area_name.replace(' – Online Inspection', ' Online').replace(' Inspection', '')} (${a.machine_total})`).join(' · ')
               : 'Connecting to live feed…'}
           </p>
         </div>

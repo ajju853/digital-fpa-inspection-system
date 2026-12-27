@@ -1,15 +1,69 @@
-/** Forced password change — backend blocks all other routes while
- * must_change_password is set; this is the only reachable screen. */
+/** Forced password change (Obsidian Lime) — backend blocks all other
+ * routes while must_change_password is set; this is the only reachable
+ * screen. Auth/logout logic unchanged. */
 import React, { useState } from 'react';
-import { Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { api } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
-import { Card, ErrorBox, GhostButton, PasswordField, PrimaryButton, KeyboardScreen } from '../src/components/ui';
-import { passwordRules } from '../src/lib/password';
+import { ErrorBox, KeyboardScreen } from '../src/components/ui';
+import { passwordRules, PasswordRule } from '../src/lib/password';
 import { C, S } from '../src/theme';
+import { Icon } from '../src/components/icons';
 import { safeErrorMessage } from '../src/lib/validate';
 import { useLogoutFlow } from '../src/components/useLogoutFlow';
+
+const INK = '#121412'; // black text/icon on lime & white
+const ON_WHITE_MUTED = '#5B605B';
+const INPUT_FILL = '#F1F2EF';
+const INPUT_BORDER = '#E3E5E0';
+
+const labelStyle = {
+  color: ON_WHITE_MUTED, fontSize: 11.5, fontWeight: '800' as const,
+  letterSpacing: 1.2, marginBottom: 8, lineHeight: 16,
+};
+
+/** White-card password field: light pill input, eye toggle, live rules. */
+function WhitePasswordField({ label, rules, ...props }: {
+  label: string; rules?: PasswordRule[];
+} & Record<string, any>) {
+  const [show, setShow] = useState(false);
+  const [focused, setFocused] = useState(false);
+  return (
+    <View style={{ marginBottom: S.md }}>
+      <Text style={labelStyle}>{label.toUpperCase()}</Text>
+      <View style={{
+        flexDirection: 'row', alignItems: 'center', minHeight: 56,
+        backgroundColor: INPUT_FILL, borderRadius: 999, paddingLeft: 18, paddingRight: 6,
+        borderWidth: focused ? 2 : 1, borderColor: focused ? INK : INPUT_BORDER,
+      }}>
+        <TextInput placeholderTextColor="#8A8F8A" accessibilityLabel={label}
+          secureTextEntry={!show} autoCapitalize="none" autoCorrect={false}
+          onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
+          onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
+          style={{ flex: 1, minWidth: 0, color: INK, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' }}
+          {...props} />
+        <Pressable accessibilityRole="button"
+          accessibilityLabel={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+          accessibilityState={{ selected: show }}
+          onPress={() => setShow(!show)} hitSlop={4}
+          style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
+          <Icon name={show ? 'eyeOff' : 'eye'} size={22} color={show ? INK : '#7C807C'} strokeWidth={1.8} />
+        </Pressable>
+      </View>
+      {rules?.length ? (
+        <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel="Password rules">
+          {rules.map((r) => (
+            <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+              <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? '#1E7A34' : '#9AA09A'} strokeWidth={2.2} />
+              <Text style={{ color: r.met ? '#1E7A34' : ON_WHITE_MUTED, fontSize: 13, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 18 }}>{r.label}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
 
 export default function ChangePassword() {
   const { user, login } = useApp(); const router = useRouter(); const confirmLogout = useLogoutFlow();
@@ -42,22 +96,64 @@ export default function ChangePassword() {
     } finally { setBusy(false); }
   };
   return (
-    <KeyboardScreen contentContainerStyle={{ padding: S.lg, flexGrow: 1, justifyContent: 'center' }}>
-      {/* Header already carries 'Change password' — no near-duplicate heading. */}
-      <Text style={{ color: C.muted, fontSize: 15, lineHeight: 21, marginBottom: S.lg }}>
-        Your account requires a new password before you can continue.
-      </Text>
-      <Card>
-        {error ? <ErrorBox message={error} /> : null}
-        <PasswordField label="Current password" value={current} onChangeText={setCurrent} autoComplete="current-password" textContentType="password" returnKeyType="next" />
-        <PasswordField label="New password" value={next} onChangeText={setNext} autoComplete="new-password" textContentType="newPassword" returnKeyType="next"
-          rules={passwordRules(next, current, confirm)} />
-        <PasswordField label="Confirm new password" value={confirm} onChangeText={setConfirm} autoComplete="new-password" textContentType="newPassword" returnKeyType="go" onSubmitEditing={submit} />
-        <PrimaryButton title="Change password" icon="check" onPress={submit} loading={busy} />
-        <View style={{ marginTop: S.sm }}>
-          <GhostButton title="Log out" icon="logout" danger onPress={confirmLogout} />
+    <KeyboardScreen contentContainerStyle={{ padding: S.md, paddingBottom: 48, flexGrow: 1 }}>
+      {/* Security heading + REQ pill */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md }}>
+        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 15, fontWeight: '800', letterSpacing: 0.4, flexShrink: 1 }}>
+          Security
+        </Text>
+        <View accessible accessibilityLabel="Required"
+          style={{ backgroundColor: C.primary, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5, flexShrink: 0 }}>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: INK, fontSize: 11.5, fontWeight: '800', letterSpacing: 1.2 }}>REQ</Text>
         </View>
-      </Card>
+      </View>
+      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 30, fontWeight: '800', letterSpacing: -0.7, lineHeight: 36, marginTop: S.lg }}>
+        Update Password
+      </Text>
+      <Text style={{ color: C.muted, fontSize: 14.5, lineHeight: 20, marginTop: 6 }}>
+        Required before accessing FPA data. Your account requires a new password before you can continue.
+      </Text>
+
+      {/* White form card */}
+      <View style={{
+        backgroundColor: C.white, borderRadius: 28, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 20, marginTop: S.lg,
+        shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 6,
+      }}>
+        {error ? <ErrorBox message={error} /> : null}
+        <WhitePasswordField label="Current password" value={current} onChangeText={setCurrent} autoComplete="current-password" textContentType="password" returnKeyType="next" placeholder="••••••••" />
+        <WhitePasswordField label="New password" value={next} onChangeText={setNext} autoComplete="new-password" textContentType="newPassword" returnKeyType="next"
+          placeholder="Min 8 characters" rules={passwordRules(next, current, confirm)} />
+        <WhitePasswordField label="Confirm new password" value={confirm} onChangeText={setConfirm} autoComplete="new-password" textContentType="newPassword" returnKeyType="go" onSubmitEditing={submit} placeholder="Repeat new password" />
+        {/* Lime CTA with black check orb */}
+        <Pressable accessibilityRole="button" accessibilityLabel="Update and continue" accessibilityState={{ disabled: busy }}
+          disabled={busy} onPress={submit}
+          style={({ pressed }) => ({
+            minHeight: 60, borderRadius: 999, backgroundColor: C.primary,
+            flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+            paddingLeft: 22, paddingRight: 8, opacity: busy ? 0.6 : pressed ? 0.9 : 1,
+            transform: [{ scale: pressed ? 0.988 : 1 }],
+          })}>
+          {busy ? <ActivityIndicator color={INK} style={{ flex: 1 }} /> : (
+            <>
+              <Text numberOfLines={1} style={{ color: INK, fontSize: 16.5, fontWeight: '800', flexShrink: 1 }}>Update &amp; Continue</Text>
+              <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: INK, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon name="check" size={21} color={C.primary} strokeWidth={2.6} />
+              </View>
+            </>
+          )}
+        </Pressable>
+      </View>
+
+      {/* Guarded logout — pending-sync aware, unchanged */}
+      <Pressable accessibilityRole="button" accessibilityLabel="Log out" onPress={confirmLogout}
+        style={({ pressed }) => ({
+          marginTop: S.lg, minHeight: 56, borderRadius: 999, borderWidth: 1.5, borderColor: C.ng,
+          flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+          paddingHorizontal: S.md, opacity: pressed ? 0.7 : 1,
+        })}>
+        <Icon name="logout" size={20} color={C.ng} strokeWidth={2} />
+        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ng, fontSize: 16, fontWeight: '800' }}>Log out</Text>
+      </Pressable>
     </KeyboardScreen>
   );
 }

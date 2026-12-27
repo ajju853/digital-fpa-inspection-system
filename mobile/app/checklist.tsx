@@ -11,7 +11,7 @@ import { Checkpoint, CheckpointResult } from '../src/lib/types';
 import { OkNg } from '../src/components/okng';
 import { Card, EmptyState, GhostButton, PrimaryButton, ProgressBar, Screen } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
-import { C, S } from '../src/theme';
+import { C, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { checkpointLabel } from '../src/i18n';
 import { LanguageSelector } from '../src/components/LanguageSelector';
@@ -99,14 +99,19 @@ export default function Checklist() {
       <View style={{ padding: S.md, paddingBottom: 0 }}>
         {/* No in-page heading: the nav header already says "Inspection
             checklist". Only the progress chip stays. */}
-        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' }}>
-          <View style={{ backgroundColor: '#E7F0FE', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}><Text style={{ color: C.primaryDeep, fontWeight: '700', fontSize: 14, fontVariant: ['tabular-nums'] }}>{t('checklist.done', { done, total: cps.length })}</Text></View>
+        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: S.sm }}>
+          {ngCount ? (
+            <View accessible accessibilityLabel={`${ngCount} NG marked`} style={{ backgroundColor: C.ng, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, flexShrink: 0 }}>
+              <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>× {ngCount} NG</Text>
+            </View>
+          ) : null}
+          <View style={{ borderWidth: 1.5, borderColor: C.primary, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 5, flexShrink: 0 }}><Text style={{ color: C.primary, fontWeight: '800', fontSize: 14, fontVariant: ['tabular-nums'] }}>{t('checklist.done', { done, total: cps.length })}</Text></View>
         </View>
         <View style={{ marginVertical: 6 }}><ProgressBar done={done} total={cps.length} /></View>
         <View style={{ marginBottom: 6 }}><LanguageSelector compact /></View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: S.sm }}>
-          <Icon name={ngCount ? 'alert' : 'checkCircle'} size={17} color={ngCount ? C.ngDark : C.muted} />
-          <Text style={{ color: ngCount ? C.ngDark : C.muted, fontWeight: '700', flex: 1 }}>{ngCount ? t('checklist.ngMarked', { count: ngCount }) : t('checklist.instruction')}</Text>
+          <Icon name={ngCount ? 'alert' : 'checkCircle'} size={17} color={ngCount ? C.ng : C.muted} />
+          <Text style={{ color: ngCount ? C.ngDark : C.muted, fontWeight: '700', flex: 1, lineHeight: 20 }}>{ngCount ? t('checklist.ngMarked', { count: ngCount }) : t('checklist.instruction')}</Text>
         </View>
       </View>
       <FlatList ref={listRef} data={cps} keyExtractor={(c) => c.checkpoint_id}
@@ -120,9 +125,9 @@ export default function Checklist() {
           return (
             <Card style={{
               marginBottom: 6, paddingVertical: 8, paddingHorizontal: 10,
-              borderColor: index === highlight ? C.primary : isNg ? '#FECDCA' : C.border,
+              borderColor: index === highlight ? C.primary : isNg ? C.ng : C.border,
               borderWidth: index === highlight ? 2 : 1,
-              backgroundColor: index === highlight ? '#F2F7FF' : C.card,
+              backgroundColor: index === highlight ? C.surfaceMuted : C.card,
             }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
                 <Pressable accessibilityRole="button"
@@ -142,14 +147,14 @@ export default function Checklist() {
                   labels={{ ok: t('result.okWord'), ng: t('result.ngWord'), markOk: t('result.markOk'), markNg: t('result.markNg') }} />
               </View>
               {checkpointNeedsGauge(item) ? (
-                <Text style={{ color: result?.gauge_code ? C.okDark : C.amberDark, fontWeight: '800', fontSize: 13, marginTop: 6 }}>
+                <Text style={{ color: result?.gauge_code ? C.okDark : C.amber, fontWeight: '800', fontSize: 13, marginTop: 6, lineHeight: 18 }}>
                   {result?.gauge_code
                     ? `Gauge ${result.gauge_code} selected`
                     : 'Calibrated gauge required — open detail to select/scan'}
                 </Text>
               ) : null}
               {isNg ? (
-                <View style={{ marginTop: S.sm, borderTopWidth: 1, borderColor: '#FECDCA', paddingTop: S.sm }}>
+                <View style={{ marginTop: S.sm, borderTopWidth: 1, borderColor: C.ngBg, paddingTop: S.sm }}>
                   <TextInput
                     accessibilityLabel={`${item.code} ${t('checklist.ngRemarkInline')}`}
                     value={result?.remark || ''}
@@ -159,7 +164,7 @@ export default function Checklist() {
                     multiline
                     style={{
                       minHeight: 48, borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8,
-                      borderColor: result?.remark?.trim() ? C.border : C.ng, backgroundColor: C.ngBg,
+                      borderColor: result?.remark?.trim() ? C.border : C.ng, backgroundColor: C.obsidian,
                       color: C.text, fontSize: 14, textAlignVertical: 'top',
                     }} />
                   {!result?.remark?.trim() ? (
@@ -169,11 +174,11 @@ export default function Checklist() {
                   ) : null}
                   <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.sm }}>
                     <View style={{ flex: 1 }}>
-                      <GhostButton title={`${t('checklist.addPhoto')}${photoCount ? ` (${photoCount})` : ''}`} icon="camera"
+                      <GhostButton size="small" title={`${t('checklist.addPhoto')}${photoCount ? ` (${photoCount})` : ''}`} icon="camera"
                         onPress={() => router.push({ pathname: '/camera', params: { photoType: 'CHECKPOINT', checkpointId: item.checkpoint_id } })} />
                     </View>
-                    <View style={{ flex: 1 }}>
-                      <GhostButton title={t('voice.add')} icon="mic" danger
+                    <View style={{ flex: 1.35 }}>
+                      <GhostButton size="small" title={t('voice.add')} icon="mic" danger
                         onPress={() => router.push({ pathname: '/checkpoint/[id]', params: { id: item.checkpoint_id, voice: '1' } })} />
                     </View>
                   </View>
@@ -182,9 +187,9 @@ export default function Checklist() {
             </Card>
           );
         }} />
-      <View style={{ paddingHorizontal: 12, paddingVertical: 12, borderTopWidth: 1, borderColor: C.border, backgroundColor: C.card }}>
+      <View style={{ paddingHorizontal: 12, paddingVertical: 12, borderTopWidth: 1, borderColor: C.border, backgroundColor: C.obsidian }}>
         {saveBlocked && blockedHint ? (
-          <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontWeight: '700', fontSize: 13, marginBottom: S.sm }}>
+          <Text accessibilityLiveRegion="polite" style={{ color: C.amber, fontWeight: '700', fontSize: 13, marginBottom: S.sm, lineHeight: 18 }}>
             {blockedHint}
           </Text>
         ) : null}
@@ -198,7 +203,7 @@ export default function Checklist() {
             accessibilityState={{ disabled: !pending.length }}
             disabled={!pending.length} onPress={jumpToNextPending}
             style={({ pressed }) => ({
-              minHeight: 58, paddingHorizontal: 8, borderRadius: 16, borderWidth: 1.5, flexShrink: 1,
+              minHeight: 58, paddingHorizontal: 12, borderRadius: R.pill, borderWidth: 1.5, flexShrink: 1,
               borderColor: pending.length ? C.primary : C.border,
               backgroundColor: pressed ? C.surfaceMuted : C.card,
               flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4,
@@ -211,7 +216,9 @@ export default function Checklist() {
             </Text>
           </Pressable>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <PrimaryButton title={t('checklist.saveContinue', { done, total: cps.length })} icon="arrowRight"
+            {/* No left icon here: the black orb carries the arrow, and
+                the freed width keeps the full label untruncated at 390px. */}
+            <PrimaryButton title={t('checklist.saveContinue', { done, total: cps.length })}
               onPress={saveAndContinue} loading={busy} disabled={saveBlocked} />
           </View>
         </View>

@@ -1,22 +1,52 @@
-/** Screen 1 — Splash (token check local) */
+/** Screen 1 — Splash (Obsidian Lime). Local token check, then auto-route
+ * to Login or the FPA Hub. Routing logic unchanged. */
 import React, { useEffect } from 'react';
 import { Text, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
 import { useApp } from '../src/lib/store';
-import { ShieldLogo } from '../src/components/ui';
-import { C, GRAD_HERO } from '../src/theme';
+import { Icon } from '../src/components/icons';
+import { C } from '../src/theme';
+
+const INK = '#121412'; // black text/icon on lime
 
 export default function Splash() {
   const { ready, user } = useApp(); const router = useRouter();
   useEffect(() => { if (ready) { const t = setTimeout(() => router.replace(user ? '/(tabs)' : '/login'), 500); return () => clearTimeout(t); } }, [ready, user, router]);
   return (
-    <><StatusBar style="light" /><LinearGradient colors={[...GRAD_HERO]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-      <ShieldLogo size={92} />
-      <Text style={{ color: '#fff', fontSize: 32, fontWeight: '700', letterSpacing: -0.6, marginTop: 24, textAlign: 'center', lineHeight: 38 }}>Digital FPA{'\n'}Inspection</Text>
-      <Text style={{ color: 'rgba(255,255,255,0.78)', marginTop: 12, fontSize: 15, textAlign: 'center', lineHeight: 21 }}>First Piece Approval — fast, traceable, offline-ready</Text>
-      <View style={{ marginTop: 44, flexDirection: 'row', gap: 8 }}>{[0, 1, 2].map((i) => <View key={i} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: i === 1 ? '#2DD4BF' : 'rgba(255,255,255,0.45)' }} />)}</View>
-    </LinearGradient></>
+    <View style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
+      <StatusBar style="light" />
+      {/* Lime shield squircle */}
+      <View accessible accessibilityLabel="Digital FPA Inspection logo"
+        style={{
+          width: 96, height: 96, borderRadius: 30, backgroundColor: C.primary,
+          alignItems: 'center', justifyContent: 'center',
+          shadowColor: C.primary, shadowOpacity: 0.35, shadowRadius: 24,
+          shadowOffset: { width: 0, height: 10 }, elevation: 8,
+        }}>
+        <Icon name="shieldCheck" size={54} color={INK} strokeWidth={2} />
+      </View>
+      <Text accessibilityRole="header"
+        style={{ color: C.text, fontSize: 34, fontWeight: '800', letterSpacing: -0.8, marginTop: 28, textAlign: 'center', lineHeight: 40 }}>
+        Digital FPA{'\n'}Inspection
+      </Text>
+      <Text style={{ color: C.muted, marginTop: 12, fontSize: 15, textAlign: 'center', lineHeight: 21, maxWidth: 280 }}>
+        First Piece Approval — fast, traceable & offline-ready
+      </Text>
+      {/* Loading dots: lime pill + grey dots */}
+      <View accessible accessibilityLabel="Loading" style={{ marginTop: 40, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+        <View style={{ width: 22, height: 7, borderRadius: 4, backgroundColor: C.primary }} />
+        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: C.border }} />
+        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: C.border }} />
+      </View>
+      <View style={{
+        marginTop: 28, borderWidth: 1, borderColor: C.primary, borderRadius: 999,
+        paddingHorizontal: 14, paddingVertical: 6,
+      }}>
+        <Text maxFontSizeMultiplier={1.3} style={{ color: C.primary, fontSize: 12, fontWeight: '800', letterSpacing: 0.6 }}>
+          v1.0 · IST Plant Mode
+        </Text>
+      </View>
+    </View>
   );
 }

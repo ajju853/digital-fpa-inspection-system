@@ -17,54 +17,31 @@ import { inspectionsPath } from '../listFilters';
 import type { AgingRow, DashboardSummary, ParetoRow } from '../types';
 import './dashboard.css';
 
-const C = { ok: '#079455', ng: '#E5484D', warn: '#DC8A03', primary: '#0B5CE6', teal: '#00A88F', slate: '#8496AD' };
+/* Obsidian Lime chart palette: acid-lime approved/pass, signal red NG,
+   amber in-review, grey other — on charcoal cards. */
+const C = { ok: '#DCFF00', ng: '#FF3B30', warn: '#FFB020', primary: '#DCFF00', teal: '#DCFF00', slate: '#6B7280' };
+const AXIS = '#9CA3AF'; const GRID = '#262626';
 /** Indian digit grouping for counts (1,00,000), matching the IST dates. */
 const num = (v: number) => v.toLocaleString('en-IN');
-const tooltipStyle = { borderRadius: 12, border: '1px solid #D9E2EE', boxShadow: '0 14px 30px -14px rgba(10,27,51,.22)', fontSize: 13, color: '#0A1B33' };
+const tooltipStyle = { borderRadius: 12, border: '1px solid #333', background: '#171717', boxShadow: '0 14px 30px -14px rgba(0,0,0,.7)', fontSize: 13, color: '#F5F5F0' };
+const tooltipLabel = { color: '#F5F5F0', fontWeight: 700 };
 
-/** Tiny spline sparkline. Callers pass a series built only from the real
- *  d.trend rows and omit it entirely when there are fewer than 2 points —
- *  never zero-filled or invented data. */
-function Sparkline({ points, color }: { points: number[]; color: string }) {
-  const w = 96, h = 34, pad = 3;
-  const max = Math.max(...points, 1);
-  const xy = points.map((v, i) => [
-    pad + (i / (points.length - 1)) * (w - pad * 2),
-    h - pad - (v / max) * (h - pad * 2),
-  ] as const);
-  // Catmull-Rom -> cubic Bezier for a smooth spline through every point.
-  const line = xy.map(([x, y], i) => {
-    if (i === 0) return `M${x.toFixed(1)},${y.toFixed(1)}`;
-    const [px, py] = xy[i - 1];
-    const [nx, ny] = xy[Math.min(i + 1, xy.length - 1)];
-    const [qx, qy] = xy[Math.max(i - 2, 0)];
-    return `C${(px + (x - qx) / 6).toFixed(1)},${(py + (y - qy) / 6).toFixed(1)} ${(x - (nx - px) / 6).toFixed(1)},${(y - (ny - py) / 6).toFixed(1)} ${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(' ');
-  const [lx, ly] = xy[xy.length - 1];
-  return (
-    <svg className="dash-spark" viewBox={`0 0 ${w} ${h}`} aria-hidden="true" focusable="false">
-      <path d={`${line} L${lx.toFixed(1)},${h} L${xy[0][0].toFixed(1)},${h} Z`} fill={color} opacity={0.12} stroke="none" />
-      <path d={line} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-      <circle cx={lx} cy={ly} r={2.6} fill={color} />
-    </svg>
-  );
+/** Big hero total (Indian-grouped by caller). */
+function HeroTotal({ value }: { value: string }) {
+  return <span style={value.length > 7 ? { fontSize: 40, overflowWrap: 'anywhere' } : undefined}>{value}</span>;
 }
 
-function Kpi({ icon, label, value, sub, tint, color, delay, spark, onClick }: {
-  icon: string; label: string; value: string; sub: React.ReactNode; tint: string; color: string; delay: number;
-  spark?: number[]; onClick: () => void;
+/** Pure-white subcard inside the acid-lime hero (PDF p-04). */
+function Kpi({ icon, label, value, sub, color, valueColor, delay, onClick }: {
+  icon: string; label: string; value: string; sub: React.ReactNode; color: string;
+  valueColor?: string; delay: number; onClick: () => void;
 }) {
   return (
-    <button type="button" className="kpi dash-kpi" onClick={onClick} aria-label={`${label}: ${value}. View filtered inspections`}
-      style={{ ['--kpi-tint' as string]: tint, ['--kpi-color' as string]: color, animationDelay: `${delay}ms` }}>
-      <div className="kpi-top">
-        <div className="kpi-icon"><Icon name={icon} size={21} /></div>
-        {spark && spark.length >= 2 && <Sparkline points={spark} color={color} />}
-      </div>
-      <div className="kpi-label">{label}</div>
-      <div className="kpi-value" style={value.length > 7 ? { fontSize: 24, overflowWrap: 'anywhere' } : undefined}>{value}</div>
-      <div className="kpi-sub">{sub}</div>
-      <span className="kpi-link-hint">View inspections <Icon name="chevR" size={13} /></span>
+    <button type="button" className="dash-subcard" onClick={onClick} aria-label={`${label}: ${value}. View filtered inspections`}
+      style={{ ['--kpi-color' as string]: color, animationDelay: `${delay}ms` }}>
+      <span className="dash-subcard-label"><span className="dash-subcard-icon"><Icon name={icon} size={15} /></span>{label}</span>
+      <span className="dash-subcard-value" style={{ color: valueColor ?? '#0A0A0A', ...(value.length > 7 ? { fontSize: 24, overflowWrap: 'anywhere' } : {}) }}>{value}</span>
+      <span className="dash-subcard-sub">{sub}</span>
     </button>
   );
 }
@@ -95,14 +72,6 @@ export default function Dashboard() {
   const s = d.by_status;
   const pending = (s.UNDER_REVIEW ?? 0) + (s.PENDING ?? 0) + (s.SUBMITTED ?? 0);
   const decided = (s.APPROVED ?? 0) + (s.REJECTED ?? 0);
-  // Sparklines come only from the real trend rows the API returned; with
-  // fewer than 2 points they are omitted rather than padded/invented.
-  const spark = d.trend.length >= 2 ? {
-    total: d.trend.map((t) => t.total),
-    approved: d.trend.map((t) => t.by_status.APPROVED ?? 0),
-    rejected: d.trend.map((t) => t.by_status.REJECTED ?? 0),
-    pending: d.trend.map((t) => (t.by_status.UNDER_REVIEW ?? 0) + (t.by_status.PENDING ?? 0) + (t.by_status.SUBMITTED ?? 0)),
-  } : null;
   // Zero-fill days with no inspections so the axis spans the full window
   // through today instead of ending at the last day that has data.
   const trend = fillTrendDays(d.trend, range === 'all' ? null : Number(range)).map((t) => ({
@@ -141,22 +110,45 @@ export default function Dashboard() {
         }
       />
 
-      <div className="kpi-grid dash-kpi-grid" aria-busy={summary.isPlaceholderData} style={summary.isPlaceholderData ? { opacity: 0.55, transition: 'opacity .2s' } : undefined}>
-        <Kpi icon="clipboard" label="Total Inspections" value={num(d.total)} delay={0} spark={spark?.total}
-          tint="#E4EEFD" color="#0B5CE6" onClick={() => navigate(inspectionsPath(undefined, kpiCreatedFrom))}
-          sub={<>{range === 'all' ? 'All time' : `Last ${range} days`} · {d.by_area.length} production areas</>} />
-        <Kpi icon="check" label="Approved" value={num(s.APPROVED ?? 0)} delay={70} spark={spark?.approved}
-          tint="#E4F4EC" color="#079455" onClick={() => navigate(inspectionsPath('APPROVED', kpiCreatedFrom))}
-          sub={decided > 0
-            ? <><b className="dash-rate">{pct((s.APPROVED ?? 0) / decided)} rate</b> of {num(decided)} decided</>
-            : <>No decided inspections yet</>} />
-        <Kpi icon="x" label="Rejected" value={num(s.REJECTED ?? 0)} delay={140} spark={spark?.rejected}
-          tint="#FCEBEC" color="#E5484D" onClick={() => navigate(inspectionsPath('REJECTED', kpiCreatedFrom))}
-          sub={<>{num(d.ok_vs_ng.NG)} NG checkpoint verdicts recorded</>} />
-        <Kpi icon="clock" label="Pending / In Review" value={num(pending)} delay={210} spark={spark?.pending}
-          tint="#FBF0DA" color="#DC8A03" onClick={() => navigate(inspectionsPath('UNDER_REVIEW,PENDING,SUBMITTED', kpiCreatedFrom))}
-          sub={<>{num(s.PENDING ?? 0)} pending · {num(s.UNDER_REVIEW ?? 0)} under review · {num(s.SUBMITTED ?? 0)} submitted</>} />
-      </div>
+      <section className="dash-hero" aria-busy={summary.isPlaceholderData}
+        style={summary.isPlaceholderData ? { opacity: 0.55, transition: 'opacity .2s' } : undefined}>
+        <div className="dash-hero-head">
+          <div className="dash-hero-total-wrap">
+            <div className="dash-hero-eyebrow">
+              TOTAL INSPECTIONS · {range === 'all' ? 'ALL TIME' : `LAST ${range} DAYS`} · {d.by_area.length} AREAS
+            </div>
+            <button type="button" className="dash-hero-total" aria-label={`Total Inspections: ${num(d.total)}. View filtered inspections`}
+              onClick={() => navigate(inspectionsPath(undefined, kpiCreatedFrom))}><HeroTotal value={num(d.total)} /></button>
+          </div>
+          <div className="dash-hero-pass">
+            <div className="dash-hero-pass-text">
+              <span className="dash-hero-pass-label">Pass Rate</span>
+              <b className="dash-hero-pass-value">{pct(d.approval_rate)}</b>
+              <span className="dash-hero-pass-sub">{decided > 0 ? `of ${num(decided)} decided` : 'no decided inspections yet'}</span>
+            </div>
+            <button type="button" className="dash-hero-arrow" aria-label="View all inspections in range"
+              onClick={() => navigate(inspectionsPath(undefined, kpiCreatedFrom))}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 18L18 6M9 6h9v9" /></svg>
+            </button>
+          </div>
+        </div>
+        <div className="dash-subcards">
+          <Kpi icon="check" label="Approved" value={num(s.APPROVED ?? 0)} delay={0} color="#079455"
+            onClick={() => navigate(inspectionsPath('APPROVED', kpiCreatedFrom))}
+            sub={decided > 0
+              ? <><b className="dash-rate">{pct((s.APPROVED ?? 0) / decided)} rate</b> of {num(decided)} decided</>
+              : <>No decided inspections yet</>} />
+          <Kpi icon="clock" label="Pending / In Review" value={num(pending)} delay={70} color="#B45309"
+            onClick={() => navigate(inspectionsPath('UNDER_REVIEW,PENDING,SUBMITTED', kpiCreatedFrom))}
+            sub={<>{num(s.PENDING ?? 0)} pending · {num(s.UNDER_REVIEW ?? 0)} under review · {num(s.SUBMITTED ?? 0)} submitted</>} />
+          <Kpi icon="clipboard" label="Open Drafts" value={num(s.DRAFT ?? 0)} delay={140} color="#6B7280"
+            onClick={() => navigate(inspectionsPath('DRAFT', kpiCreatedFrom))}
+            sub={<>Not yet submitted</>} />
+          <Kpi icon="x" label="Rejected" value={num(s.REJECTED ?? 0)} delay={210} color="#E5484D" valueColor="#D92D20"
+            onClick={() => navigate(inspectionsPath('REJECTED', kpiCreatedFrom))}
+            sub={<>{num(d.ok_vs_ng.NG)} NG checkpoint verdicts · action required</>} />
+        </div>
+      </section>
 
       <div className="grid-main dash-bento">
         <div className="stack">
@@ -173,16 +165,16 @@ export default function Dashboard() {
                 <ResponsiveContainer width="100%" height={290}>
                   <AreaChart data={trend} margin={{ top: 8, right: 12, left: -14, bottom: 0 }}>
                     <defs>
-                      <linearGradient id="gOk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={C.ok} stopOpacity={0.35} /><stop offset="1" stopColor={C.ok} stopOpacity={0.02} /></linearGradient>
+                      <linearGradient id="gOk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={C.ok} stopOpacity={0.32} /><stop offset="1" stopColor={C.ok} stopOpacity={0.02} /></linearGradient>
                       <linearGradient id="gNg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={C.ng} stopOpacity={0.3} /><stop offset="1" stopColor={C.ng} stopOpacity={0.02} /></linearGradient>
                       <linearGradient id="gWarn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={C.warn} stopOpacity={0.28} /><stop offset="1" stopColor={C.warn} stopOpacity={0.02} /></linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="2 6" stroke="#DCE6F2" vertical={false} />
-                    <XAxis dataKey="date" tickFormatter={(v: string) => v.slice(0, 5)} tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} minTickGap={28} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
-                    <Tooltip contentStyle={tooltipStyle} />
+                    <CartesianGrid strokeDasharray="2 6" stroke={GRID} vertical={false} />
+                    <XAxis dataKey="date" tickFormatter={(v: string) => v.slice(0, 5)} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} minTickGap={28} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
+                    <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ stroke: 'rgba(220,255,0,.35)' }} />
                     <Area type="monotone" dataKey="Approved" stroke={C.ok} strokeWidth={2.6} fill="url(#gOk)" dot={false} activeDot={{ r: 4 }} />
-                    <Area type="monotone" dataKey="Rejected" stroke={C.ng} strokeWidth={2.6} fill="url(#gNg)" dot={false} activeDot={{ r: 4 }} />
+                    <Area type="monotone" dataKey="Rejected" stroke={C.ng} strokeWidth={2.4} strokeDasharray="6 5" fill="url(#gNg)" dot={false} activeDot={{ r: 4 }} />
                     <Area type="monotone" dataKey="Under Review" stroke={C.warn} strokeWidth={2.2} fill="url(#gWarn)" dot={false} activeDot={{ r: 4 }} />
                   </AreaChart>
                 </ResponsiveContainer>
@@ -201,10 +193,10 @@ export default function Dashboard() {
               : (<>
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={areaBars} margin={{ top: 8, right: 12, left: -14, bottom: 0 }} barCategoryGap="32%">
-                <CartesianGrid strokeDasharray="2 6" stroke="#DCE6F2" vertical={false} />
-                <XAxis dataKey="name" tick={{ fontSize: 12.5, fill: '#54677F' }} axisLine={false} tickLine={false} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(11,92,230,.055)' }} />
+                <CartesianGrid strokeDasharray="2 6" stroke={GRID} vertical={false} />
+                <XAxis dataKey="name" tick={{ fontSize: 12.5, fill: '#D1D5DB' }} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
+                <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ fill: 'rgba(220,255,0,.06)' }} />
                 <Bar dataKey="Approved" stackId="a" fill={C.ok} radius={[0, 0, 0, 0]} />
                 <Bar dataKey="Under Review" stackId="a" fill={C.warn} />
                 <Bar dataKey="Rejected" stackId="a" fill={C.ng} radius={[7, 7, 0, 0]} />
@@ -229,13 +221,13 @@ export default function Dashboard() {
                 : (
                   <ResponsiveContainer width="100%" height={250}>
                     <ComposedChart data={paretoData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="2 6" stroke="#DCE6F2" vertical={false} />
-                      <XAxis dataKey="code" tick={{ fontSize: 12, fill: '#54677F' }} axisLine={false} tickLine={false} minTickGap={4} />
-                      <YAxis yAxisId="l" allowDecimals={false} tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
-                      <YAxis yAxisId="r" orientation="right" domain={[0, 100]} unit="%" tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
-                      <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(11,92,230,.055)' }} />
+                      <CartesianGrid strokeDasharray="2 6" stroke={GRID} vertical={false} />
+                      <XAxis dataKey="code" tick={{ fontSize: 12, fill: '#DCFF00', fontWeight: 700 }} axisLine={false} tickLine={false} minTickGap={4} />
+                      <YAxis yAxisId="l" allowDecimals={false} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
+                      <YAxis yAxisId="r" orientation="right" domain={[0, 100]} unit="%" tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
+                      <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ fill: 'rgba(220,255,0,.06)' }} />
                       <Bar yAxisId="l" dataKey="NG" radius={[7, 7, 0, 0]}>
-                        {paretoData.map((_, i) => <Cell key={i} fill={i === 0 ? C.ng : 'rgba(229,72,77,.5)'} />)}
+                        {paretoData.map((_, i) => <Cell key={i} fill={i === 0 ? C.ng : 'rgba(255,59,48,.62)'} />)}
                       </Bar>
                       <Line yAxisId="r" type="monotone" dataKey="Cumulative" stroke={C.primary} strokeWidth={2.6} dot={{ r: 3.5, fill: C.primary }} />
                     </ComposedChart>
@@ -257,7 +249,7 @@ export default function Dashboard() {
                         <Pie data={donut} dataKey="value" nameKey="name" innerRadius={68} outerRadius={92} paddingAngle={3} cornerRadius={7} stroke="none" isAnimationActive={false}>
                           {donut.map((x) => <Cell key={x.name} fill={x.color} />)}
                         </Pie>
-                        <Tooltip contentStyle={tooltipStyle} />
+                        <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ stroke: 'rgba(220,255,0,.35)' }} />
                       </PieChart>
                     </ResponsiveContainer>
                     <div className="dash-donut-center">

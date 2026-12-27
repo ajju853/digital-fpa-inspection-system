@@ -285,7 +285,10 @@ def test_brute_force_lockout_rejects_correct_password(client, tokens):
                           "WrongPass@999").status_code == 401
     locked = _raw_login(client, "e2e_lockout", "E2ePass@1234")
     assert locked.status_code == 401, locked.text
-    assert "locked" in locked.json()["error"]["message"].lower()
+    # SEC-FPA-023: locked response is indistinguishable from bad
+    # credentials (no account-existence/lockout oracle).
+    assert locked.json()["error"]["message"] == \
+        "Invalid username or password"
 
 
 # ------------------------------------------------------------ tampering / type

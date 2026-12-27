@@ -175,7 +175,11 @@ def _notifs(client, tokens, user, entity_id):
 # ------------------------------------------------------- entry: QR / manual
 
 def test_qr_and_manual_machine_entry_full_journey_to_approve(client, tokens):
-    machine = _machine(client, tokens, "MLD-22")
+    # SEC-FPA-021: qr_payload is only exposed to machines:manage users,
+    # so fetch it as admin; the inspector list must hide it.
+    assert _machine(client, tokens, "MLD-22")["qr_payload"] is None
+    machine = _machine(client, tokens, "MLD-22", user="admin")
+    assert machine["qr_payload"]
     qr = client.post("/api/v1/machines/qr/validate",
                      headers=auth(tokens, "inspector01"),
                      json={"qr_payload": machine["qr_payload"]})

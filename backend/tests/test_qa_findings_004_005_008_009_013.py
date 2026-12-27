@@ -24,7 +24,7 @@ import jwt as pyjwt
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from tests.conftest import auth, login
+from tests.conftest import _CHANGED_PASSWORDS, auth, login
 
 STRONG_SECRET = "qa013-strong-secret-value-0123456789abcdef"
 
@@ -95,13 +95,14 @@ def test_access_tokens_die_on_password_change(client, tokens):
                                 "roles": ["INSPECTOR"]})
     assert created.status_code == 201, created.text
     first = login(client, username, password="Initial@1234")
-    # login() already performed the forced first change; the effective
-    # password is Initial@12344!9. Open a second independent session.
+    # login() already performed the forced first change (SEC-FPA-005
+    # min-12/denylist policy); conftest caches the effective password.
+    # Open a second independent session.
     second = login(client, username, password="Initial@1234")
     changed = client.post(
         "/api/v1/auth/change-password",
         headers=_bearer(first["access_token"]),
-        json={"current_password": "Initial@12344!9",
+        json={"current_password": _CHANGED_PASSWORDS[username],
               "new_password": "Changed@4567"})
     assert changed.status_code == 200, changed.text
     for session in (first, second):
@@ -417,8 +418,9 @@ def test_production_rejects_cors_wildcard():
                                 "http://localhost "}))
     assert settings.cors_origins == ["https://fpa.example.com",
                                      "http://localhost"]
-    # Wildcard outside production stays allowed (dev convenience).
-    dev = validate_production_settings(Settings(environ={
-        "APP_ENV": "development", "JWT_SECRET": STRONG_SECRET,
-        "CORS_ORIGINS": "*"}))
-    assert dev.cors_origins == ["*"]
+    # SEC-FPA-032: wildcard is refused in EVERY environment now
+    # (credentialed CORS; a copied dev .env must not boot anywhere).
+    with pytest.raises(RuntimeError, match="CORS_ORIGINS"):
+        validate_production_settings(Settings(environ={
+            "APP_ENV": "development", "JWT_SECRET": STRONG_SECRET,
+            "CORS_ORIGINS": "*"}))

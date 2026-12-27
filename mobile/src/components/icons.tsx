@@ -1,6 +1,8 @@
 /**
  * Custom SVG stroke icon set (24×24 grid, 1.8 stroke, round caps/joins).
  * Replaces every emoji/glyph icon in the app. No icon font, no emoji.
+ * Default colour is C.text (white on obsidian); on a lime fill pass
+ * C.onPrimary (black) — lime only ever carries black glyphs.
  */
 import React from 'react';
 import { Platform } from 'react-native';
@@ -60,6 +62,7 @@ const ICONS = {
   search: [{ c: [11, 11, 6.8] }, { d: 'm20.4 20.4-4.3-4.3' }],
   arrowLeft: [{ d: 'M20 12H4.4M10.2 5.8 4 12l6.2 6.2' }],
   arrowRight: [{ d: 'M4 12h15.6M13.8 5.8 20 12l-6.2 6.2' }],
+  arrowUpRight: [{ d: 'M6 18 18 6M9.5 6H18v8.5' }],
   lock: [{ r: [5, 10.8, 14, 9.6, 2] }, { d: 'M8.2 10.8V8a3.8 3.8 0 0 1 7.6 0v2.8' }, { c: [12, 15.6, 1.1] }],
   image: [{ r: [3.2, 5, 17.6, 14, 2] }, { c: [8.6, 10, 1.7] }, { d: 'm20.8 15.6-4.8-4.8-8.4 8.2' }],
   sync: [{ d: 'M20.2 12a8.2 8.2 0 1 1-2.4-5.8' }, { d: 'M20.4 3.4v4.2h-4.2' }],

@@ -156,10 +156,10 @@ describe('theme contrast (WCAG AA, normal text >= 4.5)', () => {
     ['muted on card', C.muted, C.card], ['muted on bg', C.muted, C.bg],
     ['faint on card', C.faint, C.card], ['faint on bg', C.faint, C.bg],
     ['primary on card', C.primary, C.card],
-    ['white on gradient start', '#FFFFFF', GRAD[0]], ['white on gradient end', '#FFFFFF', GRAD[1]],
+    ['black on gradient start', C.onPrimary, GRAD[0]], ['black on gradient end', C.onPrimary, GRAD[1]],
     ['okDark on okBg', C.okDark, C.okBg], ['ngDark on ngBg', C.ngDark, C.ngBg],
     ['amberDark on amberBg', C.amberDark, C.amberBg], ['orangeDark on card', C.orangeDark, C.card],
-    ['amberDark on card (grade B)', C.amberDark, C.card], ['teal on tint', C.teal, '#E6F7F3'],
+    ['amberDark on card (grade B)', C.amberDark, C.card], ['teal on card', C.teal, C.card],
   ])('%s', (_name, fg, bg) => expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5));
 });
 

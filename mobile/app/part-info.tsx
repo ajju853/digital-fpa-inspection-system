@@ -1,14 +1,14 @@
 /** Screen 9 — Part information → POST /inspections (Idempotency-Key) */
 import React, { useEffect, useState } from 'react';
-import { FlatList, Pressable, Text, View } from 'react-native';
+import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
 import { Checkpoint, Inspection, Part } from '../src/lib/types';
-import { Card, EmptyState, ErrorBox, Field, IconTile, PrimaryButton, Screen, SectionTitle, Skeleton } from '../src/components/ui';
+import { Card, EmptyState, ErrorBox, PrimaryButton, Screen, SectionTitle, Skeleton } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
-import { C, S } from '../src/theme';
+import { C, R, S } from '../src/theme';
 import { safeErrorMessage, validateBatchLot } from '../src/lib/validate';
 import { RepeatDefectWarningPanel } from '../src/components/repeat-defect-warning';
 import { KEYS, getJSON, setJSON } from '../src/lib/storage';
@@ -77,30 +77,50 @@ export default function PartInfo() {
   return (
     <Screen><FlatList data={parts} keyExtractor={(p) => p.id} contentContainerStyle={{ padding: S.md, paddingBottom: 120 }}
       ListHeaderComponent={<>
-        <Card style={{ marginBottom: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-          <IconTile name="gear" size={52} iconSize={26} radius={16} bg="#E6F7F3" color={C.teal} />
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: C.muted, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 }}>MACHINE</Text>
-            <Text style={{ color: C.text, fontSize: 19, fontWeight: '700', letterSpacing: -0.3, marginTop: 2 }} numberOfLines={2} ellipsizeMode="tail">{draft.machine.name}</Text>
-            <Text style={{ color: C.muted, marginTop: 1, lineHeight: 20 }} numberOfLines={2}>{draft.machine.code || ''}{(draft.machine.area?.name || draft.machine.area_name) ? ` · ${draft.machine.area?.name || draft.machine.area_name}` : ''}</Text>
+        {/* Selected-machine hero — acid-lime, black text, black check orb. */}
+        <View style={{ marginBottom: S.md, backgroundColor: C.primary, borderRadius: R.hero, padding: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 }}>SELECTED MACHINE</Text>
+            <Text style={{ color: C.onPrimary, fontSize: 21, fontWeight: '800', letterSpacing: -0.3, marginTop: 2, lineHeight: 26 }} numberOfLines={2} ellipsizeMode="tail">{draft.machine.code ? `${draft.machine.code} · ` : ''}{draft.machine.name}</Text>
+            {(draft.machine.area?.name || draft.machine.area_name) ? <Text style={{ color: C.onPrimary, opacity: 0.72, marginTop: 1, lineHeight: 20, fontWeight: '600' }} numberOfLines={2}>{draft.machine.area?.name || draft.machine.area_name}</Text> : null}
           </View>
-        </Card>
+          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Icon name="check" size={20} color={C.primary} strokeWidth={2.6} />
+          </View>
+        </View>
         <RepeatDefectWarningPanel machineId={draft.machine.id} machineCode={draft.machine.code}
           partId={draft.part?.id ?? null} partRevisionId={draft.revision?.id ?? null} />
         <SectionTitle style={{ marginBottom: S.sm }}>Select part</SectionTitle>
         {error ? <ErrorBox message={error} onRetry={loadParts} /> : null}
       </>}
       ListEmptyComponent={loading ? <><Skeleton height={72} /><Skeleton height={72} /></> : <EmptyState icon="box" title="No parts available" hint="Parts are managed by QE/QM on the web portal." />}
-      ListFooterComponent={<View style={{ marginTop: S.md }}>
-        <Field label="Batch / lot number" value={draft.batchLot} error={lotError}
-          onChangeText={(t: string) => setDraft({ ...draft, batchLot: t })} placeholder="e.g. LOT-2026-001" autoCapitalize="characters" />
-        <PrimaryButton title="Continue to barcode scan" icon="barcode" onPress={proceed} loading={busy} disabled={!draft.part || !draft.revision} />
+      ListFooterComponent={<View style={{ marginTop: S.md, backgroundColor: C.nested, borderRadius: R.hero, padding: S.md }}>
+        {/* White form card — selected part (real data) + batch/lot + lime CTA. */}
+        <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontWeight: '800', letterSpacing: 1.1 }}>PART NUMBER</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginTop: 4 }}>
+          <Text style={{ color: C.onNested, fontSize: 17, fontWeight: '800', fontVariant: ['tabular-nums'], flex: 1 }} numberOfLines={1} ellipsizeMode="tail">
+            {draft.part ? draft.part.part_number : 'Select a part above'}
+          </Text>
+          {draft.revision ? <View style={{ backgroundColor: C.obsidian, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
+            <Text maxFontSizeMultiplier={1.3} style={{ color: C.primary, fontSize: 11, fontWeight: '800' }}>Rev {draft.revision.revision_code}</Text>
+          </View> : null}
+        </View>
+        {draft.part ? <Text style={{ color: C.onNested, opacity: 0.72, marginTop: 2, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{draft.part.name}</Text> : null}
+        <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontWeight: '800', letterSpacing: 1.1, marginTop: S.md, marginBottom: 6 }}>BATCH / LOT NUMBER</Text>
+        <TextInput accessibilityLabel="Batch / lot number" value={draft.batchLot}
+          onChangeText={(t: string) => setDraft({ ...draft, batchLot: t })}
+          placeholder="e.g. LOT-2026-001" placeholderTextColor="rgba(18,20,18,0.45)" autoCapitalize="characters" autoCorrect={false}
+          style={{ backgroundColor: C.nested, borderWidth: 1.5, borderColor: lotError ? C.ng : 'rgba(18,20,18,0.18)', borderRadius: R.ctrl, color: C.onNested, fontSize: 16, fontVariant: ['tabular-nums'], paddingHorizontal: 16, minHeight: 56 }} />
+        {lotError ? <Text accessibilityLiveRegion="polite" style={{ color: C.ng, fontWeight: '700', fontSize: 13, marginTop: 5 }}>{lotError}</Text> : null}
+        <View style={{ marginTop: S.md }}>
+          <PrimaryButton title="Continue to barcode scan" icon="barcode" onPress={proceed} loading={busy} disabled={!draft.part || !draft.revision} />
+        </View>
       </View>}
       renderItem={({ item }) => {
         const selected = draft.part?.id === item.id;
         return (
           <Pressable accessibilityRole="button" accessibilityLabel={`Select part ${item.part_number}, ${item.name}`} accessibilityState={{ selected }} onPress={() => pickPart(item)}>
-            <Card style={{ marginBottom: S.sm, borderColor: selected ? C.primary : C.border, borderWidth: selected ? 1.5 : 1, backgroundColor: selected ? '#F5F9FF' : C.card }}>
+            <Card style={{ marginBottom: S.sm, borderColor: selected ? C.primary : C.border, borderWidth: selected ? 2 : 1, backgroundColor: C.card }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: selected ? C.primary : C.faint, alignItems: 'center', justifyContent: 'center' }}>
                   {selected ? <View style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: C.primary }} /> : null}
@@ -112,8 +132,8 @@ export default function PartInfo() {
               <View style={{ flexDirection: 'row', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
                 {(item.revisions ?? []).map((r) => (
                   <Pressable key={r.id} accessibilityRole="button" accessibilityLabel={`Select revision ${r.revision_code}${r.is_current ? ', current' : ''} for part ${item.part_number}`} accessibilityState={{ selected: draft.revision?.id === r.id }} onPress={() => setDraft({ ...draft, part: item, revision: r })}
-                    style={{ minHeight: 48, justifyContent: 'center', maxWidth: '100%', paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, backgroundColor: draft.revision?.id === r.id ? C.primary : C.surfaceMuted, borderColor: draft.revision?.id === r.id ? C.primary : C.border }}>
-                    <Text style={{ color: draft.revision?.id === r.id ? '#fff' : C.muted, fontWeight: '700', fontSize: 12, flexShrink: 1 }} numberOfLines={2}>
+                    style={{ minHeight: 48, justifyContent: 'center', maxWidth: '100%', paddingHorizontal: 14, borderRadius: R.pill, borderWidth: 1, backgroundColor: draft.revision?.id === r.id ? C.primary : C.surfaceMuted, borderColor: draft.revision?.id === r.id ? C.primary : C.border }}>
+                    <Text style={{ color: draft.revision?.id === r.id ? C.onPrimary : C.muted, fontWeight: '700', fontSize: 12, flexShrink: 1 }} numberOfLines={2}>
                       Rev {r.revision_code}{r.is_current ? ' · current' : ''}
                     </Text>
                   </Pressable>))}

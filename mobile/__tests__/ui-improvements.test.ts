@@ -102,10 +102,12 @@ describe('smaller buttons on alerts and empty states', () => {
     expect(ui).toContain('primarySmall: { minHeight: 44');
     expect(ui).toContain('ghostSmall: { minHeight: 44');
   });
-  it('empty-state action and alert actions use the small variant', () => {
+  it('empty-state action uses the small variant; alert ack is the black Obsidian CTA', () => {
     expect(read('src/components/ui.tsx')).toContain('<PrimaryButton size="small" title={actionTitle}');
     const alerts = read('app/alerts.tsx');
-    expect(alerts).toContain('<PrimaryButton size="small" title="Acknowledge alert"');
+    // Obsidian & Acid-Lime: black Acknowledge on the white severity card.
+    expect(alerts).toContain('accessibilityLabel="Acknowledge alert"');
+    expect(alerts).toContain("backgroundColor: '#14161A'");
     expect(alerts).toContain('<GhostButton size="small" title="Cancel"');
   });
 });

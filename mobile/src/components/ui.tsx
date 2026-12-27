@@ -31,12 +31,12 @@ export function Card({ children, style, onPress, accessibilityLabel, accessibili
       style={({ pressed }) => ({ flex: style?.flex, minHeight: 48, opacity: pressed ? 0.92 : 1, transform: [{ scale: pressed ? 0.988 : 1 }] })}>{inner}</Pressable>
   ) : inner;
 }
-/** Soft-tinted square tile holding an SVG icon — list rows, empty states, headers. */
-export function IconTile({ name, size = 46, iconSize = 23, bg = C.primaryTint, color = C.primary, radius = 14 }: {
+/** Circular orb holding an SVG icon — list rows, empty states, headers. */
+export function IconTile({ name, size = 46, iconSize = 23, bg = C.primaryTint, color = C.primary, radius }: {
   name: IconName; size?: number; iconSize?: number; bg?: string; color?: string; radius?: number;
 }) {
   return (
-    <View style={{ width: size, height: size, borderRadius: radius, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ width: size, height: size, borderRadius: radius ?? size / 2, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
       <Icon name={name} size={iconSize} color={color} />
     </View>
   );
@@ -60,13 +60,18 @@ export function PrimaryButton({ title, onPress, loading, disabled, danger, icon,
         transform: [{ scale: pressed ? 0.985 : 1 }],
         shadowColor: danger ? C.ng : C.primary, shadowOpacity: disabled ? 0 : 0.28,
         shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: disabled ? 0 : 4,
-        borderRadius: R.ctrl,
+        borderRadius: R.pill,
       })}>
       <LinearGradient colors={danger ? [...GRAD_DANGER] : [...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.primary, small ? styles.primarySmall : null]}>
-        {loading ? <ActivityIndicator color="#fff" /> : (
+        {loading ? <ActivityIndicator color={C.onPrimary} /> : (
           <>
-            {icon ? <Icon name={icon} size={small ? 17 : 20} color="#fff" strokeWidth={2} /> : null}
+            {icon ? <Icon name={icon} size={small ? 17 : 20} color={C.onPrimary} strokeWidth={2} /> : null}
             <Text style={[styles.primaryText, small ? { fontSize: 14 } : null]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
+            {!small ? (
+              <View style={styles.primaryOrb}>
+                <Icon name="arrowUpRight" size={17} color={danger ? C.ng : C.primary} strokeWidth={2.2} />
+              </View>
+            ) : null}
           </>
         )}
       </LinearGradient>
@@ -77,8 +82,8 @@ export function GhostButton({ title, onPress, icon, danger, size = 'default' }: 
   const small = size === 'small';
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
-      style={({ pressed }) => [styles.ghost, small ? styles.ghostSmall : null, { opacity: pressed ? 0.75 : 1, backgroundColor: pressed ? C.surfaceMuted : C.card }]}>
-      {icon ? <Icon name={icon} size={small ? 16 : 19} color={danger ? C.ngDark : C.primary} /> : null}
+      style={({ pressed }) => [styles.ghost, small ? styles.ghostSmall : null, danger ? styles.ghostDanger : null, { opacity: pressed ? 0.75 : 1, backgroundColor: pressed ? C.surfaceMuted : C.card }]}>
+      {icon ? <Icon name={icon} size={small ? 16 : 19} color={danger ? C.ng : C.primary} /> : null}
       <Text style={[styles.ghostText, small ? { fontSize: 13.5 } : null, danger ? { color: C.ngDark } : null]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
     </Pressable>
   );
@@ -88,7 +93,7 @@ export function Field({ label, error, ...props }: any) {
   return (
     <View style={{ marginBottom: S.md }}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput placeholderTextColor={C.faint} accessibilityLabel={label}
+      <TextInput placeholderTextColor="#5A6577" accessibilityLabel={label}
         onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
         onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
         style={[styles.input, focused ? styles.inputFocused : null, error ? { borderColor: C.ng } : null,
@@ -108,7 +113,7 @@ export function PasswordField({ label, rules, hint, ...props }: { label: string;
     <View style={{ marginBottom: S.md }}>
       <Text style={styles.label}>{label}</Text>
       <View>
-        <TextInput placeholderTextColor={C.faint} accessibilityLabel={label}
+        <TextInput placeholderTextColor="#5A6577" accessibilityLabel={label}
           secureTextEntry={!show} autoCapitalize="none" autoCorrect={false}
           onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
           onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
@@ -121,7 +126,7 @@ export function PasswordField({ label, rules, hint, ...props }: { label: string;
             position: 'absolute', right: 6, top: 4, width: 48, height: 48, borderRadius: 12,
             alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1,
           })}>
-          <Icon name={show ? 'eyeOff' : 'eye'} size={21} color={show ? C.primary : C.muted} />
+          <Icon name={show ? 'eyeOff' : 'eye'} size={21} color={show ? '#4D7C0F' : '#5A6577'} />
         </Pressable>
       </View>
       {hint ? <Text style={{ color: C.muted, fontSize: 12.5, marginTop: 5 }}>{hint}</Text> : null}
@@ -173,18 +178,19 @@ export function ProgressRing({ done, total, size = 118, dark }: { done: number; 
       <Svg width={size} height={size} style={{ position: 'absolute', transform: [{ rotate: '-90deg' }] }}>
         <Defs>
           <SvgGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0" stopColor={dark ? '#38BDF8' : C.primary} />
-            <Stop offset="1" stopColor={dark ? '#2DD4BF' : C.primaryDeep} />
+            {/* dark = sitting on the lime hero, so the ring is obsidian→OK green */}
+            <Stop offset="0" stopColor={dark ? C.obsidian : C.primary} />
+            <Stop offset="1" stopColor={C.ok} />
           </SvgGradient>
         </Defs>
-        <Circle cx={size / 2} cy={size / 2} r={r} stroke={dark ? 'rgba(255,255,255,0.16)' : C.border} strokeWidth={11} fill="none" />
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke={dark ? 'rgba(18,20,18,0.18)' : C.border} strokeWidth={11} fill="none" />
         <Circle cx={size / 2} cy={size / 2} r={r} stroke="url(#ringGrad)" strokeWidth={11} fill="none" strokeLinecap="round"
           strokeDasharray={`${circ}`} strokeDashoffset={circ * (1 - pct)} />
       </Svg>
-      <Text style={{ color: dark ? '#fff' : C.text, fontSize: 26, fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
-        {done}<Text style={{ color: dark ? 'rgba(255,255,255,0.65)' : C.muted, fontSize: 15 }}>/{total}</Text>
+      <Text style={{ color: dark ? C.onPrimary : C.text, fontSize: 26, fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
+        {done}<Text style={{ color: dark ? 'rgba(18,20,18,0.68)' : C.muted, fontSize: 15 }}>/{total}</Text>
       </Text>
-      <Text style={{ color: dark ? 'rgba(255,255,255,0.65)' : C.muted, fontSize: 11, fontWeight: '600' }}>completed</Text>
+      <Text style={{ color: dark ? 'rgba(18,20,18,0.68)' : C.muted, fontSize: 11, fontWeight: '600' }}>completed</Text>
     </View>
   );
 }
@@ -219,7 +225,7 @@ export function EmptyState({ icon = 'clipboard', title, hint, actionTitle, onAct
 }) {
   return (
     <View style={[{ alignItems: 'center', padding: S.lg }, style]}>
-      <IconTile name={icon} size={68} iconSize={32} radius={22} />
+      <IconTile name={icon} size={68} iconSize={32} />
       <Text style={{ color: C.text, fontSize: 17, fontWeight: '700', letterSpacing: -0.2, textAlign: 'center', marginTop: S.md, maxWidth: 340, lineHeight: 22 }}>{title}</Text>
       {hint ? <Text style={{ color: C.muted, textAlign: 'center', marginTop: 6, lineHeight: 20, maxWidth: 340 }}>{hint}</Text> : null}
       {actionTitle && onAction ? <View style={{ marginTop: S.md, alignSelf: 'center', width: '100%', minWidth: 180, maxWidth: 280 }}><PrimaryButton size="small" title={actionTitle} onPress={onAction} /></View> : null}
@@ -231,7 +237,7 @@ export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () =
     <View accessible accessibilityLabel={`Error: ${message}`}
       style={{ backgroundColor: C.ngBg, borderRadius: R.card, padding: S.md, marginBottom: S.md }}>
       <View style={{ flexDirection: 'row', gap: S.sm, alignItems: 'flex-start' }}>
-        <Icon name="alert" size={20} color={C.ngDark} />
+        <Icon name="alert" size={20} color={C.ng} />
         <Text style={{ color: C.ngDark, fontWeight: '700', flex: 1, lineHeight: 20 }}>{message}</Text>
       </View>
       {onRetry ? <View style={{ marginTop: S.sm, alignSelf: 'flex-start' }}><GhostButton size="small" title="Retry" icon="sync" onPress={onRetry} /></View> : null}
@@ -242,7 +248,7 @@ export function OfflineBanner({ queued }: { queued: number }) {
   if (!queued) return null;
   return (
     <View style={styles.offline} accessible accessibilityLiveRegion="polite" accessibilityLabel={`${queued} item(s) pending sync — not approved until server confirms`}>
-      <Icon name="wifiOff" size={17} color={C.amberDark} />
+      <Icon name="wifiOff" size={17} color={C.amber} />
       <Text style={{ color: C.amberDark, fontWeight: '700', fontSize: 13, flex: 1 }}>
         {queued} item(s) pending sync — not approved until server confirms
       </Text>
@@ -253,11 +259,10 @@ export function ShieldLogo({ size = 64 }: { size?: number }) {
   return (
     <LinearGradient colors={[...GRAD_HERO]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
       style={{
-        width: size, height: size, borderRadius: size * 0.3, alignItems: 'center', justifyContent: 'center',
-        borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)',
-        shadowColor: '#07182E', shadowOpacity: 0.35, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 6,
+        width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center',
+        shadowColor: C.primary, shadowOpacity: 0.3, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 6,
       }}>
-      <Icon name="shieldCheck" size={size * 0.54} color="#fff" strokeWidth={1.7} />
+      <Icon name="shieldCheck" size={size * 0.54} color={C.onPrimary} strokeWidth={1.7} />
     </LinearGradient>
   );
 }
@@ -269,22 +274,28 @@ const styles = StyleSheet.create({
   },
   sectionTitle: { color: C.text, fontSize: 18, fontWeight: '700', letterSpacing: -0.3, lineHeight: 23, flexShrink: 1 },
   primary: {
-    minHeight: 58, borderRadius: R.ctrl, alignItems: 'center', justifyContent: 'center',
-    paddingHorizontal: S.lg, flexDirection: 'row', gap: 8,
+    minHeight: 58, borderRadius: R.pill, alignItems: 'center', justifyContent: 'center',
+    paddingLeft: S.lg, paddingRight: 9, flexDirection: 'row', gap: 8,
   },
-  primaryText: { color: '#fff', fontSize: 16, fontWeight: '700', letterSpacing: 0.1, flexShrink: 1, textAlign: 'center' },
+  primaryText: { color: C.onPrimary, fontSize: 16, fontWeight: '700', letterSpacing: 0.1, flexShrink: 1, textAlign: 'center' },
+  primaryOrb: {
+    width: 40, height: 40, borderRadius: 20, backgroundColor: C.obsidian,
+    alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+  },
   ghost: {
-    minHeight: 58, borderRadius: R.ctrl, borderWidth: 1, borderColor: C.border,
+    minHeight: 58, borderRadius: R.pill, borderWidth: 1, borderColor: C.border,
     alignItems: 'center', justifyContent: 'center', paddingHorizontal: S.lg,
     flexDirection: 'row', gap: 8,
   },
+  ghostDanger: { borderColor: C.ng },
   ghostText: { color: C.text, fontSize: 15, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
-  primarySmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: 13 },
-  ghostSmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: 13 },
+  primarySmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: R.pill },
+  ghostSmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: R.pill },
   label: { color: C.muted, fontSize: 12, fontWeight: '600', marginBottom: 6, letterSpacing: 0.8, textTransform: 'uppercase', lineHeight: 16 },
+  // White nested-card input: white fill, obsidian text (18.5:1).
   input: {
-    backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.ctrl,
-    color: C.text, fontSize: 16, paddingHorizontal: 16, minHeight: 56,
+    backgroundColor: C.nested, borderWidth: 1.5, borderColor: C.nested, borderRadius: R.ctrl,
+    color: C.onNested, fontSize: 16, paddingHorizontal: 16, minHeight: 56,
   },
   inputFocused: { borderColor: C.primary, borderWidth: 1.5 },
   error: { color: C.ngDark, fontSize: 13, fontWeight: '600', marginTop: 5 },
@@ -302,7 +313,7 @@ const styles = StyleSheet.create({
   },
   skeletonBar: { height: 12, borderRadius: 6, backgroundColor: C.card2 },
   offline: {
-    backgroundColor: C.amberBg, borderBottomWidth: 1, borderColor: '#FEDF89',
+    backgroundColor: C.amberBg, borderBottomWidth: 1, borderColor: 'rgba(251,191,36,0.4)',
     paddingHorizontal: S.md, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8,
   },
 });

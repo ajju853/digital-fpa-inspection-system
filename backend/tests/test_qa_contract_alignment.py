@@ -200,8 +200,10 @@ def test_mobile_camera_scan_source_accepted(client, tokens):
                    headers=auth(tokens, "inspector01"), json={
                        "barcodes": [{"barcode_type": "INTERNAL",
                                      "value": value,
-                                     "scan_source": "CAMERA"}]})
+                                     "scan_source": "CAMERA"}],
+                       "expected_version": insp["version"]})
     assert r.status_code == 200, r.text
+    version = r.json()["version"]
     stored = next(b for b in r.json()["barcodes"] if b["value"] == value)
     assert stored["scan_source"] == "SCAN"
     # A truly invalid enum is 422 and commits nothing (no poisoned row):
@@ -211,7 +213,8 @@ def test_mobile_camera_scan_source_accepted(client, tokens):
                    headers=auth(tokens, "inspector01"), json={
                        "barcodes": [{"barcode_type": "EXTERNAL",
                                      "value": bad_value,
-                                     "scan_source": "TELEPATHY"}]})
+                                     "scan_source": "TELEPATHY"}],
+                       "expected_version": version})
     assert r.status_code == 422, r.text
     detail = client.get(f"/api/v1/inspections/{insp['id']}",
                         headers=auth(tokens, "inspector01"))

@@ -1,12 +1,14 @@
-/** Screen 7 — Machine selection with search */
+/** Screen 7 — Machine selection with search.
+ * Obsidian Lime: dark search pill, lime Scan QR CTA (black text),
+ * grouped charcoal rows with real status pills. */
 import React, { useCallback, useMemo, useState } from 'react';
-import { FlatList, RefreshControl, Text, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { api } from '../src/lib/api';
 import { useApp, newId, newIdempotencyKey } from '../src/lib/store';
 import { newUuid } from '../src/lib/offlineSync';
 import { Inspection, Machine } from '../src/lib/types';
-import { Card, EmptyState, ErrorBox, Field, GhostButton, IconTile, Screen, Skeleton, StatusPill } from '../src/components/ui';
+import { EmptyState, ErrorBox, Screen, Skeleton, StatusPill } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
@@ -66,37 +68,74 @@ export default function Machines() {
     <Screen><FlatList data={filtered} keyExtractor={(m) => m.id} contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
       ListHeaderComponent={<>
-        {/* Header already says "Machines" — body shows only the area. */}
-        {areaName ? <Text style={{ color: C.text, fontSize: 20, lineHeight: 25, fontWeight: '700', letterSpacing: -0.4, marginBottom: 2 }}>{areaName}</Text> : null}
-        <Text style={{ color: C.muted, marginBottom: S.md }}>Tap a machine, or scan its QR label.</Text>
-        <Field label="Search" value={q} onChangeText={setQ} placeholder="Machine name or code…" />
-        <View style={{ marginBottom: S.md }}><GhostButton title="Scan machine QR instead" icon="qr" onPress={() => router.push('/scan-qr')} /></View>
+        {/* Stack header says "Machines" — body title is the area, with a
+            lime-ring count of the real (filtered) machine list. */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, marginBottom: S.md }}>
+          <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, lineHeight: 27, fontWeight: '800', letterSpacing: -0.4, flex: 1 }} numberOfLines={2}>
+            {areaName || 'All machines'}
+          </Text>
+          <View accessible accessibilityLabel={`${filtered.length} machines shown`}
+            style={{ width: 48, height: 48, borderRadius: 24, borderWidth: 2.5, borderColor: C.primary, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{filtered.length}</Text>
+          </View>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 16, minHeight: 52, marginBottom: S.sm }}>
+          <Icon name="search" size={19} color={C.muted} strokeWidth={2} />
+          <TextInput accessibilityLabel="Search machines by name or code" value={q} onChangeText={setQ}
+            placeholder="Search code or name…" placeholderTextColor={C.faint}
+            autoCapitalize="none" autoCorrect={false} returnKeyType="search"
+            style={{ flex: 1, color: C.text, fontSize: 15.5, minHeight: 48, paddingVertical: 0 }} />
+          {q ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQ('')}
+              style={({ pressed }) => ({ minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center', marginRight: -12, opacity: pressed ? 0.8 : 1 })}>
+              <Icon name="x" size={18} color={C.muted} strokeWidth={2.2} />
+            </Pressable>) : null}
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={() => router.push('/scan-qr')}
+          style={({ pressed }) => ({ minHeight: 56, borderRadius: 999, backgroundColor: C.primary, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 20, paddingRight: 8, marginBottom: S.md, opacity: pressed ? 0.9 : 1 })}>
+          <Icon name="qr" size={22} color={C.onPrimary} strokeWidth={2.1} />
+          <Text style={{ color: C.onPrimary, fontSize: 16, fontWeight: '800', flex: 1 }}>Scan machine QR</Text>
+          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="arrowRight" size={18} color={C.primary} strokeWidth={2.4} />
+          </View>
+        </Pressable>
         {error ? <ErrorBox message={error} onRetry={load} /> : null}
       </>}
       ListEmptyComponent={loading ? <><Skeleton height={76} /><Skeleton height={76} /></> : <EmptyState icon="factory" title="No machines found" hint="Try another search or area." actionTitle="Retry" onAction={load} />}
-      renderItem={({ item }) => {
+      renderItem={({ item, index }) => {
         const fpa = machineFpaStatus(item.id, latestByMachine);
+        const first = index === 0; const last = index === filtered.length - 1;
         return (
-        <Card accessibilityLabel={`Select machine ${item.name}${item.code ? `, code ${item.code}` : ''}${fpa.status ? `, ${fpa.caption} FPA ${fpa.status.replace(/_/g, ' ')}` : ''}`} onPress={() => pick(item)} style={{ marginBottom: S.sm }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-            <IconTile name="factory" size={48} iconSize={24} radius={15} bg="#E6F7F3" color={C.teal} />
-            <View style={{ flex: 1 }}>
-              {/* Code prominent; full machine name wraps below it
-                  (never 1-line truncated) with the whole row width. */}
-              <Text style={{ color: C.text, fontSize: 20, fontWeight: '700', letterSpacing: -0.3, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{item.code || item.name}</Text>
-              <Text style={{ color: C.muted, fontSize: 14.5, lineHeight: 19, fontWeight: '600', marginTop: 2 }}>
-                {item.code ? item.name : (item.area?.name || item.area_name || '')}
-              </Text>
+        <Pressable accessibilityRole="button"
+          accessibilityLabel={`Select machine ${item.name}${item.code ? `, code ${item.code}` : ''}${fpa.status ? `, ${fpa.caption} FPA ${fpa.status.replace(/_/g, ' ')}` : ''}`}
+          onPress={() => pick(item)}
+          style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
+          <View style={{
+            backgroundColor: C.card, borderWidth: 1, borderColor: C.border,
+            borderTopWidth: first ? 1 : 0, borderBottomWidth: last ? 1 : 0,
+            borderTopLeftRadius: first ? 24 : 0, borderTopRightRadius: first ? 24 : 0,
+            borderBottomLeftRadius: last ? 24 : 0, borderBottomRightRadius: last ? 24 : 0,
+            paddingHorizontal: S.md, paddingVertical: 14, minHeight: 48,
+          }}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.md }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                {/* Code prominent; full machine name wraps below it
+                    (never 1-line truncated) with the whole row width. */}
+                <Text style={{ color: C.text, fontSize: 20, fontWeight: '800', letterSpacing: -0.3, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{item.code || item.name}</Text>
+                <Text style={{ color: C.muted, fontSize: 13.5, lineHeight: 18, fontWeight: '600', marginTop: 2 }} numberOfLines={2}>
+                  {item.code ? item.name : (item.area?.name || item.area_name || '')}
+                </Text>
+              </View>
+              <View style={{ alignItems: 'flex-end', gap: 5, flexShrink: 0 }}>
+                {fpa.status ? <StatusPill status={fpa.status} /> : null}
+                <Text style={{ color: fpa.kind === 'today' ? C.primary : C.faint, fontSize: 12, fontWeight: '800' }}>
+                  {statusKnown ? fpa.caption : 'FPA status unavailable'}
+                </Text>
+              </View>
             </View>
-            <Icon name="chevronRight" size={21} color={C.faint} />
+            {!last ? <View style={{ position: 'absolute', bottom: 0, left: S.md, right: S.md, height: 1, backgroundColor: C.border }} /> : null}
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginTop: S.sm, flexWrap: 'wrap' }}>
-            {fpa.status ? <StatusPill status={fpa.status} /> : null}
-            <Text style={{ color: fpa.kind === 'today' ? C.primaryDeep : C.faint, fontSize: 12, fontWeight: '800' }}>
-              {statusKnown ? fpa.caption : 'FPA status unavailable'}
-            </Text>
-          </View>
-        </Card>);
+        </Pressable>);
       }} /></Screen>
   );
 }

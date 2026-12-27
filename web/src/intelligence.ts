@@ -197,10 +197,10 @@ export function healthCategoryLabel(category: string): string {
 
 /** Bar colour for a 0–100 health score; null (insufficient data) is neutral. */
 export function scoreColor(score: number | null): string {
-  if (score === null || Number.isNaN(score)) return '#8496AD';
-  if (score >= 75) return '#079455';
-  if (score >= 60) return '#DC8A03';
-  return '#E5484D';
+  if (score === null || Number.isNaN(score)) return '#8A8F8A';
+  if (score >= 75) return '#16A34A';
+  if (score >= 60) return '#FBBF24';
+  return '#FF3B30';
 }
 
 /** Clamped 0–100 bar width %. Null score → 0 (never shown as healthy). */

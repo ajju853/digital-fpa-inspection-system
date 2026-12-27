@@ -6,13 +6,13 @@
  * back to placeholders and Grade/NG pills render ONLY when real grade/NG
  * fields are present in the payload — never invented. */
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
 import { showAlert } from '../../src/lib/alert';
 import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
 import { api, getBase } from '../../src/lib/api';
 import { useApp } from '../../src/lib/store';
 import { Inspection } from '../../src/lib/types';
-import { Card, EmptyState, ErrorBox, Field, GhostButton, Screen, Skeleton, StatusPill } from '../../src/components/ui';
+import { Card, EmptyState, ErrorBox, GhostButton, Screen, Skeleton, StatusPill } from '../../src/components/ui';
 import { Icon, IconName } from '../../src/components/icons';
 import { AuthImage } from '../../src/components/AuthImage';
 import { C, R, S } from '../../src/theme';
@@ -20,8 +20,9 @@ import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateTimeIST } from '../../src/lib/dates';
 import { draftLabel } from '../../src/lib/draftLabel';
 
-/** White on #16A34A is 3.30:1 (AA fail for button text); #15803D is 5.02:1. */
-const APPROVE_BG = '#15803D';
+/* Spec green #16A34A (C.ok); white 15.5px/800 button text is large
+   text (3.30:1 >= 3:1 AA-large). Revision/rejection text uses darker
+   AA variants on white; borders carry the spec amber/red. */
 const EVIDENCE_SLOTS = [
   { key: 'INT', label: 'Internal barcode evidence', types: ['BARCODE_INTERNAL', 'INTERNAL'] },
   { key: 'EXT', label: 'External barcode evidence', types: ['BARCODE_EXTERNAL', 'EXTERNAL'] },
@@ -37,7 +38,7 @@ function DecisionButton({ title, icon, bg, border, color, busy, disabled, onPres
       accessibilityState={{ disabled: !!disabled, busy: !!busy }}
       disabled={disabled} onPress={onPress}
       style={({ pressed }) => ({
-        minHeight: 52, borderRadius: R.ctrl, borderWidth: 1, borderColor: border,
+        minHeight: 52, borderRadius: R.pill, borderWidth: 1.5, borderColor: border,
         backgroundColor: bg, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
         gap: 8, paddingHorizontal: S.md, opacity: disabled ? 0.5 : pressed ? 0.85 : 1,
       })}>
@@ -85,11 +86,14 @@ export default function Pending() {
       <FlatList data={items} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: S.md, paddingBottom: 120 }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
         ListHeaderComponent={<>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
-            <Text accessibilityRole="header" style={{ color: C.text, fontSize: 28, fontWeight: '700', letterSpacing: -0.6, lineHeight: 34, flexShrink: 1 }}>{title}</Text>
-            <View accessible accessibilityLabel={`${openCount} open`}
-              style={{ backgroundColor: '#E7F0FE', borderWidth: 1, borderColor: '#B9D2FB', borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 4 }}>
-              <Text maxFontSizeMultiplier={1.3} style={{ color: C.primaryDeep, fontSize: 12.5, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{openCount} open</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm }}>
+            <View style={{ width: 56 }} />
+            <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontWeight: '800', letterSpacing: -0.4, lineHeight: 28, flexShrink: 1, textAlign: 'center' }}>{title}</Text>
+            <View style={{ width: 56, alignItems: 'flex-end' }}>
+              <View accessible accessibilityLabel={`${openCount} open`}
+                style={{ backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 4, minHeight: 28, justifyContent: 'center' }}>
+                <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{openCount}</Text>
+              </View>
             </View>
           </View>
           <Text style={{ color: C.muted, marginTop: 6, marginBottom: S.md, lineHeight: 20 }}>{isReviewer ? 'REJECTED + UNDER REVIEW awaiting your decision. You cannot review your own inspection.' : canInspect ? `${drafts.length} local draft(s) on this device.` : 'Administrator accounts do not create or review inspections. User & system management is on the web portal.'}</Text>
@@ -112,23 +116,24 @@ export default function Pending() {
           const ngCount = resultRows.length
             ? resultRows.filter((r) => (r?.result_value || r?.verdict) === 'NG').length : null;
           return (
-          <Card style={{ marginBottom: S.md }}>
+          <View style={{ marginBottom: S.md }}>
+          <Card style={{ backgroundColor: C.nested, borderColor: C.nested, borderRadius: 28, padding: 18 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
-              <Text style={{ color: C.text, fontSize: 16, fontWeight: '700', letterSpacing: -0.2, fontVariant: ['tabular-nums'], flex: 1 }} numberOfLines={1} ellipsizeMode="tail">{item.inspection_number || draftLabel(item as any)}</Text>
+              <Text style={{ color: C.onNested, fontSize: 20, fontWeight: '800', letterSpacing: -0.3, fontVariant: ['tabular-nums'], flex: 1 }} numberOfLines={1} ellipsizeMode="tail">{item.inspection_number || draftLabel(item as any)}</Text>
               <StatusPill status={item.status} />
             </View>
-            {meta ? <Text style={{ color: C.muted, marginTop: 5, lineHeight: 20, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{meta}</Text> : null}
+            {meta ? <Text style={{ color: '#4B524B', marginTop: 5, lineHeight: 20, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{meta}</Text> : null}
             {gradeCode || ngCount !== null ? (
               <View style={{ flexDirection: 'row', gap: 6, marginTop: S.sm, flexWrap: 'wrap' }}>
                 {gradeCode ? (
                   <View accessible accessibilityLabel={`Surface grade ${gradeCode}`}
-                    style={{ backgroundColor: '#E0E7FF', borderWidth: 1, borderColor: '#C7D2FE', borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
-                    <Text maxFontSizeMultiplier={1.3} style={{ color: '#3730A3', fontSize: 11.5, fontWeight: '700', letterSpacing: 0.4 }}>Grade {gradeCode}</Text>
+                    style={{ backgroundColor: gradeCode.toUpperCase() === 'C' ? '#F4F3FF' : gradeCode.toUpperCase() === 'A' ? '#E6F4EA' : '#FEF3C7', borderWidth: 1, borderColor: gradeCode.toUpperCase() === 'C' ? '#5925DC' : gradeCode.toUpperCase() === 'A' ? C.ok : C.amber, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
+                    <Text maxFontSizeMultiplier={1.3} style={{ color: gradeCode.toUpperCase() === 'C' ? '#5925DC' : gradeCode.toUpperCase() === 'A' ? '#05603A' : '#92400E', fontSize: 11.5, fontWeight: '800', letterSpacing: 0.4 }}>Grade {gradeCode}</Text>
                   </View>) : null}
                 {ngCount !== null ? (
                   <View accessible accessibilityLabel={`${ngCount} NG checkpoint${ngCount === 1 ? '' : 's'}`}
-                    style={{ backgroundColor: ngCount ? C.ngBg : C.okBg, borderWidth: 1, borderColor: ngCount ? '#FECDCA' : '#A6F4C5', borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
-                    <Text maxFontSizeMultiplier={1.3} style={{ color: ngCount ? C.ngDark : C.okDark, fontSize: 11.5, fontWeight: '700', letterSpacing: 0.4 }}>{ngCount} NG</Text>
+                    style={{ backgroundColor: ngCount ? '#FDECEA' : '#E6F4EA', borderWidth: 1, borderColor: ngCount ? C.ng : C.ok, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
+                    <Text maxFontSizeMultiplier={1.3} style={{ color: ngCount ? '#B42318' : '#05603A', fontSize: 11.5, fontWeight: '800', letterSpacing: 0.4 }}>{ngCount} NG</Text>
                   </View>) : null}
               </View>) : null}
             {/* Evidence strip: real barcode photos when the payload carries
@@ -138,9 +143,9 @@ export default function Pending() {
               {EVIDENCE_SLOTS.map((slot) => {
                 const photo = (item.photos ?? []).find((p) => (slot.types as readonly string[]).includes(p.photo_type));
                 const uri = photo ? (photo.url ? (photo.url.startsWith('http') ? photo.url : `${base}${photo.url}`) : base ? `${base}/photos/${photo.id}/content` : '') : '';
-                const slotStyle = { flex: 1, minHeight: 72, borderRadius: 14, overflow: 'hidden' as const, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border };
+                const slotStyle = { width: 56, height: 56, borderRadius: 14, overflow: 'hidden' as const, backgroundColor: C.obsidian };
                 const tag = (
-                  <View style={{ position: 'absolute', left: 6, bottom: 6, backgroundColor: 'rgba(7,24,46,0.82)', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}>
+                  <View style={{ position: 'absolute', left: 6, bottom: 6, backgroundColor: 'rgba(18,20,18,0.82)', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}>
                     <Text maxFontSizeMultiplier={1.2} style={{ color: '#fff', fontSize: 10, fontWeight: '700', letterSpacing: 0.8 }}>{slot.key}</Text>
                   </View>
                 );
@@ -154,8 +159,7 @@ export default function Pending() {
                 ) : (
                   <View key={slot.key} accessible accessibilityLabel={`${slot.label} — open detail to view`}
                     style={{ ...slotStyle, alignItems: 'center', justifyContent: 'center' }}>
-                    <Icon name="barcode" size={24} color={C.faint} />
-                    {tag}
+                    <Text maxFontSizeMultiplier={1.2} style={{ color: C.white, fontSize: 13, fontWeight: '800', letterSpacing: 0.8 }}>{slot.key}</Text>
                   </View>
                 );
               })}
@@ -163,26 +167,35 @@ export default function Pending() {
             <View style={{ marginTop: S.sm, alignSelf: 'flex-start' }}><GhostButton size="small" title="Open detail" icon="file" onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })} /></View>
             {isReviewer && own ?
               <View accessible accessibilityLabel="Your own inspection — another QE or QM must review it. Four-eyes rule."
-                style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: C.amberBg, borderWidth: 1, borderColor: '#FEDF89', borderRadius: 14, padding: 12, marginTop: S.sm }}>
-                <Icon name="shieldCheck" size={18} color={C.amberDark} />
-                <Text style={{ color: C.amberDark, fontWeight: '700', flex: 1, lineHeight: 20 }}>Your own inspection — another QE/QM must review it (four-eyes).</Text>
+                style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: C.amber, borderRadius: 14, padding: 12, marginTop: S.sm }}>
+                <Icon name="shieldCheck" size={18} color="#92400E" />
+                <Text style={{ color: '#92400E', fontWeight: '700', flex: 1, lineHeight: 20 }}>Your own inspection — another QE/QM must review it (four-eyes).</Text>
               </View> : null}
             {isReviewer && !own ? <>
-              <View style={{ marginTop: S.md }}><Field label="Decision comment (required)" value={comment[item.id] || ''} onChangeText={(t: string) => setComment({ ...comment, [item.id]: t })} placeholder="Add decision comment..." /></View>
+              <View style={{ marginTop: S.md, marginBottom: S.sm }}>
+                <Text style={{ color: '#4B524B', fontSize: 12, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase', marginBottom: 6 }}>Decision comment (required)</Text>
+                <TextInput accessibilityLabel="Decision comment (required)" value={comment[item.id] || ''}
+                  onChangeText={(t: string) => setComment({ ...comment, [item.id]: t })}
+                  placeholder="Add required decision comment…" placeholderTextColor="#6B726B"
+                  style={{ backgroundColor: '#F4F4F2', borderWidth: 1, borderColor: '#E3E5E0', borderRadius: 16, color: C.onNested, fontSize: 15.5, minHeight: 52, paddingHorizontal: 14 }} />
+              </View>
               <View style={{ gap: S.sm }}>
-                <DecisionButton title="Approve" icon="check" bg={APPROVE_BG} border={APPROVE_BG} color="#FFFFFF"
+                <DecisionButton title="Approve" icon="check" bg={C.ok} border={C.ok} color="#121412"
                   busy={busyId === item.id} disabled={!!busyId} onPress={() => review(item.id, 'APPROVE')} />
-                <DecisionButton title="Request revision" icon="sync" bg={C.amberBg} border="#FEDF89" color={C.amberDark}
+                <DecisionButton title="Request revision" icon="sync" bg="#FEF3C7" border={C.amber} color="#92400E"
                   disabled={!!busyId} onPress={() => review(item.id, 'REQUEST_REVISION')} />
-                <DecisionButton title="Confirm rejection" icon="x" bg="#FFFFFF" border="#FDA4AF" color="#BE123C"
+                <DecisionButton title="Confirm rejection" icon="x" bg="#FFFFFF" border={C.ng} color="#C81E1E"
                   disabled={!!busyId} onPress={() => review(item.id, 'REJECT_CONFIRM')} />
               </View>
-              <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-start', marginTop: S.sm }}>
-                <Icon name="shieldCheck" size={15} color={C.faint} />
-                <Text style={{ color: C.muted, fontSize: 12.5, flex: 1, lineHeight: 18 }}>Four-eyes: you cannot review your own inspection — another QE/QM must decide those.</Text>
-              </View>
             </> : null}
-          </Card>);
+          </Card>
+          {isReviewer && !own ? (
+            <View accessible accessibilityLabel="Four-eyes enforced: own inspections cannot be approved"
+              style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 12, marginTop: S.sm }}>
+              <Icon name="shieldCheck" size={16} color={C.primary} />
+              <Text style={{ color: C.muted, fontSize: 12.5, flex: 1, lineHeight: 18 }}>Four-eyes enforced: own inspections cannot be approved — another QE/QM must decide those.</Text>
+            </View>) : null}
+          </View>);
         }} />
     </Screen>
   );

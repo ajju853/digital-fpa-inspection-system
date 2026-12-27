@@ -629,7 +629,12 @@ _PROTECTED = sorted(openapi_operations() - PUBLIC_ROUTES)
                          ids=[f"{m} {p}" for m, p in _PROTECTED])
 def test_unauthenticated_returns_401_envelope(client, method, path):
     resp = client.request(method, concrete(path))
-    assert_error(resp, 401, "UNAUTHENTICATED")
+    if path == "/api/v1/photos/{photo_id}/content":
+        # SEC-FPA-026: signed-URL route; unsigned + unauthenticated +
+        # nonexistent photo -> 404 envelope (no existence oracle).
+        assert_error(resp, 404, "NOT_FOUND")
+    else:
+        assert_error(resp, 401, "UNAUTHENTICATED")
 
 
 @pytest.mark.parametrize("method,path", sorted(PUBLIC_ROUTES),
@@ -1515,6 +1520,21 @@ def test_review_queue_review_close_revisions_shape(client, tokens):
                                  "CANCELLED"}
         assert_iso(rev["created_at"], "revision.created_at")
 
+    # SEC-FPA-019: disposition of the original is blocked while its
+    # correction revision is open.
+    assert_error(client.post(
+        f"/api/v1/inspections/{insp['id']}/reviews",
+        headers=auth(tokens, "qe01"),
+        json={"action": "APPROVE", "comment": "contract: too soon"}),
+        409, "CONFLICT")
+
+    # Approve + close shape on a fresh submitted inspection.
+    insp = make_draft(client, tokens)
+    version, _ = complete_draft(client, tokens, insp, grade_code="B")
+    assert_ok(client.post(
+        f"/api/v1/inspections/{insp['id']}/submit",
+        headers=auth(tokens, "inspector01"),
+        json={"expected_version": version}))
     approved = assert_ok(client.post(
         f"/api/v1/inspections/{insp['id']}/reviews",
         headers=auth(tokens, "qe01"),
@@ -1536,7 +1556,7 @@ def test_review_queue_review_close_revisions_shape(client, tokens):
     assert_inspection_out(detail, "closed inspection")
     assert detail["status"] == "CLOSED"
     assert {r["action"] for r in detail["reviews"]} >= {
-        "REQUEST_REVISION", "APPROVE", "CLOSE"}
+        "APPROVE", "CLOSE"}
 
 
 @contract_case("POST", "/api/v1/inspections/{inspection_id}/photos")
@@ -1584,7 +1604,17 @@ def test_photo_lifecycle_shape(client, tokens):
         f"/api/v1/photos/{created['id']}/download-url",
         headers=auth(tokens, "qe01"))).json()
     assert_download_url(url_body, "photo download-url")
-    assert url_body["url"] == f"/api/v1/photos/{created['id']}/content"
+    # SEC-FPA-026: genuinely signed + expiring URL, not the bare path.
+    assert re.fullmatch(
+        rf"/api/v1/photos/{created['id']}/content\?exp=\d+&sig=[0-9a-f]{{64}}",
+        url_body["url"]), url_body["url"]
+    # The signed URL serves the bytes without an auth header...
+    signed = assert_ok(client.get(url_body["url"]))
+    assert signed.content == PNG_1PX
+    # ...while a tampered signature does not.
+    assert_error(client.get(url_body["url"][:-1] + (
+        "0" if url_body["url"][-1] != "0" else "1")), 401,
+        "UNAUTHENTICATED")
 
     content = assert_ok(client.get(f"/api/v1/photos/{created['id']}/content",
                                    headers=auth(tokens, "qe01")))
@@ -1970,8 +2000,10 @@ def test_unknown_request_fields_rejected(client, tokens):
                       headers=auth(tokens, "inspector01"), json={
                           "barcodes": [{"barcode_type": "INTERNAL",
                                         "value": uniq("BC"),
-                                        "bogus": True}]})
-    assert_error(resp, 422, "VALIDATION_ERROR")
+                                        "bogus": True}],
+                          "expected_version": insp["version"]})
+    err = assert_error(resp, 422, "VALIDATION_ERROR")
+    assert "bogus" in str(err["details"]["fields"])
     # ...but the mobile round-trip field validation_status (merged into
     # draft.barcodes by barcode-verify, re-sent at submit) is a declared
     # field: accepted, ignored, and recomputed by the server.
@@ -1980,7 +2012,8 @@ def test_unknown_request_fields_rejected(client, tokens):
                           "barcodes": [{"barcode_type": "INTERNAL",
                                         "value": uniq("BC"),
                                         "scan_source": "SCAN",
-                                        "validation_status": "VALID"}]})
+                                        "validation_status": "VALID"}],
+                          "expected_version": insp["version"]})
     body = assert_ok(resp).json()
     assert body["barcodes"][0]["validation_status"] in {
         "VALID", "INVALID_FORMAT", "DUPLICATE_WARNING"}
@@ -2084,7 +2117,8 @@ def test_cursor_pages_report_has_more_truthfully(client, tokens):
         assert_ok(client.put(f"/api/v1/inspections/{insp['id']}/barcodes",
                              headers=auth(tokens, "inspector01"), json={
                                  "barcodes": [{"barcode_type": "INTERNAL",
-                                               "value": shared}]}))
+                                               "value": shared}],
+                                 "expected_version": insp["version"]}))
         ids.append(insp["id"])
     b1 = assert_ok(client.post(
         f"/api/v1/inspections/barcode-lookup?value={shared}&limit=1",

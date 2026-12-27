@@ -1,4 +1,6 @@
-/** Screen 20 — Submit confirmation: Idempotency-Key, 422 missing[], offline queue */
+/** Screen 20 — Submit confirmation: Idempotency-Key, 422 missing[], offline queue.
+ * Obsidian & Acid-Lime: lime send squircle, Lock & Submit, dark detail
+ * card with real counts, lime Submit, outline back. */
 import React, { useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
@@ -21,6 +23,7 @@ export default function Submit() {
     !m.includes('Not created on server') && !m.includes('not uploaded yet')
     && !m.includes('(capture + upload)'));
   const ng = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'NG');
+  const okCount = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'OK').length;
   const confirmSubmit = () => {
     const photoSteps = barcodePhotoStatus(draft.photoUris);
     const photoMissing = photoSteps.filter((s) => !s.present);
@@ -58,23 +61,31 @@ export default function Submit() {
       } else showAlert('Submit failed', safeErrorMessage(e));
     } finally { setBusy(false); }
   };
+  const detailRow = (k: string, v: string) => (
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: S.md, paddingVertical: 8 }}>
+      <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600' }}>{k}</Text>
+      <Text style={{ color: C.text, fontSize: 14, fontWeight: '800', flex: 1, textAlign: 'right', lineHeight: 19, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{v}</Text>
+    </View>);
   return (
-    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}>
-      <IconTile name="send" size={68} iconSize={32} radius={22} />
-      <Text style={{ color: C.text, fontSize: 26, fontWeight: '700', letterSpacing: -0.5, lineHeight: 32, marginTop: S.md }}>Ready to submit?</Text>
-      <Text style={{ color: C.muted, marginTop: 6, lineHeight: 21 }}>Server decides APPROVED / REJECTED / UNDER REVIEW. After submit, results are locked for audit.</Text>
-      <Card style={{ marginTop: S.md }}>
-        <Text style={{ color: C.text, fontWeight: '800', lineHeight: 21 }} numberOfLines={2} ellipsizeMode="tail">{draft.machine?.name} · {draft.part?.part_number} · Lot {draft.batchLot}</Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 8 }}>
-          <Icon name={ng.length ? 'xCircle' : 'checkCircle'} size={18} color={ng.length ? C.ngDark : C.okDark} />
-          <Text style={{ color: ng.length ? C.ngDark : C.okDark, fontWeight: '800', flex: 1, lineHeight: 20 }}>{ng.length ? `${ng.length} NG checkpoint(s) — likely rejection / review` : 'All checkpoints OK'}</Text>
+    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl, alignItems: 'center' }}>
+      <IconTile name="send" size={72} iconSize={34} radius={24} bg={C.primary} color="#14161A" />
+      <Text style={{ color: C.text, fontSize: 28, fontWeight: '800', letterSpacing: -0.5, lineHeight: 34, marginTop: S.md, textAlign: 'center' }}>Lock &amp; Submit?</Text>
+      <Text style={{ color: C.muted, marginTop: 6, lineHeight: 21, textAlign: 'center' }}>Backend calculates final status. Submitted records are audit-locked.</Text>
+      <Card style={{ marginTop: S.lg, alignSelf: 'stretch' }}>
+        {detailRow('Machine', draft.machine?.name || '—')}
+        {detailRow('Part / lot', `${draft.part?.part_number || '—'} · Lot ${draft.batchLot || '—'}`)}
+        {detailRow('Checkpoints', `${okCount} OK · ${ng.length} NG`)}
+        {detailRow('Evidence', `${draft.barcodes.length} barcode(s) + ${draft.photoUris.length} photo(s)`)}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 8, borderTopWidth: 1, borderTopColor: C.border, paddingTop: 12 }}>
+          <Icon name={ng.length ? 'xCircle' : 'checkCircle'} size={18} color={ng.length ? C.ng : C.ok} />
+          <Text style={{ color: ng.length ? C.ng : C.okDark, fontWeight: '800', flex: 1, lineHeight: 20 }}>{ng.length ? `${ng.length} NG checkpoint(s) — likely rejection / review` : 'All checkpoints OK'}</Text>
         </View>
       </Card>
-      {missing.length ? <Card style={{ marginTop: S.md, borderColor: '#FEDF89', backgroundColor: C.amberBg }}>
+      {missing.length ? <Card style={{ marginTop: S.md, alignSelf: 'stretch', borderColor: C.amber, backgroundColor: C.amberBg }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Icon name="alert" size={19} color={C.amberDark} /><Text style={{ color: C.amberDark, fontWeight: '700', flex: 1 }}>Still missing</Text></View>
-        {missing.map((m) => <Text key={m} style={{ color: C.muted, marginTop: 6, lineHeight: 19 }}>• {m}</Text>)}
+        {missing.map((m) => <Text key={m} style={{ color: C.amberDark, marginTop: 6, lineHeight: 19 }}>• {m}</Text>)}
       </Card> : null}
-      <View style={{ gap: S.sm, marginTop: S.lg }}>
+      <View style={{ gap: S.sm, marginTop: S.lg, alignSelf: 'stretch' }}>
         <PrimaryButton title="Submit now" icon="send" onPress={confirmSubmit} loading={busy} />
         <GhostButton title="Back to summary" icon="arrowLeft" onPress={() => router.back()} />
       </View>

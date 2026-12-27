@@ -1,4 +1,4 @@
-import { Suspense, lazy, type ReactNode } from 'react';
+import { Suspense, lazy, useState, type ReactNode } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
@@ -72,6 +72,9 @@ function Shell({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  // Sign-out confirm modal (PDF p.16) — UI state only; the logout
+  // call itself is unchanged and runs only on explicit confirm.
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
 
   const reviewQ = useQuery({
     queryKey: ['review-queue-count'],
@@ -142,13 +145,36 @@ function Shell({ children }: { children: ReactNode }) {
               <span><b>{user.full_name}</b><span>{primaryRoleLabel(user)}</span></span>
             </div>
             <button type="button" className="icon-btn signout-btn" aria-label="Sign out" title="Sign out"
-              onClick={async () => { await logout(); navigate('/login', { replace: true }); }}>
+              aria-haspopup="dialog" onClick={() => setConfirmSignOut(true)}>
               <Icon name="logout" size={18} /><span className="signout-label">Sign out</span>
             </button>
           </div>
         </header>
         <main className="content" key={location.pathname}>{children}</main>
       </div>
+
+      {confirmSignOut && (
+        <div className="modal-backdrop" role="presentation"
+          onClick={() => setConfirmSignOut(false)}
+          onKeyDown={(e) => { if (e.key === 'Escape') setConfirmSignOut(false); }}>
+          <div className="modal signout-modal" role="dialog" aria-modal="true"
+            aria-labelledby="signout-title" onClick={(e) => e.stopPropagation()}>
+            <div className="signout-eyebrow">Session</div>
+            <h2 id="signout-title">Sign out of Digital FPA?</h2>
+            <p>Your session on this device will end. Unsaved work in open forms may be lost.</p>
+            <div className="signout-actions">
+              <button type="button" className="btn btn-signout-confirm"
+                onClick={async () => { await logout(); navigate('/login', { replace: true }); }}>
+                Sign out
+              </button>
+              <button type="button" className="btn btn-stay" autoFocus
+                onClick={() => setConfirmSignOut(false)}>
+                Stay signed in
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

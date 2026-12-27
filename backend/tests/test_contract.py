@@ -74,7 +74,13 @@ def test_protected_routes_require_auth(client):
                        else "00000000-0000-0000-0000-000000000001"),
             path)
         response = client.request(method, concrete)
-        if response.status_code != 401:
+        # SEC-FPA-026: photo /content also accepts a signed expiring
+        # URL; unauthenticated + unsigned + nonexistent photo is a
+        # 404 (no existence oracle), never the bytes. A real photo
+        # without auth/signature is 401 (covered in sec-fpa tests).
+        expected = 404 if path == "/api/v1/photos/{photo_id}/content" \
+            else 401
+        if response.status_code != expected:
             failures.append(f"{method} {path} -> {response.status_code}")
     assert failures == [], f"Routes reachable without auth: {failures}"
 

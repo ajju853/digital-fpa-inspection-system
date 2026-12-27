@@ -17,88 +17,6 @@ const DEMO = [
 
 type Mode = 'login' | 'change' | 'forgot' | 'reset';
 
-/* Dashboard illustration for the hero panel — pure SVG, no external image. */
-function HeroArt() {
-  return (
-    <div className="hero-art" aria-hidden="true">
-      <div className="hero-art-panel">
-        <svg viewBox="0 0 640 400" role="presentation">
-          <defs>
-            <linearGradient id="fpa-panel" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stopColor="#123B6B" /><stop offset=".55" stopColor="#0A2748" /><stop offset="1" stopColor="#06231F" />
-            </linearGradient>
-            <linearGradient id="fpa-line" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0" stopColor="#38BDF8" /><stop offset="1" stopColor="#2DD4BF" />
-            </linearGradient>
-          </defs>
-          <rect x="8" y="8" width="624" height="384" rx="22" fill="url(#fpa-panel)" stroke="rgba(94,200,220,.45)" strokeWidth="1.5" />
-          {/* sidebar */}
-          <rect x="8" y="8" width="64" height="384" rx="22" fill="rgba(4,18,36,.55)" />
-          <path d="M40 34l13 4.6V49c0 8.6-5.6 14.6-13 17.2C32.6 63.6 27 57.6 27 49V38.6z" fill="none" stroke="#38BDF8" strokeWidth="2.4" />
-          <path d="M34.5 50l4 4 7-8" fill="none" stroke="#2DD4BF" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-          {[96, 140, 184, 228, 340].map((y, i) => (
-            <g key={y} stroke={i === 0 ? '#2DD4BF' : 'rgba(160,200,235,.6)'} strokeWidth="2" fill="none" strokeLinecap="round">
-              <rect x="28" y={y} width="24" height="24" rx="6" />
-              <path d={`M34 ${y + 9}h12M34 ${y + 15}h8`} />
-            </g>
-          ))}
-          {/* top bar */}
-          <rect x="96" y="30" width="150" height="14" rx="7" fill="rgba(190,225,250,.35)" />
-          <rect x="540" y="28" width="68" height="20" rx="10" fill="rgba(45,212,191,.22)" stroke="rgba(45,212,191,.5)" />
-          {/* chart card */}
-          <rect x="96" y="66" width="236" height="150" rx="14" fill="rgba(10,42,80,.65)" stroke="rgba(94,200,220,.3)" />
-          <rect x="116" y="86" width="90" height="11" rx="5.5" fill="rgba(190,225,250,.4)" />
-          {[0, 1, 2].map((i) => <line key={i} x1="116" x2="312" y1={126 + i * 32} y2={126 + i * 32} stroke="rgba(148,190,233,.16)" />)}
-          <polyline points="116,188 150,168 178,180 208,138 238,152 268,116 312,128" fill="none" stroke="url(#fpa-line)" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
-          <circle cx="268" cy="116" r="5" fill="#2DD4BF" />
-          {/* KPI cards */}
-          <rect x="352" y="66" width="118" height="68" rx="14" fill="rgba(10,42,80,.65)" stroke="rgba(94,200,220,.3)" />
-          <rect x="370" y="84" width="56" height="10" rx="5" fill="rgba(190,225,250,.4)" />
-          <rect x="370" y="104" width="82" height="9" rx="4.5" fill="rgba(56,189,248,.25)" />
-          <rect x="370" y="104" width="58" height="9" rx="4.5" fill="#38BDF8" />
-          <rect x="490" y="66" width="118" height="68" rx="14" fill="rgba(10,42,80,.65)" stroke="rgba(94,200,220,.3)" />
-          {[0, 1, 2].map((i) => (
-            <g key={i}>
-              <rect x="508" y={84 + i * 16} width="82" height="7" rx="3.5" fill="rgba(190,225,250,.22)" />
-              <rect x="508" y={84 + i * 16} width={[64, 44, 74][i]} height="7" rx="3.5" fill={['#2DD4BF', '#F59E0B', '#38BDF8'][i]} />
-            </g>
-          ))}
-          {/* barcode card */}
-          <rect x="352" y="150" width="118" height="66" rx="14" fill="rgba(10,42,80,.65)" stroke="rgba(94,200,220,.3)" />
-          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
-            <rect key={i} x={372 + i * 11} y="168" width={i % 3 === 0 ? 5 : 2.6} height="30" fill="rgba(220,240,255,.85)" />
-          ))}
-          {/* machine / conveyor sketch */}
-          <rect x="96" y="236" width="512" height="128" rx="14" fill="rgba(8,34,64,.55)" stroke="rgba(94,200,220,.25)" />
-          <g stroke="rgba(160,215,245,.9)" strokeWidth="2.4" fill="none" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="238" y="262" width="86" height="58" rx="8" fill="rgba(56,189,248,.14)" />
-            <rect x="254" y="276" width="54" height="30" rx="5" />
-            <path d="M262 262v-14h38v14M150 320h330M170 320v16M460 320v16" />
-            {[190, 240, 290, 340, 390, 440].map((x) => <circle key={x} cx={x} cy="328" r="7" />)}
-            <path d="M324 290c44 0 52-34 96-34" stroke="#2DD4BF" />
-          </g>
-          <circle cx="428" cy="256" r="6" fill="#2DD4BF" />
-          <circle cx="150" cy="300" r="16" fill="none" stroke="#12B76A" strokeWidth="2.6" />
-          <path d="M142 300l6 6 11-12" fill="none" stroke="#12B76A" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M470 200c40 6 58-18 96-30M470 210c38 16 52 44 92 58" fill="none" stroke="rgba(45,212,191,.65)" strokeWidth="2" />
-          <circle cx="470" cy="205" r="5" fill="#2DD4BF" /><circle cx="470" cy="205" r="11" fill="rgba(45,212,191,.18)" />
-          <circle cx="566" cy="170" r="4" fill="#2DD4BF" /><circle cx="562" cy="268" r="4" fill="#38BDF8" />
-          <rect x="478" y="282" width="104" height="13" rx="6.5" fill="rgba(190,225,250,.3)" />
-          <rect x="478" y="306" width="76" height="13" rx="6.5" fill="rgba(190,225,250,.18)" />
-        </svg>
-      </div>
-      <div className="hero-chip hero-chip-check">
-        <span className="chip-dot"><Icon name="check" size={14} /></span>
-        <span className="chip-bars"><i style={{ width: 74 }} /><i style={{ width: 48 }} /></span>
-      </div>
-      <div className="hero-chip hero-chip-box">
-        <Icon name="box" size={22} />
-        <span className="chip-bars"><i style={{ width: 66 }} /><i style={{ width: 42 }} /></span>
-      </div>
-    </div>
-  );
-}
-
 function PasswordRules({ current, next, confirm }: { current?: string; next: string; confirm: string }) {
   const rules: [boolean, string][] = [
     [next.length >= 8 && next.length <= 128, '8–128 characters'],
@@ -193,10 +111,10 @@ export default function Login() {
   }
 
   const headings: Record<Mode, [string, string]> = {
-    login: ['Welcome back', 'Sign in to the quality portal. Your role decides what you see — no self-selected privileges.'],
-    change: ['Set a new password', 'Your account requires a password change before you can use the system.'],
-    forgot: ['Forgot password', 'Enter your account email and we will send a reset token.'],
-    reset: ['Reset password', 'Paste the reset token from your email and choose a new password.'],
+    login: ['Sign in', 'Role loads automatically from server — your role decides what you see, no self-selected privileges.'],
+    change: ['Change Password', 'Your account requires a password change before you can use the system.'],
+    forgot: ['Request Reset Link', 'Enter your account email and we will send a reset token. Same response for any email — prevents enumeration.'],
+    reset: ['Set New Password', 'Paste the reset token from your email and choose a new password.'],
   };
   const [title, sub] = headings[mustChange && mode === 'login' ? 'change' : mode];
   const effectiveMode: Mode = mustChange && mode === 'login' ? 'change' : mode;
@@ -204,25 +122,25 @@ export default function Login() {
   return (
     <div className="login-shell">
       <section className="login-hero">
-        <div className="login-brand">
-          <Logo size={36} />
-          <div>
-            <div className="login-brand-name">Digital FPA <span className="login-version">v2.4 Enterprise</span></div>
-            <div className="login-brand-sub">Inspection System</div>
+        <div className="login-brand-block">
+          <Logo size={54} />
+          <h1>Digital FPA<br /><span className="lime-text">Quality Portal</span></h1>
+          <p>First Piece Approval across Moulding (29), Assembly Online (7) and Firewall (5) — zero defects reach production.</p>
+          <div className="hero-points">
+            <span className="hero-point"><i className="hero-dot" /> 41 Stations</span>
+            <span className="hero-point"><i className="hero-dot" /> 20 Checkpoints</span>
+            <span className="hero-point"><i className="hero-dot" /> IST Live</span>
           </div>
-        </div>
-        <HeroArt />
-        <h1>First Piece Approval,<br /><span className="grad-text">digital &amp; defect-proof.</span></h1>
-        <p>Every machine, every checkpoint, every barcode — verified before production runs. Quality decisions with full evidence, in seconds.</p>
-        <div className="hero-points">
-          <span className="hero-point"><Icon name="check" size={15} /> 41 machines · 3 areas</span>
-          <span className="hero-point"><Icon name="shield" size={15} /> Four-eyes review</span>
-          <span className="hero-point"><Icon name="zap" size={15} /> Real-time quality dashboard</span>
         </div>
       </section>
 
       <section className="login-side">
-        <div className="login-card">
+        <div className={`login-card ${effectiveMode === 'login' ? 'login-card-white' : 'login-card-dark'}`}>
+          {effectiveMode !== 'login' && (
+            <div className={`login-mode-eyebrow eyebrow-${effectiveMode}`}>
+              {effectiveMode === 'change' ? 'Mode 1 · Required' : effectiveMode === 'forgot' ? 'Mode 2 · Forgot' : 'Mode 3 · Reset token'}
+            </div>
+          )}
           <h2>{title}</h2>
           <p className="sub">{sub}</p>
           {notice && <div className="login-notice" role="status"><Icon name="check" size={16} />{notice}</div>}
@@ -240,7 +158,7 @@ export default function Login() {
               </div>
               <PasswordField id="password" label="Password" value={password} onChange={setPassword} autoComplete="current-password" placeholder="••••••••••" />
               <button className="btn btn-primary login-btn" type="submit" disabled={busy} aria-busy={busy}>
-                {busy ? <><span className="spinner" /> Signing in…</> : <>Sign in <span className="btn-arrow" aria-hidden="true">→</span></>}
+                {busy ? <><span className="spinner" /> Signing in…</> : <>Sign in to Portal <span className="btn-arrow-circle" aria-hidden="true">→</span></>}
               </button>
               <button type="button" className="login-link" style={{ minHeight: 44 }} onClick={() => switchMode('forgot')}>Forgot password?</button>
             </form>
@@ -253,7 +171,7 @@ export default function Login() {
               <PasswordField id="confirm-password" label="Confirm new password" value={confirmPw} onChange={setConfirmPw} autoComplete="new-password" />
               <PasswordRules current={currentPw} next={newPw} confirm={confirmPw} />
               <button className="btn btn-primary login-btn" type="submit" disabled={busy} aria-busy={busy}>
-                {busy ? <><span className="spinner" /> Changing password…</> : 'Change password'}
+                {busy ? <><span className="spinner" /> Changing password…</> : <>Update &amp; Continue <span aria-hidden="true">✓</span></>}
               </button>
               {mustChange && (
                 <button type="button" className="login-link" style={{ minHeight: 44 }} onClick={async () => { await logout(); switchMode('login'); }}>
@@ -271,7 +189,7 @@ export default function Login() {
                   placeholder="you@company.example" value={email} onChange={(e) => setEmail(e.target.value)} />
               </div>
               <button className="btn btn-primary login-btn" type="submit" disabled={busy} aria-busy={busy}>
-                {busy ? <><span className="spinner" /> Sending reset token…</> : 'Send reset token'}
+                {busy ? <><span className="spinner" /> Sending reset token…</> : 'Send Reset Instructions'}
               </button>
               <button type="button" className="login-link" style={{ minHeight: 44 }} onClick={() => switchMode('login')}>Back to sign in</button>
             </form>
@@ -288,7 +206,7 @@ export default function Login() {
               <PasswordField id="reset-confirm-password" label="Confirm new password" value={confirmPw} onChange={setConfirmPw} autoComplete="new-password" />
               <PasswordRules next={newPw} confirm={confirmPw} />
               <button className="btn btn-primary login-btn" type="submit" disabled={busy} aria-busy={busy}>
-                {busy ? <><span className="spinner" /> Resetting password…</> : 'Reset password'}
+                {busy ? <><span className="spinner" /> Resetting password…</> : 'Apply New Password'}
               </button>
               <button type="button" className="login-link" style={{ minHeight: 44 }} onClick={() => switchMode('login')}>Back to sign in</button>
             </form>
@@ -296,7 +214,7 @@ export default function Login() {
 
           {SHOW_DEMO && effectiveMode === 'login' && (
           <div className="demo-box">
-            <b>Demo accounts · tap to fill</b>
+            <b>Dev quick-fill · tap to fill</b>
             <div className="demo-users">
               {DEMO.map((d) => (
                 <button key={d.username} type="button" className="demo-user" style={{ minHeight: 40 }}

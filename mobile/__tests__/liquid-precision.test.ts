@@ -1,8 +1,9 @@
 /**
- * iOS Liquid Precision: palette/status tokens, Title-Case status labels,
- * borderless non-truncating StatusPill, floating frosted tab bar,
- * segmented LanguageSelector, and the format.ts helpers (roles, IST
- * date groups, IST greeting). Pill text/tint pairs are checked at AA.
+ * Obsidian & Acid-Lime foundation: palette/status tokens, Title-Case
+ * status labels, borderless non-truncating StatusPill, floating dark
+ * tab bar, segmented LanguageSelector, and the format.ts helpers
+ * (roles, IST date groups, IST greeting). Pill text/tint pairs and
+ * black-on-lime are checked at AA; white on lime must never pass.
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -22,20 +23,32 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-describe('Liquid Precision palette', () => {
-  it('uses the spec ground, card, hairline, muted and primary', () => {
-    expect(C.bg).toBe('#F4F6FB');
-    expect(C.card).toBe('#FFFFFF');
-    expect(C.border).toBe('#E5E9F2');
-    expect(C.muted).toBe('#5A6577');
-    expect(C.primary).toBe('#0A66FF');
-    expect(R.card).toBe(22);
+describe('Obsidian & Acid-Lime palette', () => {
+  it('uses the spec canvas, charcoal card, hairline, muted and lime primary', () => {
+    expect(C.bg).toBe('#121412');
+    expect(C.card).toBe('#1E201E');
+    expect(C.border).toBe('#2E332E');
+    expect(C.primary).toBe('#DCFF00');
+    expect(C.nested).toBe('#FFFFFF');
+    expect(C.ok).toBe('#16A34A');
+    expect(C.ng).toBe('#FF3B30');
+    expect(C.amber).toBe('#FBBF24');
+    expect(R.hero).toBeGreaterThanOrEqual(28);
+    expect(R.hero).toBeLessThanOrEqual(39);
+    expect(R.card).toBeGreaterThanOrEqual(18);
+    expect(R.card).toBeLessThanOrEqual(28);
   });
-  it('small text variants meet AA on ground and white', () => {
+  it('small text variants meet AA on canvas and charcoal; lime carries black only', () => {
+    expect(contrast(C.text, C.bg)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(C.muted, C.bg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(C.muted, C.card)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(C.faint, C.bg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(C.faint, C.card)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(C.primaryDeep, C.bg)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast('#FFFFFF', C.primary)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(C.onPrimary, C.primary)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(C.onNested, C.nested)).toBeGreaterThanOrEqual(4.5);
+    // White on lime is ~1.1:1 — the pairing is banned by design.
+    expect(contrast('#FFFFFF', C.primary)).toBeLessThan(4.5);
   });
 });
 
@@ -126,12 +139,14 @@ describe('component contracts (source)', () => {
     expect(ui).not.toContain("fontWeight: '900'");
     expect(ui).toContain('BUTTON_MIN_HEIGHT: Record<ButtonSize, number> = { default: 58, small: 44 }');
   });
-  it('tab bar floats frosted, headers hidden, badge + titles kept', () => {
+  it('tab bar floats dark, lime active + centre orb, headers hidden, badge + titles kept', () => {
     const layout = read('app/(tabs)/_layout.tsx');
     expect(layout).toContain("position: 'absolute'");
     expect(layout).toContain('left: 14');
     expect(layout).toContain('borderRadius: 32');
-    expect(layout).toContain("backgroundColor: 'rgba(255,255,255,0.92)'");
+    expect(layout).toContain("backgroundColor: 'rgba(30,32,30,0.92)'");
+    expect(layout).toContain('tabBarActiveTintColor: C.primary');
+    expect(layout).toContain('color={C.onPrimary}'); // black QR glyph on the lime orb
     expect(layout).toContain('backdropFilter');
     expect(layout).toContain('headerShown: false');
     expect(layout).toContain('title: titles[t.name]');

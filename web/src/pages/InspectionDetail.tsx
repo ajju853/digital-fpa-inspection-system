@@ -276,7 +276,7 @@ export default function InspectionDetail() {
             checkpoint evidence column scrolls. */}
         <div className="stack sticky-panel">
           {canReview ? (
-            <div className="card">
+            <div className="card decision-card">
               <div className="card-head"><div><h2>Quality Decision</h2><div className="sub">Comment is mandatory for every action except Close</div></div></div>
               {isOwn && (
                 <div className="banner banner-warn" style={{ marginBottom: 14 }}><Icon name="shield" size={17} />
@@ -288,9 +288,9 @@ export default function InspectionDetail() {
                 <textarea id="review-comment" className="input" placeholder="Evidence-based reason for your decision…"
                   value={comment} onChange={(e) => setComment(e.target.value)} />
               </div>
-              <div className="review-actions" style={{ marginTop: 16 }}>
+              <div className="review-actions decision-actions" style={{ marginTop: 16 }}>
                 {allowedReviewActions(r.status, isOwn).map((a) => (
-                  <button type="button" key={a.action} className={`btn ${a.cls}`} disabled={review.isPending}
+                  <button type="button" key={a.action} className={`btn ${a.cls}${a.action === 'REQUEST_REVISION' ? ' btn-warn' : ''}`} disabled={review.isPending}
                     onClick={() => act(a.action)}>
                     {pendingAction === a.action && review.isPending ? <span className="spinner" /> : <Icon name={a.icon} size={15} />}
                     {a.label}
@@ -299,7 +299,7 @@ export default function InspectionDetail() {
               </div>
             </div>
           ) : (
-            <div className="card">
+            <div className="card decision-card">
               <div className="card-head"><div><h2>Quality Decision</h2><div className="sub">Read-only for your role</div></div></div>
               <p className="muted small" style={{ margin: 0 }}>Review actions are available to Quality Engineers and Managers. You can track the outcome in History.</p>
             </div>

@@ -19,7 +19,7 @@ import {
 } from '../intelligence';
 import { areaLabel, menuTop, splitAlertActions } from '../webUi';
 
-const tooltipStyle = { borderRadius: 12, border: '1px solid #D9E2EE', boxShadow: '0 14px 30px -14px rgba(10,27,51,.22)', fontSize: 13, color: '#0A1B33' };
+const tooltipStyle = { borderRadius: 12, border: '1px solid #262A26', background: '#14161A', boxShadow: '0 14px 30px -14px rgba(0,0,0,.65)', fontSize: 13, color: '#F1F2EF' };
 type Tab = 'alerts' | 'health' | 'handover' | 'change-fpa';
 
 function Kpi({ icon, label, value, sub, tint, color, delay }: {
@@ -175,15 +175,15 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
 
       <div className="kpi-grid" style={{ marginBottom: 0 }}>
         <Kpi icon="alert" label="Active Alerts" value={String(d.active_alerts)} delay={0}
-          tint="#FBF0DA" color="#DC8A03"
+          tint="#2A2110" color="#FBBF24"
           sub={<>{sev.CRITICAL ?? 0} critical · {sev.HIGH ?? 0} high · {sev.MEDIUM ?? 0} medium · {sev.LOW ?? 0} low</>} />
         <Kpi icon="zap" label="Escalated" value={String(d.escalated_alerts)} delay={70}
-          tint="#FCEBEC" color="#E5484D" sub={<>Past escalation deadline or manually escalated</>} />
+          tint="#2A1414" color="#FF7A70" sub={<>Past escalation deadline or manually escalated</>} />
         <Kpi icon="factory" label="Machines with Repeats" value={String(d.machine_wise_repeated_defects.length)} delay={140}
-          tint="#E4EEFD" color="#0B5CE6"
+          tint="#232A00" color="#DCFF00"
           sub={<>{d.machine_wise_repeated_defects.reduce((a, m) => a + m.repeat_ng_count, 0)} repeat NGs in open alerts</>} />
         <Kpi icon="list" label="Unresolved Patterns" value={String(d.unresolved_patterns.length)} delay={210}
-          tint="#E4F4EC" color="#079455" sub={<>Active defect patterns being tracked</>} />
+          tint="#12261A" color="#3ECF6E" sub={<>Active defect patterns being tracked</>} />
       </div>
 
       <div className="grid-main">
@@ -275,12 +275,12 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
               : (
                 <ResponsiveContainer width="100%" height={230}>
                   <BarChart data={trend} margin={{ top: 8, right: 12, left: -14, bottom: 0 }} barCategoryGap="30%">
-                    <CartesianGrid strokeDasharray="3 6" stroke="#E1EAF4" vertical={false} />
-                    <XAxis dataKey="date" tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
-                    <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(11,92,230,.055)' }} />
-                    <Bar dataKey="Inspections with NG" fill="#E5484D" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="Alerts raised" fill="#0B5CE6" radius={[6, 6, 0, 0]} />
+                    <CartesianGrid strokeDasharray="3 6" stroke="#262A26" vertical={false} />
+                    <XAxis dataKey="date" tick={{ fontSize: 12, fill: '#8A8F8A' }} axisLine={false} tickLine={false} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#8A8F8A' }} axisLine={false} tickLine={false} />
+                    <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(220,255,0,.06)' }} />
+                    <Bar dataKey="Inspections with NG" fill="#FF3B30" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="Alerts raised" fill="#DCFF00" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               )}
@@ -298,7 +298,7 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
                 <div key={c.checkpoint_code} className="mini-row">
                   <span className="tag mono">{c.checkpoint_code}</span>
                   <div className="bar-track" style={{ flex: 1 }} role="img" aria-label={`${c.ng_count} NG inspections`}>
-                    <div className="bar-fill" style={{ width: `${(c.ng_count / maxNg) * 100}%`, background: '#E5484D' }} />
+                    <div className="bar-fill" style={{ width: `${(c.ng_count / maxNg) * 100}%`, background: '#FF3B30' }} />
                   </div>
                   <b className="num">{c.ng_count}</b>
                 </div>
@@ -487,12 +487,12 @@ function HealthTab() {
               : (
                   <ResponsiveContainer width="100%" height={220}>
                     <LineChart data={points} margin={{ top: 8, right: 12, left: -14, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 6" stroke="#E1EAF4" vertical={false} />
-                      <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: '#8496AD' }} axisLine={false} tickLine={false} />
+                      <CartesianGrid strokeDasharray="3 6" stroke="#262A26" vertical={false} />
+                      <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#8A8F8A' }} axisLine={false} tickLine={false} />
+                      <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: '#8A8F8A' }} axisLine={false} tickLine={false} />
                       <Tooltip contentStyle={tooltipStyle} />
-                      <Line type="monotone" dataKey="score" name="Health score" stroke="#0B5CE6"
-                        strokeWidth={2.6} dot={{ r: 3.5 }} />
+                      <Line type="monotone" dataKey="score" name="Health score" stroke="#DCFF00"
+                        strokeWidth={2.6} dot={{ r: 3.5, fill: '#DCFF00', stroke: '#0B0C0B' }} />
                     </LineChart>
                   </ResponsiveContainer>
               )}

@@ -7,15 +7,15 @@
  * heading/manual entry, and the code is only saved once a reason is
  * typed (audit trail). */
 import React, { useEffect, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { showAlert } from '../../src/lib/alert';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useApp } from '../../src/lib/store';
 import { BARCODE_STEPS } from '../../src/lib/barcodes';
 import { Scanner } from '../../src/components/scanner';
-import { Card, EmptyState, Field, GhostButton, ManualBadge, PrimaryButton, ProgressBar, Screen } from '../../src/components/ui';
+import { Card, EmptyState, GhostButton, ManualBadge, Screen } from '../../src/components/ui';
 import { Icon } from '../../src/components/icons';
-import { C, S } from '../../src/theme';
+import { C, R, S } from '../../src/theme';
 import { validateBarcode } from '../../src/lib/validate';
 import { validBarcodeStep } from '../../src/lib/deeplink';
 
@@ -62,33 +62,62 @@ export default function BarcodeStep() {
   return (
     <Screen><ScrollView>
       <View style={{ paddingHorizontal: S.md, paddingTop: S.md }}>
-        <Text style={{ color: C.primary, fontWeight: '700', fontSize: 12, letterSpacing: 1.4 }}>BARCODE {idx + 1} OF 3</Text>
-        <View style={{ marginTop: 8 }}><ProgressBar done={idx} total={3} /></View>
-        {existing ? <Card style={{ marginTop: S.md, borderColor: '#A6F4C5', backgroundColor: C.okBg, flexDirection: 'row', alignItems: 'center', gap: S.sm }}><Icon name="checkCircle" size={20} color={C.ok} /><Text style={{ color: C.okDark, fontWeight: '800', flex: 1, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">Current: {existing.value}</Text>{existing.scan_source === 'MANUAL' ? <ManualBadge /> : null}</Card> : null}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
+          <Text style={{ color: C.primary, fontWeight: '800', fontSize: 12, letterSpacing: 1.4, flex: 1 }}>BARCODE {idx + 1} OF 3</Text>
+          <View accessible accessibilityLabel={`Barcode ${idx + 1} of 3`} style={{ borderWidth: 1.5, borderColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
+            <Text maxFontSizeMultiplier={1.3} style={{ color: C.primary, fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>{idx + 1}/3</Text>
+          </View>
+        </View>
+        {/* Segmented lime progress — one segment per barcode step. */}
+        <View accessible accessibilityLabel={`${idx} of 3 barcodes saved`} style={{ flexDirection: 'row', gap: 6, marginTop: 10 }}>
+          {[0, 1, 2].map((i) => (
+            <View key={i} style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: i <= idx ? C.primary : C.card2 }} />
+          ))}
+        </View>
+        {existing ? <Card style={{ marginTop: S.md, borderColor: C.ok, backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', gap: S.sm }}><Icon name="checkCircle" size={20} color={C.okDark} /><Text style={{ color: C.text, fontWeight: '800', flex: 1, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">Current: {existing.value}</Text>{existing.scan_source === 'MANUAL' ? <ManualBadge /> : null}</Card> : null}
       </View>
       <Scanner title={def.title} hint={def.hint} manualLabel={def.title} onCode={onCode} />
       {pendingManual ? (
         <View style={{ paddingHorizontal: S.md, paddingBottom: S.md }}>
-          <Card style={{ borderColor: '#FEDF89', backgroundColor: C.amberBg }}>
+          {/* White manual-entry card — MANUAL amber pill, black Save & Next
+              pill with a lime orb (design p.07). Reason gate unchanged. */}
+          <View style={{ backgroundColor: C.nested, borderRadius: R.hero, padding: S.md }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Icon name="keyboard" size={19} color={C.amberDark} />
-              <Text style={{ color: C.amberDark, fontWeight: '700', flex: 1 }}>Manual entry — reason required</Text>
+              <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontWeight: '800', letterSpacing: 1.1, flex: 1 }}>MANUAL ENTRY</Text>
               <ManualBadge />
             </View>
-            <Text style={{ color: C.muted, marginTop: 6, lineHeight: 19, fontVariant: ['tabular-nums'] }}>
-              Code {pendingManual} was typed, not scanned. Add the reason for the audit trail, then save.
+            <Text style={{ color: C.onNested, fontSize: 19, fontWeight: '800', marginTop: 6, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{pendingManual}</Text>
+            <Text style={{ color: C.onNested, opacity: 0.72, marginTop: 4, lineHeight: 19 }}>
+              This code was typed, not scanned. Add the reason for the audit trail, then save.
             </Text>
-            <View style={{ marginTop: S.md }}>
-              <Field label="Manual-entry reason (required)" value={reason} onChangeText={setReason}
-                placeholder="e.g. label damaged, unreadable" autoFocus />
-            </View>
-            <PrimaryButton title="Save manual code" icon="check" disabled={!reason.trim()}
-              onPress={() => saveCode(pendingManual, 'MANUAL')} />
-            <View style={{ marginTop: S.sm }}>
-              <GhostButton title="Cancel manual entry" icon="x"
-                onPress={() => { setPendingManual(null); setReason(''); }} />
-            </View>
-          </Card>
+            <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontWeight: '800', letterSpacing: 1.1, marginTop: S.md, marginBottom: 6 }}>REASON (REQUIRED)</Text>
+            <TextInput accessibilityLabel="Manual-entry reason (required)" value={reason} onChangeText={setReason}
+              placeholder="e.g. label damaged, unreadable" placeholderTextColor="rgba(18,20,18,0.45)" autoFocus
+              style={{ backgroundColor: C.nested, borderWidth: 1.5, borderColor: 'rgba(18,20,18,0.18)', borderRadius: R.ctrl, color: C.onNested, fontSize: 16, paddingHorizontal: 16, minHeight: 56 }} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Save manual code"
+              accessibilityState={{ disabled: !reason.trim() }} disabled={!reason.trim()}
+              onPress={() => saveCode(pendingManual, 'MANUAL')}
+              style={({ pressed }) => ({
+                marginTop: S.md, minHeight: 58, borderRadius: R.pill, backgroundColor: C.obsidian,
+                flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
+                paddingLeft: S.lg, paddingRight: 9, opacity: !reason.trim() ? 0.4 : pressed ? 0.88 : 1,
+              })}>
+              <Text style={{ color: C.white, fontSize: 16, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>Save manual code</Text>
+              <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon name="arrowUpRight" size={17} color={C.onPrimary} strokeWidth={2.2} />
+              </View>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Cancel manual entry"
+              onPress={() => { setPendingManual(null); setReason(''); }}
+              style={({ pressed }) => ({
+                marginTop: S.sm, minHeight: 52, borderRadius: R.pill, borderWidth: 1,
+                borderColor: 'rgba(18,20,18,0.25)', backgroundColor: pressed ? 'rgba(18,20,18,0.06)' : C.nested,
+                flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: S.md,
+              })}>
+              <Icon name="x" size={17} color={C.onNested} />
+              <Text style={{ color: C.onNested, fontWeight: '700', flexShrink: 1 }} numberOfLines={1}>Cancel manual entry</Text>
+            </Pressable>
+          </View>
         </View>
       ) : null}
       <View style={{ paddingHorizontal: S.md, paddingBottom: S.lg }}>

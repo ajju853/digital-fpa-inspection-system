@@ -1,9 +1,11 @@
 /** Quality Intelligence hub — dashboard summary + entry to alerts / machine
- * health / shift handover / defect history. All figures from the API. */
+ * health / shift handover / defect history. All figures from the API.
+ * Obsidian & Acid-Lime: lime Live Plant Signals hero (real counts),
+ * dark severity/trend card, dark menu rows. */
 import React, { useCallback, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
-import { Card, ErrorBox, IconTile, Screen, SectionTitle, Skeleton } from '../src/components/ui';
+import { Card, ErrorBox, IconTile, Screen, Skeleton } from '../src/components/ui';
 import { Icon, IconName } from '../src/components/icons';
 import { C, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
@@ -30,12 +32,12 @@ export default function IntelligenceHub() {
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const nav: { route: string; icon: IconName; title: string; hint: string; bg: string; color: string }[] = [
-    { route: '/alerts', icon: 'bell', title: 'Repeat-defect alerts', hint: 'Open, acknowledged & escalated alerts', bg: C.ngBg, color: C.ngDark },
-    { route: '/machine-health', icon: 'factory', title: 'Machine health', hint: 'Quality-health ranking by machine', bg: '#E6F7F3', color: C.teal },
-    { route: '/shift-handover', icon: 'send', title: 'Shift handover', hint: 'Shift summaries & pending issues', bg: '#E7F0FE', color: C.primary },
-    { route: '/defect-history', icon: 'history', title: 'Defect history', hint: 'Past NG results by checkpoint', bg: C.amberBg, color: C.amberDark },
-    { route: '/production-change', icon: 'clipboard', title: 'Production change & FPA', hint: 'Record changes · pending FPA requirements', bg: '#E7F0FE', color: C.primary },
+  const nav: { route: string; icon: IconName; title: string; hint: string }[] = [
+    { route: '/alerts', icon: 'bell', title: 'Repeat-Defect Alerts', hint: 'Escalation & resolution' },
+    { route: '/defect-history', icon: 'history', title: 'Defect History', hint: 'Checkpoint NG trends' },
+    { route: '/machine-health', icon: 'factory', title: 'Machine Health', hint: 'Score & sufficiency' },
+    { route: '/shift-handover', icon: 'send', title: 'Shift Handover', hint: 'A / B / C acknowledge' },
+    { route: '/production-change', icon: 'clipboard', title: '4M Change Trigger', hint: 'Mould / Material / Operator / Shift' },
   ];
 
   const maxTrend = Math.max(1, ...(data?.historical_trends ?? []).map((t) => t.inspections_with_ng));
@@ -45,28 +47,27 @@ export default function IntelligenceHub() {
       <Stack.Screen options={{ title: 'Quality intelligence' }} />
       <ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={C.primary} />}>
-        {/* Header already carries the title — no in-page duplicate. */}
-        <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
-          Repeat defects, machine health and shift handovers — calculated by the server from inspection records.
-        </Text>
 
         {error ? <ErrorBox message={error} onRetry={() => load()} /> : null}
 
-        {loading && !data ? (<><Skeleton height={110} /><Skeleton height={76} /><Skeleton height={76} /></>) : data ? (
-          <Card style={{ marginBottom: S.md }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: C.muted, fontSize: 12, fontWeight: '800', letterSpacing: 0.8 }}>ACTIVE ALERTS</Text>
-                <Text style={{ color: data.active_alerts > 0 ? C.ngDark : C.okDark, fontSize: 34, fontWeight: '700', letterSpacing: -0.5 }}>
-                  {data.active_alerts}
-                </Text>
-                <Text style={{ color: C.muted, fontSize: 13 }}>
-                  {data.escalated_alerts} escalated · last {data.window_days} days
-                </Text>
-              </View>
-              <IconTile name="alert" size={56} iconSize={28} radius={18}
-                bg={data.active_alerts > 0 ? C.ngBg : C.okBg} color={data.active_alerts > 0 ? C.ngDark : C.okDark} />
+        {loading && !data ? (<><Skeleton height={140} /><Skeleton height={76} /><Skeleton height={76} /></>) : data ? (<>
+          {/* Lime Live Plant Signals hero — real dashboard counts only. */}
+          <View style={{ backgroundColor: C.primary, borderRadius: 28, padding: S.lg, marginBottom: S.md }}>
+            <Text style={{ color: '#14161A', fontSize: 11, fontWeight: '800', letterSpacing: 1.2, opacity: 0.7 }}>LIVE SIGNALS · LAST {data.window_days} DAYS</Text>
+            <Text style={{ color: '#14161A', fontSize: 24, fontWeight: '800', letterSpacing: -0.4, marginTop: 4 }}>Live Plant Signals</Text>
+            <View style={{ flexDirection: 'row', gap: S.md, marginTop: S.md }}>
+              {[
+                { label: 'Alerts', value: data.active_alerts },
+                { label: 'Escalated', value: data.escalated_alerts },
+                { label: 'NG checkpoints', value: data.most_frequent_ng_checkpoints.length },
+              ].map((stat) => (
+                <View key={stat.label} accessible accessibilityLabel={`${stat.label}: ${stat.value}`} style={{ flex: 1 }}>
+                  <Text style={{ color: '#14161A', fontSize: 13, fontWeight: '700', opacity: 0.75 }}>{stat.label}</Text>
+                  <Text style={{ color: '#14161A', fontSize: 30, fontWeight: '800', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>{stat.value}</Text>
+                </View>))}
             </View>
+          </View>
+          <Card style={{ marginBottom: S.md }}>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginTop: S.md }}>
               {SEVERITIES.map((sev) => {
                 const m = severityMeta(sev);
@@ -92,7 +93,7 @@ export default function IntelligenceHub() {
                     onPress={() => router.push({ pathname: '/defect-history', params: { checkpoint_code: row.checkpoint_code } })}
                     style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, paddingVertical: 8, opacity: pressed ? 0.7 : 1 })}>
                     <Text style={{ color: C.text, fontWeight: '700', flex: 1, paddingRight: S.sm }} numberOfLines={2}>{row.checkpoint_code}</Text>
-                    <Text style={{ color: C.ngDark, fontWeight: '800' }}>{row.ng_count} NG</Text>
+                    <Text style={{ color: C.ng, fontWeight: '800' }}>{row.ng_count} NG</Text>
                     <Icon name="chevronRight" size={18} color={C.faint} />
                   </Pressable>
                 ))}
@@ -119,19 +120,20 @@ export default function IntelligenceHub() {
               </View>
             ) : null}
           </Card>
-        ) : null}
+        </>) : null}
 
-        <SectionTitle style={{ marginBottom: S.sm }}>Explore</SectionTitle>
         {nav.map((item) => (
           <Card key={item.route} accessibilityLabel={`Open ${item.title}`}
             onPress={() => router.push(item.route as any)}
             style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-            <IconTile name={item.icon} size={52} iconSize={26} radius={16} bg={item.bg} color={item.color} />
+            <IconTile name={item.icon} size={48} iconSize={24} radius={16} bg={C.surfaceMuted} color={C.primary} />
             <View style={{ flex: 1 }}>
               <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2, lineHeight: 21 }} numberOfLines={2}>{item.title}</Text>
               <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18 }}>{item.hint}</Text>
             </View>
-            <Icon name="chevronRight" size={21} color={C.faint} />
+            <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: C.surfaceMuted, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="arrowRight" size={16} color={C.text} />
+            </View>
           </Card>
         ))}
       </ScrollView>

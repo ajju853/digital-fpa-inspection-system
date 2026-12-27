@@ -10,6 +10,14 @@ export const GRADE_COLORS: Record<string, string> = {
   C: '#5925DC', // deep violet — distinct from amber B and red NG
 };
 
+/** Bright variants for charcoal/obsidian surfaces (AA small text):
+ * C stays violet, never amber/orange like B. */
+export const GRADE_COLORS_ON_DARK: Record<string, string> = {
+  A: C.okDark,
+  B: C.amberDark,
+  C: '#A78BFA', // 6.0:1 on charcoal — distinct from amber B
+};
+
 export const GRADE_TINTS: Record<string, string> = {
   A: C.okBg,
   B: C.amberBg,

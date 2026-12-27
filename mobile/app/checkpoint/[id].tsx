@@ -7,6 +7,7 @@ import { api } from '../../src/lib/api';
 import { useApp } from '../../src/lib/store';
 import { Grade } from '../../src/lib/types';
 import { OkNg } from '../../src/components/okng';
+import { GRADE_COLORS_ON_DARK } from '../../src/lib/grades';
 import { Card, EmptyState, Field, GhostButton, PrimaryButton, ProgressBar, Screen } from '../../src/components/ui';
 import { Icon } from '../../src/components/icons';
 import { checkpointInstruction, checkpointLabel } from '../../src/i18n';
@@ -19,9 +20,9 @@ import {
 } from '../../src/lib/gauges';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { validUuidParam } from '../../src/lib/deeplink';
-import { C, S } from '../../src/theme';
+import { C, R, S } from '../../src/theme';
 
-const GRADE_COLORS: Record<string, string> = { A: C.okDark, B: C.amberDark, C: C.orangeDark }; // AA text variants
+const GRADE_COLORS = GRADE_COLORS_ON_DARK; // AA on charcoal; C violet, distinct from amber B
 export default function CheckpointDetail() {
   const params = useLocalSearchParams<{ id: string; voice?: string }>();
   // SEC-FPA-030: checkpoint id must be a UUID; voice is a strict flag.
@@ -74,9 +75,11 @@ export default function CheckpointDetail() {
   };
   return (
     <Screen><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: S.sm }}>
-        <Text style={{ color: C.primary, fontWeight: '700', fontSize: 12, letterSpacing: 1.3, flexShrink: 1 }} numberOfLines={1}>{cp.code}</Text>
-        <Text style={{ color: C.muted, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{idx + 1} / {draft.checkpoints.length}</Text>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
+        <Text style={{ color: C.primary, fontWeight: '800', fontSize: 12, letterSpacing: 1.3, flexShrink: 1 }} numberOfLines={1}>{cp.code}</Text>
+        <View accessible accessibilityLabel={`Checkpoint ${idx + 1} of ${draft.checkpoints.length}`} style={{ borderWidth: 1.5, borderColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: C.primary, fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>{idx + 1}/{draft.checkpoints.length}</Text>
+        </View>
       </View>
       <View style={{ marginVertical: 8 }}><ProgressBar done={idx + 1} total={draft.checkpoints.length} /></View>
       <Text style={{ color: C.text, fontSize: 24, fontWeight: '700', letterSpacing: -0.4, lineHeight: 31 }}>{checkpointLabel(lang, cp, checkpointTranslations)}</Text>
@@ -84,7 +87,7 @@ export default function CheckpointDetail() {
         <Text style={{ color: C.muted, fontSize: 14, lineHeight: 20, marginTop: 6 }}>{checkpointInstruction(lang, cp, checkpointTranslations)}</Text>
       ) : null}
       <View style={{ marginTop: S.md }}><LanguageSelector compact /></View>
-      {cp.is_required ? <View style={{ flexDirection: 'row', marginTop: 8 }}><View style={{ backgroundColor: C.amberBg, borderWidth: 1, borderColor: '#FEDF89', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}><Text style={{ color: C.amberDark, fontWeight: '800', fontSize: 11, letterSpacing: 0.5 }}>{t('checkpoint.requiredBadge')}</Text></View></View> : null}
+      {cp.is_required ? <View style={{ flexDirection: 'row', marginTop: 8 }}><View style={{ backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}><Text maxFontSizeMultiplier={1.3} style={{ color: C.amber, fontWeight: '800', fontSize: 11, letterSpacing: 0.5 }}>{t('checkpoint.requiredBadge')}</Text></View></View> : null}
 
       <Text style={{ color: C.muted, fontWeight: '800', fontSize: 12, marginTop: S.lg, marginBottom: S.sm, letterSpacing: 1 }}>{t('checkpoint.gradeReference')}</Text>
       <View style={{ flexDirection: 'row', gap: S.sm }}>
@@ -92,7 +95,7 @@ export default function CheckpointDetail() {
           const g = grades.find((x) => x.code?.toUpperCase() === code);
           const selected = draft.gradeId && g && draft.gradeId === g.id;
           return (
-            <Card key={code} accessibilityLabel={g ? `Select surface grade ${code}` : `Grade ${code} not configured yet`} accessibilityState={{ selected: !!selected, disabled: !g }} onPress={() => g && setDraft({ ...draft, gradeId: g.id })} style={{ flex: 1, alignItems: 'center', borderColor: selected ? GRADE_COLORS[code] : C.border, opacity: g ? 1 : 0.55 }}>
+            <Card key={code} accessibilityLabel={g ? `Select surface grade ${code}` : `Grade ${code} not configured yet`} accessibilityState={{ selected: !!selected, disabled: !g }} onPress={() => g && setDraft({ ...draft, gradeId: g.id })} style={{ flex: 1, alignItems: 'center', backgroundColor: C.card, borderColor: selected ? C.primary : C.border, borderWidth: selected ? 2 : 1, opacity: g ? 1 : 0.55 }}>
               <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: GRADE_COLORS[code] + '2A', alignItems: 'center', justifyContent: 'center' }}>
                 <Text style={{ color: GRADE_COLORS[code], fontSize: 24, fontWeight: '700' }}>{code}</Text>
               </View>
@@ -117,7 +120,7 @@ export default function CheckpointDetail() {
             {needsGauge ? 'CALIBRATED GAUGE (REQUIRED)' : 'CALIBRATED GAUGE (OPTIONAL)'}
           </Text>
           {result.gauge_id || result.gauge_code ? (
-            <Card style={{ borderColor: C.okDark, marginBottom: S.sm }}>
+            <Card style={{ borderColor: C.ok, backgroundColor: C.card, marginBottom: S.sm }}>
               <Text style={{ color: C.text, fontWeight: '800', fontSize: 15 }}>
                 {result.gauge_code ? `Gauge ${result.gauge_code} selected` : 'Gauge selected'}
               </Text>
@@ -130,7 +133,7 @@ export default function CheckpointDetail() {
               </View>
             </Card>
           ) : needsGauge ? (
-            <Text style={{ color: C.amberDark, fontWeight: '700', marginBottom: S.sm }}>
+            <Text style={{ color: C.amber, fontWeight: '700', marginBottom: S.sm, lineHeight: 20 }}>
               Select or scan a calibrated gauge before entering the measurement. Expired gauges are blocked.
             </Text>
           ) : null}
@@ -162,13 +165,13 @@ export default function CheckpointDetail() {
               <Card key={g.id} onPress={() => selectGauge(g)}
                 accessibilityLabel={`Select gauge ${g.code}, ${gaugeStatusLabel(g)}`}
                 accessibilityState={{ selected, disabled: !usable }}
-                style={{ marginTop: S.sm, opacity: usable ? 1 : 0.6,
-                         borderColor: selected ? C.okDark : C.border }}>
+                style={{ marginTop: S.sm, opacity: usable ? 1 : 0.6, backgroundColor: C.card,
+                         borderColor: selected ? C.primary : C.border, borderWidth: selected ? 2 : 1 }}>
                 <Text style={{ color: C.text, fontWeight: '800', fontSize: 15, lineHeight: 20 }}>
                   {g.code} · {g.name}{selected ? ' · SELECTED' : ''}
                 </Text>
                 <Text style={{ color: C.muted, marginTop: 2, lineHeight: 19 }}>{gaugeRangeLabel(g)}</Text>
-                <Text style={{ color: usable ? C.okDark : C.ngDark, fontWeight: '800', marginTop: 4 }}>
+                <Text style={{ color: usable ? C.okDark : C.ngDark, fontWeight: '800', marginTop: 4, lineHeight: 19 }}>
                   {gaugeStatusLabel(g)}
                   {!gaugeTypeApproved(g, cp) ? ' · type not approved for this checkpoint' : ''}
                 </Text>
@@ -180,12 +183,14 @@ export default function CheckpointDetail() {
           })}
         </View>
       ) : null}
-      <View style={{ marginTop: S.md }}>
+      {/* Gauge / remark / measurement — dark card, white nested inputs. */}
+      <Card style={{ marginTop: S.md, backgroundColor: C.card }}>
         <Field label={t('checkpoint.remarks')} value={result.remark || ''} onChangeText={(text: string) => patch({ remark: text })} placeholder={result.result_value === 'NG' ? t('checkpoint.remarkNgPlaceholder') : t('checkpoint.remarkPlaceholder')} multiline
           error={result.result_value === 'NG' && !result.remark?.trim() ? t('checkpoint.remarkRequiredError') : undefined} />
         <Field label={t('checkpoint.measuredValue')} value={result.numeric_value != null ? String(result.numeric_value) : ''} keyboardType="decimal-pad"
           onChangeText={(t: string) => { const v = Number(t); patch({ numeric_value: t.trim() === '' || Number.isNaN(v) ? null : v }); }} placeholder="e.g. 12.45" />
-      </View>
+      </Card>
+      <View style={{ marginTop: S.md }} />
       <GhostButton title={t('checkpoint.capturePhoto', { count: draft.photoUris.length })} icon="camera" onPress={() => router.push({ pathname: '/camera', params: { photoType: 'CHECKPOINT', checkpointId: cp.checkpoint_id } })} />
       <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.lg }}>
         <View style={{ flex: 1 }}><GhostButton title={t('common.previous')} icon="arrowLeft" onPress={() => go(idx - 1)} /></View>

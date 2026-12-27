@@ -1,43 +1,124 @@
-/** Screen 28 — Settings: server URL (HTTPS enforced in production,
- * SEC-FPA-001; host changes need explicit confirmation, incl. pre-login
- * where a swapped server would harvest the next sign-in), language,
- * change password. iOS-style grouped sections; security logic unchanged. */
+/** Screen 28 — Settings (Obsidian Lime): server URL (HTTPS enforced in
+ * production, SEC-FPA-001; host changes need explicit confirmation,
+ * incl. pre-login where a swapped server would harvest the next
+ * sign-in), language, change password. Dark grouped sections;
+ * security logic unchanged. */
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { api, getBase, setBase } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
-import { Card, Field, GhostButton, IconTile, PasswordField, PrimaryButton, Screen } from '../src/components/ui';
+import { Screen } from '../src/components/ui';
 import { Icon, IconName } from '../src/components/icons';
-import { passwordRules } from '../src/lib/password';
-import { C, R, S, SHADOW } from '../src/theme';
+import { passwordRules, PasswordRule } from '../src/lib/password';
+import { C, S } from '../src/theme';
 import { safeErrorMessage, validateServerUrl } from '../src/lib/validate';
-import { LanguageSelector } from '../src/components/LanguageSelector';
+import { LOCALE_OPTIONS, Locale, translate } from '../src/i18n';
 import { useLogoutFlow } from '../src/components/useLogoutFlow';
 import { pendingSyncMessage } from '../src/lib/pendingSync';
 
-/** iOS grouped-list section header. */
-function SectionHeader({ children, first }: { children: string; first?: boolean }) {
+const INK = '#121412'; // black text/icon on lime
+const LANG_LABEL: Record<string, string> = { en: 'EN', hi: 'हिन्दी', mr: 'मराठी' };
+
+/** Dark grouped card (charcoal). */
+function Group({ children, style }: { children: React.ReactNode; style?: object }) {
+  return (
+    <View style={{
+      backgroundColor: C.card, borderWidth: 1, borderColor: C.border,
+      borderRadius: 24, padding: 18, ...style,
+    }}>{children}</View>
+  );
+}
+
+function GroupLabel({ children }: { children: string }) {
   return (
     <Text accessibilityRole="header"
-      style={{ color: C.muted, fontSize: 12, fontWeight: '800', letterSpacing: 1, textTransform: 'uppercase', marginTop: first ? 0 : S.lg, marginBottom: S.sm, marginLeft: 4 }}>
+      style={{ color: C.muted, fontSize: 11.5, fontWeight: '800', letterSpacing: 1.2, textTransform: 'uppercase', marginBottom: 12 }}>
       {children}
     </Text>
   );
 }
 
-function GroupTitle({ icon, bg, color, children }: { icon: IconName; bg?: string; color?: string; children: string }) {
+/** Dark pill field inside a charcoal group; optional eye + live rules. */
+function DarkField({ label, error, secure, rules, ...props }: {
+  label: string; error?: string; secure?: boolean; rules?: PasswordRule[];
+} & Record<string, any>) {
+  const [show, setShow] = useState(false);
+  const [focused, setFocused] = useState(false);
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginBottom: S.md }}>
-      <IconTile name={icon} size={40} iconSize={20} radius={12} bg={bg} color={color} />
-      <Text style={{ color: C.text, fontWeight: '700', fontSize: 16, letterSpacing: -0.2, flex: 1 }} numberOfLines={1} ellipsizeMode="tail">{children}</Text>
+    <View style={{ marginBottom: S.md }}>
+      <Text style={{ color: C.muted, fontSize: 11.5, fontWeight: '800', letterSpacing: 1.2, marginBottom: 8, lineHeight: 16 }}>
+        {label.toUpperCase()}
+      </Text>
+      <View style={{
+        flexDirection: 'row', alignItems: 'center', minHeight: 56,
+        backgroundColor: C.bg, borderRadius: 999, paddingLeft: 18, paddingRight: secure ? 6 : 18,
+        borderWidth: focused || error ? 1.5 : 1,
+        borderColor: error ? C.ng : focused ? C.primary : C.border,
+      }}>
+        <TextInput placeholderTextColor={C.muted} accessibilityLabel={label}
+          secureTextEntry={secure ? !show : undefined} autoCapitalize="none" autoCorrect={false}
+          onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
+          onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
+          style={{ flex: 1, minWidth: 0, color: C.text, fontSize: 15.5, paddingVertical: 14, backgroundColor: 'transparent' }}
+          {...props} />
+        {secure ? (
+          <Pressable accessibilityRole="button"
+            accessibilityLabel={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+            accessibilityState={{ selected: show }}
+            onPress={() => setShow(!show)} hitSlop={4}
+            style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
+            <Icon name={show ? 'eyeOff' : 'eye'} size={22} color={show ? C.primary : C.muted} strokeWidth={1.8} />
+          </Pressable>
+        ) : null}
+      </View>
+      {error ? (
+        <Text accessibilityLiveRegion="polite" style={{ color: C.ng, fontSize: 13, fontWeight: '700', marginTop: 6, lineHeight: 18 }}>{error}</Text>
+      ) : null}
+      {rules?.length ? (
+        <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel="Password rules">
+          {rules.map((r) => (
+            <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+              <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? C.primary : C.muted} strokeWidth={2.2} />
+              <Text style={{ color: r.met ? C.text : C.muted, fontSize: 13, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 18 }}>{r.label}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }
 
+/** Lime CTA with black orb. */
+function LimeCta({ title, icon, onPress, loading, disabled }: {
+  title: string; icon: IconName; onPress: () => void; loading?: boolean; disabled?: boolean;
+}) {
+  const off = disabled || loading;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled: !!off }}
+      disabled={off} onPress={onPress}
+      style={({ pressed }) => ({
+        minHeight: 58, borderRadius: 999, backgroundColor: C.primary,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+        paddingLeft: 22, paddingRight: 7, opacity: disabled ? 0.45 : loading ? 0.65 : pressed ? 0.9 : 1,
+        transform: [{ scale: pressed ? 0.988 : 1 }],
+      })}>
+      {loading ? <ActivityIndicator color={INK} style={{ flex: 1 }} /> : (
+        <>
+          <Text numberOfLines={1} style={{ color: INK, fontSize: 16, fontWeight: '800', flexShrink: 1 }}>{title}</Text>
+          <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: INK, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Icon name={icon} size={21} color={C.primary} strokeWidth={2.5} />
+          </View>
+        </>
+      )}
+    </Pressable>
+  );
+}
+
 export default function Settings() {
-  const { user, t, logout, pendingSync } = useApp(); const router = useRouter(); const confirmLogout = useLogoutFlow();
+  const { user, t, lang, setLang, logout, pendingSync } = useApp();
+  const router = useRouter(); const confirmLogout = useLogoutFlow();
   const [url, setUrl] = useState(''); const [urlError, setUrlError] = useState('');
   const [cur, setCur] = useState(''); const [next, setNext] = useState(''); const [busy, setBusy] = useState(false);
   useEffect(() => { getBase().then(setUrl); }, []);
@@ -85,53 +166,114 @@ export default function Settings() {
     catch (e: any) { showAlert('Could not change password', safeErrorMessage(e)); }
     finally { setBusy(false); }
   };
+  const rows: { icon: IconName; label: string; href: string }[] = [
+    { icon: 'wifiOff', label: 'Offline drafts & sync', href: '/offline-drafts' },
+    { icon: 'layers', label: 'Surface grade refs', href: '/grades' },
+  ];
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
-      <SectionHeader first>Server</SectionHeader>
-      <Card>
-        <GroupTitle icon="server">Server</GroupTitle>
-        <Field label="API base URL" value={url} onChangeText={setUrl} error={urlError} autoCapitalize="none" autoCorrect={false}
+      {/* Server API base */}
+      <Group>
+        <GroupLabel>Server API base</GroupLabel>
+        <DarkField label="API base URL" value={url} onChangeText={setUrl} error={urlError}
           placeholder="https://fpa.example.com/api/v1" />
-        <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 19, marginBottom: S.sm }}>
+        <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 19, marginBottom: S.md }}>
           Production must use HTTPS — plain HTTP is rejected. Development builds only:
           {' '}http://localhost:8000/api/v1, Android emulator http://10.0.2.2:8000/api/v1, or a LAN dev server.
           {' '}Backend running on your Windows PC: use http://127.0.0.1:8000/api/v1 only with USB
           {' '}adb reverse (127.0.0.1 on a physical phone is the phone itself) — otherwise enter the
           {' '}PC's LAN IP, e.g. http://192.168.1.10:8000/api/v1, on the same Wi-Fi.
         </Text>
-        <PrimaryButton title="Save server URL" icon="check" onPress={saveUrl} />
-      </Card>
-      <SectionHeader>Language</SectionHeader>
-      <Card>
-        <GroupTitle icon="sliders" bg="#E6F7F3" color={C.teal}>{`${t('language.title')} / भाषा`}</GroupTitle>
-        <LanguageSelector />
-      </Card>
-      {user ? <>
-        <SectionHeader>Account</SectionHeader>
-        <Card>
-          <GroupTitle icon="lock">Change password</GroupTitle>
-          <PasswordField label="Current password" value={cur} onChangeText={setCur} placeholder="••••••••" />
-          <PasswordField label="New password" value={next} onChangeText={setNext} placeholder="Min 8 characters"
+        <LimeCta title="Save Server URL" icon="check" onPress={saveUrl} />
+      </Group>
+
+      {/* Language — lime-active segmented */}
+      <Group style={{ marginTop: S.md }}>
+        <GroupLabel>{`${t('language.title')} / भाषा`}</GroupLabel>
+        <View style={{ flexDirection: 'row', backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 4 }}
+          accessibilityRole="radiogroup" accessibilityLabel={t('language.title')}>
+          {LOCALE_OPTIONS.map(({ code, labelKey }) => {
+            const selected = lang === code;
+            return (
+              <Pressable key={code} accessibilityRole="radio"
+                accessibilityLabel={translate(code as Locale, labelKey)}
+                accessibilityState={{ selected }}
+                onPress={() => setLang(code as Locale)}
+                style={({ pressed }) => ({
+                  flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+                  paddingHorizontal: 6, backgroundColor: selected ? C.primary : 'transparent',
+                  opacity: pressed && !selected ? 0.6 : 1,
+                })}>
+                <Text style={{ color: selected ? INK : C.muted, fontWeight: selected ? '800' : '600', fontSize: 14.5, textAlign: 'center' }}>
+                  {LANG_LABEL[code] ?? code}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={{ color: C.muted, fontSize: 12, marginTop: 10, lineHeight: 17 }}>
+          {t('language.note')} {t('language.reviewNote')}
+        </Text>
+      </Group>
+
+      {/* Grouped navigation rows (signed-in only: both need auth) */}
+      {user ? (
+        <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 24, paddingHorizontal: 18, paddingVertical: 4, marginTop: S.md }}>
+          {rows.map(({ icon, label, href }, i) => (
+            <Pressable key={href} accessibilityRole="button" accessibilityLabel={label} onPress={() => router.push(href as any)}
+              style={({ pressed }) => ({
+                flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 60, paddingVertical: 8,
+                opacity: pressed ? 0.7 : 1, borderTopWidth: i ? 1 : 0, borderTopColor: C.border,
+              })}>
+              <Icon name={icon} size={22} color={C.primary} strokeWidth={1.9} />
+              <Text style={{ color: C.text, fontWeight: '700', fontSize: 15.5, flex: 1 }} numberOfLines={1} ellipsizeMode="tail">{label}</Text>
+              <Icon name="chevronRight" size={20} color={C.muted} />
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {user ? (
+        <Group style={{ marginTop: S.md }}>
+          <GroupLabel>Change password</GroupLabel>
+          <DarkField label="Current password" secure value={cur} onChangeText={setCur} placeholder="••••••••"
+            autoComplete="current-password" textContentType="password" returnKeyType="next" />
+          <DarkField label="New password" secure value={next} onChangeText={setNext} placeholder="Min 8 characters"
+            autoComplete="new-password" textContentType="newPassword" returnKeyType="go"
             rules={passwordRules(next, cur)} />
-          <PrimaryButton title="Change password" icon="lock" onPress={changePassword} loading={busy} disabled={!cur || !next} />
-        </Card>
-      </> : null}
-      <SectionHeader>Security</SectionHeader>
-      <Card>
-        <GroupTitle icon="shieldCheck" bg={C.okBg} color={C.ok}>Security</GroupTitle>
-        <Text style={{ color: C.muted, lineHeight: 20 }}>Tokens are stored only in the device secure enclave (Keychain/Keystore). Logout clears tokens, drafts and sync queue from this device.</Text>
-      </Card>
+          <LimeCta title="Change password" icon="lock" onPress={changePassword} loading={busy} disabled={!cur || !next} />
+        </Group>
+      ) : null}
+
+      <Group style={{ marginTop: S.md }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+          <Icon name="shieldCheck" size={21} color={C.primary} strokeWidth={1.9} />
+          <Text accessibilityRole="header" style={{ color: C.text, fontWeight: '800', fontSize: 15.5, flex: 1 }}>Security</Text>
+        </View>
+        <Text style={{ color: C.muted, lineHeight: 20, fontSize: 14 }}>
+          Tokens are stored only in the device secure enclave (Keychain/Keystore). Logout clears tokens, drafts and sync queue from this device.
+        </Text>
+      </Group>
+
       {user ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Log out and clear local data" onPress={confirmLogout}
           style={({ pressed }) => ({
-            marginTop: S.lg, minHeight: 56, borderRadius: R.card, borderWidth: 1, borderColor: C.border,
-            backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-            gap: 8, paddingHorizontal: S.md, opacity: pressed ? 0.75 : 1, ...SHADOW,
+            marginTop: S.lg, minHeight: 56, borderRadius: 999, borderWidth: 1.5, borderColor: C.ng,
+            flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+            gap: 8, paddingHorizontal: S.md, opacity: pressed ? 0.7 : 1,
           })}>
-          <Icon name="logout" size={20} color={C.ngDark} strokeWidth={2} />
-          <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: C.ngDark, fontSize: 16, fontWeight: '800', flexShrink: 1 }}>Log out & clear local data</Text>
+          <Icon name="logout" size={20} color={C.ng} strokeWidth={2} />
+          <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: C.ng, fontSize: 16, fontWeight: '800', flexShrink: 1 }}>
+            Log out &amp; clear device
+          </Text>
         </Pressable>
-      ) : <View style={{ marginTop: S.lg, alignSelf: 'flex-start' }}><GhostButton size="small" title="Back to sign in" icon="arrowLeft" onPress={() => router.back()} /></View>}
+      ) : (
+        <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" onPress={() => router.back()}
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, marginTop: S.lg, paddingHorizontal: 4, alignSelf: 'flex-start', opacity: pressed ? 0.65 : 1 })}>
+          <Icon name="arrowLeft" size={19} color={C.primary} strokeWidth={2.2} />
+          <Text style={{ color: C.text, fontSize: 15, fontWeight: '700' }}>Back to sign in</Text>
+        </Pressable>
+      )}
     </ScrollView></Screen>
   );
 }
