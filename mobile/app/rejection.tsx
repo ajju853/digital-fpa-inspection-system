@@ -24,17 +24,17 @@ export default function Rejection() {
     <Screen><ScrollView contentContainerStyle={{ padding: S.lg, paddingBottom: S.xl, alignItems: 'center' }}>
       <View accessible accessibilityLabel={rejected ? 'Rejected' : 'Submitted'}
         style={{ width: 104, height: 104, borderRadius: 32, backgroundColor: C.ng, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name="x" size={52} color="#FFFFFF" />
+        <Icon name="x" size={52} color={C.onNg} />
       </View>
-      <Text style={{ color: C.ngDark, fontSize: 28, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.5, lineHeight: 34, marginTop: S.lg, textAlign: 'center' }}>{rejected ? 'Inspection Rejected' : 'Inspection submitted'}</Text>
+      <Text style={{ color: C.ngDark, fontSize: 28, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, lineHeight: 34, marginTop: S.lg, textAlign: 'center' }}>{rejected ? 'Inspection Rejected' : 'Inspection submitted'}</Text>
       <View style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
         <StatusPill status={status || 'UNKNOWN'} />
         {number ? <Text style={{ color: C.muted, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{number}</Text> : null}
       </View>
       <Card style={{ marginTop: S.lg, alignSelf: 'stretch', borderColor: C.ng, borderWidth: 1 }}>
-        <Text style={{ color: C.ngDark, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 13, letterSpacing: 0.4 }}>Why this status</Text>
-        <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1, marginTop: S.md }}>REFERENCE NUMBER</Text>
-        <Text style={{ color: C.text, fontSize: 20, fontFamily: FONT.extrabold, fontWeight: '800', marginTop: 4, lineHeight: 25, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{number || '—'}</Text>
+        <Text style={{ color: C.ngDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, letterSpacing: 0.4 }}>Why this status</Text>
+        <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1, marginTop: S.md }}>REFERENCE NUMBER</Text>
+        <Text style={{ color: C.text, fontSize: 20, fontFamily: FONT.heading, fontWeight: '700', marginTop: 4, lineHeight: 25, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{number || '—'}</Text>
         {reasons ? reasons.split('\n').filter(Boolean).map((r, i) => (
           <Text key={i} style={{ color: C.muted, marginTop: 6, lineHeight: 20 }}>• {r}</Text>)) : null}
         {ngList.length ? <>

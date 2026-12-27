@@ -17,13 +17,12 @@ import { ErrorBox, KeyboardScreen } from '../src/components/ui';
 import { Icon, IconName } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 
-const INK = '#121412'; // black text/icon on lime & white
-const ON_WHITE_MUTED = '#5B605B';
+const ON_WHITE_MUTED = C.onNestedMuted;
 const INPUT_FILL = '#F1F2EF';
 const INPUT_BORDER = '#E3E5E0';
 
 const labelStyle = {
-  color: ON_WHITE_MUTED, fontSize: 11.5, fontFamily: FONT.extrabold, fontWeight: '800' as const,
+  color: ON_WHITE_MUTED, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600' as const,
   letterSpacing: 1.2, marginBottom: 8, lineHeight: 16,
 };
 
@@ -39,13 +38,13 @@ function WhiteField({ label, secure, rules, ...props }: {
       <View style={{
         flexDirection: 'row', alignItems: 'center', minHeight: 56,
         backgroundColor: INPUT_FILL, borderRadius: 999, paddingLeft: 18, paddingRight: secure ? 6 : 18,
-        borderWidth: focused ? 2 : 1, borderColor: focused ? INK : INPUT_BORDER,
+        borderWidth: focused ? 2 : 1, borderColor: focused ? C.onNested : INPUT_BORDER,
       }}>
-        <TextInput placeholderTextColor="#8A8F8A" accessibilityLabel={label}
+        <TextInput placeholderTextColor={C.onNestedMuted} accessibilityLabel={label}
           secureTextEntry={secure ? !show : undefined} autoCapitalize="none" autoCorrect={false}
           onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
           onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
-          style={{ flex: 1, minWidth: 0, color: INK, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' }}
+          style={{ flex: 1, minWidth: 0, color: C.onNested, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' }}
           {...props} />
         {secure ? (
           <Pressable accessibilityRole="button"
@@ -53,7 +52,7 @@ function WhiteField({ label, secure, rules, ...props }: {
             accessibilityState={{ selected: show }}
             onPress={() => setShow(!show)} hitSlop={4}
             style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
-            <Icon name={show ? 'eyeOff' : 'eye'} size={22} color={show ? INK : '#7C807C'} />
+            <Icon name={show ? 'eyeOff' : 'eye'} size={22} color={show ? C.onNested : C.onNestedMuted} />
           </Pressable>
         ) : null}
       </View>
@@ -61,7 +60,7 @@ function WhiteField({ label, secure, rules, ...props }: {
         <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel="Password rules">
           {rules.map((r) => (
             <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-              <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? '#1E7A34' : '#9AA09A'} />
+              <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? C.ok : C.onNestedMuted} />
               <Text style={{ color: r.met ? '#1E7A34' : ON_WHITE_MUTED, fontSize: 13, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 18 }}>{r.label}</Text>
             </View>
           ))}
@@ -79,16 +78,16 @@ function BlackCta({ title, icon, onPress, loading }: {
     <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled: !!loading }}
       disabled={loading} onPress={onPress}
       style={({ pressed }) => ({
-        minHeight: 60, borderRadius: 999, backgroundColor: INK,
+        minHeight: 60, borderRadius: 999, backgroundColor: C.obsidian,
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
         paddingLeft: 22, paddingRight: 8, opacity: loading ? 0.6 : pressed ? 0.88 : 1,
         transform: [{ scale: pressed ? 0.988 : 1 }],
       })}>
       {loading ? <ActivityIndicator color={C.muted} style={{ flex: 1 }} /> : (
         <>
-          <Text numberOfLines={1} style={{ color: C.white, fontSize: 16, fontFamily: FONT.extrabold, fontWeight: '800', flexShrink: 1 }}>{title}</Text>
+          <Text numberOfLines={1} style={{ color: C.white, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }}>{title}</Text>
           <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Icon name={icon} size={21} color={INK} />
+            <Icon name={icon} size={21} color={C.onPrimary} />
           </View>
         </>
       )}
@@ -100,7 +99,7 @@ function TextLink({ title, onPress }: { title: string; onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
       style={({ pressed }) => ({ alignItems: 'center', justifyContent: 'center', minHeight: 48, paddingHorizontal: S.md, alignSelf: 'center', opacity: pressed ? 0.65 : 1 })}>
-      <Text style={{ color: INK, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600', textAlign: 'center' }}>{title}</Text>
+      <Text style={{ color: C.onNested, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600', textAlign: 'center' }}>{title}</Text>
     </Pressable>
   );
 }
@@ -178,16 +177,16 @@ export default function ForgotPassword() {
     <KeyboardScreen contentContainerStyle={{ padding: S.md, paddingBottom: 48, flexGrow: 1 }}>
       {/* Lime hero card */}
       <View style={{ backgroundColor: C.primary, borderRadius: 28, paddingVertical: 14, paddingHorizontal: S.md }}>
-        <Text style={{ color: INK, fontSize: 11.5, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.4 }}>ACCOUNT RECOVERY</Text>
-        <Text accessibilityRole="header" style={{ color: INK, fontSize: 27, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.6, lineHeight: 33, marginTop: 8 }}>
+        <Text style={{ color: C.onPrimary, fontSize: 11.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.4 }}>ACCOUNT RECOVERY</Text>
+        <Text accessibilityRole="header" style={{ color: C.onPrimary, fontSize: 27, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.6, lineHeight: 33, marginTop: 8 }}>
           {heroTitle}
         </Text>
-        <Text style={{ color: INK, fontSize: 14.5, lineHeight: 21, marginTop: 8 }}>{heroCopy}</Text>
+        <Text style={{ color: C.onPrimary, fontSize: 14.5, lineHeight: 21, marginTop: 8 }}>{heroCopy}</Text>
       </View>
 
       {/* White form card */}
       <View style={{
-        backgroundColor: C.white, borderRadius: 28, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 14, marginTop: S.md,
+        backgroundColor: C.nested, borderWidth: 1, borderColor: C.border, borderRadius: 28, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 14, marginTop: S.md,
         shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
       }}>
         {error ? <ErrorBox message={error} /> : null}
@@ -233,7 +232,7 @@ export default function ForgotPassword() {
         <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" onPress={() => goBackOrHome(router, '/login')}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, marginTop: S.sm, paddingHorizontal: 4, alignSelf: 'flex-start', opacity: pressed ? 0.65 : 1 })}>
           <Icon name="arrowLeft" size={19} color={C.neutralIcon} />
-          <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700' }}>Back to sign in</Text>
+          <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600' }}>Back to sign in</Text>
         </Pressable>
       ) : null}
     </KeyboardScreen>

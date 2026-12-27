@@ -49,11 +49,11 @@ describe('detail + offline', () => {
     expect(s).toContain('ngNotes');
     expect(s).toContain("accessibilityState={{ selected: active }}");
   });
-  it('offline: amber pending banner, white cards, black sync/red discard, lime Sync All', () => {
+  it('offline: amber pending banner, theme cards, inverted sync/red discard, lime Sync All', () => {
     const s = read('app/offline-drafts.tsx');
     expect(s).toContain('PENDING SYNC — NOT APPROVED');
     expect(s).toContain('Sync All Now (${pendingSync.total} pending)');
-    expect(s).toContain("backgroundColor: '#FFFFFF'");
+    expect(s).toContain('backgroundColor: C.card');
     expect(s).toContain('confirmDiscard(item.localId');
     expect(s).toContain('retryOutboxOp(op.id)');
   });
@@ -88,9 +88,9 @@ describe('intelligence screens', () => {
     expect(s).toContain('insufficient data, not classified as healthy');
     expect(s).toContain('isInsufficientData(item)');
   });
-  it('production change: white form, change-type pills, validation + review kept', () => {
+  it('production change: theme form, change-type pills, validation + review kept', () => {
     const s = read('app/production-change.tsx');
-    expect(s).toContain("backgroundColor: '#FFFFFF', borderRadius: 28");
+    expect(s).toContain('backgroundColor: C.card, borderRadius: 28');
     expect(s).toContain('CHANGE TYPE *');
     expect(s).toContain('validateProductionChange(input)');
     expect(s).toContain("canReview && isOpenRequirement(req)");

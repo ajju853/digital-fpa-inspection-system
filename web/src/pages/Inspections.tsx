@@ -119,15 +119,23 @@ export default function Inspections() {
         </div>
       </div>
       <div className="toolbar">
-        <label className="date-filter" htmlFor="insp-date-from">Submitted from
+        {/* IMP-08: lang="en-GB" asks the native picker for DD/MM/YYYY;
+            the explicit format in label/aria/hint means an en-US
+            browser's mm/dd/yyyy placeholder can never be mistaken
+            for the entry order. Values stay ISO for the API. */}
+        <label className="date-filter" htmlFor="insp-date-from">Submitted from (DD/MM/YYYY)
           <input id="insp-date-from" type="date" lang="en-GB" className="input" value={dateFrom} max={dateTo || undefined}
-            onChange={(e) => { setDateFrom(e.target.value); setCursors([null]); }} aria-label="Submitted from date" />
+            title="Date format: DD/MM/YYYY (day/month/year)"
+            aria-describedby="insp-date-format"
+            onChange={(e) => { setDateFrom(e.target.value); setCursors([null]); }} aria-label="Submitted from date, format DD/MM/YYYY" />
         </label>
-        <label className="date-filter" htmlFor="insp-date-to">to
+        <label className="date-filter" htmlFor="insp-date-to">to (DD/MM/YYYY)
           <input id="insp-date-to" type="date" lang="en-GB" className="input" value={dateTo} min={dateFrom || undefined}
-            onChange={(e) => { setDateTo(e.target.value); setCursors([null]); }} aria-label="Submitted to date" />
+            title="Date format: DD/MM/YYYY (day/month/year)"
+            aria-describedby="insp-date-format"
+            onChange={(e) => { setDateTo(e.target.value); setCursors([null]); }} aria-label="Submitted to date, format DD/MM/YYYY" />
         </label>
-        <span className="date-hint" aria-hidden="true">DD/MM/YYYY</span>
+        <span className="date-hint" id="insp-date-format">Format: DD/MM/YYYY{dateFrom || dateTo ? ` · ${dateFrom ? fmtDay(dateFrom) : '…'} to ${dateTo ? fmtDay(dateTo) : '…'}` : ''}</span>
         {createdFrom && (
           <button type="button" className="chip active" onClick={clearCreatedFrom}
             title="Clear the dashboard window filter">

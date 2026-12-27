@@ -21,7 +21,6 @@ import { pendingSyncMessage } from '../src/lib/pendingSync';
 import { keyboardBehavior } from '../src/lib/layout';
 import { useTheme } from '../src/lib/themeContext';
 
-const INK = '#121412'; // black text/icon on lime
 const LANG_LABEL: Record<string, string> = { en: 'EN', hi: 'हिन्दी', mr: 'मराठी' };
 
 /** Dark grouped card (charcoal). */
@@ -37,7 +36,7 @@ function Group({ children, style }: { children: React.ReactNode; style?: object 
 function GroupLabel({ children }: { children: string }) {
   return (
     <Text accessibilityRole="header"
-      style={{ color: C.muted, fontSize: 11.5, fontFamily: /[\u0900-\u097F]/.test(children) ? FONT.devanagariSemibold : FONT.extrabold, fontWeight: '800', letterSpacing: 1.2, textTransform: 'uppercase', marginBottom: 12 }}>
+      style={{ color: C.muted, fontSize: 11.5, fontFamily: /[\u0900-\u097F]/.test(children) ? FONT.devanagariSemibold : FONT.medium, fontWeight: '500', letterSpacing: 1.2, textTransform: 'uppercase', marginBottom: 12 }}>
       {children}
     </Text>
   );
@@ -51,7 +50,7 @@ function DarkField({ label, error, secure, rules, ...props }: {
   const [focused, setFocused] = useState(false);
   return (
     <View style={{ marginBottom: S.md }}>
-      <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.2, marginBottom: 8, lineHeight: 16 }}>
+      <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2, marginBottom: 8, lineHeight: 16 }}>
         {label.toUpperCase()}
       </Text>
       <View style={{
@@ -77,7 +76,7 @@ function DarkField({ label, error, secure, rules, ...props }: {
         ) : null}
       </View>
       {error ? (
-        <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontSize: 13, fontFamily: FONT.heading, fontWeight: '700', marginTop: 6, lineHeight: 18 }}>{error}</Text>
+        <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 6, lineHeight: 18 }}>{error}</Text>
       ) : null}
       {rules?.length ? (
         <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel="Password rules">
@@ -107,11 +106,11 @@ function LimeCta({ title, icon, onPress, loading, disabled }: {
         paddingLeft: 22, paddingRight: 7, opacity: loading ? 0.65 : pressed && !disabled ? 0.9 : 1, backgroundColor: disabled ? C.card2 : C.primary,
         transform: [{ scale: pressed ? 0.988 : 1 }],
       })}>
-      {loading ? <ActivityIndicator color={INK} style={{ flex: 1 }} /> : (
+      {loading ? <ActivityIndicator color={C.onPrimary} style={{ flex: 1 }} /> : (
         <>
-          <Text numberOfLines={1} style={{ color: disabled ? C.muted : INK, fontSize: 16, fontFamily: FONT.extrabold, fontWeight: '800', flexShrink: 1 }}>{title}</Text>
-          <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: INK, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Icon name={icon} size={21} color={C.primary} />
+          <Text numberOfLines={1} style={{ color: disabled ? C.muted : C.onPrimary, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }}>{title}</Text>
+          <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Icon name={icon} size={21} color={C.lime} />
           </View>
         </>
       )}
@@ -227,8 +226,8 @@ export default function Settings() {
                   paddingHorizontal: 6, backgroundColor: selected ? C.primary : 'transparent',
                   opacity: pressed && !selected ? 0.6 : 1,
                 })}>
-                {selected ? <Icon name="check" size={13} color={INK} /> : null}
-                <Text style={{ color: selected ? INK : C.muted, fontWeight: selected ? '800' : '600', fontSize: 13.5, textAlign: 'center' }}>{label}</Text>
+                {selected ? <Icon name="check" size={13} color={C.onPrimary} /> : null}
+                <Text style={{ color: selected ? C.onPrimary : C.muted, fontWeight: selected ? '700' : '600', fontSize: 13.5, textAlign: 'center' }}>{label}</Text>
               </Pressable>
             );
           })}
@@ -255,8 +254,8 @@ export default function Settings() {
                   paddingHorizontal: 6, backgroundColor: selected ? C.primary : 'transparent',
                   opacity: pressed && !selected ? 0.6 : 1,
                 })}>
-                {selected ? <Icon name="check" size={13} color={INK} /> : null}
-                <Text style={{ color: selected ? INK : C.muted, fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold, fontWeight: selected ? '800' : '600', fontSize: 14.5, textAlign: 'center' }}>
+                {selected ? <Icon name="check" size={13} color={C.onPrimary} /> : null}
+                <Text style={{ color: selected ? C.onPrimary : C.muted, fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold, fontWeight: selected ? '700' : '600', fontSize: 14.5, textAlign: 'center' }}>
                   {LANG_LABEL[code] ?? code}
                 </Text>
               </Pressable>
@@ -300,7 +299,7 @@ export default function Settings() {
       <Group style={{ marginTop: S.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 }}>
           <Icon name="lock" size={21} color={C.neutralIcon} />
-          <Text accessibilityRole="header" style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 15.5, flex: 1 }}>Security</Text>
+          <Text accessibilityRole="header" style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 15.5, flex: 1 }}>Security</Text>
         </View>
         <Text style={{ color: C.muted, lineHeight: 20, fontSize: 14 }}>
           Tokens are stored only in the device secure enclave (Keychain/Keystore). Logout clears tokens, drafts and sync queue from this device.
@@ -320,7 +319,7 @@ export default function Settings() {
             gap: 8, paddingHorizontal: S.md, opacity: pressed ? 0.7 : 1,
           })}>
           <Icon name="logout" size={20} color={C.ng} />
-          <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: C.ngDark, fontSize: 16, fontFamily: FONT.extrabold, fontWeight: '800', flexShrink: 1 }}>
+          <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: C.ngDark, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }}>
             Log out &amp; clear device
           </Text>
         </Pressable>
@@ -328,7 +327,7 @@ export default function Settings() {
         <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" onPress={() => goBackOrHome(router, '/login')}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, paddingHorizontal: 4, alignSelf: 'flex-start', opacity: pressed ? 0.65 : 1 })}>
           <Icon name="arrowLeft" size={19} color={C.neutralIcon} />
-          <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700' }}>Back to sign in</Text>
+          <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600' }}>Back to sign in</Text>
         </Pressable>
       )}
       </StickyFooter>

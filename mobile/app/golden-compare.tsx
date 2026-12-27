@@ -47,11 +47,11 @@ function Stepper({ label, value, onMinus, onPlus, minusLabel, plusLabel }: {
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
       <Text style={{ flex: 1, color: C.text, fontFamily: FONT.heading, fontWeight: '700', lineHeight: 20, paddingRight: S.xs }} numberOfLines={2}>{label}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel={minusLabel} style={btn} onPress={onMinus}>
-        <Text style={{ fontSize: 20, fontFamily: FONT.extrabold, fontWeight: '800', color: C.text }}>−</Text>
+        <Text style={{ fontSize: 20, fontFamily: FONT.heading, fontWeight: '700', color: C.text }}>−</Text>
       </Pressable>
-      <Text style={{ minWidth: 56, textAlign: 'center', color: C.text, fontFamily: FONT.extrabold, fontWeight: '800' }} numberOfLines={1}>{value}</Text>
+      <Text style={{ minWidth: 56, textAlign: 'center', color: C.text, fontFamily: FONT.heading, fontWeight: '700' }} numberOfLines={1}>{value}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel={plusLabel} style={btn} onPress={onPlus}>
-        <Text style={{ fontSize: 20, fontFamily: FONT.extrabold, fontWeight: '800', color: C.text }}>+</Text>
+        <Text style={{ fontSize: 20, fontFamily: FONT.heading, fontWeight: '700', color: C.text }}>+</Text>
       </Pressable>
     </View>
   );
@@ -193,8 +193,8 @@ export default function GoldenCompare() {
           {draft.machine ? ` · ${draft.machine.code || draft.machine.name}` : ''}
         </Text>
         <Card style={{ backgroundColor: C.card }}>
-          <Text style={{ color: C.amberDark, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 11, letterSpacing: 1.2 }}>VISUAL AID ONLY</Text>
-          <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', marginTop: 4 }}>Golden sample comparison</Text>
+          <Text style={{ color: C.amberDark, fontFamily: FONT.medium, fontWeight: '500', fontSize: 11, letterSpacing: 1.2 }}>VISUAL AID ONLY</Text>
+          <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', marginTop: 4 }}>Golden sample comparison</Text>
           <Text style={{ color: C.muted, marginTop: 4 }}>
             Align the part with the approved master photo by eye. This does not
             detect defects, measure dimensions, or decide pass/fail — your
@@ -222,7 +222,7 @@ export default function GoldenCompare() {
                       borderColor: s.id === sample.id ? C.primaryDeep : C.border,
                       backgroundColor: s.id === sample.id ? C.primary : C.card,
                     }}>
-                    <Text style={{ color: s.id === sample.id ? C.onPrimary : C.text, fontFamily: FONT.extrabold, fontWeight: '800', flexShrink: 1, lineHeight: 20 }} numberOfLines={2}>
+                    <Text style={{ color: s.id === sample.id ? C.onPrimary : C.text, fontFamily: FONT.heading, fontWeight: '700', flexShrink: 1, lineHeight: 20 }} numberOfLines={2}>
                       {s.view_label} · GS rev {s.revision_number}
                     </Text>
                   </Pressable>
@@ -240,7 +240,7 @@ export default function GoldenCompare() {
                   <View style={{ flexDirection: 'row', gap: S.sm }}>
                     <View style={{ flex: 1, borderWidth: 2, borderColor: C.primaryDeep, borderRadius: R.card, backgroundColor: C.card, padding: 8 }}>
                       <View style={{ alignSelf: 'flex-start', backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
-                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.8 }}>GOLDEN</Text>
+                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>GOLDEN</Text>
                       </View>
                       {refSource ? <Image source={refSource} resizeMode="contain" onError={() => setRefSource(null)}
                         accessibilityLabel={`Golden sample — ${sample.view_label} rev ${sample.revision_number}`}
@@ -252,7 +252,7 @@ export default function GoldenCompare() {
                     </View>
                     <View style={{ flex: 1, borderWidth: 1, borderColor: C.border, borderRadius: R.card, backgroundColor: C.card, padding: 8 }}>
                       <View style={{ alignSelf: 'flex-start', backgroundColor: C.nested, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
-                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onNested, fontSize: 10.5, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.8 }}>LIVE</Text>
+                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onNested, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>LIVE</Text>
                       </View>
                       <Image source={{ uri: capturedUri }} resizeMode="contain"
                         accessibilityLabel="Captured photo (original, unmodified)"
@@ -278,10 +278,10 @@ export default function GoldenCompare() {
                       ) : null}
                     </CameraView>
                     <View pointerEvents="none" style={{ position: 'absolute', top: 14, left: 14, backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
-                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.8 }}>GOLDEN</Text>
+                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>GOLDEN</Text>
                     </View>
                     <View pointerEvents="none" style={{ position: 'absolute', top: 14, right: 14, backgroundColor: C.nested, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
-                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.onNested, fontSize: 10.5, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.8 }}>LIVE</Text>
+                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.onNested, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>LIVE</Text>
                     </View>
                   </View>
                   <Card style={{ gap: S.sm, backgroundColor: C.card }}>
@@ -317,7 +317,7 @@ export default function GoldenCompare() {
                   {refSource ? (
                     <View style={{ borderWidth: 2, borderColor: C.primaryDeep, borderRadius: R.card, backgroundColor: C.card, padding: 8 }}>
                       <View style={{ alignSelf: 'flex-start', backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
-                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.8 }}>GOLDEN</Text>
+                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>GOLDEN</Text>
                       </View>
                       <Image source={refSource} resizeMode="contain" onError={() => setRefSource(null)}
                         accessibilityLabel={`Golden sample — ${sample.view_label} rev ${sample.revision_number}`}

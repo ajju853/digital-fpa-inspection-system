@@ -83,7 +83,7 @@ export default function TabsLayout() {
       tabBarLabelStyle: { fontSize: layout.tabLabelFontSize, letterSpacing: -0.2, fontFamily: FONT.semibold, fontWeight: '600', lineHeight: 14, marginTop: 2 },
       tabBarAllowFontScaling: false, // dense chrome: labels must not wrap/clip at large font scales; body text scales freely
       tabBarHideOnKeyboard: true,
-      tabBarBadgeStyle: { backgroundColor: C.ng, color: C.onNg, fontSize: 10, fontFamily: FONT.heading, fontWeight: '700' },
+      tabBarBadgeStyle: { backgroundColor: C.ng, color: C.onNg, fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600' },
     }}>
       {BOTTOM_TABS.map((t) => (
         <Tabs.Screen key={t.name} name={t.name}

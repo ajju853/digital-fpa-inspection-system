@@ -123,3 +123,14 @@
 @media(pointer:coarse){
   .shell .dash-segmented button{min-height:40px}
 }
+
+/* IMP-06 trend tools: legend + Bars/Lines toggle share the card head;
+   the toggle reuses .dash-segmented (daylight rules in styles.css
+   already cover it) but stays compact instead of phone-full-width. */
+.dash-trend-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+.dash-chart-toggle button{padding:6px 13px;font-size:12.5px}
+@media(max-width:640px){
+  .shell .dash-chart-toggle{display:inline-flex;width:auto}
+  .shell .dash-chart-toggle button{flex:0 0 auto;min-height:36px;padding:6px 14px}
+  .dash-trend-tools{justify-content:flex-start}
+}

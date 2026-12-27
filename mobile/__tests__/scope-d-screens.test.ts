@@ -63,7 +63,7 @@ describe('scope D screens have in-page back headers (web deep-link safe)', () =>
 describe('lime restraint + layout fixes', () => {
   it('detail tabs/avatar/orbital neutral, Evidence is the lime hero', () => {
     const s = read('app/detail/[id].tsx');
-    expect(s).toContain('backgroundColor: active ? C.white : C.card');
+    expect(s).toContain('backgroundColor: active ? C.text : C.card'); // inverted tab, visible in Daylight
     expect(s).not.toContain('color={n.dark ? C.primary');
     expect(s).toContain('backgroundColor: C.primary'); // Evidence bento
   });

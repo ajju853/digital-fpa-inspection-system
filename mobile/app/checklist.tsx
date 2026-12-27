@@ -118,10 +118,10 @@ export default function Checklist() {
           {ngCount ? (
             <View accessible accessibilityLabel={`${ngCount} NG marked`} style={{ backgroundColor: C.ng, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Icon name="x" size={13} color={C.onPrimary} />
-              <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>{ngCount} NG</Text>
+              <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12, fontVariant: ['tabular-nums'] }}>{ngCount} NG</Text>
             </View>
           ) : null}
-          <View style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 5, flexShrink: 0 }}><Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 14, fontVariant: ['tabular-nums'] }}>{t('checklist.done', { done, total: cps.length })}</Text></View>
+          <View style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 5, flexShrink: 0 }}><Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 14, fontVariant: ['tabular-nums'] }}>{t('checklist.done', { done, total: cps.length })}</Text></View>
         </View>
         <View style={{ marginVertical: 6 }}><ProgressBar done={done} total={cps.length} /></View>
         <View style={{ marginBottom: 6 }}><LanguageSelector compact /></View>
@@ -152,7 +152,7 @@ export default function Checklist() {
                   accessibilityLabel={`${item.code} ${t('checklist.detailRemarkPhoto')}`}
                   onPress={() => router.push({ pathname: '/checkpoint/[id]', params: { id: item.checkpoint_id } })}
                   style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 52, justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>
-                  <Text style={{ color: C.neutralIcon, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 10.5, letterSpacing: 1.1, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
+                  <Text style={{ color: C.neutralIcon, fontFamily: FONT.medium, fontWeight: '500', fontSize: 10.5, letterSpacing: 1.1, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
                     {item.code} · {index + 1}/{cps.length}{item.is_required ? ` · ${t('common.required')}` : ''}
                   </Text>
                   <Text style={{ color: C.text, fontSize: 14, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.1, marginTop: 1, lineHeight: 17 }}
@@ -165,7 +165,7 @@ export default function Checklist() {
                   labels={{ ok: t('result.okWord'), ng: t('result.ngWord'), markOk: t('result.markOk'), markNg: t('result.markNg') }} />
               </View>
               {checkpointNeedsGauge(item) ? (
-                <Text style={{ color: result?.gauge_code ? C.okDark : C.amberDark, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 13, marginTop: 6, lineHeight: 18 }}>
+                <Text style={{ color: result?.gauge_code ? C.okDark : C.amberDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, marginTop: 6, lineHeight: 18 }}>
                   {result?.gauge_code
                     ? `Gauge ${result.gauge_code} selected`
                     : 'Calibrated gauge required — open detail to select/scan'}
@@ -186,7 +186,7 @@ export default function Checklist() {
                       color: C.text, fontSize: 14, textAlignVertical: 'top',
                     }} />
                   {!result?.remark?.trim() ? (
-                    <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 12, marginTop: 5 }}>
+                    <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 12, marginTop: 5 }}>
                       {t('checklist.ngRemarkMissing')}
                     </Text>
                   ) : null}
@@ -207,7 +207,7 @@ export default function Checklist() {
         }} />
       <View style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12) + 4, borderTopWidth: 1, borderColor: C.border, backgroundColor: C.bg }}>
         {saveBlocked && blockedHint ? (
-          <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontFamily: FONT.heading, fontWeight: '700', fontSize: 13, marginBottom: S.sm, lineHeight: 18 }}>
+          <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, marginBottom: S.sm, lineHeight: 18 }}>
             {blockedHint}
           </Text>
         ) : null}
@@ -229,7 +229,7 @@ export default function Checklist() {
             })}>
             <Icon name={pending.length ? 'arrowRight' : 'checkCircle'} size={16}
               color={pending.length ? C.amberDark : C.okDark} />
-            <Text numberOfLines={2} style={{ color: pending.length ? C.amberDark : C.okDark, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12.5, flexShrink: 1, textAlign: 'center', lineHeight: 16 }}>
+            <Text numberOfLines={2} style={{ color: pending.length ? C.amberDark : C.okDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 12.5, flexShrink: 1, textAlign: 'center', lineHeight: 16 }}>
               {pending.length ? t('checklist.nextPending') : t('checklist.allMarked')}
             </Text>
           </Pressable>

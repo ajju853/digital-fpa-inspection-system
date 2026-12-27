@@ -116,6 +116,11 @@ export default function Reports() {
     <>
       <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
       <style>{':root[data-theme="daylight"] .report-generate{color:#3F6212!important;background:rgba(132,204,22,.18)!important;border-color:rgba(101,163,13,.5)!important}'}</style>
+      {/* IMP-09: 10 cards never strand R9/R10. >=1240px styles.css
+          gives 5x2 and <=767px 2/1-col rows divide evenly; in between
+          a 6-col grid tiles 3/3/2/2 (last four cards span 3) so every
+          row fills the full width instead of 4/4/2 with a half row. */}
+      <style>{'@media(min-width:768px) and (max-width:1239px){.reports-grid[data-balanced-grid]{grid-template-columns:repeat(6,minmax(0,1fr))} .reports-grid[data-balanced-grid]>*{grid-column:span 2} .reports-grid[data-balanced-grid]>*:nth-child(n+7){grid-column:span 3}}'}</style>
       <PageHead title="Reports Centre" sub="Ten audit-ready quality reports — Excel or PDF, every export logged" />
 
       {catalog.isLoading ? <SkeletonRows rows={4} />
@@ -123,7 +128,7 @@ export default function Reports() {
         : (catalog.data ?? []).length === 0
           ? <EmptyState icon="report" title="No reports in catalog" hint="The report catalog is served by the backend; nothing is available to generate yet." />
         : (
-          <div className="reports-grid" style={{ marginBottom: 22 }}>
+          <div className="reports-grid" data-balanced-grid style={{ marginBottom: 22 }}>
             {(catalog.data ?? []).map((r, i) => (
               <div className="card report-card" key={r.code} style={{ display: 'flex', flexDirection: 'column', animation: `pageIn .4s ${i * 45}ms ease both` }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>

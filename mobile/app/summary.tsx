@@ -13,9 +13,7 @@ import { C, FONT, R, S } from '../src/theme';
 import { missingItems } from '../src/lib/completeness';
 import { barcodePhotoStatus } from '../src/lib/barcodePhotos';
 
-// Text on the explicit white checklist card / lime hero (theme-independent AA).
-const ON_LIGHT = '#14161A';
-const ON_LIGHT_MUTED = '#4A4F4A';
+// Hero text is C.onPrimary (on lime); checklist card follows the live theme.
 
 export default function Summary() {
   const { draft } = useApp(); const router = useRouter();
@@ -48,8 +46,8 @@ export default function Summary() {
   ];
   const stat = (label: string, value: number) => (
     <View accessible accessibilityLabel={`${label}: ${value}`} style={{ flex: 1 }}>
-      <Text style={{ color: ON_LIGHT, fontSize: 30, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>{value}</Text>
-      <Text style={{ color: ON_LIGHT, fontSize: 12, fontFamily: FONT.heading, fontWeight: '700', opacity: 0.75 }}>{label}</Text>
+      <Text style={{ color: C.onPrimary, fontSize: 30, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>{value}</Text>
+      <Text style={{ color: C.onPrimary, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600', opacity: 0.75 }}>{label}</Text>
     </View>);
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 40 }}>
@@ -57,8 +55,8 @@ export default function Summary() {
       <View style={{ backgroundColor: C.primary, borderRadius: 28, paddingVertical: 14, paddingHorizontal: S.md }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: S.sm }}>
           <View style={{ flex: 1 }}>
-            <Text style={{ color: ON_LIGHT, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.2, opacity: 0.7 }}>READY CHECK</Text>
-            <Text style={{ color: ON_LIGHT, fontSize: 22, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.4, lineHeight: 27, marginTop: 4 }} numberOfLines={3} ellipsizeMode="tail">
+            <Text style={{ color: C.onPrimary, fontSize: 11, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2, opacity: 0.7 }}>READY CHECK</Text>
+            <Text style={{ color: C.onPrimary, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, lineHeight: 27, marginTop: 4 }} numberOfLines={3} ellipsizeMode="tail">
               {draft.machine?.name || 'Machine'}
             </Text>
           </View>
@@ -68,20 +66,20 @@ export default function Summary() {
           {stat('OK passed', ok)}{stat('NG found', ng)}{stat('Pending', pending)}
         </View>
       </View>
-      {draft.queuedSubmit ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 12, backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, borderRadius: R.ctrl, padding: S.md }}><Icon name="clock" size={17} color={C.amberDark} /><Text style={{ color: C.amberDark, fontFamily: FONT.extrabold, fontWeight: '800', flex: 1, lineHeight: 20 }}>Queued for sync — NOT approved until server confirms.</Text></View> : null}
+      {draft.queuedSubmit ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 12, backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, borderRadius: R.ctrl, padding: S.md }}><Icon name="clock" size={17} color={C.amberDark} /><Text style={{ color: C.amberDark, fontFamily: FONT.heading, fontWeight: '700', flex: 1, lineHeight: 20 }}>Queued for sync — NOT approved until server confirms.</Text></View> : null}
       {/* White checklist card — Done/Check pills from real draft state. */}
-      <View style={{ marginTop: S.md, backgroundColor: '#FFFFFF', borderRadius: 28, padding: S.lg }}>
+      <View style={{ marginTop: S.md, backgroundColor: C.card, borderRadius: 28, padding: S.lg }}>
         {checklist.map((item, i) => (
           <View key={item.label} accessible accessibilityLabel={`${item.label}: ${item.value}, ${item.done ? 'done' : 'needs check'}`}
-            style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.md, paddingVertical: 10, borderBottomWidth: i === checklist.length - 1 ? 0 : 1, borderBottomColor: '#EEF1F6' }}>
+            style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.md, paddingVertical: 10, borderBottomWidth: i === checklist.length - 1 ? 0 : 1, borderBottomColor: C.border }}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ color: ON_LIGHT_MUTED, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13 }}>{item.label}</Text>
+              <Text style={{ color: C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13 }}>{item.label}</Text>
               {/* Smaller value font + flex:1 so long machine names wrap cleanly
                   onto their own lines instead of squeezing/ellipsising. */}
-              <Text style={{ color: ON_LIGHT, fontFamily: FONT.heading, fontWeight: '700', fontSize: 14, lineHeight: 19, flex: 1, fontVariant: ['tabular-nums'] }}>{item.value}</Text>
+              <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 14, lineHeight: 19, flex: 1, fontVariant: ['tabular-nums'] }}>{item.value}</Text>
             </View>
             <View style={{ backgroundColor: item.done ? C.okBg : C.amberBg, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, marginTop: 2 }}>
-              <Text style={{ color: item.done ? C.okDark : C.amberDark, fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800' }}>{item.done ? 'Done' : 'Check'}</Text>
+              <Text style={{ color: item.done ? C.okDark : C.amberDark, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>{item.done ? 'Done' : 'Check'}</Text>
             </View>
           </View>))}
       </View>
@@ -95,7 +93,7 @@ export default function Summary() {
         {/* Greyed + disabled while missing items block submit; enabled
             only when complete (sync-resolvable items aside). */}
         <PrimaryButton title="Review & submit" icon="send" disabled={submitBlocked} onPress={() => router.push('/submit')} />
-        {submitBlocked ? <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontFamily: FONT.heading, fontWeight: '700', fontSize: 13, textAlign: 'center' }}>Complete the missing items above to submit.</Text> : null}
+        {submitBlocked ? <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, textAlign: 'center' }}>Complete the missing items above to submit.</Text> : null}
         <GhostButton title="Back to checklist" icon="template" onPress={() => router.push('/checklist')} />
         {!draft.gradeId ? <GhostButton title="Select surface grade" icon="grade" onPress={() => router.push('/grades')} /> : null}
         {bcPhotos.some((s) => !s.present) ? <GhostButton title="Capture missing barcode photos" icon="barcode" onPress={() => router.push('/barcode-photos')} /> : null}

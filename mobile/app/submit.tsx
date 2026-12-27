@@ -78,12 +78,12 @@ export default function Submit() {
   const detailRow = (k: string, v: string) => (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: S.md, paddingVertical: 8 }}>
       <Text style={{ color: C.muted, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600' }}>{k}</Text>
-      <Text style={{ color: C.text, fontSize: 14, fontFamily: FONT.extrabold, fontWeight: '800', flex: 1, textAlign: 'right', lineHeight: 19, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{v}</Text>
+      <Text style={{ color: C.text, fontSize: 14, fontFamily: FONT.heading, fontWeight: '700', flex: 1, textAlign: 'right', lineHeight: 19, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{v}</Text>
     </View>);
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 32, alignItems: 'center' }}>
       <IconTile name="send" size={68} iconSize={32} radius={18} bg={C.surfaceMuted} color={C.text} />
-      <Text style={{ color: C.text, fontSize: 28, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.5, lineHeight: 34, marginTop: S.md, textAlign: 'center' }}>Lock &amp; Submit?</Text>
+      <Text style={{ color: C.text, fontSize: 28, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, lineHeight: 34, marginTop: S.md, textAlign: 'center' }}>Lock &amp; Submit?</Text>
       <Text style={{ color: C.muted, marginTop: 6, lineHeight: 21, textAlign: 'center' }}>Backend calculates final status. Submitted records are audit-locked.</Text>
       <Card style={{ marginTop: S.lg, alignSelf: 'stretch' }}>
         {detailRow('Machine', draft.machine?.name || '—')}
@@ -92,7 +92,7 @@ export default function Submit() {
         {detailRow('Evidence', `${draft.barcodes.length} barcode(s) + ${draft.photoUris.length} photo(s)`)}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 8, borderTopWidth: 1, borderTopColor: C.border, paddingTop: 12 }}>
           <Icon name={ng.length ? 'xCircle' : pendingCount ? 'clock' : 'checkCircle'} size={18} color={ng.length ? C.ng : pendingCount ? C.amberDark : C.ok} />
-          <Text style={{ color: ng.length ? C.ngDark : pendingCount ? C.amberDark : C.okDark, fontFamily: FONT.extrabold, fontWeight: '800', flex: 1, lineHeight: 20 }}>{ng.length ? `${ng.length} NG checkpoint(s) — likely rejection / review` : pendingCount ? `${pendingCount} checkpoint(s) not marked yet` : 'All checkpoints OK'}</Text>
+          <Text style={{ color: ng.length ? C.ngDark : pendingCount ? C.amberDark : C.okDark, fontFamily: FONT.heading, fontWeight: '700', flex: 1, lineHeight: 20 }}>{ng.length ? `${ng.length} NG checkpoint(s) — likely rejection / review` : pendingCount ? `${pendingCount} checkpoint(s) not marked yet` : 'All checkpoints OK'}</Text>
         </View>
       </Card>
       {missing.length ? <Card style={{ marginTop: S.md, alignSelf: 'stretch', borderColor: C.amber, backgroundColor: C.amberBg }}>

@@ -10,7 +10,7 @@ describe('cross-cutting colour semantics', () => {
   it('Grade C is red #FF3B30 everywhere', () => {
     expect(GRADE_COLORS.C).toBe('#FF3B30');
     expect(GRADE_COLORS_ON_DARK.C).toBe(C.ngDark);
-    expect(read('app/(tabs)/pending.tsx')).toContain("'#FF3B30'");
+    expect(read('app/(tabs)/pending.tsx')).toContain('C.ng'); // Grade C border = NG token (obsidian #FF3B30)
     expect(read('app/(tabs)/pending.tsx')).not.toContain('#5925DC');
   });
   it('Draft is neutral grey, never lime', () => {

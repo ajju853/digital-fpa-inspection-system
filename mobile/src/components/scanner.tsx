@@ -38,7 +38,7 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading, manual
           {/* Acid-lime scan line across the frame centre. */}
           <View pointerEvents="none" style={{ position: 'absolute', left: 44, right: 44, top: '50%', height: 2, borderRadius: 1, backgroundColor: C.primary }} />
           <View pointerEvents="none" style={{ position: 'absolute', bottom: 14, alignSelf: 'center', backgroundColor: 'rgba(18,20,18,0.78)', borderWidth: 1, borderColor: C.border, borderRadius: R.pill, paddingHorizontal: 14, paddingVertical: 6 }}>
-            <Text style={{ color: C.white, fontSize: 12, fontFamily: FONT.heading, fontWeight: '700' }}>Align the code inside the frame</Text>
+            <Text style={{ color: C.white, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>Align the code inside the frame</Text>
           </View>
         </View>
       ) : Platform.OS === 'web' ? (
@@ -47,13 +47,13 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading, manual
         <View accessible accessibilityLabel="Camera scanning works in the mobile app. Enter the code manually below."
           style={{ borderRadius: R.hero, height: 220, backgroundColor: C.card, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.border, alignItems: 'center', justifyContent: 'center', padding: S.lg }}>
           <IconTile name="qr" size={64} iconSize={30} radius={16} bg={C.surfaceMuted} color={C.muted} />
-          <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 16, marginTop: S.md, textAlign: 'center' }}>Camera scanning works in the mobile app</Text>
+          <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 16, marginTop: S.md, textAlign: 'center' }}>Camera scanning works in the mobile app</Text>
           <Text style={{ color: C.muted, textAlign: 'center', marginTop: 4, lineHeight: 20 }}>On web, type or paste the code manually below.</Text>
         </View>
       ) : (
         <Card style={{ alignItems: 'center', paddingVertical: S.lg }}>
           <IconTile name="camera" size={68} iconSize={32} radius={16} />
-          <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 16, marginTop: S.md, textAlign: 'center' }}>Camera permission needed</Text>
+          <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 16, marginTop: S.md, textAlign: 'center' }}>Camera permission needed</Text>
           <Text style={{ color: C.muted, textAlign: 'center', marginTop: 4 }}>{perm && !perm.granted && !perm.canAskAgain ? 'Camera is blocked in device Settings — enable it there, or type the code manually below.' : 'You can always type the code manually below.'}</Text>
           {!perm?.granted ? <View style={{ marginTop: S.md, alignSelf: 'stretch' }}><PrimaryButton title="Allow camera" icon="camera" onPress={requestPerm} /></View> : null}
         </Card>
@@ -72,7 +72,7 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading, manual
             flexDirection: 'row', gap: 8, paddingHorizontal: S.md,
           })}>
           <Icon name={showManual ? 'camera' : 'keyboard'} size={19} color={C.neutralIcon} />
-          <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>{showManual ? 'Use camera instead' : 'Enter code manually'}</Text>
+          <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', flexShrink: 1 }} numberOfLines={1}>{showManual ? 'Use camera instead' : 'Enter code manually'}</Text>
         </Pressable> : null}
         {showManual ? <View style={{ marginTop: S.md }}>
           <Field label={manualLabel} value={manual} onChangeText={setManual} autoCapitalize="characters" autoCorrect={false} placeholder="Type / paste code" />

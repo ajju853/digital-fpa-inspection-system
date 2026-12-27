@@ -60,8 +60,8 @@ export default function Users() {
   }
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (form.username.trim().length < 3 || !form.full_name.trim() || form.password.length < 8) {
-      toast('error', 'Username (min 3), full name and password (min 8) are required.'); return;
+    if (form.username.trim().length < 3 || !form.full_name.trim() || form.password.length < 12) {
+      toast('error', 'Username (min 3), full name and password (min 12) are required.'); return;
     }
     if (form.roles.length === 0) { toast('error', 'Pick at least one role.'); return; }
     create.mutate();
@@ -185,7 +185,7 @@ export default function Users() {
               <input id="user-email" className="input" type="email" autoComplete="off" value={form.email}
                 onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
             <PasswordField id="user-password" label="Temporary password" value={form.password}
-              autoComplete="new-password" hint="Min 8 characters; user changes it on first sign-in."
+              autoComplete="new-password" hint="Min 12 characters; user changes it on first sign-in."
               onChange={(v) => setForm({ ...form, password: v })} />
             <div className="field full"><label>Roles</label>{rolePicker(form.roles, (v) => setForm({ ...form, roles: v }))}</div>
           </div>

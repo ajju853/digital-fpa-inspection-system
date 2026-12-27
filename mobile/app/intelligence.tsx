@@ -54,8 +54,8 @@ export default function IntelligenceHub() {
         {loading && !data ? (<><Skeleton height={140} /><Skeleton height={76} /><Skeleton height={76} /></>) : data ? (<>
           {/* Lime Live Plant Signals hero — real dashboard counts only. */}
           <View style={{ backgroundColor: C.primary, borderRadius: 28, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.md }}>
-            <Text style={{ color: '#14161A', fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 1.2, opacity: 0.7 }}>LIVE SIGNALS · LAST {data.window_days} DAYS</Text>
-            <Text style={{ color: '#14161A', fontSize: 24, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.4, marginTop: 4 }}>Live Plant Signals</Text>
+            <Text style={{ color: C.onPrimary, fontSize: 11, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2, opacity: 0.7 }}>LIVE SIGNALS · LAST {data.window_days} DAYS</Text>
+            <Text style={{ color: C.onPrimary, fontSize: 24, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, marginTop: 4 }}>Live Plant Signals</Text>
             <View style={{ flexDirection: 'row', gap: S.md, marginTop: S.md }}>
               {[
                 { label: 'Alerts', value: data.active_alerts },
@@ -63,13 +63,13 @@ export default function IntelligenceHub() {
                 { label: 'NG checkpoints', value: data.most_frequent_ng_checkpoints.length },
               ].map((stat) => (
                 <View key={stat.label} accessible accessibilityLabel={`${stat.label}: ${stat.value}`} style={{ flex: 1 }}>
-                  <Text style={{ color: '#14161A', fontSize: 13, fontFamily: FONT.heading, fontWeight: '700', opacity: 0.75 }}>{stat.label}</Text>
-                  <Text style={{ color: '#14161A', fontSize: 30, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>{stat.value}</Text>
+                  <Text style={{ color: C.onPrimary, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', opacity: 0.75 }}>{stat.label}</Text>
+                  <Text style={{ color: C.onPrimary, fontSize: 30, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>{stat.value}</Text>
                 </View>))}
             </View>
           </View>
           <Card style={{ marginBottom: S.md }}>
-            <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.8 }}>
+            <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>
               ACTIVE ALERTS BY SEVERITY
             </Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginTop: S.sm }}>
@@ -80,7 +80,7 @@ export default function IntelligenceHub() {
                   <View key={sev} accessible accessibilityLabel={`${m.label} severity: ${n} active alerts`}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexGrow: 1, flexBasis: '47%', backgroundColor: m.bg, borderWidth: 1, borderColor: m.color + '59', borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 5 }}>
                     <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: m.color }} />
-                    <Text style={{ color: m.textColor, fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800' }}>{m.label} · {n}</Text>
+                    <Text style={{ color: m.textColor, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>{m.label} · {n}</Text>
                   </View>
                 );
               })}
@@ -88,7 +88,7 @@ export default function IntelligenceHub() {
 
             {data.most_frequent_ng_checkpoints.length > 0 ? (
               <View style={{ marginTop: S.md }}>
-                <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.8, marginBottom: 6 }}>
+                <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8, marginBottom: 6 }}>
                   MOST FREQUENT NG CHECKPOINTS
                 </Text>
                 {data.most_frequent_ng_checkpoints.slice(0, 5).map((row) => (
@@ -97,7 +97,7 @@ export default function IntelligenceHub() {
                     onPress={() => router.push({ pathname: '/defect-history', params: { checkpoint_code: row.checkpoint_code } })}
                     style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, paddingVertical: 8, opacity: pressed ? 0.7 : 1 })}>
                     <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', flex: 1, paddingRight: S.sm }} numberOfLines={2}>{row.checkpoint_code}</Text>
-                    <Text style={{ color: C.ngDark, fontFamily: FONT.extrabold, fontWeight: '800' }}>{row.ng_count} NG</Text>
+                    <Text style={{ color: C.ngDark, fontFamily: FONT.heading, fontWeight: '700' }}>{row.ng_count} NG</Text>
                     <Icon name="chevronRight" size={18} color={C.faint} />
                   </Pressable>
                 ))}
@@ -108,14 +108,14 @@ export default function IntelligenceHub() {
 
             {data.historical_trends.length > 0 ? (
               <View style={{ marginTop: S.md }}>
-                <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.8, marginBottom: 8 }}>
+                <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8, marginBottom: 8 }}>
                   INSPECTIONS WITH NG — DAILY TREND
                 </Text>
                 <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, height: 72 }}>
                   {data.historical_trends.map((t) => (
                     <View key={t.date} accessible accessibilityLabel={`${t.date}: ${t.inspections_with_ng} inspections with NG, ${t.alerts_raised} alerts raised`}
                       style={{ flex: 1, alignItems: 'center', gap: 4 }}>
-                      <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.heading, fontWeight: '700' }} numberOfLines={1}>{t.inspections_with_ng}</Text>
+                      <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600' }} numberOfLines={1}>{t.inspections_with_ng}</Text>
                       <View style={{ width: '100%', height: Math.max(4, (t.inspections_with_ng / maxTrend) * 40), borderRadius: 4, backgroundColor: t.inspections_with_ng > 0 ? C.ng : C.card2 }} />
                       <Text style={{ color: C.muted, fontSize: 10, textAlign: 'center' }} numberOfLines={1}>{formatDateIST(t.date).slice(0, 5)}</Text>
                     </View>
@@ -132,7 +132,7 @@ export default function IntelligenceHub() {
             style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
             <IconTile name={item.icon} size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
             <View style={{ flex: 1 }}>
-              <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.2, lineHeight: 21 }} numberOfLines={2}>{item.title}</Text>
+              <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21 }} numberOfLines={2}>{item.title}</Text>
               <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18 }}>{item.hint}</Text>
             </View>
             <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: C.surfaceMuted, alignItems: 'center', justifyContent: 'center' }}>

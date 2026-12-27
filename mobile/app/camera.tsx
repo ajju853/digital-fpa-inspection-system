@@ -125,16 +125,16 @@ export default function CameraCapture() {
           {/* Encrypted-vault pill over the dark live preview. */}
           <View pointerEvents="none" style={{ position: 'absolute', top: 14, left: 14, backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             <Icon name="lock" size={12} color={C.onPrimary} />
-            <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: 0.8 }}>ENCRYPTED VAULT</Text>
+            <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>ENCRYPTED VAULT</Text>
           </View>
           <View pointerEvents="none" style={{ position: 'absolute', bottom: 14, alignSelf: 'center', backgroundColor: 'rgba(18,20,18,0.78)', borderWidth: 1, borderColor: C.border, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 5 }}>
-            <Text style={{ color: C.white, fontSize: 12, fontFamily: FONT.heading, fontWeight: '700' }}>Live preview · 1600px JPEG</Text>
+            <Text style={{ color: C.white, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>Live preview · 1600px JPEG</Text>
           </View>
         </View>
       ) : (
         <Card style={{ margin: S.md, marginBottom: S.sm, alignItems: 'center', paddingVertical: S.lg, backgroundColor: C.card }}>
           <IconTile name="camera" size={68} iconSize={32} bg={C.surfaceMuted} color={C.neutralIcon} />
-          <Text style={{ color: C.text, fontFamily: FONT.extrabold, fontWeight: '800', fontSize: 16, marginTop: S.md, textAlign: 'center', lineHeight: 21 }}>{Platform.OS === 'web' ? t('camera.usePickerWeb') : t('camera.permissionNeeded')}</Text>
+          <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 16, marginTop: S.md, textAlign: 'center', lineHeight: 21 }}>{Platform.OS === 'web' ? t('camera.usePickerWeb') : t('camera.permissionNeeded')}</Text>
           {Platform.OS !== 'web' && perm && !perm.granted ? <View style={{ marginTop: S.md, alignSelf: 'stretch' }}><PrimaryButton title={t('camera.allow')} icon="camera" onPress={requestPerm} /></View> : null}
         </Card>
       )}
@@ -168,7 +168,7 @@ export default function CameraCapture() {
         <GhostButton title={busy ? t('camera.processing') : t('camera.pickGallery')} icon="image" onPress={() => { if (!busy) pick(); }} />
         <GhostButton title="Golden sample overlay" icon="goldenSample" onPress={() => { if (!busy) router.push('/golden-compare'); }} />
       </View>
-      <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.extrabold, fontWeight: '800', letterSpacing: -0.2, lineHeight: 21, paddingHorizontal: S.md, paddingTop: S.md }}>{t('camera.attached', { count: draft.photoUris.length })}</Text>
+      <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21, paddingHorizontal: S.md, paddingTop: S.md }}>{t('camera.attached', { count: draft.photoUris.length })}</Text>
       <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, paddingHorizontal: S.md, marginTop: 4 }}>{t('camera.instruction')}</Text>
       {draft.photoUris.length === 0 ? (
         <Text style={{ color: C.muted, paddingHorizontal: S.md, paddingTop: S.sm }}>{t('camera.none')}</Text>
@@ -179,7 +179,7 @@ export default function CameraCapture() {
               <VaultImage uri={item.uri} style={{ height: 96, borderRadius: 18, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}>
                 <Icon name={item.serverPhotoId ? 'checkCircle' : 'clock'} size={13} color={item.serverPhotoId ? C.okDark : C.amberDark} />
-                <Text style={{ color: item.serverPhotoId ? C.okDark : C.amberDark, fontSize: 11, fontFamily: FONT.extrabold, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>{item.serverPhotoId ? t('camera.uploaded') : t('camera.localOnly')}</Text>
+                <Text style={{ color: item.serverPhotoId ? C.okDark : C.amberDark, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>{item.serverPhotoId ? t('camera.uploaded') : t('camera.localOnly')}</Text>
               </View>
             </Pressable>
           ))}
