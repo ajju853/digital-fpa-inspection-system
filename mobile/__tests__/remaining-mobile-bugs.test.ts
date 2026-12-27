@@ -63,7 +63,7 @@ describe('review duplicate pills + tab clearance', () => {
     const s = read('app/(tabs)/pending.tsx');
     expect(s).toContain('EVIDENCE_SLOTS.map');
     expect(s).not.toContain('· detail');
-    expect(s).toContain("openCount !== '0'");
+    expect(s).toContain("hasOpen ? C.amberBg");
   });
   it.each(['app/(tabs)/index.tsx', 'app/(tabs)/history.tsx', 'app/(tabs)/pending.tsx'])(
     '%s clears the floating tab bar incl. raised orb', (f) => {

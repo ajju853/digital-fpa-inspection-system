@@ -37,7 +37,7 @@ describe('review queue pagination / drafts / comment / guard / error', () => {
     expect(s).toContain('moreError');
   });
   it('reviewer who can inspect keeps drafts entry', () => {
-    expect(s).toContain('{canInspect ? <View');
+    expect(s).toContain('{canInspect ? (');
     expect(s).toContain('My drafts & sync queue (${drafts.length})');
     expect(s).not.toContain('{!isReviewer ? <View');
   });

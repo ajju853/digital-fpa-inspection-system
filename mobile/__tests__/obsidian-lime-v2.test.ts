@@ -84,7 +84,7 @@ describe('v2 lime restraint + glow removal', () => {
     expect(statusColor('DRAFT')).not.toBe(C.primary);
     expect(read('app/summary.tsx')).toContain('item.done ? C.okBg : C.amberBg');
     expect(read('app/(tabs)/index.tsx')).toContain('reviewCount ? C.amberBg : C.surfaceMuted');
-    expect(read('app/(tabs)/pending.tsx')).toContain("openCount !== '0' ? C.amberBg : C.surfaceMuted");
+    expect(read('app/(tabs)/pending.tsx')).toContain("hasOpen ? C.amberBg : C.surfaceMuted");
   });
   it('hero vertical padding tightened to ~14', () => {
     for (const f of ['app/(tabs)/index.tsx', 'app/areas.tsx', 'app/grades.tsx',
