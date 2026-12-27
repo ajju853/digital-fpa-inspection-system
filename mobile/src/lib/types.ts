@@ -1,4 +1,4 @@
-export interface User { id: string; username: string; full_name?: string; roles: string[]; permissions: string[]; must_change_password?: boolean; }
+export interface User { id: string; username: string; full_name?: string; roles: string[]; permissions: string[]; must_change_password?: boolean; is_active?: boolean; }
 export interface Area { id: string; code?: string; name: string; machine_count?: number; }
 export interface Machine { id: string; code?: string; name: string; area_id?: string; area_name?: string; area?: { id: string; code?: string; name: string } | null; status?: string; is_active?: boolean; }
 export interface PartRevision { id: string; revision_code: string; is_current?: boolean; }
