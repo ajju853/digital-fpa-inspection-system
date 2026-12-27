@@ -29,8 +29,8 @@ describe('web shell max-width', () => {
 });
 
 describe('DEF-014 profile route', () => {
-  it('no root profile shadow; tab profile is the only profile screen', () => {
-    expect(existsSync(join(root, 'app/profile.tsx'))).toBe(false);
+  it('no root profile shadow; root file only redirects to the tab', () => {
+    expect(read('app/profile.tsx')).toContain('<Redirect href="/(tabs)/profile" />');
     expect(existsSync(join(root, 'app/(tabs)/profile.tsx'))).toBe(true);
     expect(read('app/_layout.tsx')).not.toMatch(/<Stack\.Screen name="profile"/);
   });

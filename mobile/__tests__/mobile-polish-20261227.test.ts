@@ -38,7 +38,7 @@ describe('home ring labelled + area legend', () => {
 
 describe('single scan route, offline, no jsQR/CDN', () => {
   it('no duplicate stack scan route; pushes go to the tab', () => {
-    expect(existsSync(join(root, 'app/scan-qr.tsx'))).toBe(false);
+    expect(read('app/scan-qr.tsx')).toContain('<Redirect href="/(tabs)/scan" />');
     expect(existsSync(join(root, 'app/(tabs)/scan.tsx'))).toBe(true);
     for (const f of [...walk('app'), ...walk('src')]) {
       expect(read(f)).not.toContain("'/scan-qr'");

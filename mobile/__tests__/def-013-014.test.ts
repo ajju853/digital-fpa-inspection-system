@@ -50,11 +50,15 @@ describe('DEF-013 decorative icon accessibility props', () => {
 });
 
 describe('DEF-014 /profile keeps the bottom tab bar', () => {
-  it('profile exists only as a tab route, not a root-stack route', () => {
+  it('profile screen is the tab route; root file is redirect-only', () => {
     expect(exists('app/(tabs)/profile.tsx')).toBe(true);
-    // A root app/profile.tsx shadows the tab route on direct /profile
-    // navigation and renders outside the tab navigator (no tab bar).
-    expect(exists('app/profile.tsx')).toBe(false);
+    // Snapshot pushes cannot delete the old root profile from the
+    // remote, so app/profile.tsx is a redirect that overwrites it —
+    // never a shadow copy of the old design.
+    const rootProfile = read('app/profile.tsx');
+    expect(rootProfile).toContain('<Redirect href="/(tabs)/profile" />');
+    expect(rootProfile).not.toContain('Machine Pass');
+    expect(rootProfile).not.toContain('Log out');
   });
 
   it('the tab profile is the real screen, not a re-export of a root copy', () => {
@@ -81,7 +85,12 @@ describe('DEF-014 /profile keeps the bottom tab bar', () => {
     for (const t of BOTTOM_TABS) {
       if (t.name === 'index') continue;
       expect(exists(`app/(tabs)/${t.name}.tsx`)).toBe(true);
-      expect(exists(`app/${t.name}.tsx`)).toBe(false);
+      if (t.name === 'profile') {
+        // Redirect-only overwrite of the stale remote root file.
+        expect(read('app/profile.tsx')).toContain('<Redirect href="/(tabs)/profile" />');
+      } else {
+        expect(exists(`app/${t.name}.tsx`)).toBe(false);
+      }
     }
   });
 });

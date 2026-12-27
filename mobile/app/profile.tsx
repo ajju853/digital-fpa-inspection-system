@@ -1,55 +1,11 @@
-/** Screen 4 — Profile (GET /auth/me) */
-import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
-import { api } from '../src/lib/api';
-import { useApp } from '../src/lib/store';
-import { User } from '../src/lib/types';
-import { Card, IconTile, PrimaryButton, Screen, Skeleton } from '../src/components/ui';
-import { Icon, IconName } from '../src/components/icons';
-import { LinearGradient } from 'expo-linear-gradient';
-import { GRAD_HERO } from '../src/theme';
-import { C, S } from '../src/theme';
-import { useLogoutFlow } from '../src/components/useLogoutFlow';
+/** Legacy /profile entry point (DEF-014).
+ * The real profile screen lives at app/(tabs)/profile.tsx.
+ * This file exists only because snapshot pushes cannot delete the
+ * old root profile screen from the remote — overwriting it with a
+ * redirect guarantees /profile always lands on the new tab screen
+ * (with tab bar), never the old design. */
+import { Redirect } from 'expo-router';
 
-export default function Profile() {
-  const { user } = useApp(); const router = useRouter(); const confirmLogout = useLogoutFlow();
-  const [me, setMe] = useState<User | null>(user); const [loading, setLoading] = useState(!user);
-  useEffect(() => { api<User>('/auth/me').then(setMe).catch(() => {}).finally(() => setLoading(false)); }, []);
-  const doLogout = confirmLogout; // pending-sync aware: warns with counts, sync-or-discard
-  if (loading) return <Screen><View style={{ padding: S.md }}><Skeleton height={140} /><Skeleton /></View></Screen>;
-  return (
-    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 104 }}>
-      <Card style={{ alignItems: 'center', paddingVertical: S.md }}>
-        <LinearGradient colors={[...GRAD_HERO]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-          style={{ width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#E7F0FE' }}>
-          <Text style={{ color: '#fff', fontSize: 30, fontWeight: '900' }}>{(me?.full_name || me?.username || '?').slice(0, 1).toUpperCase()}</Text>
-        </LinearGradient>
-        <Text style={{ color: C.text, fontSize: 20, fontWeight: '900', letterSpacing: -0.4, marginTop: S.sm }} numberOfLines={1} ellipsizeMode="tail">{me?.full_name || me?.username}</Text>
-        <Text style={{ color: C.muted, marginTop: 2 }} numberOfLines={1} ellipsizeMode="tail">@{me?.username}</Text>
-        {(me?.roles ?? []).length ? (
-          <View style={{ backgroundColor: '#E7F0FE', borderWidth: 1, borderColor: '#B9D2FB', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5, marginTop: 10 }}>
-            <Text style={{ color: C.primaryDeep, fontWeight: '800', fontSize: 11, letterSpacing: 0.6 }}>{(me?.roles ?? []).join(' · ').toUpperCase()}</Text>
-          </View>
-        ) : null}
-      </Card>
-      <Card style={{ marginTop: S.md, paddingVertical: 4 }}>
-        {([
-          ['gear', 'Settings', '/settings'],
-          ['wifiOff', 'Offline drafts & sync', '/offline-drafts'],
-          ['layers', 'Surface grade references', '/grades'],
-        ] as [IconName, string, string][]).map(([icon, label, href], i) => (
-          <Pressable key={href} accessibilityRole="button" accessibilityLabel={label} onPress={() => router.push(href as any)}
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 56, paddingVertical: 6, opacity: pressed ? 0.7 : 1, borderTopWidth: i ? 1 : 0, borderTopColor: C.surfaceMuted })}>
-            <IconTile name={icon} size={42} iconSize={21} />
-            <Text style={{ color: C.text, fontWeight: '700', fontSize: 15, flex: 1 }}>{label}</Text>
-            <Icon name="chevronRight" size={20} color={C.faint} />
-          </Pressable>
-        ))}
-      </Card>
-      <View style={{ marginTop: S.md }}>
-        <PrimaryButton size="small" title="Log out" icon="logout" danger onPress={doLogout} />
-      </View>
-    </ScrollView></Screen>
-  );
+export default function ProfileRedirect() {
+  return <Redirect href="/(tabs)/profile" />;
 }
