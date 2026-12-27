@@ -102,7 +102,7 @@ export function statusColor(status?: string | null, mode?: ThemeMode): string { 
     case 'APPROVED': case 'OK': case 'VALID': return C.ok;
     case 'REJECTED': case 'NG': case 'INVALID': case 'FAILED': case 'CONFLICT': return C.ng;
     case 'UNDER_REVIEW': case 'PENDING': case 'SUBMITTED': return C.amber;
-    case 'DRAFT': return C.slate; // neutral grey — never lime/amber
+    case 'DRAFT': case 'NOT_CHECKED': return C.slate; // neutral grey — never lime/amber
     case 'QUEUED': case 'PENDING_SYNC': return C.orange;
     default: return C.slate;
   }
@@ -114,7 +114,7 @@ export function statusTextColor(status?: string | null, mode?: ThemeMode): strin
     case 'REJECTED': case 'NG': case 'INVALID': case 'FAILED': case 'CONFLICT': return C.ngDark;
     case 'UNDER_REVIEW': case 'PENDING': case 'SUBMITTED': return C.amberDark;
     case 'QUEUED': case 'PENDING_SYNC': return C.orangeDark;
-    case 'DRAFT': return C.muted; // neutral grey text
+    case 'DRAFT': case 'NOT_CHECKED': return C.muted; // neutral grey text
     default: return C.muted;
   }
 }
@@ -125,7 +125,7 @@ export function statusBg(status?: string | null, mode?: ThemeMode): string { con
     case 'REJECTED': case 'NG': case 'INVALID': case 'FAILED': case 'CONFLICT': return C.ngBg;
     case 'UNDER_REVIEW': case 'PENDING': case 'SUBMITTED': return C.amberBg;
     case 'QUEUED': case 'PENDING_SYNC': return C.orangeBg;
-    case 'DRAFT': return C.slateBg; // neutral grey tint
+    case 'DRAFT': case 'NOT_CHECKED': return C.slateBg; // neutral grey tint
     default: return C.slateBg;
   }
 }
@@ -143,6 +143,7 @@ export function statusLabel(status?: string | null): string {
     case 'QUEUED': case 'PENDING_SYNC': return 'Queued';
     case 'OK': return 'OK';
     case 'NG': return 'NG';
+    case 'NOT_CHECKED': return 'Not checked';
     default:
       return s.toLowerCase().split(/[_\s]+/).filter(Boolean)
         .map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
