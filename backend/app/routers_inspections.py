@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Header, Query, Request, Response, UploadFile
-from sqlalchemy import func, or_, text
+from sqlalchemy import func, or_, text, update
 from sqlalchemy.orm import Session, joinedload
 
 from . import models, schemas
@@ -621,11 +621,33 @@ def put_barcodes(inspection_id: uuid.UUID, body: schemas.BarcodesRequest,
         if not normalized:
             raise ApiError(422, "VALIDATION_ERROR", "Barcode value is empty",
                            {"fields": {"value": ["empty"]}})
+        # value/normalized_value are String(128) and PostgreSQL rejects
+        # NUL/control chars: both are a client 422, never a stored row
+        # (SQLite silently accepted them) or an insert 500.
+        if len(item.value) > 128 or len(normalized) > 128:
+            raise ApiError(422, "VALIDATION_ERROR", "Barcode value too long",
+                           {"fields": {"value": ["max 128 characters"]}})
+        if any(ord(ch) < 32 and not ch.isspace() or ord(ch) == 127
+               for ch in item.value):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "Barcode value contains control characters",
+                           {"fields": {"value": ["control characters"]}})
         if normalized in seen_values:
             raise ApiError(422, "VALIDATION_ERROR",
                            "Same barcode value used for two barcode types",
                            {"fields": {"value": ["duplicate within inspection"]}})
         seen_values[normalized] = item.barcode_type
+    # The same physical label must not sit on two types of THIS
+    # inspection even when the types arrive in separate PUTs (the
+    # payload-only check above missed INTERNAL=X, then EXTERNAL=X).
+    # Types being cleared/replaced by this payload don't count.
+    payload_types = {i.barcode_type for i in body.barcodes}
+    for btype, row in existing.items():
+        if btype not in payload_types and \
+                row.normalized_value in seen_values:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "Same barcode value used for two barcode types",
+                           {"fields": {"value": ["duplicate within inspection"]}})
     cleared_types = []
     for item in body.barcodes:
         if item.value is None:
@@ -688,6 +710,22 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
                   "result_value": r.result_value,
                   "numeric_value": float(r.numeric_value) if r.numeric_value is not None else None}
                  for r in insp.checkpoint_results]
+    # Revalidate barcodes at submit: validation_status frozen at PUT
+    # time goes stale when a duplicate appears/disappears on another
+    # inspection or Quality tightens barcode.patterns afterwards.
+    # The submit decision must use today's format + duplicate state.
+    patterns = get_setting(db, "barcode.patterns", {}) or {}
+    for b in insp.barcodes:
+        if not validate_barcode_format(b.normalized_value,
+                                       patterns.get(b.barcode_type)):
+            b.validation_status = "INVALID_FORMAT"
+        elif db.query(models.InspectionBarcode).filter(
+                models.InspectionBarcode.normalized_value == b.normalized_value,
+                models.InspectionBarcode.inspection_id != insp.id).first():
+            b.validation_status = "DUPLICATE_WARNING"
+        else:
+            b.validation_status = "VALID"
+        b.validated_at = utcnow()
     barcode_inputs = [{"barcode_type": b.barcode_type, "normalized_value": b.normalized_value,
                        "validation_status": b.validation_status} for b in insp.barcodes]
     grade_code = insp.surface_grade.code if insp.surface_grade else None
@@ -769,6 +807,44 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
                        "Inspection is incomplete; complete missing items before submit",
                        {"missing": missing})
 
+    # Atomic DRAFT claim (area-2 lifecycle race): the editable-draft
+    # check above is check-then-act, so parallel submits of the SAME
+    # inspection all passed it, serialised on the writer lock, and each
+    # committed its own submission (new inspection_number, duplicate
+    # INSPECTION_SUBMITTED audit). A conditional UPDATE on
+    # (status=DRAFT, version=loaded) makes exactly one submit win: the
+    # loser blocks on the row/SQLite writer lock until the winner
+    # commits, then matches 0 rows. Same-key losers replay the winner's
+    # stored response; other losers get a clean 409 (404 if a racing
+    # draft-delete won). The claim also bumps the version, replacing
+    # the later ``insp.version += 1``.
+    claim_version = insp.version
+    claimed = db.execute(
+        update(models.Inspection)
+        .where(models.Inspection.id == insp.id,
+               models.Inspection.status == "DRAFT",
+               models.Inspection.version == claim_version)
+        .values(version=claim_version + 1, updated_at=utcnow()))
+    if claimed.rowcount != 1:
+        db.rollback()
+        replay = _idempotency_replay(
+            db, user, idempotency_key,
+            f"POST /inspections/{inspection_id}/submit",
+            body.model_dump(mode="json"))
+        if isinstance(replay, models.IdempotencyKey):
+            return Response(content=json.dumps(replay.response_body),
+                            status_code=replay.response_status,
+                            media_type="application/json")
+        fresh = (db.query(models.Inspection)
+                 .filter(models.Inspection.id == inspection_id)
+                 .populate_existing().first())
+        if not fresh or not _visible(user, fresh):
+            raise ApiError(404, "NOT_FOUND", "Inspection not found")
+        raise ApiError(409, "INVALID_STATE_TRANSITION",
+                       f"Inspection is {fresh.status}; submitted records "
+                       "are immutable — use revision flow")
+    insp.version = claim_version + 1
+
     # Persist verdicts + snapshot already stored; assign number; advance state
     for r in insp.checkpoint_results:
         r.verdict = result["verdicts"].get(r.checkpoint.code, "UNSET")
@@ -806,7 +882,7 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
     insp.status_inputs_hash = inputs_hash(cp_inputs, barcode_inputs, grade_code,
                                           insp.rule_set_version)
     insp.submitted_at = utcnow()
-    insp.version += 1
+    # Version already bumped by the atomic DRAFT claim above.
     audit(db, user, "INSPECTION_SUBMITTED", "inspection", insp.id,
           after={"status": insp.status, "inspection_number": insp.inspection_number,
                  "reasons": [r["code"] for r in result["reasons"]]})
@@ -866,15 +942,39 @@ def delete_inspection(inspection_id: uuid.UUID,
                       db: Session = Depends(get_db)):
     # Perf: light column load — _get_visible joinedloads checkpoints/
     # barcodes/photos that delete then bulk-deletes anyway.
-    insp = (db.query(models.Inspection)
-            .filter(models.Inspection.id == inspection_id).first())
-    if not insp or not _visible(user, insp):
-        raise ApiError(404, "NOT_FOUND", "Inspection not found")
-    if insp.inspector_id != user.id:
-        raise ApiError(403, "FORBIDDEN", "Only the owner can delete a draft")
-    if insp.status != "DRAFT":
-        raise ApiError(409, "INVALID_STATE_TRANSITION",
-                       "Only DRAFT inspections can be deleted; history is preserved")
+    # Atomic DRAFT claim, mirroring submit: without it a racing submit
+    # could commit while this delete (which had already read DRAFT)
+    # went on to bulk-delete the submitted record — or vice versa.
+    # The conditional UPDATE serialises on the row/SQLite writer lock;
+    # a version-only mismatch (concurrent draft edit) re-reads and
+    # retries, a status change surfaces as the 409 below, and a racing
+    # delete surfaces as 404.
+    insp = None
+    for _attempt in range(5):
+        insp = (db.query(models.Inspection)
+                .filter(models.Inspection.id == inspection_id)
+                .populate_existing().first())
+        if not insp or not _visible(user, insp):
+            raise ApiError(404, "NOT_FOUND", "Inspection not found")
+        if insp.inspector_id != user.id:
+            raise ApiError(403, "FORBIDDEN",
+                           "Only the owner can delete a draft")
+        if insp.status != "DRAFT":
+            raise ApiError(409, "INVALID_STATE_TRANSITION",
+                           "Only DRAFT inspections can be deleted; "
+                           "history is preserved")
+        claimed = db.execute(
+            update(models.Inspection)
+            .where(models.Inspection.id == insp.id,
+                   models.Inspection.status == "DRAFT",
+                   models.Inspection.version == insp.version)
+            .values(version=insp.version + 1, updated_at=utcnow()))
+        if claimed.rowcount == 1:
+            break
+        db.rollback()
+    else:
+        raise ApiError(409, "CONFLICT",
+                       "Draft changed concurrently; reload and retry")
     audit(db, user, "INSPECTION_DRAFT_DELETED", "inspection", insp.id)
     # Deleting a correction-revision draft cancels its open revision row
     # (and unlinks it) instead of leaving a dangling IN_PROGRESS row
@@ -919,6 +1019,9 @@ def barcode_lookup(value: str = Query(...),
     # Same barcode value on several inspections (DUPLICATE_WARNING
     # traceability) pages instead of silently truncating at 50.
     normalized = normalize_barcode(value)
+    if not normalized:
+        raise ApiError(422, "VALIDATION_ERROR", "Barcode value is empty",
+                       {"fields": {"value": ["empty"]}})
     query = (db.query(models.Inspection)
              .join(models.InspectionBarcode)
              .filter(models.InspectionBarcode.normalized_value == normalized)
@@ -975,6 +1078,16 @@ def create_photo(inspection_id: uuid.UUID, body: schemas.PhotoCreateRequest,
         if existing.inspection_id != insp.id:
             raise ApiError(409, "CONFLICT",
                            "Photo id already exists on another inspection")
+        # Idempotent retry only when it means the same evidence: the
+        # same client id reused for a different photo_type/content_type/
+        # checkpoint must conflict, not silently return the first
+        # record (the client would upload against the wrong slot).
+        if (existing.photo_type != body.photo_type
+                or existing.content_type != body.content_type
+                or existing.checkpoint_id != body.checkpoint_id):
+            raise ApiError(409, "CONFLICT",
+                           "Photo id already exists with different "
+                           "photo_type/content_type/checkpoint_id")
         response.headers["Location"] = f"/api/v1/photos/{existing.id}"
         return _photo_out(existing)
     ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[body.content_type]
@@ -1020,6 +1133,18 @@ def upload_photo(photo_id: uuid.UUID, file: UploadFile = File(...),
     if len(content) > settings.max_photo_bytes:
         raise ApiError(422, "VALIDATION_ERROR", "Photo too large (max 10 MB)",
                        {"fields": {"file": ["exceeds max size"]}})
+    digest = hashlib.sha256(content).hexdigest()
+    if photo.upload_status == "READY":
+        # READY evidence is immutable in place (checked before image
+        # validation so a bad re-upload cannot quarantine good
+        # evidence): identical retry is idempotent, different bytes
+        # must go through delete + create (audited), never a silent
+        # byte/sha swap.
+        if photo.sha256 == digest:
+            return _photo_out(photo)
+        raise ApiError(409, "CONFLICT",
+                       "Photo already uploaded; delete it before "
+                       "replacing the evidence")
     if file.content_type not in ("image/jpeg", "image/png", "image/webp"):
         raise ApiError(422, "VALIDATION_ERROR", "Only JPEG/PNG/WebP images allowed",
                        {"fields": {"file": ["invalid content type"]}})
@@ -1044,7 +1169,7 @@ def upload_photo(photo_id: uuid.UUID, file: UploadFile = File(...),
     with open(storage_path(photo.object_key), "wb") as fh:
         fh.write(content)
     photo.size_bytes = len(content)
-    photo.sha256 = hashlib.sha256(content).hexdigest()
+    photo.sha256 = digest
     photo.upload_status = "READY"
     photo.finalized_at = utcnow()
     audit(db, user, "PHOTO_UPLOADED", "inspection", insp.id,
@@ -1103,8 +1228,10 @@ def photo_download_url(photo_id: uuid.UUID,
                        user: models.User = Depends(require_permission("inspections:read")),
                        db: Session = Depends(get_db)):
     photo = db.query(models.InspectionPhoto).filter_by(id=photo_id).first()
-    if not photo:
-        raise ApiError(404, "NOT_FOUND", "Photo not found")
+    if not photo or photo.upload_status != "READY":
+        # No download URL for PENDING/QUARANTINED evidence: the URL it
+        # used to hand out only ever 404ed at /content.
+        raise ApiError(404, "NOT_FOUND", "Photo not available")
     _get_visible(db, user, photo.inspection_id)
     return {"url": f"/api/v1/photos/{photo.id}/content", "expires_in_seconds": 900}
 
@@ -1142,8 +1269,15 @@ def delete_photo(photo_id: uuid.UUID,
                        "Photos of submitted inspections cannot be deleted")
     audit(db, user, "PHOTO_DELETED", "inspection", insp.id,
           after={"photo_id": str(photo_id)})
+    object_key = photo.object_key
     db.delete(photo)
     db.commit()
+    # Remove the bytes too: a deleted evidence photo must not linger
+    # in storage (retention/privacy) after its record is gone.
+    try:
+        os.remove(os.path.join(settings.storage_dir, object_key))
+    except FileNotFoundError:
+        pass
     return {"message": "Photo deleted"}
 
 
@@ -1158,7 +1292,17 @@ def review_queue(status: str = "REJECTED,UNDER_REVIEW",
     # (submitted_at, created_at, id) ascending, NULL submitted_at
     # first (SQLite/Postgres ASC default for the queue's statuses is
     # non-null in practice; drafts only appear if explicitly asked).
-    statuses = [s.strip() for s in status.split(",")]
+    # Unknown statuses are a loud 422, never a silently empty queue
+    # (a typo'd filter must not look like "nothing to review").
+    statuses = list(dict.fromkeys(
+        s.strip().upper() for s in status.split(",") if s.strip()))
+    if not statuses or any(s not in models.INSPECTION_STATUSES
+                            for s in statuses):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"Unknown inspection status in {status!r}",
+                       {"fields": {"status": [
+                           f"must be comma-separated from "
+                           f"{list(models.INSPECTION_STATUSES)}"]}})
     query = (db.query(models.Inspection)
              .options(*_list_load_options())
              .filter(models.Inspection.status.in_(statuses)))
@@ -1206,13 +1350,24 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
     insp = _load_inspection(db, inspection_id)
     if not insp:
         raise ApiError(404, "NOT_FOUND", "Inspection not found")
-    action = body.action.upper()
+    action = (body.action or "").strip().upper()
     if action not in ("APPROVE", "REJECT_CONFIRM", "REQUEST_REVISION", "CLOSE",
                       "ESCALATE", "COMMENT"):
         raise ApiError(422, "VALIDATION_ERROR", f"Unknown review action {action}",
                        {"fields": {"action": ["unknown"]}})
+
+    def _reject_attempt(reason: str):
+        # PRD §10.2: prohibited review transitions are rejected AND
+        # audit-logged (committed before the error is raised).
+        audit(db, user, "REVIEW_ATTEMPT_REJECTED", "inspection", insp.id,
+              before={"status": insp.status},
+              after={"status": insp.status, "action": action,
+                     "reason": reason})
+        db.commit()
+
     four_eyes = get_setting(db, "review.four_eyes", True)
     if four_eyes and insp.inspector_id == user.id and action != "COMMENT":
+        _reject_attempt("four_eyes")
         raise ApiError(403, "FORBIDDEN",
                        "Four-eyes rule: reviewer cannot be the inspector who submitted")
     from_status = insp.status
@@ -1227,9 +1382,12 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
     }
     allowed_from, to_status = transitions[action]
     if from_status not in allowed_from:
+        _reject_attempt("invalid_state_transition")
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        f"Cannot {action} an inspection in {from_status} state")
-    if action in ("APPROVE", "REJECT_CONFIRM", "REQUEST_REVISION", "CLOSE") and not (body.comment or "").strip():
+    # Every review action records remarks (PRD J-02 mandatory remarks;
+    # ESCALATE/COMMENT included — an empty comment is not a comment).
+    if not (body.comment or "").strip():
         raise ApiError(422, "VALIDATION_ERROR", "Review comment is required",
                        {"fields": {"comment": ["required"]}})
     if action == "APPROVE":
@@ -1350,11 +1508,22 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
         insp.version += 1
         notify(db, insp.inspector_id,
                "INSPECTION_APPROVED" if to_status == "APPROVED"
-               else "INSPECTION_REJECTED" if to_status == "REJECTED" else "REVIEW_UPDATED",
+               else "INSPECTION_REJECTED" if to_status == "REJECTED"
+               else "INSPECTION_CLOSED" if to_status == "CLOSED"
+               else "REVIEW_UPDATED",
                f"FPA {insp.inspection_number}: {to_status.replace('_', ' ').lower()}",
                body.comment or f"Quality review action: {action}",
                entity_type="inspection", entity_id=insp.id,
                dedupe_key=f"review:{insp.id}:{insp.version}:{action}")
+        if action == "ESCALATE":
+            # Escalation is QE -> QM: the QM pool must hear about it,
+            # not only the inspector (LLD §7.5).
+            notify_role(db, "QUALITY_MANAGER", "ESCALATION",
+                        f"FPA {insp.inspection_number} escalated for QM review",
+                        body.comment,
+                        entity_type="inspection", entity_id=insp.id,
+                        dedupe_prefix=f"escalate:{insp.id}:{insp.version}",
+                        exclude_user_id=user.id)
 
     review = models.QualityReview(
         inspection_id=insp.id, reviewer_id=user.id, action=action,
@@ -1362,8 +1531,20 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
         reason_code=body.reason_code, comment=body.comment)
     db.add(review)
     db.flush()
+    if action == "COMMENT" and insp.inspector_id != user.id:
+        notify(db, insp.inspector_id, "REVIEW_COMMENT",
+               f"Quality comment on {insp.inspection_number}",
+               body.comment, entity_type="inspection", entity_id=insp.id,
+               dedupe_key=f"review-comment:{review.id}")
+    # Audit carries the decision evidence, not just the status pair:
+    # comment/reason/review row and, for revisions, the new draft id.
     audit(db, user, f"REVIEW_{action}", "inspection", insp.id,
-          before={"status": from_status}, after={"status": to_status})
+          before={"status": from_status},
+          after={"status": to_status, "action": action,
+                 "comment": body.comment, "reason_code": body.reason_code,
+                 "review_id": str(review.id),
+                 "revision_inspection_id": (str(revision_id)
+                                            if revision_id else None)})
     db.commit()
     return {"inspection_id": insp.id, "from_status": from_status,
             "to_status": to_status, "review_id": review.id,

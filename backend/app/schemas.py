@@ -441,6 +441,7 @@ class InspectionOut(BaseModel):
     batch_lot: str | None = None
     status_reasons: list = []
     submitted_at: UtcDateTime | None = None
+    closed_at: UtcDateTime | None = None
     created_at: UtcDateTime
     updated_at: UtcDateTime
     machine: dict[str, Any] | None = None
@@ -468,9 +469,14 @@ class SubmitResponse(BaseModel):
 
 
 class ReviewRequest(RequestModel):
-    action: str
-    reason_code: str | None = None
-    comment: str | None = None
+    # Optional at schema level: the dedicated /close endpoint forces
+    # CLOSE, so clients need not send a redundant action there. The
+    # /reviews handler still rejects a missing/unknown action (422).
+    # reason_code is String(64) in the DB: overlong is a 422 here, not
+    # a PostgreSQL truncation 500 at insert.
+    action: str = Field(default="", max_length=32)
+    reason_code: str | None = Field(default=None, max_length=64)
+    comment: str | None = Field(default=None, max_length=4000)
 
 
 class ReviewResponse(BaseModel):
@@ -486,7 +492,9 @@ class PhotoCreateRequest(RequestModel):
     checkpoint_id: uuid.UUID | None = None
     photo_type: str = "CHECKPOINT"
     content_type: str = "image/jpeg"
-    caption: str | None = None
+    # inspection_photos.caption is String(255): overlong captions are a
+    # 422 here, not a PostgreSQL truncation 500 at insert.
+    caption: str | None = Field(default=None, max_length=255)
     captured_at: datetime | None = None
 
 

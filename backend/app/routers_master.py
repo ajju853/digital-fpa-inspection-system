@@ -151,7 +151,8 @@ def replace_qr(machine_id: uuid.UUID,
                user: models.User = Depends(require_permission("machines:manage")),
                db: Session = Depends(get_db)):
     m = db.query(models.Machine).filter(models.Machine.id == machine_id).first()
-    if not m:
+    if not m or m.deleted_at:
+        # A soft-deleted machine must not mint a fresh QR label.
         raise ApiError(404, "NOT_FOUND", "Machine not found")
     db.query(models.MachineQrCode).filter_by(machine_id=m.id, status="ACTIVE").update(
         {"status": "REPLACED", "revoked_at": utcnow(), "revoke_reason": "replaced"})
@@ -221,30 +222,18 @@ def qr_label_pdf(machine_id: uuid.UUID,
                  db: Session = Depends(get_db)):
     m = (db.query(models.Machine).options(joinedload(models.Machine.area))
          .filter(models.Machine.id == machine_id).first())
-    if not m:
+    if not m or m.deleted_at:
         raise ApiError(404, "NOT_FOUND", "Machine not found")
     qr = db.query(models.MachineQrCode).filter_by(machine_id=m.id, status="ACTIVE").first()
     if not qr:
         raise ApiError(404, "NOT_FOUND", "No active QR for machine")
-    from reportlab.lib.pagesizes import A6
-    from reportlab.lib.units import mm
-    from reportlab.pdfgen import canvas
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=A6)
-    c.setFont("Helvetica-Bold", 16)
-    c.drawCentredString(A6[0] / 2, A6[1] - 18 * mm, m.code)
-    c.setFont("Helvetica", 11)
-    c.drawCentredString(A6[0] / 2, A6[1] - 26 * mm, m.name[:40])
-    c.drawCentredString(A6[0] / 2, A6[1] - 33 * mm, m.area.name if m.area else "")
-    c.setFont("Courier", 8)
-    c.drawCentredString(A6[0] / 2, A6[1] - 48 * mm, qr_payload(qr.payload_token))
-    c.setFont("Helvetica", 9)
-    c.drawCentredString(A6[0] / 2, A6[1] - 56 * mm, "Scan with FPA app to start inspection")
-    c.showPage()
-    c.save()
+    # Shared renderer draws the actual scannable QR graphic; this
+    # endpoint previously printed only the payload text (no QR image).
+    from .qr_labels import render_single_label_pdf
+    pdf = render_single_label_pdf(m, qr_payload(qr.payload_token))
     audit(db, user, "MACHINE_QR_LABEL_DOWNLOADED", "machine", m.id)
     db.commit()
-    return Response(content=buf.getvalue(), media_type="application/pdf",
+    return Response(content=pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="qr-{m.code}.pdf"'})
 
 
@@ -634,6 +623,15 @@ def upload_reference_photo(grade_id: uuid.UUID, response: Response,
         raise ApiError(422, "VALIDATION_ERROR", "File content is not a valid image",
                        {"fields": {"file": ["invalid image content"]}})
     sha = hashlib.sha256(content).hexdigest()
+    # Identical bytes already active on this grade: idempotent, no
+    # duplicate reference row pointing at the same object.
+    existing = (db.query(models.ReferencePhoto)
+                .filter_by(surface_grade_id=g.id, sha256=sha,
+                           is_active=True).first())
+    if existing:
+        response.headers["Location"] = (
+            f"/api/v1/surface-grades/{g.id}/reference-photos/{existing.id}")
+        return grade_out(db, g)
     ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[file.content_type]
     object_key = f"reference/{g.code}/{sha}.{ext}"
     with open(storage_path(object_key), "wb") as fh:
@@ -650,6 +648,31 @@ def upload_reference_photo(grade_id: uuid.UUID, response: Response,
     response.headers["Location"] = (
         f"/api/v1/surface-grades/{g.id}/reference-photos/{photo.id}")
     return grade_out(db, g)
+
+
+@router.get("/surface-grades/{grade_id}/reference-photos/{photo_id}",
+            responses={200: {"content": {"image/png": {
+                "schema": {"type": "string", "format": "binary"}}}}})
+def download_reference_photo(grade_id: uuid.UUID, photo_id: uuid.UUID,
+                             user: models.User = Depends(get_current_user),
+                             db: Session = Depends(get_db)):
+    # The upload Location header has always pointed here, but no GET
+    # route existed (405) and grade_out only exposed a raw object_key,
+    # so inspectors could never actually view a grade reference.
+    p = (db.query(models.ReferencePhoto)
+         .filter_by(id=photo_id, surface_grade_id=grade_id,
+                    is_active=True).first())
+    if not p:
+        raise ApiError(404, "NOT_FOUND", "Reference photo not found")
+    path = os.path.join(settings.storage_dir, p.object_key)
+    if not os.path.exists(path):
+        raise ApiError(404, "NOT_FOUND", "Reference photo file missing")
+    with open(path, "rb") as fh:
+        content = fh.read()
+    return Response(content=content, media_type=p.content_type,
+                    headers={"Content-Disposition":
+                             f'inline; filename="{p.id}"',
+                             "X-Content-Type-Options": "nosniff"})
 
 
 @router.delete("/surface-grades/{grade_id}/reference-photos/{photo_id}",

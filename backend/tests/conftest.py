@@ -60,6 +60,22 @@ def login(client, username, password="ChangeMe@123",
     return body
 
 
+def _reset_auth_rate_limits():
+    """Clear the login/password-reset attempt buckets in routers_auth.
+
+    These are process-wide sliding windows (login: 20/min per IP+username)
+    separate from app.rate_limit, so reset_rate_limits() does not clear
+    them. On a fast machine the full suite logs the same demo users in
+    >20 times within one 60s window across modules, and a later module's
+    tokens fixture then errors with 429 RATE_LIMITED — speed-dependent
+    order-dependence, not a product bug (the limiter itself is exercised
+    within single tests, which do all their attempts in one test)."""
+    from app import routers_auth
+    with routers_auth._login_attempts_lock:
+        routers_auth._login_attempts.clear()
+    routers_auth._reset_attempts.clear()
+
+
 @pytest.fixture(scope="module", autouse=True)
 def _reset_db_per_module(client):
     """Test isolation: every test module starts from the pristine seeded
@@ -87,8 +103,11 @@ def _reset_db_per_module(client):
         db.close()
     _DASHBOARD_CACHE.clear()
     # Rate-limit buckets are process-wide; a module must not inherit
-    # another module's request counts (finding 4 limiter).
+    # another module's request counts (finding 4 limiter). This must run
+    # here, not only per-test: the module-scoped tokens fixture logs in
+    # before any function-scoped fixture gets a chance to reset.
     reset_rate_limits()
+    _reset_auth_rate_limits()
     _CHANGED_PASSWORDS.clear()
     yield
 
@@ -102,8 +121,10 @@ def _reset_rate_limits_per_test():
     tests that verify limiting tighten limits explicitly."""
     from app.rate_limit import reset_rate_limits
     reset_rate_limits()
+    _reset_auth_rate_limits()
     yield
     reset_rate_limits()
+    _reset_auth_rate_limits()
 
 
 @pytest.fixture(scope="module")

@@ -1,5 +1,5 @@
 /** Screen 23 — Inspection history (cursor pagination, status filter) */
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
@@ -20,16 +20,35 @@ export default function History() {
   const [items, setItems] = useState<Inspection[]>([]); const [filter, setFilter] = useState('ALL');
   const [cursor, setCursor] = useState<string | null>(null); const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true); const [error, setError] = useState('');
+  // Ref guard (not state): onEndReached can fire twice before the
+  // loading state/cursor update renders, appending the same cursor
+  // page twice (duplicate rows / duplicate FlatList keys).
+  const loadingRef = useRef(false);
+  const generationRef = useRef(0);
   const load = useCallback(async (f: string, cur?: string | null) => {
+    if (cur && loadingRef.current) return; // duplicate page append
+    const generation = cur ? generationRef.current : ++generationRef.current;
+    loadingRef.current = true;
     if (!cur) setLoading(true); setError('');
     try {
       const q = new URLSearchParams({ limit: '30' });
       if (f !== 'ALL') q.set('status', f);
       if (cur) q.set('cursor', cur);
       const d = await api<any>(`/inspections?${q.toString()}`);
-      setItems((prev) => (cur ? [...prev, ...(d.data ?? [])] : d.data ?? []));
+      if (generation !== generationRef.current) return; // stale filter
+      setItems((prev) => {
+        if (!cur) return d.data ?? [];
+        const seen = new Set(prev.map((i) => i.id));
+        return [...prev, ...(d.data ?? []).filter((i: Inspection) => !seen.has(i.id))];
+      });
       setCursor(d.next_cursor ?? null); setHasMore(!!d.has_more);
-    } catch (e: any) { setError(safeErrorMessage(e)); } finally { setLoading(false); }
+    } catch (e: any) {
+      if (generation === generationRef.current) setError(safeErrorMessage(e));
+    } finally {
+      if (generation === generationRef.current) {
+        loadingRef.current = false; setLoading(false);
+      }
+    }
   }, []);
   useFocusEffect(useCallback(() => { load(filter); }, [load, filter]));
   return (

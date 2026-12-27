@@ -6,7 +6,8 @@ import { KEYS, getJSON, setJSON, tokens } from './storage';
 import { Draft, Inspection, User } from './types';
 import { OutboxOp, drain, enqueue, newId, newIdempotencyKey, pendingCount, recoverStuckSending, retryOp, applySyncedSubmitCleanup } from './outbox';
 import {
-  SyncResult, ensureClientIds, submitIdempotencyKey, syncDraftInspection,
+  SyncResult, createSyncLock, ensureClientIds, submitIdempotencyKey,
+  syncDraftInspection,
 } from './offlineSync';
 import {
   PendingSyncSummary, draftNeedsSync, guardedLogout, pendingSyncSummary,
@@ -80,6 +81,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const voiceQueueRef = useRef<QueuedVoiceRemark[]>([]);
   voiceQueueRef.current = voiceQueue;
   const syncingRef = useRef<Promise<{ sent: number; message: string; conflicts: number }> | null>(null);
+  // Serializes syncNow / submitDraft / logout so they can never overlap
+  // (double-push of one draft, or a wipe racing an in-flight sync whose
+  // progress would resurrect wiped work). Sync tasks capture the logout
+  // epoch at call time; a task queued before a logout aborts instead of
+  // running after the wipe.
+  const syncLockRef = useRef(createSyncLock());
+  const logoutInProgressRef = useRef(false);
+  const logoutEpochRef = useRef(0);
 
   /** Persist with error surfacing: a failed write sets storageError for
    * the UI banner instead of pretending the data was saved. */
@@ -150,9 +159,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       current = { ...current, drafts: migratedActive.drafts };
       const migratedQuarantine: Quarantine = [];
       let missing = migratedActive.missing.length;
+      let migrationErrors = migratedActive.errors.length;
       for (const entry of nextQuarantine) {
         const m = await migrateDraftPhotos(entry.drafts);
         missing += m.missing.length;
+        migrationErrors += m.errors.length;
         migratedQuarantine.push({ ...entry, drafts: m.drafts });
       }
       nextQuarantine = migratedQuarantine;
@@ -160,6 +171,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setStorageError(`${missing} captured photo file(s) are missing `
           + 'from this device (purged before they could be secured). '
           + 'Open the draft and retake them.');
+      } else if (migrationErrors) {
+        setStorageError(`${migrationErrors} captured photo(s) could not `
+          + 'be moved into secure storage on this device (storage may be '
+          + 'full). They are kept on the draft; free up space and reopen '
+          + 'the app to retry.');
       }
     } catch (e: any) {
       setStorageError(`Photo migration failed: ${e?.message ?? e}`);
@@ -362,6 +378,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // that showed the counts). logoutSession still revokes the refresh
   // family server-side first, then wipes, even if the server is unreachable.
   const logout = useCallback(async (opts?: { force?: boolean }) => {
+    // Hold the sync lock for the whole guard+wipe: an in-flight sync
+    // finishes first (summary then reflects it), and sync tasks queued
+    // behind this logout abort on the epoch check instead of
+    // resurrecting wiped drafts / the encryption key afterwards.
+    logoutEpochRef.current += 1;
+    logoutInProgressRef.current = true;
+    try {
+      await syncLockRef.current.run(async () => {
     const q = quarantinedWork(quarantineRef.current);
     const summary = pendingSyncSummary({
       drafts: [...draftsRef.current, ...q.drafts],
@@ -381,6 +405,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     voiceQueueRef.current = []; setVoiceQueue([]);
     setCheckpointTranslations({}); setStorageError(null);
     if (wipeError) throw wipeError;
+      });
+    } finally {
+      logoutInProgressRef.current = false;
+    }
   }, []);
 
   const queueSubmit = useCallback((input: Draft) => {
@@ -427,6 +455,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [applyOutbox, applyVoiceQueue, removeDrafts]);
 
   const submitDraft = useCallback(async (input: Draft): Promise<SyncResult> => {
+    const epoch = logoutEpochRef.current;
+    return syncLockRef.current.run(async (): Promise<SyncResult> => {
+    if (epoch !== logoutEpochRef.current || logoutInProgressRef.current) {
+      throw new Error('Logout in progress — submit cancelled; '
+        + 'the draft was not synced.');
+    }
     const d = draftsRef.current.find((x) => x.localId === input.localId) ?? input;
     let result: SyncResult;
     try {
@@ -445,11 +479,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // Server confirmed: the draft leaves the resumable list immediately.
     removeDrafts([result.draft.localId]);
     return result;
+    });
   }, [syncProgress, updateDraft, removeDrafts]);
 
   const syncNow = useCallback(() => {
     if (syncingRef.current) return syncingRef.current;
-    const run = (async (): Promise<{ sent: number; message: string; conflicts: number }> => {
+    const epoch = logoutEpochRef.current;
+    const run = syncLockRef.current.run(
+      async (): Promise<{ sent: number; message: string; conflicts: number }> => {
+      if (epoch !== logoutEpochRef.current || logoutInProgressRef.current) {
+        return {
+          sent: 0, conflicts: 0,
+          message: 'Logout in progress — sync cancelled.',
+        };
+      }
       let sent = 0; let conflicts = 0; let sawNetworkError = false;
 
       // Recovery: a queuedSubmit draft whose op was lost (e.g. outbox
@@ -578,7 +621,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ? 'Sync could not complete — items stay queued on this device.'
             : 'Nothing to sync.';
       return { sent, message, conflicts };
-    })();
+      });
     syncingRef.current = run;
     run.finally(() => { if (syncingRef.current === run) syncingRef.current = null; }).catch(() => {});
     return run;

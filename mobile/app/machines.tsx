@@ -11,6 +11,7 @@ import { Icon } from '../src/components/icons';
 import { C, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { filterMachinesForArea, latestInspectionByMachine, machineFpaStatus } from '../src/lib/machines';
+import { fetchAllPages } from '../src/lib/pagination';
 import { EmptyState as BlockedState } from '../src/components/ui';
 
 export default function Machines() {
@@ -25,10 +26,16 @@ export default function Machines() {
     try {
       // Server-side area + active filter; client filter as regression guard
       // (machine_out has area:{id}, no area_id — see lib/machines.ts).
-      const q = new URLSearchParams({ page_size: '200', is_active: 'true' });
-      if (areaId) q.set('area_id', areaId);
-      const d = await api<any>(`/machines?${q.toString()}`);
-      setMachines(filterMachinesForArea(d.data ?? d ?? [], areaId));
+      // Walk every page: a single page_size=200 fetch silently hid
+      // machines beyond the first 200 from the picker.
+      const all = await fetchAllPages<Machine>((page, pageSize) => {
+        const q = new URLSearchParams({
+          page: String(page), page_size: String(pageSize), is_active: 'true',
+        });
+        if (areaId) q.set('area_id', areaId);
+        return api<any>(`/machines?${q.toString()}`);
+      });
+      setMachines(filterMachinesForArea(all, areaId));
       // Today's / latest FPA status per machine, derived from real
       // inspection rows (area-filtered when an area is selected).
       // Failure here must not block machine selection — status then

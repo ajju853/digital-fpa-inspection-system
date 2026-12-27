@@ -207,7 +207,10 @@ def acknowledge_handover(db: Session, record: im.ShiftHandoverRecord,
 
 def handover_pdf(record: im.ShiftHandoverRecord) -> bytes:
     buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=A4)
+    # invariant=1: same record exports byte-identical PDF every time
+    # (no embedded creation timestamp / random document id), so repeat
+    # exports are idempotent and diff-able.
+    c = canvas.Canvas(buf, pagesize=A4, invariant=1)
     width, height = A4
     y = height - 18 * mm
 

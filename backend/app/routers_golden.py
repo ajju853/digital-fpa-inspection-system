@@ -149,6 +149,14 @@ def _validate_image(file: UploadFile) -> tuple[bytes, str]:
     return content, _ALLOWED_TYPES[file.content_type]
 
 
+def _same_view(view_label: str):
+    """View identity is case-insensitive: "Front" and "front" are the
+    same view, so revision numbering / supersession / history must
+    match them together or two APPROVED references for one view can
+    be served to inspectors at once."""
+    return func.lower(GoldenSample.view_label) == view_label.strip().lower()
+
+
 def _is_effective(sample: GoldenSample, today: date | None = None) -> bool:
     return (sample.status == "APPROVED"
             and (sample.effective_date is None
@@ -247,9 +255,9 @@ def create_golden_sample(
     sample_id = uuid.uuid4()
     object_key = f"golden-samples/{part.id}/{sample_id}.{ext}"
     current_max = (db.query(func.max(GoldenSample.revision_number))
-                   .filter_by(part_id=part.id,
-                              part_revision_id=revision.id,
-                              view_label=view).scalar()) or 0
+                   .filter(GoldenSample.part_id == part.id,
+                           GoldenSample.part_revision_id == revision.id,
+                           _same_view(view)).scalar()) or 0
     sample = GoldenSample(
         id=sample_id, part_id=part.id, part_revision_id=revision.id,
         view_label=view, revision_number=current_max + 1,
@@ -332,9 +340,9 @@ def golden_sample_history(
     _require_quality(user)
     s = _get_sample(db, sample_id)
     rows = (db.query(GoldenSample)
-            .filter_by(part_id=s.part_id,
-                       part_revision_id=s.part_revision_id,
-                       view_label=s.view_label)
+            .filter(GoldenSample.part_id == s.part_id,
+                    GoldenSample.part_revision_id == s.part_revision_id,
+                    _same_view(s.view_label))
             .order_by(GoldenSample.revision_number.desc()).all())
     return {"data": [_out(db, r) for r in rows], "total": len(rows)}
 
@@ -384,10 +392,13 @@ def patch_golden_sample(
                            {"fields": {"view_label": ["required"]}})
         if view != s.view_label:
             clash = (db.query(GoldenSample)
-                     .filter_by(part_id=s.part_id,
-                                part_revision_id=s.part_revision_id,
-                                view_label=view,
-                                revision_number=s.revision_number).first())
+                     .filter(GoldenSample.part_id == s.part_id,
+                             GoldenSample.part_revision_id
+                             == s.part_revision_id,
+                             _same_view(view),
+                             GoldenSample.revision_number
+                             == s.revision_number,
+                             GoldenSample.id != s.id).first())
             if clash:
                 raise ApiError(409, "CONFLICT",
                                "That view already has this revision number; "
@@ -458,7 +469,7 @@ def approve_golden_sample(
     previous = (db.query(GoldenSample)
                 .filter(GoldenSample.part_id == s.part_id,
                         GoldenSample.part_revision_id == s.part_revision_id,
-                        GoldenSample.view_label == s.view_label,
+                        _same_view(s.view_label),
                         GoldenSample.status == "APPROVED",
                         GoldenSample.id != s.id).all())
     now = utcnow()

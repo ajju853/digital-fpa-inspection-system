@@ -12,6 +12,7 @@ import { safeErrorMessage, validateBatchLot } from '../src/lib/validate';
 import { RepeatDefectWarningPanel } from '../src/components/repeat-defect-warning';
 import { KEYS, getJSON, setJSON } from '../src/lib/storage';
 import { createIdempotencyKey, ensureClientIds } from '../src/lib/offlineSync';
+import { fetchAllPages } from '../src/lib/pagination';
 
 export default function PartInfo() {
   const { draft, setDraft } = useApp(); const router = useRouter();
@@ -22,8 +23,11 @@ export default function PartInfo() {
     // Server returns inactive parts too — never offer them for a new FPA.
     // The list is cached (encrypted) so part selection still works offline;
     // the inspection itself is created on the server at sync time.
-    api<any>('/parts?page_size=200').then(async (d) => {
-      const active = (d.data ?? d ?? []).filter((x: Part) => x.is_active !== false);
+    // Walk every page: page_size=200 alone silently hid parts
+    // beyond the first 200 (and cached the truncated list offline).
+    fetchAllPages<Part>((page, pageSize) =>
+      api<any>(`/parts?page=${page}&page_size=${pageSize}`)).then(async (all) => {
+      const active = all.filter((x: Part) => x.is_active !== false);
       setParts(active);
       try { await setJSON(KEYS.partsCache, active); }
       catch (e: any) { setError(`Parts could not be cached for offline use: ${e?.message ?? e}`); }

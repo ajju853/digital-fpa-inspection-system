@@ -45,12 +45,20 @@ export function markSending(queue: OutboxOp[], id: string): OutboxOp[] {
 export function markDone(queue: OutboxOp[], id: string): OutboxOp[] {
   return queue.filter((q) => q.id !== id);
 }
-/** Failure: 409 → conflict (needs human, no auto-retry); else backoff retry. */
+/** Failure: 409 and other deterministic 4xx (422 incomplete, 403, 404,
+ * 401 session) → conflict (needs human, no auto-retry — retrying the
+ * identical payload can never succeed and each attempt blocked the
+ * FIFO head for later drafts); transient failures (network, 408, 429,
+ * 5xx) → backoff retry. Manual retry re-queues conflict ops. */
 export function markFailed(queue: OutboxOp[], id: string, error: string, httpStatus?: number, now = Date.now()): OutboxOp[] {
   return queue.map((q) => {
     if (q.id !== id) return q;
     const attempts = q.attempts + 1;
-    if (httpStatus === 409) return { ...q, state: 'conflict' as OpState, attempts, lastError: error };
+    if (httpStatus === 409
+      || (httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500
+        && httpStatus !== 408 && httpStatus !== 429)) {
+      return { ...q, state: 'conflict' as OpState, attempts, lastError: error };
+    }
     if (attempts >= MAX_ATTEMPTS) return { ...q, state: 'failed' as OpState, attempts, lastError: error };
     return { ...q, state: 'queued' as OpState, attempts, lastError: error, nextAttemptAt: now + backoffMs(attempts) };
   });

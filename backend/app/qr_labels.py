@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 from reportlab.graphics.barcode.qr import QrCodeWidget
 from reportlab.graphics.shapes import Drawing
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.pagesizes import A4, A6
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import simpleSplit
@@ -123,6 +123,51 @@ def _verify_payload(db: Session, machine, qr) -> str:
     return payload
 
 
+def _draw_qr(c, payload, x, y, size):
+    """Draw the actual scannable QR graphic (vector modules + quiet zone)
+    with (x, y) as its bottom-left corner. barBorder is in modules, so
+    4 gives the standard 4-module quiet zone scanners require."""
+    widget = QrCodeWidget(payload, barWidth=size, barHeight=size,
+                          barBorder=4)
+    drawing = Drawing(size, size)
+    drawing.add(widget)
+    from reportlab.graphics import renderPDF
+    renderPDF.draw(drawing, c, x, y)
+
+
+def render_single_label_pdf(machine, payload) -> bytes:
+    """One machine's print-ready A6 label: code/name/area, a large
+    scannable QR graphic, the payload text small below it, scan hint."""
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A6, pageCompression=0)
+    c.setTitle(f"FPA Machine QR Label {machine.code}")
+    page_w, page_h = A6
+    c.setFillColorRGB(0.08, 0.1, 0.14)
+    c.setFont("Helvetica-Bold", 20)
+    c.drawCentredString(page_w / 2, page_h - 16 * mm, machine.code)
+    c.setFont("Helvetica", 11)
+    for i, line in enumerate(simpleSplit(machine.name or "",
+                                         "Helvetica", 11, page_w - 16 * mm)):
+        c.drawCentredString(page_w / 2, page_h - (24 + 5 * i) * mm, line)
+    c.setFont("Helvetica", 10)
+    c.setFillColorRGB(0.35, 0.38, 0.42)
+    c.drawCentredString(page_w / 2, page_h - 36 * mm,
+                        machine.area.name if machine.area else "")
+    qr_size = 68 * mm
+    _draw_qr(c, payload, (page_w - qr_size) / 2,
+             page_h - 40 * mm - qr_size, qr_size)
+    c.setFont("Courier", 7)
+    c.setFillColorRGB(0.35, 0.38, 0.42)
+    c.drawCentredString(page_w / 2, page_h - 44 * mm - qr_size, payload)
+    c.setFont("Helvetica-Bold", 10)
+    c.setFillColorRGB(0.05, 0.35, 0.2)
+    c.drawCentredString(page_w / 2, page_h - 50 * mm - qr_size,
+                        "Scan with FPA app to start inspection")
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
 def _draw_label(c, x, y, width, height, machine, payload):
     """One label cell with (x, y) as its bottom-left corner."""
     c.saveState()
@@ -132,12 +177,7 @@ def _draw_label(c, x, y, width, height, machine, payload):
 
     pad = 10
     qr_size = min(height - 2 * pad, 118)
-    widget = QrCodeWidget(payload, barWidth=qr_size, barHeight=qr_size,
-                          barBorder=4)
-    drawing = Drawing(qr_size, qr_size)
-    drawing.add(widget)
-    from reportlab.graphics import renderPDF
-    renderPDF.draw(drawing, c, x + pad, y + (height - qr_size) / 2)
+    _draw_qr(c, payload, x + pad, y + (height - qr_size) / 2, qr_size)
 
     text_x = x + pad + qr_size + 10
     text_w = width - (text_x - x) - pad

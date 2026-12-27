@@ -167,7 +167,7 @@ def assert_page(body, ctx="page"):
 
 
 def assert_cursor_page(body, ctx="cursor page"):
-    assert_keys(body, {"data", "next_cursor", "has_more"}, ctx)
+    assert_keys(body, {"data", "next_cursor", "has_more", "total", "page", "page_size"}, ctx)
     assert isinstance(body["data"], list)
     assert body["next_cursor"] is None or isinstance(body["next_cursor"], str)
     assert_bool(body["has_more"], f"{ctx}.has_more")
@@ -220,7 +220,7 @@ def assert_area_out(a, ctx="area"):
 
 
 MACHINE_KEYS = {"id", "code", "name", "description", "is_active", "version",
-                "area", "area_name", "qr_payload", "qr_id"}
+                "area", "area_name", "message", "qr_payload", "qr_id"}
 
 
 def assert_machine_out(m, ctx="machine"):
@@ -357,7 +357,8 @@ INSPECTION_KEYS = {
     "id", "inspection_number", "status", "version", "revision_number",
     "machine_id", "area_id", "part_revision_id", "template_version_id",
     "inspector_id", "surface_grade_id", "grade_note", "batch_lot",
-    "status_reasons", "submitted_at", "created_at", "updated_at",
+    "status_reasons", "submitted_at", "closed_at", "created_at",
+    "updated_at",
     "machine", "part", "inspector", "machine_name", "inspector_name",
     "area_name", "checkpoints", "barcodes", "photos", "reviews",
     "gauge_usages"}
@@ -566,7 +567,8 @@ def test_openapi_every_route_documents_2xx_schema():
               "/api/v1/golden-samples/{sample_id}/content",
               "/api/v1/imports/templates/{entity}",
               "/api/v1/imports/{job_id}/errors.xlsx",
-              "/api/v1/qr-labels/machines/{machine_id}/label.pdf"}
+              "/api/v1/qr-labels/machines/{machine_id}/label.pdf",
+              "/api/v1/surface-grades/{grade_id}/reference-photos/{photo_id}"}
     problems = []
     for path, item in app.openapi()["paths"].items():
         if not path.startswith("/api/v1") or path in binary:
@@ -1114,8 +1116,10 @@ def test_machines_crud_and_qr_label_shape(client, tokens):
     assert "attachment" in label.headers.get("content-disposition", "")
     assert ".pdf" in label.headers["content-disposition"]
 
-    assert_message(client.delete(f"/api/v1/machines/{created['id']}",
-                                 headers=auth(tokens, "qm01")))
+    deleted = assert_ok(client.delete(f"/api/v1/machines/{created['id']}",
+                                      headers=auth(tokens, "qm01"))).json()
+    assert_machine_out(deleted, "machine soft-delete")
+    assert deleted["message"]
     # Soft-deleted machine no longer readable.
     assert_error(client.get(f"/api/v1/machines/{created['id']}",
                             headers=auth(tokens, "inspector01")), 404, "NOT_FOUND")
@@ -1179,8 +1183,10 @@ def test_qr_revoke_success_via_public_api(client, tokens):
     # Cleanup: revoked-QR machines must not leak into sync reference-data
     # (which asserts every synced machine carries a QR payload).
     for m in (machine, machine2):
-        assert_message(client.delete(f"/api/v1/machines/{m['id']}",
-                                     headers=auth(tokens, "qm01")))
+        deleted = assert_ok(client.delete(f"/api/v1/machines/{m['id']}",
+                                          headers=auth(tokens, "qm01"))).json()
+        assert_machine_out(deleted, "machine soft-delete")
+        assert deleted["message"]
 
 
 @contract_case("GET", "/api/v1/parts")
@@ -1312,6 +1318,8 @@ def test_templates_checkpoints_shape(client, tokens):
 @contract_case("GET", "/api/v1/surface-grades")
 @contract_case("PATCH", "/api/v1/surface-grades/{grade_id}")
 @contract_case("POST", "/api/v1/surface-grades/{grade_id}/reference-photos")
+@contract_case("GET",
+               "/api/v1/surface-grades/{grade_id}/reference-photos/{photo_id}")
 @contract_case("DELETE",
                "/api/v1/surface-grades/{grade_id}/reference-photos/{photo_id}")
 def test_surface_grades_shape(client, tokens):
@@ -1337,6 +1345,16 @@ def test_surface_grades_shape(client, tokens):
     new_photos = [p for p in uploaded["reference_photos"]
                   if p["id"] not in before_ids]
     assert len(new_photos) == 1
+
+    # Download (170th operation): any authenticated role can view the
+    # reference image; bytes round-trip exactly.
+    downloaded = assert_ok(client.get(
+        f"/api/v1/surface-grades/{grade_a['id']}"
+        f"/reference-photos/{new_photos[0]['id']}",
+        headers=auth(tokens, "inspector01")))
+    assert downloaded.content == PNG_1PX
+    assert downloaded.headers["content-type"].startswith("image/png")
+    assert downloaded.headers.get("x-content-type-options") == "nosniff"
 
     assert_message(client.delete(
         f"/api/v1/surface-grades/{grade_a['id']}"
@@ -1902,7 +1920,9 @@ def test_sync_shape(client, tokens):
     assert len(ref["machines"]) >= 41
     for m in ref["machines"]:
         assert_machine_out(m, "ref.machines[]")
-        assert m["qr_payload"], "offline sync needs QR payloads"
+    # Offline sync needs QR payloads for the seeded fleet; a machine whose
+    # QR was revoked earlier in this module legitimately has none.
+    assert sum(1 for m in ref["machines"] if m["qr_payload"]) >= 41
     for p in ref["parts"]:
         assert_part_out(p, "ref.parts[]")
     assert [g["code"] for g in ref["grades"]] == ["A", "B", "C"]

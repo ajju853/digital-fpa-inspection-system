@@ -117,18 +117,21 @@ def _expired_gauge_section(db: Session) -> dict:
     if "gauges" not in Base.metadata.tables:
         return _unavailable_section()
     today = datetime.now(timezone.utc).date()
-    rows = (db.query(Gauge)
-            .filter(Gauge.is_active.is_(True),
-                    Gauge.calibration_due_date.isnot(None),
-                    Gauge.calibration_due_date < today)
-            .order_by(Gauge.calibration_due_date, Gauge.code)
+    query = (db.query(Gauge)
+             .filter(Gauge.is_active.is_(True),
+                     Gauge.calibration_due_date.isnot(None),
+                     Gauge.calibration_due_date < today))
+    # count is the true total; items are capped for the TV board, so
+    # count must never silently under-report expired gauges.
+    total = query.count()
+    rows = (query.order_by(Gauge.calibration_due_date, Gauge.code)
             .limit(50).all())
     items = [{"gauge_code": g.code, "gauge_name": g.name,
               "gauge_type": g.gauge_type,
               "calibration_due_date": g.calibration_due_date.isoformat(),
               "days_overdue": (today - g.calibration_due_date).days}
              for g in rows]
-    return {"available": True, "count": len(items), "items": items,
+    return {"available": True, "count": total, "items": items,
             "source_tables": ["gauges"]}
 
 
@@ -142,13 +145,14 @@ def _pending_change_trigger_section(db: Session) -> dict:
         return _unavailable_section()
     if "fpa_requirements" not in Base.metadata.tables:
         return _unavailable_section()
-    rows = (db.query(FpaRequirement, models.Machine, models.ProductionArea)
-            .join(models.Machine,
-                  models.Machine.id == FpaRequirement.machine_id)
-            .join(models.ProductionArea,
-                  models.ProductionArea.id == FpaRequirement.area_id)
-            .filter(FpaRequirement.status.in_(OPEN_REQUIREMENT_STATUSES))
-            .order_by(FpaRequirement.created_at, FpaRequirement.id)
+    query = (db.query(FpaRequirement, models.Machine, models.ProductionArea)
+             .join(models.Machine,
+                   models.Machine.id == FpaRequirement.machine_id)
+             .join(models.ProductionArea,
+                   models.ProductionArea.id == FpaRequirement.area_id)
+             .filter(FpaRequirement.status.in_(OPEN_REQUIREMENT_STATUSES)))
+    total = query.count()  # true total; items capped for the TV board
+    rows = (query.order_by(FpaRequirement.created_at, FpaRequirement.id)
             .limit(50).all())
     items = [{"machine_code": m.code, "area_code": a.code,
               "status": r.status,
@@ -156,7 +160,7 @@ def _pending_change_trigger_section(db: Session) -> dict:
                           if isinstance(x, str)],
               "created_at": utc_iso(r.created_at)}
              for r, m, a in rows]
-    return {"available": True, "count": len(items), "items": items,
+    return {"available": True, "count": total, "items": items,
             "source_tables": ["fpa_requirements"]}
 
 
@@ -165,7 +169,11 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
     areas = (db.query(models.ProductionArea)
              .order_by(models.ProductionArea.sort_order,
                        models.ProductionArea.code).all())
+    # Soft-deleted machines are gone from every other surface; the TV
+    # must not count/show them either (41-machine board integrity).
+    # Inactive-but-not-deleted machines still show as INACTIVE.
     machines = (db.query(models.Machine)
+                .filter(models.Machine.deleted_at.is_(None))
                 .order_by(models.Machine.code).all())
     latest = _latest_inspection_per_machine(db)
     repeat_machines, repeat_by_code = _repeat_defect_machines(db)

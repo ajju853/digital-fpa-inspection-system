@@ -38,7 +38,10 @@
   padding:.5vh .8vw;border-radius:1.2vh}
 .tv-machine b{font-size:clamp(15px,2.45vh,29px);line-height:1.05;
   white-space:nowrap}
-.tv-machine span{font-size:clamp(10px,1.5vh,17px);line-height:1.15;white-space:nowrap}
+/* Status label wraps instead of truncating: "Under Inspection" is wider
+   than a card at 1600px and was clipped to "Under Inspectio". */
+.tv-machine span{font-size:clamp(10px,1.4vh,16px);line-height:1.1;
+  white-space:normal;overflow-wrap:break-word}
 .tv-machine em{font-size:clamp(9px,1.2vh,13px);white-space:nowrap;line-height:1.15}
 .tv-foot{flex:0 0 auto;gap:1.2vw;padding-top:.8vh;max-height:16vh;
   overflow:hidden}
