@@ -19,7 +19,7 @@
  * - primaryDeep is lime *text* on dark surfaces (14.3:1 on charcoal);
  *   it is not a fill for white text.
  */
-export const C = {
+export const OBSIDIAN = {
   // Surfaces
   ink: '#121412', // obsidian canvas (legacy name)
   ink2: '#1E201E', // charcoal fill (legacy name)
@@ -74,7 +74,12 @@ export const C = {
   orangeBg: '#2A1A08',
   slate: '#A6ABA6',
   slateBg: '#262A26', // muted text on it: 7.0
+  accentText: '#DCFF00', tabBarBg: 'rgba(30,32,30,0.92)',
+  inputBg: '#161816', overlayBg: 'rgba(0,0,0,0.6)',
 };
+/** Live palette: ThemeProvider mutates these values on mode change and
+ * re-renders the tree, so every inline style reading C.* follows. */
+export const C: Record<keyof typeof OBSIDIAN, string> = { ...OBSIDIAN };
 export const GRAD = ['#DCFF00', '#C8F000'] as const; // black text AA at both ends (16.2 / 14.4)
 export const GRAD_HERO = ['#DCFF00', '#C8F000'] as const; // lime hero — black text only
 export const GRAD_DANGER = ['#FF3B30', '#FF5A4E'] as const; // black text AA at both ends (5.2 / 6.2)
@@ -90,7 +95,8 @@ export const SHADOW = {
   elevation: 2,
 } as const;
 /** Spec status colour — dots, icons and large fills, never small text. */
-export function statusColor(status?: string | null): string {
+export function paletteFor(mode?: ThemeMode) { return mode === 'daylight' ? DAYLIGHT : OBSIDIAN; }
+export function statusColor(status?: string | null, mode?: ThemeMode): string { const C = paletteFor(mode);
   switch ((status || '').trim().toUpperCase()) {
     case 'APPROVED': case 'OK': case 'VALID': return C.ok;
     case 'REJECTED': case 'NG': case 'INVALID': case 'FAILED': case 'CONFLICT': return C.ng;
@@ -101,7 +107,7 @@ export function statusColor(status?: string | null): string {
   }
 }
 /** AA-safe text variant of the status colour (small pill text on its tint). */
-export function statusTextColor(status?: string | null): string {
+export function statusTextColor(status?: string | null, mode?: ThemeMode): string { const C = paletteFor(mode);
   switch ((status || '').trim().toUpperCase()) {
     case 'APPROVED': case 'OK': case 'VALID': return C.okDark;
     case 'REJECTED': case 'NG': case 'INVALID': case 'FAILED': case 'CONFLICT': return C.ngDark;
@@ -112,7 +118,7 @@ export function statusTextColor(status?: string | null): string {
   }
 }
 /** Dark tint behind a status pill — pairs with statusTextColor at AA. */
-export function statusBg(status?: string | null): string {
+export function statusBg(status?: string | null, mode?: ThemeMode): string { const C = paletteFor(mode);
   switch ((status || '').trim().toUpperCase()) {
     case 'APPROVED': case 'OK': case 'VALID': return C.okBg;
     case 'REJECTED': case 'NG': case 'INVALID': case 'FAILED': case 'CONFLICT': return C.ngBg;
@@ -160,21 +166,40 @@ export const FONT = {
 /** Tabular numerals for IDs/counts/metrics (pair with FONT.mono). */
 export const TABULAR = { fontVariant: ['tabular-nums'] } as const;
 
-/**
- * v2 Daylight token layer (NOT wired to screens yet). Screens import the
- * static `C` palette and many StyleSheets are module-level, so a live
- * toggle needs a ThemeProvider/context refactor of every screen — too
- * risky to bolt on here. These tokens are the audited starting palette
- * for that refactor; Obsidian/Lime stays the default and no fake
- * settings toggle is shown until screens actually consume them.
- */
-export const DAYLIGHT = {
-  bg: '#F4F6F2', card: '#FFFFFF', cardAlt: '#EEF1EC', border: '#D5DAD3',
-  text: '#121412', muted: '#4A4F4A', faint: '#5A605A',
-  primary: '#DCFF00', onPrimary: '#121412',
-  ok: '#16A34A', ng: '#D92D20', amber: '#B45309',
-} as const;
+/** Daylight palette — every OBSIDIAN key, AA on light surfaces.
+ * #DCFF00 is fill-only (black text); accentText/primaryDeep are dark
+ * olive/obsidian so lime is never text on white. Status text darkened
+ * to match web daylight (OK #15803D, NG #D92D20, amber #B45309). */
+export const DAYLIGHT: Record<keyof typeof OBSIDIAN, string> = {
+  ink: '#F4F6F2', ink2: '#FFFFFF', bg: '#F4F6F2', card: '#FFFFFF',
+  card2: '#E9ECE7', surfaceMuted: '#EEF1EC', border: '#D5DAD3',
+  hairline: 'rgba(18,20,18,0.14)', neutralIcon: '#525852',
+  canvasAlt: '#EEF1EC', cardAlt: '#FFFFFF', onNestedMuted: '#4A4F4A',
+  obsidian: '#121412', charcoal: '#FFFFFF', lime: '#DCFF00',
+  nested: '#FFFFFF', onNested: '#121412', onPrimary: '#121412',
+  text: '#121412', muted: '#4A4F4A', faint: '#5A605A', white: '#FFFFFF',
+  primary: '#DCFF00', primaryDeep: '#3F6212', primaryTint: '#EEF6D8',
+  indigo: '#3F6212', violet: '#3F6212', cyan: '#0369A1', sky: '#0369A1',
+  teal: '#0F766E', heroFrom: '#DCFF00', heroTo: '#C8F000',
+  ok: '#16A34A', okDark: '#15803D', okBg: '#DCFCE7',
+  ng: '#DC2626', ngDark: '#D92D20', ngBg: '#FEE4E2',
+  amber: '#D97706', amberDark: '#B45309', amberBg: '#FEF3C7',
+  orange: '#EA580C', orangeDark: '#C2410C', orangeBg: '#FFEDD5',
+  slate: '#4A4F4A', slateBg: '#E6EAE4',
+  accentText: '#121412', tabBarBg: 'rgba(255,255,255,0.96)',
+  inputBg: '#FFFFFF', overlayBg: 'rgba(18,20,18,0.45)',
+};
 export type ThemeMode = 'obsidian' | 'daylight';
+export function parseThemeMode(v: string | null | undefined): ThemeMode {
+  return v === 'daylight' ? 'daylight' : 'obsidian';
+}
 export function resolveTheme(mode: ThemeMode) {
-  return mode === 'daylight' ? DAYLIGHT : C;
+  return mode === 'daylight' ? DAYLIGHT : OBSIDIAN;
+}
+let activeMode: ThemeMode = 'obsidian';
+export function getActiveThemeMode(): ThemeMode { return activeMode; }
+/** Swap the live C palette in place (called by ThemeProvider). */
+export function applyThemeMode(mode: ThemeMode): void {
+  activeMode = mode;
+  Object.assign(C, resolveTheme(mode));
 }

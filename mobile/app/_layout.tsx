@@ -11,6 +11,7 @@ import { Platform, useWindowDimensions, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from '../src/lib/store';
 import { C } from '../src/theme';
+import { ThemeProvider, useTheme } from '../src/lib/themeContext';
 import { passwordChangeRedirect } from '../src/lib/session';
 import { StorageErrorBanner } from '../src/components/StorageErrorBanner';
 import { WEB_SHELL_MAX_WIDTH } from '../src/lib/layout';
@@ -37,7 +38,8 @@ function AuthGuard() {
  * centred, with hairline edges once the viewport is wider than the
  * shell. Native is untouched (full-bleed on phones/tablets). */
 export { WEB_SHELL_MAX_WIDTH };
-export default function RootLayout() {
+function ThemedShell() {
+  const { isDaylight } = useTheme();
   useEffect(() => { loadBundledFonts(); }, []); // non-blocking font swap
   const { width } = useWindowDimensions();
   const webShell = Platform.OS === 'web';
@@ -52,7 +54,7 @@ export default function RootLayout() {
      }}>
      <SafeAreaProvider>
       <AppProvider>
-        <StatusBar style="light" />
+        <StatusBar style={isDaylight ? 'dark' : 'light'} />
         <AuthGuard />
         <StorageErrorBanner />
         <Stack screenOptions={{ headerStyle: { backgroundColor: C.bg }, headerTintColor: C.text, headerTitleStyle: { fontFamily: 'Inter_800ExtraBold', fontWeight: '800', color: C.text, letterSpacing: -0.2 }, headerShadowVisible: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
@@ -94,5 +96,13 @@ export default function RootLayout() {
      </SafeAreaProvider>
      </View>
     </GestureHandlerRootView>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <ThemeProvider>
+      <ThemedShell />
+    </ThemeProvider>
   );
 }

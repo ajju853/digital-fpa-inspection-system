@@ -19,6 +19,7 @@ import { LOCALE_OPTIONS, Locale, translate } from '../src/i18n';
 import { useLogoutFlow } from '../src/components/useLogoutFlow';
 import { pendingSyncMessage } from '../src/lib/pendingSync';
 import { keyboardBehavior } from '../src/lib/layout';
+import { useTheme } from '../src/lib/themeContext';
 
 const INK = '#121412'; // black text/icon on lime
 const LANG_LABEL: Record<string, string> = { en: 'EN', hi: 'हिन्दी', mr: 'मराठी' };
@@ -103,7 +104,7 @@ function LimeCta({ title, icon, onPress, loading, disabled }: {
       style={({ pressed }) => ({
         minHeight: 58, borderRadius: 999,
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-        paddingLeft: 22, paddingRight: 7, opacity: loading ? 0.65 : pressed && !disabled ? 0.9 : 1, backgroundColor: disabled ? '#2A2D2A' : C.primary,
+        paddingLeft: 22, paddingRight: 7, opacity: loading ? 0.65 : pressed && !disabled ? 0.9 : 1, backgroundColor: disabled ? C.card2 : C.primary,
         transform: [{ scale: pressed ? 0.988 : 1 }],
       })}>
       {loading ? <ActivityIndicator color={INK} style={{ flex: 1 }} /> : (
@@ -120,6 +121,7 @@ function LimeCta({ title, icon, onPress, loading, disabled }: {
 
 export default function Settings() {
   const { user, t, lang, setLang, logout, login, pendingSync } = useApp();
+  const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const router = useRouter(); const confirmLogout = useLogoutFlow();
   const [url, setUrl] = useState(''); const [urlError, setUrlError] = useState('');
   const [cur, setCur] = useState(''); const [next, setNext] = useState(''); const [busy, setBusy] = useState(false);
@@ -207,6 +209,33 @@ export default function Settings() {
           {' '}PC's LAN IP, e.g. http://192.168.1.20:8000/api/v1, on the same Wi-Fi.
         </Text>
         <LimeCta title="Save Server URL" icon="check" onPress={saveUrl} />
+      </Group>
+
+      {/* Appearance — per-device Obsidian / Daylight */}
+      <Group style={{ marginTop: S.md }}>
+        <GroupLabel>Appearance</GroupLabel>
+        <Text style={{ color: C.muted, fontSize: 12, marginBottom: 10 }}>This device only · saved automatically</Text>
+        <View style={{ flexDirection: 'row', backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 4 }}
+          accessibilityRole="radiogroup" accessibilityLabel="Appearance">
+          {([['obsidian', 'Obsidian (dark)'], ['daylight', 'Daylight (bright areas)']] as const).map(([value, label]) => {
+            const selected = themeMode === value;
+            return (
+              <Pressable key={value} accessibilityRole="radio" accessibilityLabel={label}
+                accessibilityState={{ selected }} onPress={() => setThemeMode(value)}
+                style={({ pressed }) => ({
+                  flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
+                  paddingHorizontal: 6, backgroundColor: selected ? C.primary : 'transparent',
+                  opacity: pressed && !selected ? 0.6 : 1,
+                })}>
+                {selected ? <Icon name="check" size={13} color={INK} /> : null}
+                <Text style={{ color: selected ? INK : C.muted, fontWeight: selected ? '800' : '600', fontSize: 13.5, textAlign: 'center' }}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={{ color: C.muted, fontSize: 12, marginTop: 10, lineHeight: 17 }}>
+          Daylight raises contrast for bright offices and shop-floor glare. Status colours (green OK · red NG · amber review · grey draft) mean the same in both.
+        </Text>
       </Group>
 
       {/* Language — lime-active segmented */}

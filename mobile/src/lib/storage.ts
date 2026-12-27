@@ -59,7 +59,7 @@ export const tokens = {
   async clear() { await secureSet(ACCESS, null); await secureSet(REFRESH, null); },
 };
 export const KEYS = {
-  serverUrl: 'fpa_server_url', lang: 'fpa_lang', drafts: 'fpa_drafts_v1',
+  serverUrl: 'fpa_server_url', lang: 'fpa_lang', theme: 'fpa_theme', drafts: 'fpa_drafts_v1',
   outbox: 'fpa_outbox_v1', refCache: 'fpa_refcache_v1', userCache: 'fpa_user_v1',
   deviceId: 'fpa_device_id', voiceQueue: 'fpa_voice_queue_v1',
   cpTranslations: 'fpa_cp_translations_v1',

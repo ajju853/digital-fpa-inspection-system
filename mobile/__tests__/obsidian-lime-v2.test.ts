@@ -52,8 +52,8 @@ describe('v2 tokens', () => {
       expect(fs.readFileSync(f, 'utf8')).not.toMatch(/fonts\.googleapis|fonts\.gstatic/);
     }
   });
-  it('daylight is a token layer only, obsidian stays default', () => {
-    expect(resolveTheme('obsidian')).toBe(C);
+  it('daylight wired via ThemeProvider, obsidian stays default', () => {
+    expect(resolveTheme('obsidian').bg).toBe(C.bg);
     expect(resolveTheme('daylight')).toBe(DAYLIGHT);
     expect(contrast(DAYLIGHT.text, DAYLIGHT.bg)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(DAYLIGHT.muted, DAYLIGHT.card)).toBeGreaterThanOrEqual(4.5);
