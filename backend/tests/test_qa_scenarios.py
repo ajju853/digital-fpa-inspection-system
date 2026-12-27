@@ -537,20 +537,18 @@ def test_negative_missing_and_invalid_barcode(client, tokens, qa_env):
     assert submit.status_code == 422
     assert "barcode:BIN_CARD" in submit.json()["error"]["details"]["missing"]
 
-    # Invalid format (overlong >128 chars) is flagged and blocks submit.
+    # Overlong (>128 chars) is rejected at PUT with 422 (String(128)
+    # column; PostgreSQL would 500) and never stored — pinned by
+    # test_e2e_barcode_qr_photo. Submit still reports BIN_CARD missing.
     r = client.put(f"/api/v1/inspections/{insp['id']}/barcodes",
                    headers=auth(tokens, "inspector01"), json={
                        "barcodes": [{"barcode_type": "BIN_CARD",
                                      "value": "X" * 200}],
                        "expected_version": version})
-    assert r.status_code == 200, r.text
-    bin_card = next(b for b in r.json()["barcodes"]
-                    if b["barcode_type"] == "BIN_CARD")
-    assert bin_card["validation_status"] == "INVALID_FORMAT"
-    submit = _submit(client, tokens, insp, r.json()["version"])
+    assert r.status_code == 422, r.text
+    submit = _submit(client, tokens, insp, version)
     assert submit.status_code == 422
-    assert "barcode_invalid:BIN_CARD" in \
-        submit.json()["error"]["details"]["missing"]
+    assert "barcode:BIN_CARD" in submit.json()["error"]["details"]["missing"]
 
     # Unknown barcode type + manual entry without reason.
     for payload in ({"barcode_type": "FOURTH", "value": "ABC"},

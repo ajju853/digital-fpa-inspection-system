@@ -223,11 +223,21 @@ def seed(db: Session, demo_users: bool | None = None,
                 db.add(part)
                 db.flush()
                 created["parts"] += 1
-            if not db.query(models.PartRevision).filter_by(
-                    part_id=part.id, revision_code="Rev A").first():
+            # E2E flow 1: seed.demo already created DEMO-PN-0001..0005
+            # with current revision "A"; unconditionally adding a second
+            # current "Rev A" broke the one-current-revision invariant
+            # (ambiguous part selection). Only add when the part has no
+            # current revision, and repair duplicates a pre-fix DB
+            # already carries (keep the earliest current revision).
+            currents = (db.query(models.PartRevision)
+                        .filter_by(part_id=part.id, is_current=True)
+                        .order_by(models.PartRevision.created_at).all())
+            if not currents:
                 db.add(models.PartRevision(part_id=part.id,
                                            revision_code="Rev A",
                                            is_current=True))
+            for extra in currents[1:]:
+                extra.is_current = False
         password = os.getenv("DEMO_USER_PASSWORD", "ChangeMe@123")
         for username, full_name, role_code in DEMO_USERS:
             u = db.query(models.User).filter_by(username=username).first()

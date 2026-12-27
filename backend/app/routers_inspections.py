@@ -243,11 +243,32 @@ def _snapshot(cv: models.CheckpointVersion) -> dict:
             "config": cv.config or {}}
 
 
+def _replay_response(row, headers=None):
+    # Compact separators + ensure_ascii=False match the live FastAPI
+    # JSON rendering, so a replay is byte-identical to the original
+    # response (default separators made it differ in whitespace only).
+    return Response(content=json.dumps(row.response_body, ensure_ascii=False,
+                                       separators=(",", ":")),
+                    status_code=row.response_status,
+                    media_type="application/json", headers=headers)
+
+
 def _idempotency_replay(db, user, key, endpoint, body_dict):
     if not key:
         return None
     request_hash = hashlib.sha256(json.dumps(body_dict, sort_keys=True, default=str).encode()).hexdigest()
     row = db.query(models.IdempotencyKey).filter_by(user_id=user.id, key=key).first()
+    if row is not None:
+        expires_at = as_utc(row.expires_at)
+        if expires_at is not None and expires_at <= utcnow():
+            # Honour the 7-day expiry: an expired key is free again.
+            # Without this, reuse after expiry 422s (or replays a stale
+            # response) for the life of the database and the table
+            # grows unbounded. Committed now — callers invoke this
+            # before any other writes in the request.
+            db.delete(row)
+            db.commit()
+            row = None
     if row and row.endpoint != endpoint:
         # BH-02: key reuse on a different endpoint/resource must never
         # replay another operation's response.
@@ -279,9 +300,8 @@ def create_inspection(body: schemas.InspectionCreate, response: Response,
     replay = _idempotency_replay(db, user, idempotency_key, "POST /inspections",
                                  body.model_dump(mode="json"))
     if isinstance(replay, models.IdempotencyKey):
-        return Response(content=json.dumps(replay.response_body),
-                        status_code=replay.response_status, media_type="application/json",
-                        headers={"Location": f"/api/v1/inspections/{replay.resource_id}"})
+        return _replay_response(
+            replay, headers={"Location": f"/api/v1/inspections/{replay.resource_id}"})
     machine = (db.query(models.Machine).options(joinedload(models.Machine.area))
                .filter(models.Machine.id == body.machine_id,
                        models.Machine.deleted_at.is_(None)).first())
@@ -700,8 +720,7 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
                                  f"POST /inspections/{inspection_id}/submit",
                                  body.model_dump(mode="json"))
     if isinstance(replay, models.IdempotencyKey):
-        return Response(content=json.dumps(replay.response_body),
-                        status_code=replay.response_status, media_type="application/json")
+        return _replay_response(replay)
     insp = _get_editable_draft(db, user, inspection_id, body.expected_version)
     tv = db.query(models.InspectionTemplateVersion).filter_by(id=insp.template_version_id).first()
     rule_set = tv.rule_set if tv else dict(models.DEFAULT_RULE_SET)
@@ -832,9 +851,7 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
             f"POST /inspections/{inspection_id}/submit",
             body.model_dump(mode="json"))
         if isinstance(replay, models.IdempotencyKey):
-            return Response(content=json.dumps(replay.response_body),
-                            status_code=replay.response_status,
-                            media_type="application/json")
+            return _replay_response(replay)
         fresh = (db.query(models.Inspection)
                  .filter(models.Inspection.id == inspection_id)
                  .populate_existing().first())
@@ -896,14 +913,20 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
         rev.completed_at = insp.submitted_at
 
     if insp.status in ("REJECTED", "UNDER_REVIEW"):
-        notify_role(db, "QUALITY_ENGINEER",
-                    "INSPECTION_REJECTED" if insp.status == "REJECTED" else "REVIEW_REQUESTED",
-                    f"FPA {insp.inspection_number} {insp.status.replace('_', ' ').lower()}",
-                    f"Machine {insp.machine.code if insp.machine else ''} inspection "
-                    f"{insp.inspection_number} needs Quality review.",
-                    entity_type="inspection", entity_id=insp.id,
-                    dedupe_prefix=f"submit:{insp.id}:{insp.version}",
-                    exclude_user_id=user.id)
+        # PRD FR-120 / J-02: review-required/rejected notifies QE *and*
+        # QM (QM owns final review/close, so QM must hear about the
+        # rejection at submit, not only on a later escalation). The
+        # per-user dedupe key means a user holding both roles still
+        # gets exactly one notification; the submitter is excluded.
+        for role_code in ("QUALITY_ENGINEER", "QUALITY_MANAGER"):
+            notify_role(db, role_code,
+                        "INSPECTION_REJECTED" if insp.status == "REJECTED" else "REVIEW_REQUESTED",
+                        f"FPA {insp.inspection_number} {insp.status.replace('_', ' ').lower()}",
+                        f"Machine {insp.machine.code if insp.machine else ''} inspection "
+                        f"{insp.inspection_number} needs Quality review.",
+                        entity_type="inspection", entity_id=insp.id,
+                        dedupe_prefix=f"submit:{insp.id}:{insp.version}",
+                        exclude_user_id=user.id)
     notify(db, user.id, "INSPECTION_SUBMITTED", f"FPA {insp.inspection_number} submitted",
            f"Status calculated by system: {insp.status}",
            entity_type="inspection", entity_id=insp.id,

@@ -279,7 +279,12 @@ def machine_health_detail(machine_id: uuid.UUID,
                           period_type: str = Query("WEEKLY", pattern="^(DAILY|WEEKLY|MONTHLY)$"),
                           user: models.User = Depends(require_permission("machine_health:read")),
                           db: Session = Depends(get_db)):
-    machine = db.query(models.Machine).filter_by(id=machine_id).first()
+    # Soft-deleted machines are 404 everywhere else (detail, QR label);
+    # health must not keep computing/writing scores for them either.
+    # Inactive-but-not-deleted machines keep readable health history.
+    machine = (db.query(models.Machine)
+               .filter(models.Machine.id == machine_id,
+                       models.Machine.deleted_at.is_(None)).first())
     if not machine:
         raise ApiError(404, "NOT_FOUND", "Machine not found")
     row = compute_machine_health(db, machine, period_type, actor=user)
@@ -292,9 +297,11 @@ def machine_health_history(machine_id: uuid.UUID,
                            limit: int = Query(50, ge=1, le=500),
                            user: models.User = Depends(require_permission("machine_health:read")),
                            db: Session = Depends(get_db)):
-    # Unknown machine is a 404 like the detail route, not an empty
-    # history that looks like "machine exists, never scored".
-    if not db.query(models.Machine).filter_by(id=machine_id).first():
+    # Unknown/soft-deleted machine is a 404 like the detail route, not
+    # an empty history that looks like "machine exists, never scored".
+    if not (db.query(models.Machine)
+            .filter(models.Machine.id == machine_id,
+                    models.Machine.deleted_at.is_(None)).first()):
         raise ApiError(404, "NOT_FOUND", "Machine not found")
     rows = (db.query(im.MachineHealthScoreHistory)
             .filter_by(machine_id=machine_id)
@@ -435,6 +442,16 @@ def generate_handover_route(body: isch.HandoverGenerateRequest,
         start, end = shift_period(shift, body.shift_date)
     else:
         start, end = latest_completed_shift_period(shift, datetime.now(timezone.utc))
+    if end > datetime.now(timezone.utc):
+        # A handover is the completed shift's snapshot: generating one
+        # for an in-progress/future instance would freeze an empty or
+        # partial summary, let it be acknowledged to COMPLETED, and
+        # idempotent regeneration would then return that record
+        # forever instead of the real end-of-shift summary.
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Shift instance has not completed yet; handovers "
+                       "can only be generated for a completed shift",
+                       {"fields": {"shift_date": ["shift_not_completed"]}})
     record, created = generate_handover(db, shift, start, end, actor=user,
                                         generation="MANUAL")
     db.commit()

@@ -2,6 +2,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from . import models
+from .config import Settings
 from .deps import user_permissions
 from .schemas import utc_iso
 from .security import qr_payload
@@ -179,9 +180,24 @@ def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) ->
 
 def resolve_template_version(db: Session, machine: models.Machine,
                              part_id=None) -> models.InspectionTemplateVersion | None:
-    """Precedence part+area > part > area > global (LLD §4.3)."""
+    """Precedence part+area > part > area > global (LLD §4.3).
+
+    E2E flow 1 (inspector happy path on the seeded DEMO dataset): the
+    demo seed leaves two global templates — GLOBAL-FPA (disabled
+    [QE TO CONFIGURE] placeholders, rules unconfigured) and DEMO-FPA
+    (20 enabled DEMO/UNAPPROVED checkpoints). The old tie-break was
+    unspecified DB row order, so a live inspector inspection silently
+    resolved to the disabled placeholders and could never reach
+    APPROVED (always UNDER_REVIEW / RULES_NOT_CONFIGURED), unlike the
+    seeded demo inspections. Outside production DEMO-FPA therefore
+    wins its precedence tier; in production it is never eligible, so
+    synthetic checkpoints can never drive a production inspection.
+    Remaining ties break deterministically by template code."""
+    production = Settings().is_production
     templates = (db.query(models.InspectionTemplate)
                  .filter(models.InspectionTemplate.is_active.is_(True)).all())
+    if production:
+        templates = [t for t in templates if t.code != "DEMO-FPA"]
     def score(t):
         if part_id and t.part_id == part_id and t.area_id == machine.area_id:
             return 4
@@ -192,10 +208,14 @@ def resolve_template_version(db: Session, machine: models.Machine,
         if t.part_id is None and t.area_id is None:
             return 1
         return 0
-    ranked = sorted([t for t in templates if score(t) > 0], key=score, reverse=True)
+    ranked = sorted(
+        [t for t in templates if score(t) > 0],
+        key=lambda t: (-score(t), 0 if t.code == "DEMO-FPA" else 1, t.code))
     for t in ranked:
         tv = (db.query(models.InspectionTemplateVersion)
-              .filter_by(template_id=t.id, status="PUBLISHED").first())
+              .filter_by(template_id=t.id, status="PUBLISHED")
+              .order_by(models.InspectionTemplateVersion.version_number.desc())
+              .first())
         if tv:
             return tv
     return None
