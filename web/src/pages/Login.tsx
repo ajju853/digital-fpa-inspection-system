@@ -144,7 +144,7 @@ export default function Login() {
           <h2>{title}</h2>
           <p className="sub">{sub}</p>
           {notice && <div className="login-notice" role="status"><Icon name="check" size={16} />{notice}</div>}
-          {error && <div className="login-error" role="alert"><Icon name="alert" size={16} />{error}</div>}
+          {error && <div className="login-error" role="alert"><Icon name="alertTriangle" size={16} />{error}</div>}
 
           {effectiveMode === 'login' && (
             <form className="login-form" onSubmit={submitLogin} noValidate>
@@ -158,7 +158,7 @@ export default function Login() {
               </div>
               <PasswordField id="password" label="Password" value={password} onChange={setPassword} autoComplete="current-password" placeholder="••••••••••" />
               <button className="btn btn-primary login-btn" type="submit" disabled={busy} aria-busy={busy}>
-                {busy ? <><span className="spinner" /> Signing in…</> : <>Sign in to Portal <span className="btn-arrow-circle" aria-hidden="true">→</span></>}
+                {busy ? <><span className="spinner" /> Signing in…</> : <>Sign in to Portal <span className="btn-arrow-circle" aria-hidden="true"><Icon name="arrowRight" size={16} /></span></>}
               </button>
               <button type="button" className="login-link" style={{ minHeight: 44 }} onClick={() => switchMode('forgot')}>Forgot password?</button>
             </form>
@@ -171,7 +171,7 @@ export default function Login() {
               <PasswordField id="confirm-password" label="Confirm new password" value={confirmPw} onChange={setConfirmPw} autoComplete="new-password" />
               <PasswordRules current={currentPw} next={newPw} confirm={confirmPw} />
               <button className="btn btn-primary login-btn" type="submit" disabled={busy} aria-busy={busy}>
-                {busy ? <><span className="spinner" /> Changing password…</> : <>Update &amp; Continue <span aria-hidden="true">✓</span></>}
+                {busy ? <><span className="spinner" /> Changing password…</> : <>Update &amp; Continue <Icon name="check" size={15} /></>}
               </button>
               {mustChange && (
                 <button type="button" className="login-link" style={{ minHeight: 44 }} onClick={async () => { await logout(); switchMode('login'); }}>

@@ -8,7 +8,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
 import { Area } from '../src/lib/types';
 import { Card, EmptyState, ErrorBox, Screen, ScreenHeader, Skeleton } from '../src/components/ui';
-import { Icon } from '../src/components/icons';
+import { Icon, areaIcon } from '../src/components/icons';
 import { C, R, S } from '../src/theme';
 import { KEYS, getJSON, setJSON } from '../src/lib/storage';
 import { safeErrorMessage } from '../src/lib/validate';
@@ -61,32 +61,32 @@ export default function Areas() {
     ? areas.reduce((sum, a) => sum + (a.machine_count ?? 0), 0) : null;
   return (
     <Screen><ScreenHeader title="Production areas" /><FlatList data={areas} keyExtractor={(a) => a.id} contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 115 }}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.primary} />}
+      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
       ListHeaderComponent={<>
         {areas.length ? (
           <View accessible accessibilityLabel={stationTotal != null ? `Active plant, ${stationTotal} stations` : `${areas.length} production areas`}
-            style={{ backgroundColor: C.primary, borderRadius: R.hero, padding: S.lg, marginBottom: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+            style={{ backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={{ color: C.onPrimary, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 }}>ACTIVE PLANT</Text>
               <Text style={{ color: C.onPrimary, fontSize: 30, fontWeight: '800', letterSpacing: -0.6, marginTop: 2, fontVariant: ['tabular-nums'] }}>
                 {stationTotal != null ? `${stationTotal} Stations` : `${areas.length} Areas`}
               </Text>
             </View>
-            <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <Icon name="factory" size={24} color={C.primary} strokeWidth={2} />
+            <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: C.obsidian, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Icon name="area" size={22} color={C.text} />
             </View>
           </View>) : null}
         {error ? <ErrorBox message={error} onRetry={load} /> : null}
       </>}
-      ListEmptyComponent={loading ? <><Skeleton height={76} /><Skeleton height={76} /></> : <EmptyState icon="factory" title="No production areas" hint="Areas are created by Admin/QM on the web portal." actionTitle="Retry" onAction={load} />}
-      renderItem={({ item, index }) => {
+      ListEmptyComponent={loading ? <><Skeleton height={76} /><Skeleton height={76} /></> : error ? null : <EmptyState icon="area" title="No production areas" hint="Areas are created by Admin/QM on the web portal." actionTitle="Retry" onAction={load} />}
+      renderItem={({ item }) => {
         const health = healthFor(item);
         return (
         <Card accessibilityLabel={`Browse machines in ${item.name}`} onPress={() => router.push({ pathname: '/machines', params: { areaId: item.id, areaName: item.name } })}
           style={{ marginBottom: S.sm, borderRadius: R.card, backgroundColor: C.card, borderColor: C.border, minHeight: 48 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-            <View style={{ width: 48, height: 48, borderRadius: 24, flexShrink: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: index === 0 ? C.primary : C.surfaceMuted }}>
-              <Icon name="factory" size={24} color={index === 0 ? C.onPrimary : C.muted} strokeWidth={2} />
+            <View style={{ width: 44, height: 44, borderRadius: 12, flexShrink: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border }}>
+              <Icon name={areaIcon(item)} size={22} color={C.neutralIcon} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontWeight: '800', letterSpacing: -0.2 }} numberOfLines={3} ellipsizeMode="tail">{item.name}</Text>
@@ -96,17 +96,25 @@ export default function Areas() {
               </Text>
             </View>
             <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: C.surfaceMuted, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <Icon name="arrowRight" size={17} color={C.muted} strokeWidth={2.2} />
+              <Icon name="arrowRight" size={17} color={C.muted} />
             </View>
           </View>
-          {health ? (
+          {health ? (<>
             <View accessible accessibilityLabel={`Machine health: ${health.approved} approved, ${health.pending} pending, ${health.rejected} rejected`}
               style={{ flexDirection: 'row', height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: C.card2, marginTop: 12 }}>
               {health.approved ? <View style={{ flex: health.approved, backgroundColor: C.ok }} /> : null}
               {health.pending ? <View style={{ flex: health.pending, backgroundColor: C.amber }} /> : null}
               {health.rejected ? <View style={{ flex: health.rejected, backgroundColor: C.ng }} /> : null}
               {health.rest ? <View style={{ flex: health.rest, backgroundColor: 'transparent' }} /> : null}
-            </View>) : null}
+            </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 7 }}>
+              {([['ok', 'Approved', health.approved], ['amber', 'Pending', health.pending], ['ng', 'Rejected', health.rejected]] as const).map(([tone, label, n]) => (
+                <View key={tone} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: C[tone] }} />
+                  <Text style={{ color: C.muted, fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{label} {n}</Text>
+                </View>
+              ))}
+            </View></>) : null}
         </Card>);
       }} /></Screen>
   );

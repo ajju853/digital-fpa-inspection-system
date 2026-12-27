@@ -6,6 +6,9 @@ import App from './App';
 import { AuthProvider } from './auth';
 import { ToastProvider } from './ui';
 import './styles.css';
+import { initTheme } from './theme';
+
+initTheme();
 
 const queryClient = new QueryClient({
   defaultOptions: {

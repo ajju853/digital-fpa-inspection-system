@@ -63,16 +63,17 @@ export default function Grades() {
             const selected = draft?.gradeId && g && draft.gradeId === g.id;
             return (
               <Pressable key={code} accessibilityRole="button" accessibilityLabel={`View Grade ${code} references`} accessibilityState={{ selected: tab === code }} onPress={() => setTab(code)}
-                style={{ flex: 1, height: 72, borderRadius: R.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: tab === code ? C.nested : C.card, borderWidth: 1, borderColor: tab === code ? C.nested : C.border }}>
+                style={{ flex: 1, height: 72, borderRadius: R.pill, paddingVertical: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: tab === code ? C.nested : C.card, borderWidth: 1, borderColor: tab === code ? C.nested : C.border }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
                   <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: tab === code ? GRADE_COLORS[code] : GRADE_COLORS_ON_DARK[code], flexShrink: 0 }} />
                   <Text style={{ color: tab === code ? C.onNested : C.muted, fontSize: 17, fontWeight: '800' }} numberOfLines={1}>Grade {code}</Text>
                 </View>
-                {/* Fixed-height slot so all three pills stay equal height
-                    whether or not one shows SELECTED. */}
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2, height: 16 }}>
-                  {selected ? <><Icon name="check" size={13} color={tab === code ? C.onNested : C.primary} strokeWidth={2.6} /><Text style={{ color: tab === code ? C.onNested : C.primary, fontWeight: '800', fontSize: 11, letterSpacing: 0.5 }}>SELECTED</Text></> : null}
-                </View>
+                {selected ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                    <Icon name="check" size={13} color={tab === code ? C.onNested : C.neutralIcon} />
+                    <Text style={{ color: tab === code ? C.onNested : C.neutralIcon, fontWeight: '800', fontSize: 11, letterSpacing: 0.5 }}>SELECTED</Text>
+                  </View>
+                ) : null}
               </Pressable>);
           })}
         </View>
@@ -80,7 +81,7 @@ export default function Grades() {
         {/* Selected-grade hero — acid-lime, black text, black check orb.
             Reference only: the backend decides final status. */}
         {current ? (
-          <View style={{ backgroundColor: C.primary, borderRadius: R.hero, padding: S.md, marginBottom: S.sm }}>
+          <View style={{ backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 }}>
@@ -95,8 +96,8 @@ export default function Grades() {
               </View>
               <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 {draft && draft.gradeId === current.id
-                  ? <Icon name="check" size={21} color={C.primary} strokeWidth={2.6} />
-                  : <Text style={{ color: C.primary, fontSize: 19, fontWeight: '800' }}>{tab}</Text>}
+                  ? <Icon name="check" size={21} color={C.white} />
+                  : <Text style={{ color: C.white, fontSize: 19, fontWeight: '800' }}>{tab}</Text>}
               </View>
             </View>
             {draft && current ? (draft.gradeId === current.id
@@ -109,8 +110,8 @@ export default function Grades() {
                     paddingLeft: S.lg, paddingRight: 8, opacity: pressed ? 0.88 : 1,
                   })}>
                   <Text style={{ color: C.white, fontSize: 15, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>Select Grade {tab} for this inspection</Text>
-                  <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    <Icon name="check" size={18} color={C.onPrimary} strokeWidth={2.6} />
+                  <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Icon name="check" size={18} color={C.onPrimary} />
                   </View>
                 </Pressable>)
               : null}
@@ -118,22 +119,26 @@ export default function Grades() {
         ) : draft ? <Text style={{ color: C.muted, marginBottom: S.sm, lineHeight: 20 }}>Grade {tab} is not configured yet — QE setup pending.</Text> : null}
       </View>
       <FlatList data={photos} keyExtractor={(p) => p.id} numColumns={2} contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 32 }}
-        ListEmptyComponent={loading ? <Skeleton height={120} /> : (
+        ListEmptyComponent={loading ? <Skeleton height={120} /> : error ? null : (
           /* Compact, top-aligned empty state — no huge blank block
              when QE has not uploaded reference photos yet. */
           <Card style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, padding: 12, backgroundColor: C.card }}>
-            <IconTile name="layers" size={40} iconSize={20} bg={C.primaryTint} color={C.primary} />
+            <IconTile name="grade" size={40} iconSize={20} bg={C.surfaceMuted} color={C.neutralIcon} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={{ color: C.text, fontSize: 15, fontWeight: '800' }}>No Grade {tab} reference photos yet</Text>
               <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 2 }}>QE can upload reference photos from the web portal.</Text>
             </View>
           </Card> )}
         renderItem={({ item }) => (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Open Grade ${tab} reference photo`} style={{ flex: 1, margin: 4, minHeight: 48 }} onPress={() => router.push({ pathname: '/image-preview', params: { uri: item.url ? (item.url.startsWith('http') ? item.url : `${base}${item.url}`) : '', title: `Grade ${tab} reference` } })}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Open Grade ${tab} reference photo`} style={{ flex: 1, maxWidth: '48%', margin: 4, minHeight: 48 }} onPress={() => router.push({ pathname: '/image-preview', params: { uri: item.url ? (item.url.startsWith('http') ? item.url : `${base}${item.url}`) : '', title: `Grade ${tab} reference` } })}>
             <AuthImage uri={item.url?.startsWith('http') ? item.url : `${base}${item.url ?? ''}`} style={{ height: 150, borderRadius: 20, backgroundColor: C.card, borderWidth: 1, borderColor: C.border }} resizeMode="cover" />
           </Pressable>)} />
       {draft ? <View style={{ padding: S.md, borderTopWidth: 1, borderColor: C.border, backgroundColor: C.obsidian }}>
-        <PrimaryButton title="Save grade & capture photos" icon="camera" onPress={proceed} loading={busy} />
+        {!draft.gradeId ? (
+          <Text accessibilityLiveRegion="polite" style={{ color: C.amber, fontWeight: '700', fontSize: 13, lineHeight: 18, textAlign: 'center', marginBottom: 8 }}>
+            Select Grade A, B or C above to save — viewing a tab does not select it.
+          </Text>) : null}
+        <PrimaryButton title="Save grade & capture photos" icon="camera" onPress={proceed} loading={busy} disabled={!draft.gradeId} />
       </View> : null}
     </Screen>
   );

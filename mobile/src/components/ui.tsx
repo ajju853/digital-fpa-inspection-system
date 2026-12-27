@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Defs, LinearGradient as SvgGradient, Stop } from 'react-native-svg';
-import { C, GRAD, GRAD_DANGER, GRAD_HERO, R, S, SHADOW, statusBg, statusColor, statusLabel, statusTextColor } from '../theme';
+import { C, FONT, GRAD, GRAD_DANGER, GRAD_HERO, R, S, SHADOW, statusBg, statusColor, statusLabel, statusTextColor } from '../theme';
 import { Icon, IconName } from './icons';
 import { PasswordRule } from '../lib/password';
 import { useRouter } from 'expo-router';
@@ -21,10 +21,10 @@ export function ScreenHeader({ title, subtitle, right }: { title: string; subtit
     <View style={{ paddingTop: insets.top + 8, paddingHorizontal: S.md, paddingBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
       <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={goBack}
         style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0, opacity: pressed ? 0.8 : 1 })}>
-        <Icon name="arrowLeft" size={21} color={C.text} strokeWidth={2.2} />
+        <Icon name="arrowLeft" size={21} color={C.text} />
       </Pressable>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text accessibilityRole="header" numberOfLines={2} style={{ color: C.text, fontSize: 21, fontWeight: '700', letterSpacing: -0.4, lineHeight: 26 }}>{title}</Text>
+        <Text accessibilityRole="header" numberOfLines={2} style={{ fontFamily: FONT.heading, color: C.text, fontSize: 21, fontWeight: '700', letterSpacing: -0.4, lineHeight: 26 }}>{title}</Text>
         {subtitle ? <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 1 }}>{subtitle}</Text> : null}
       </View>
       {right ?? null}
@@ -63,12 +63,14 @@ export function Card({ children, style, onPress, accessibilityLabel, accessibili
       style={({ pressed }) => ({ flex: style?.flex, minHeight: 48, opacity: pressed ? 0.92 : 1, transform: [{ scale: pressed ? 0.988 : 1 }] })}>{inner}</Pressable>
   ) : inner;
 }
-/** Circular orb holding an SVG icon — list rows, empty states, headers. */
-export function IconTile({ name, size = 46, iconSize = 23, bg = C.primaryTint, color = C.primary, radius }: {
+/** Calm dark tonal rounded-square tile holding an SVG icon (icon
+ * system v1.0: 36-44px tile, r=12, 1px hairline, neutral glyph —
+ * never a solid neon circle sticker). List rows, empty states, headers. */
+export function IconTile({ name, size = 44, iconSize = 22, bg = C.surfaceMuted, color = C.neutralIcon, radius }: {
   name: IconName; size?: number; iconSize?: number; bg?: string; color?: string; radius?: number;
 }) {
   return (
-    <View style={{ width: size, height: size, borderRadius: radius ?? size / 2, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ width: size, height: size, borderRadius: radius ?? 12, backgroundColor: bg, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
       <Icon name={name} size={iconSize} color={color} />
     </View>
   );
@@ -91,8 +93,8 @@ export function PrimaryButton({ title, onPress, loading, disabled, danger, icon,
       style={({ pressed }) => ({
         opacity: pressed && !off ? 0.92 : 1,
         transform: [{ scale: pressed && !off ? 0.985 : 1 }],
-        shadowColor: danger ? C.ng : C.primary, shadowOpacity: off ? 0 : 0.28,
-        shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: off ? 0 : 4,
+        shadowColor: '#000000', shadowOpacity: off ? 0 : 0.18,
+        shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: off ? 0 : 2,
         borderRadius: R.pill,
       })}>
       {/* Disabled = solid neutral charcoal with AA muted text (never
@@ -100,11 +102,11 @@ export function PrimaryButton({ title, onPress, loading, disabled, danger, icon,
       <LinearGradient colors={off ? ['#2A2D2A', '#2A2D2A'] : danger ? [...GRAD_DANGER] : [...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.primary, small ? styles.primarySmall : null, off ? { borderWidth: 1, borderColor: C.border } : null]}>
         {loading ? <ActivityIndicator color={C.onPrimary} /> : (
           <>
-            {icon ? <Icon name={icon} size={small ? 17 : 20} color={off ? C.muted : C.onPrimary} strokeWidth={2} /> : null}
-            <Text style={[styles.primaryText, small ? { fontSize: 14 } : null, off ? { color: C.muted } : null]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
+            {icon ? <Icon name={icon} size={small ? 17 : 20} color={off ? C.muted : C.onPrimary} /> : null}
+            <Text style={[styles.primaryText, small ? { fontSize: 14 } : null, off ? { color: C.muted } : null]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
             {!small ? (
               <View style={[styles.primaryOrb, off ? { backgroundColor: C.card2 } : null]}>
-                <Icon name="arrowUpRight" size={17} color={off ? C.muted : danger ? C.ng : C.primary} strokeWidth={2.2} />
+                <Icon name="arrowUpRight" size={17} color={off ? C.muted : danger ? C.ng : C.primary} />
               </View>
             ) : null}
           </>
@@ -118,8 +120,8 @@ export function GhostButton({ title, onPress, icon, danger, size = 'default' }: 
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
       style={({ pressed }) => [styles.ghost, small ? styles.ghostSmall : null, danger ? styles.ghostDanger : null, { opacity: pressed ? 0.75 : 1, backgroundColor: pressed ? C.surfaceMuted : C.card }]}>
-      {icon ? <Icon name={icon} size={small ? 16 : 19} color={danger ? C.ng : C.primary} /> : null}
-      <Text style={[styles.ghostText, small ? { fontSize: 13.5 } : null, danger ? { color: C.ngDark } : null]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
+      {icon ? <Icon name={icon} size={small ? 16 : 19} color={danger ? C.ng : C.neutralIcon} /> : null}
+      <Text style={[styles.ghostText, small ? { fontSize: 13.5 } : null, danger ? { color: C.ngDark } : null]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
     </Pressable>
   );
 }
@@ -128,7 +130,7 @@ export function Field({ label, error, ...props }: any) {
   return (
     <View style={{ marginBottom: S.md }}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput placeholderTextColor="#5A6577" accessibilityLabel={label}
+      <TextInput placeholderTextColor={C.onNestedMuted} accessibilityLabel={label}
         onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
         onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
         style={[styles.input, focused ? styles.inputFocused : null, error ? { borderColor: C.ng } : null,
@@ -148,7 +150,7 @@ export function PasswordField({ label, rules, hint, ...props }: { label: string;
     <View style={{ marginBottom: S.md }}>
       <Text style={styles.label}>{label}</Text>
       <View>
-        <TextInput placeholderTextColor="#5A6577" accessibilityLabel={label}
+        <TextInput placeholderTextColor={C.onNestedMuted} accessibilityLabel={label}
           secureTextEntry={!show} autoCapitalize="none" autoCorrect={false}
           onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
           onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
@@ -161,7 +163,7 @@ export function PasswordField({ label, rules, hint, ...props }: { label: string;
             position: 'absolute', right: 6, top: 4, width: 48, height: 48, borderRadius: 12,
             alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1,
           })}>
-          <Icon name={show ? 'eyeOff' : 'eye'} size={21} color={show ? '#4D7C0F' : '#5A6577'} />
+          <Icon name={show ? 'eyeOff' : 'eye'} size={21} color={show ? C.text : C.onNestedMuted} />
         </Pressable>
       </View>
       {hint ? <Text style={{ color: C.muted, fontSize: 12.5, marginTop: 5 }}>{hint}</Text> : null}
@@ -169,7 +171,7 @@ export function PasswordField({ label, rules, hint, ...props }: { label: string;
         <View style={{ marginTop: 7, gap: 3 }} accessibilityLabel="Password rules">
           {rules.map((r) => (
             <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Icon name={r.met ? 'checkCircle' : 'circle'} size={15} color={r.met ? C.ok : C.faint} strokeWidth={2.2} />
+              <Icon name={r.met ? 'checkCircle' : 'circle'} size={15} color={r.met ? C.ok : C.faint} />
               <Text style={{ color: r.met ? C.okDark : C.muted, fontSize: 12.5, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 17 }}>{r.label}</Text>
             </View>
           ))}
@@ -188,7 +190,7 @@ export function ManualBadge() {
         backgroundColor: C.amberBg, flexShrink: 0,
         borderRadius: R.pill, paddingHorizontal: 8, paddingVertical: 2,
       }}>
-      <Icon name="keyboard" size={12} color={C.amberDark} strokeWidth={2.2} />
+      <Icon name="keyboard" size={12} color={C.amberDark} />
       <Text maxFontSizeMultiplier={1.3} style={{ color: C.amberDark, fontSize: 10.5, fontWeight: '700', letterSpacing: 0.8 }}>MANUAL</Text>
     </View>
   );
@@ -214,7 +216,7 @@ export function ProgressRing({ done, total, size = 118, dark }: { done: number; 
         <Defs>
           <SvgGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
             {/* dark = sitting on the lime hero, so the ring is obsidian→OK green */}
-            <Stop offset="0" stopColor={dark ? C.obsidian : C.primary} />
+            <Stop offset="0" stopColor={dark ? C.obsidian : C.ok} />
             <Stop offset="1" stopColor={C.ok} />
           </SvgGradient>
         </Defs>
@@ -233,8 +235,7 @@ export function ProgressBar({ done, total }: { done: number; total: number }) {
   const pct = total > 0 ? Math.min(100, (done / total) * 100) : 0;
   return (
     <View accessible accessibilityLabel={`${done} of ${total}`} style={styles.barTrack}>
-      <LinearGradient colors={[...GRAD]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
-        style={[styles.barFill, { width: `${pct}%` }]} />
+      <View style={[styles.barFill, { width: `${pct}%`, backgroundColor: C.ok }]} />
     </View>
   );
 }
@@ -272,7 +273,7 @@ export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () =
     <View accessible accessibilityLabel={`Error: ${message}`}
       style={{ backgroundColor: C.ngBg, borderRadius: R.card, padding: S.md, marginBottom: S.md }}>
       <View style={{ flexDirection: 'row', gap: S.sm, alignItems: 'flex-start' }}>
-        <Icon name="alert" size={20} color={C.ng} />
+        <Icon name="alertTriangle" size={20} color={C.ng} />
         <Text style={{ color: C.ngDark, fontWeight: '700', flex: 1, lineHeight: 20 }}>{message}</Text>
       </View>
       {onRetry ? <View style={{ marginTop: S.sm, alignSelf: 'flex-start' }}><GhostButton size="small" title="Retry" icon="sync" onPress={onRetry} /></View> : null}
@@ -295,9 +296,9 @@ export function ShieldLogo({ size = 64 }: { size?: number }) {
     <LinearGradient colors={[...GRAD_HERO]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
       style={{
         width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center',
-        shadowColor: C.primary, shadowOpacity: 0.3, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 6,
+        shadowColor: '#000000', shadowOpacity: 0.2, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 2,
       }}>
-      <Icon name="shieldCheck" size={size * 0.54} color={C.onPrimary} strokeWidth={1.7} />
+      <Icon name="shieldCheck" size={size * 0.54} color={C.onPrimary} />
     </LinearGradient>
   );
 }
@@ -307,32 +308,32 @@ const styles = StyleSheet.create({
     backgroundColor: C.card, borderRadius: R.card, borderWidth: 1, borderColor: C.border,
     padding: S.md, ...SHADOW,
   },
-  sectionTitle: { color: C.text, fontSize: 18, fontWeight: '700', letterSpacing: -0.3, lineHeight: 23, flexShrink: 1 },
+  sectionTitle: { fontFamily: FONT.heading, color: C.text, fontSize: 18, fontWeight: '700', letterSpacing: -0.3, lineHeight: 23, flexShrink: 1 },
   primary: {
-    minHeight: 58, borderRadius: R.pill, alignItems: 'center', justifyContent: 'center',
+    minHeight: 58, paddingVertical: 8, borderRadius: R.pill, alignItems: 'center', justifyContent: 'center',
     paddingLeft: S.lg, paddingRight: 9, flexDirection: 'row', gap: 8,
   },
-  primaryText: { color: C.onPrimary, fontSize: 16, fontWeight: '700', letterSpacing: 0.1, flexShrink: 1, textAlign: 'center' },
+  primaryText: { fontFamily: FONT.body, color: C.onPrimary, fontSize: 16, fontWeight: '700', letterSpacing: 0.1, flexShrink: 1, textAlign: 'center' },
   primaryOrb: {
     width: 40, height: 40, borderRadius: 20, backgroundColor: C.obsidian,
     alignItems: 'center', justifyContent: 'center', flexShrink: 0,
   },
   ghost: {
-    minHeight: 58, borderRadius: R.pill, borderWidth: 1, borderColor: C.border,
+    minHeight: 58, paddingVertical: 8, borderRadius: R.pill, borderWidth: 1, borderColor: C.border,
     alignItems: 'center', justifyContent: 'center', paddingHorizontal: S.lg,
     flexDirection: 'row', gap: 8,
   },
   ghostDanger: { borderColor: C.ng },
-  ghostText: { color: C.text, fontSize: 15, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
+  ghostText: { fontFamily: FONT.body, color: C.text, fontSize: 15, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
   primarySmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: R.pill },
   ghostSmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: R.pill },
-  label: { color: C.muted, fontSize: 12, fontWeight: '600', marginBottom: 6, letterSpacing: 0.8, textTransform: 'uppercase', lineHeight: 16 },
+  label: { fontFamily: FONT.body, color: C.muted, fontSize: 12, fontWeight: '600', marginBottom: 6, letterSpacing: 0.8, textTransform: 'uppercase', lineHeight: 16 },
   // White nested-card input: white fill, obsidian text (18.5:1).
   input: {
     backgroundColor: C.nested, borderWidth: 1.5, borderColor: C.nested, borderRadius: R.ctrl,
-    color: C.onNested, fontSize: 16, paddingHorizontal: 16, minHeight: 56,
+    color: C.onNested, fontFamily: FONT.body, fontSize: 16, paddingHorizontal: 16, minHeight: 56,
   },
-  inputFocused: { borderColor: C.primary, borderWidth: 1.5 },
+  inputFocused: { borderColor: C.obsidian, borderWidth: 1.5 },
   error: { color: C.ngDark, fontSize: 13, fontWeight: '600', marginTop: 5 },
   pill: {
     flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',

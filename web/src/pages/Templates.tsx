@@ -23,9 +23,16 @@ export default function Templates() {
 
   const templates = useQuery({ queryKey: ['templates'], queryFn: () => api<Template[]>('/inspection-templates') });
   const [templateId, setTemplateId] = useState<string | null>(null);
-  const template = useMemo(
-    () => (templates.data ?? []).find((t) => t.id === templateId) ?? templates.data?.[0] ?? null,
-    [templates.data, templateId]);
+  const template = useMemo(() => {
+    const list = templates.data ?? [];
+    // Default to the real Global template, never whichever row the API
+    // returns first (demo DBs list DEMO-FPA first, which made the
+    // placeholder demo look like the live configuration).
+    return list.find((t) => t.id === templateId)
+      ?? list.find((t) => t.code === 'GLOBAL-FPA')
+      ?? list.find((t) => !/demo/i.test(`${t.code} ${t.name}`))
+      ?? list[0] ?? null;
+  }, [templates.data, templateId]);
 
   const versions = useQuery({
     queryKey: ['template-versions', template?.id],
@@ -114,13 +121,14 @@ export default function Templates() {
 
   if (templates.isLoading) return <><PageHead title="Templates & Checkpoints" /><SkeletonRows rows={6} /></>;
   if (templates.isError) return <ErrorState error={templates.error} onRetry={() => templates.refetch()} />;
-  if (!template) return <EmptyState icon="list" title="No templates" hint="The global FPA template is seeded by the backend." />;
+  if (!template) return <EmptyState icon="template" title="No templates" hint="The global FPA template is seeded by the backend." />;
 
   const placeholders = draftCps.filter(isPlaceholder).length;
   const enabled = draftCps.filter((c) => c.is_enabled).length;
 
   return (
     <>
+      <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
       <PageHead title="Templates & Checkpoints"
         sub="Configure the 20 FPA checkpoints and decision rules. QE drafts, QM/Admin publishes."
         actions={manage ? (
@@ -128,7 +136,7 @@ export default function Templates() {
             <Icon name="plus" size={15} /> {createDraft.isPending ? 'Creating…' : 'New Draft Version'}
           </button>) : undefined} />
 
-      <div className="toolbar">
+      <div className="toolbar templates-toolbar">
         <select className="input select-wide" style={{ width: 'auto', minWidth: 'min(340px, 100%)', maxWidth: '100%' }} value={template.id} aria-label="Template"
           onChange={(e) => { setTemplateId(e.target.value); setVersionId(null); }}>
           {(templates.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code})</option>)}
@@ -141,12 +149,12 @@ export default function Templates() {
           ))}
           {versions.isLoading && <span className="muted small">Loading versions…</span>}
         </div>
-        {version && <span style={{ marginLeft: 'auto' }}><StatusPill status={version.status} /></span>}
+        {version && <span className="templates-status" style={{ marginLeft: 'auto' }}><StatusPill status={version.status} /></span>}
       </div>
 
       {versions.isError && <ErrorState error={versions.error} onRetry={() => versions.refetch()} />}
       {placeholders > 0 && (
-        <div className="banner banner-warn"><Icon name="alert" size={18} />
+        <div className="banner banner-warn"><Icon name="alertTriangle" size={18} />
           <div><b>{placeholders} checkpoint(s) marked [QE TO CONFIGURE]</b>
             Placeholder checkpoints stay disabled and are never shown as required to inspectors until Quality configures real labels, criteria and rules.</div>
         </div>
@@ -169,7 +177,7 @@ export default function Templates() {
             )}
           </div>
           {versions.isLoading ? <SkeletonRows rows={6} /> : draftCps.length === 0
-            ? <EmptyState icon="list" title="No checkpoints in this version" hint="Draft versions inherit the 20 checkpoint slots from the published template." />
+            ? <EmptyState icon="template" title="No checkpoints in this version" hint="Draft versions inherit the 20 checkpoint slots from the published template." />
             : draftCps.map((c, i) => (
               <div key={c.checkpoint_id} style={{
                 border: '1px solid var(--border)', borderRadius: 15, padding: 15, marginBottom: 11,
@@ -179,19 +187,19 @@ export default function Templates() {
                   <span className="feed-dot muted" style={{ width: 34, height: 34, fontWeight: 800, fontSize: 12.5 }}>{i + 1}</span>
                   <span className="tag mono">{c.code}</span>
                   {isPlaceholder(c) && <span className="pill pill-warn">[QE TO CONFIGURE]</span>}
-                  <span style={{ marginLeft: 'auto', display: 'flex', gap: 14, alignItems: 'center' }}>
+                  <span style={{ marginLeft: 'auto', display: 'flex', gap: '8px 14px', alignItems: 'center', flexWrap: 'wrap' }}>
                     <label className="small" style={{ display: 'flex', gap: 7, alignItems: 'center', fontWeight: 650 }}>Enabled
                       <span className="switch"><input type="checkbox"
                         disabled={!editable || (isPlaceholder(c) && !c.is_enabled)}
                         title={isPlaceholder(c) ? 'Configure a real label before enabling this checkpoint' : undefined}
                         checked={c.is_enabled}
-                        onChange={(e) => patchCp(i, { is_enabled: e.target.checked })} aria-label={`Enable ${c.code}`} /><i /></span></label>
+                        onChange={(e) => patchCp(i, { is_enabled: e.target.checked })} aria-label={`Enable ${c.code}`} /><i /></span><span className={`switch-state ${c.is_enabled ? 'on' : ''}`} aria-hidden="true">{c.is_enabled ? 'ON' : 'OFF'}</span></label>
                     <label className="small" style={{ display: 'flex', gap: 7, alignItems: 'center', fontWeight: 650 }}>Required
                       <span className="switch"><input type="checkbox" disabled={!editable} checked={c.is_required}
-                        onChange={(e) => patchCp(i, { is_required: e.target.checked })} aria-label={`Require ${c.code}`} /><i /></span></label>
+                        onChange={(e) => patchCp(i, { is_required: e.target.checked })} aria-label={`Require ${c.code}`} /><i /></span><span className={`switch-state ${c.is_required ? 'on' : ''}`} aria-hidden="true">{c.is_required ? 'ON' : 'OFF'}</span></label>
                     <label className="small" style={{ display: 'flex', gap: 7, alignItems: 'center', fontWeight: 650 }}>Photo
                       <span className="switch"><input type="checkbox" disabled={!editable} checked={c.photo_required}
-                        onChange={(e) => patchCp(i, { photo_required: e.target.checked })} aria-label={`Photo required ${c.code}`} /><i /></span></label>
+                        onChange={(e) => patchCp(i, { photo_required: e.target.checked })} aria-label={`Photo required ${c.code}`} /><i /></span><span className={`switch-state ${c.photo_required ? 'on' : ''}`} aria-hidden="true">{c.photo_required ? 'ON' : 'OFF'}</span></label>
                   </span>
                 </div>
                 <div className="form-grid" style={{ marginTop: 12 }}>
@@ -201,11 +209,15 @@ export default function Templates() {
                     <select id={`cp-type-${i}`} className="input" disabled={!editable} value={c.result_type} onChange={(e) => patchCp(i, { result_type: e.target.value })}>
                       {RESULT_TYPES.map((t) => <option key={t} value={t}>{titleCase(t).replace(' ', ' / ')}</option>)}
                     </select></div>
-                  <div className="field"><label htmlFor={`cp-instruction-${i}`}>Instruction</label>
-                    <input id={`cp-instruction-${i}`} className="input" disabled={!editable} value={c.instruction ?? ''} placeholder="What the inspector checks"
+                  {/* Long QE text must wrap and stay readable — single-line
+                      inputs hid everything past ~30 chars at phone width. */}
+                  <div className="field full"><label htmlFor={`cp-instruction-${i}`}>Instruction</label>
+                    <textarea id={`cp-instruction-${i}`} className="input" rows={2} disabled={!editable} value={c.instruction ?? ''} placeholder="What the inspector checks"
+                      style={{ resize: 'vertical', overflowWrap: 'anywhere' }}
                       onChange={(e) => patchCp(i, { instruction: e.target.value || null })} /></div>
-                  <div className="field"><label htmlFor={`cp-criteria-${i}`}>Acceptance criteria</label>
-                    <input id={`cp-criteria-${i}`} className="input" disabled={!editable} value={c.acceptance_criteria ?? ''} placeholder="OK vs NG boundary"
+                  <div className="field full"><label htmlFor={`cp-criteria-${i}`}>Acceptance criteria</label>
+                    <textarea id={`cp-criteria-${i}`} className="input" rows={2} disabled={!editable} value={c.acceptance_criteria ?? ''} placeholder="OK vs NG boundary"
+                      style={{ resize: 'vertical', overflowWrap: 'anywhere' }}
                       onChange={(e) => patchCp(i, { acceptance_criteria: e.target.value || null })} /></div>
                   {c.result_type === 'NUMERIC' && (
                     <>
@@ -224,9 +236,21 @@ export default function Templates() {
                 </div>
               </div>
             ))}
+          {editable && draftCps.length > 0 && (
+            <div className="templates-savebar">
+              <span className="save-state" role="status">
+                {saveCheckpoints.isPending ? 'Saving checkpoints…'
+                  : dirty ? 'Unsaved checkpoint changes' : 'All checkpoint changes saved'}
+              </span>
+              <button type="button" className="btn btn-primary" disabled={!dirty || saveCheckpoints.isPending}
+                onClick={() => saveCheckpoints.mutate()}>
+                {saveCheckpoints.isPending ? <><span className="spinner" /> Saving…</> : dirty ? 'Save Checkpoints' : 'Saved'}
+              </button>
+            </div>
+          )}
         </div>
 
-        <div className="stack">
+        <div className="stack templates-side">
           <div className="card">
             <div className="card-head"><div><h2>Version Control</h2><div className="sub">Publish is QM / Admin only</div></div></div>
             {version && (

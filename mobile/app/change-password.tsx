@@ -1,7 +1,7 @@
 /** Forced password change (Obsidian Lime) — backend blocks all other
  * routes while must_change_password is set; this is the only reachable
  * screen. Auth/logout logic unchanged. */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { api } from '../src/lib/api';
@@ -48,14 +48,14 @@ function WhitePasswordField({ label, rules, ...props }: {
           accessibilityState={{ selected: show }}
           onPress={() => setShow(!show)} hitSlop={4}
           style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
-          <Icon name={show ? 'eyeOff' : 'eye'} size={22} color={show ? INK : '#7C807C'} strokeWidth={1.8} />
+          <Icon name={show ? 'eyeOff' : 'eye'} size={22} color={show ? INK : '#7C807C'} />
         </Pressable>
       </View>
       {rules?.length ? (
         <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel="Password rules">
           {rules.map((r) => (
             <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-              <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? '#1E7A34' : '#9AA09A'} strokeWidth={2.2} />
+              <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? '#1E7A34' : '#9AA09A'} />
               <Text style={{ color: r.met ? '#1E7A34' : ON_WHITE_MUTED, fontSize: 13, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 18 }}>{r.label}</Text>
             </View>
           ))}
@@ -65,10 +65,28 @@ function WhitePasswordField({ label, rules, ...props }: {
   );
 }
 
+
+/** Backend 422s carry the real reason in details.fields (e.g. new
+ * password too common) — surface it instead of blaming the current
+ * password / reset token. */
+function fieldError(e: any, field: string): string {
+  const msg = e?.details?.fields?.[field]?.[0];
+  return typeof msg === 'string' ? msg.replace(/^Value error,\s*/i, '') : '';
+}
+
 export default function ChangePassword() {
   const { user, login } = useApp(); const router = useRouter(); const confirmLogout = useLogoutFlow();
   const [current, setCurrent] = useState(''); const [next, setNext] = useState(''); const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const [changed, setChanged] = useState(false);
+  // Navigate only once the store user actually clears
+  // must_change_password: replacing to /(tabs) in the same tick as
+  // login() races AuthGuard, which still sees the old must-change
+  // user, bounces straight back here, and then nothing moves the
+  // user on (reproduced after a 422-then-retry forced change).
+  useEffect(() => {
+    if (changed && user && !user.must_change_password) router.replace('/(tabs)');
+  }, [changed, user, router]);
   const submit = async () => {
     if (busy) return;
     if (!current) return setError('Current password is required.');
@@ -84,15 +102,18 @@ export default function ChangePassword() {
       // surfaced as an error even though the change had succeeded).
       try {
         if (!user?.username) throw new Error('no username');
-        await login(user.username, next);
-        router.replace('/(tabs)');
+        const me = await login(user.username, next);
+        if (me.must_change_password) throw new Error('still must change');
+        setChanged(true);
       } catch {
         // Stay here: the stale session would bounce /login back to tabs.
         // The Log out button below is the safe exit to a fresh sign-in.
         setError('Password changed, but automatic sign-in failed. Tap Log out, then sign in with your new password.');
       }
     } catch (e: any) {
-      setError(e?.status === 401 || e?.status === 403 || e?.status === 422 ? 'Current password is incorrect.' : safeErrorMessage(e, 'Password change failed. Try again.'));
+      setError(fieldError(e, 'new_password')
+        || (e?.status === 401 || e?.status === 403 || e?.status === 422 ? 'Current password is incorrect.'
+          : safeErrorMessage(e, 'Password change failed. Try again.')));
     } finally { setBusy(false); }
   };
   return (
@@ -117,7 +138,7 @@ export default function ChangePassword() {
       {/* White form card */}
       <View style={{
         backgroundColor: C.white, borderRadius: 28, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 20, marginTop: S.lg,
-        shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 6,
+        shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
       }}>
         {error ? <ErrorBox message={error} /> : null}
         <WhitePasswordField label="Current password" value={current} onChangeText={setCurrent} autoComplete="current-password" textContentType="password" returnKeyType="next" placeholder="••••••••" />
@@ -137,7 +158,7 @@ export default function ChangePassword() {
             <>
               <Text numberOfLines={1} style={{ color: INK, fontSize: 16.5, fontWeight: '800', flexShrink: 1 }}>Update &amp; Continue</Text>
               <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: INK, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <Icon name="check" size={21} color={C.primary} strokeWidth={2.6} />
+                <Icon name="check" size={21} color={C.primary} />
               </View>
             </>
           )}
@@ -151,7 +172,7 @@ export default function ChangePassword() {
           flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
           paddingHorizontal: S.md, opacity: pressed ? 0.7 : 1,
         })}>
-        <Icon name="logout" size={20} color={C.ng} strokeWidth={2} />
+        <Icon name="logout" size={20} color={C.ng} />
         <Text maxFontSizeMultiplier={1.3} style={{ color: C.ng, fontSize: 16, fontWeight: '800' }}>Log out</Text>
       </Pressable>
     </KeyboardScreen>

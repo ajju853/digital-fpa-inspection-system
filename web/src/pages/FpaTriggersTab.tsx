@@ -167,30 +167,55 @@ export default function FpaTriggersTab() {
           <div className="field grow">
             <label htmlFor="fpa-machine">Machine *</label>
             <select id="fpa-machine" className="input" value={machineId}
+              disabled={machinesQ.isLoading || machinesQ.isError || (machinesQ.data ?? []).length === 0}
+              aria-invalid={!!errors.machine_id || machinesQ.isError}
+              aria-describedby="fpa-machine-state"
               onChange={(e) => setMachineId(e.target.value)}>
-              <option value="">Select machine…</option>
+              <option value="">{machinesQ.isLoading ? 'Loading machines…'
+                : machinesQ.isError ? 'Machines could not be loaded'
+                : (machinesQ.data ?? []).length === 0 ? 'No active machines available'
+                : 'Select machine…'}</option>
               {(machinesQ.data ?? []).map((m) => (
                 <option key={m.id} value={m.id}>{m.code} — {m.name}</option>
               ))}
             </select>
-            {errors.machine_id && <span className="err">{errors.machine_id}</span>}
+            <span id="fpa-machine-state">
+              {machinesQ.isError
+                ? <span className="err">Machine list failed to load — {errText(machinesQ.error)}{' '}
+                    <button type="button" className="btn btn-sm" onClick={() => machinesQ.refetch()}>Retry</button></span>
+                : !machinesQ.isLoading && (machinesQ.data ?? []).length === 0
+                  ? <span className="hint">No active machines exist yet — add one under Machines first.</span>
+                  : errors.machine_id ? <span className="err">{errors.machine_id}</span> : null}
+            </span>
           </div>
           <div className="field grow">
             <label htmlFor="fpa-part">Part (optional)</label>
             <select id="fpa-part" className="input" value={partId}
+              disabled={partsQ.isLoading || partsQ.isError}
+              aria-invalid={partsQ.isError}
+              aria-describedby="fpa-part-state"
               onChange={(e) => setPartId(e.target.value)}>
-              <option value="">No specific part</option>
+              <option value="">{partsQ.isLoading ? 'Loading parts…'
+                : partsQ.isError ? 'Parts could not be loaded'
+                : (partsQ.data ?? []).length === 0 ? 'No parts available (optional)'
+                : 'No specific part'}</option>
               {(partsQ.data ?? []).map((p) => (
                 <option key={p.id} value={p.id}>{p.part_number} — {p.name}</option>
               ))}
             </select>
+            <span id="fpa-part-state">
+              {partsQ.isError
+                ? <span className="err">Part list failed to load — you can still record the change without a part, or{' '}
+                    <button type="button" className="btn btn-sm" onClick={() => partsQ.refetch()}>Retry</button></span>
+                : null}
+            </span>
           </div>
         </div>
 
         {machineId && (
           <div className={`banner ${warning?.has_warning ? 'banner-warn' : 'banner-info'}`}
             role="note" style={{ marginTop: 16 }}>
-            <Icon name={warning?.has_warning ? 'alert' : 'check'} size={18} />
+            <Icon name={warning?.has_warning ? 'alertTriangle' : 'check'} size={18} />
             <div>
               <b>Repeat-defect warning — {warningQ.isLoading ? 'loading…' : warningHeadline(warning)}</b>
               {warningQ.isError
@@ -218,7 +243,7 @@ export default function FpaTriggersTab() {
           <div className="chip-row" role="group" aria-label="Change types">
             {CHANGE_TYPES.map((type) => (
               <button type="button" key={type}
-                className={`btn btn-sm ${types.includes(type) ? 'btn-primary' : ''}`}
+                className={`btn btn-sm ${types.includes(type) ? 'btn-selected' : ''}`}
                 aria-pressed={types.includes(type)}
                 onClick={() => toggleType(type)}>
                 {CHANGE_TYPE_LABEL[type]}
@@ -284,7 +309,7 @@ export default function FpaTriggersTab() {
           <div className="right">
             <button type="button" className="btn btn-sm"
               onClick={() => requirementsQ.refetch()}>
-              <Icon name="refresh" size={14} />Refresh
+              <Icon name="sync" size={14} />Refresh
             </button>
           </div>
         </div>
@@ -366,7 +391,7 @@ export default function FpaTriggersTab() {
               const enabled = !!cfg.rules[type]?.enabled;
               return (
                 <button type="button" key={type}
-                  className={`btn btn-sm ${enabled ? 'btn-primary' : ''}`}
+                  className={`btn btn-sm ${enabled ? 'btn-selected' : ''}`}
                   aria-pressed={enabled}
                   disabled={!canConfigure || configMutation.isPending}
                   title={canConfigure ? 'Toggle trigger rule'

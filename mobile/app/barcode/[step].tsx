@@ -6,8 +6,8 @@
  * submits a typed code (manual mode). It sits below the barcode
  * heading/manual entry, and the code is only saved once a reason is
  * typed (audit trail). */
-import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { showAlert } from '../../src/lib/alert';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useApp } from '../../src/lib/store';
@@ -33,8 +33,10 @@ export default function BarcodeStep() {
   // Typed code waiting on its manual-entry reason; null = not in manual
   // mode, so the reason field stays hidden.
   const [pendingManual, setPendingManual] = useState<string | null>(null);
+  const scrollRef = useRef<ScrollView>(null); const reasonY = useRef(0);
+  const scrollToReason = () => setTimeout(() => scrollRef.current?.scrollTo({ y: Math.max(0, reasonY.current - 24), animated: true }), 80);
   useEffect(() => { setReason(''); setPendingManual(null); }, [idx]);
-  if (!draft) return <Screen><EmptyState icon="clipboard" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!draft) return <Screen><EmptyState icon="inspections" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
   const existing = draft.barcodes.find((b) => b.barcode_type === def.type);
   const saveCode = (value: string, source: 'SCAN' | 'MANUAL') => {
     const dup = draft.barcodes.find((b) => b.value === value && b.barcode_type !== def.type);
@@ -60,12 +62,14 @@ export default function BarcodeStep() {
     saveCode(v.value, source);
   };
   return (
-    <Screen><ScrollView>
+    <Screen><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+    <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      automaticallyAdjustKeyboardInsets contentContainerStyle={{ paddingBottom: 32 }}>
       <View style={{ paddingHorizontal: S.md, paddingTop: S.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
-          <Text style={{ color: C.primary, fontWeight: '800', fontSize: 12, letterSpacing: 1.4, flex: 1 }}>BARCODE {idx + 1} OF 3</Text>
-          <View accessible accessibilityLabel={`Barcode ${idx + 1} of 3`} style={{ borderWidth: 1.5, borderColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
-            <Text maxFontSizeMultiplier={1.3} style={{ color: C.primary, fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>{idx + 1}/3</Text>
+          <Text style={{ color: C.neutralIcon, fontWeight: '800', fontSize: 12, letterSpacing: 1.4, flex: 1 }}>BARCODE {idx + 1} OF 3</Text>
+          <View accessible accessibilityLabel={`Barcode ${idx + 1} of 3`} style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
+            <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>{idx + 1}/3</Text>
           </View>
         </View>
         {/* Segmented lime progress — one segment per barcode step. */}
@@ -78,7 +82,7 @@ export default function BarcodeStep() {
       </View>
       <Scanner title={def.title} hint={def.hint} manualLabel={def.title} onCode={onCode} />
       {pendingManual ? (
-        <View style={{ paddingHorizontal: S.md, paddingBottom: S.md }}>
+        <View onLayout={(e) => { reasonY.current = e.nativeEvent.layout.y; scrollToReason(); }} style={{ paddingHorizontal: S.md, paddingBottom: S.md }}>
           {/* White manual-entry card — MANUAL amber pill, black Save & Next
               pill with a lime orb (design p.07). Reason gate unchanged. */}
           <View style={{ backgroundColor: C.nested, borderRadius: R.hero, padding: S.md }}>
@@ -92,7 +96,7 @@ export default function BarcodeStep() {
             </Text>
             <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontWeight: '800', letterSpacing: 1.1, marginTop: S.md, marginBottom: 6 }}>REASON (REQUIRED)</Text>
             <TextInput accessibilityLabel="Manual-entry reason (required)" value={reason} onChangeText={setReason}
-              placeholder="e.g. label damaged, unreadable" placeholderTextColor="rgba(18,20,18,0.45)" autoFocus
+              placeholder="e.g. label damaged, unreadable" placeholderTextColor={C.onNestedMuted} autoFocus onFocus={scrollToReason} returnKeyType="done"
               style={{ backgroundColor: C.nested, borderWidth: 1.5, borderColor: 'rgba(18,20,18,0.18)', borderRadius: R.ctrl, color: C.onNested, fontSize: 16, paddingHorizontal: 16, minHeight: 56 }} />
             <Pressable accessibilityRole="button" accessibilityLabel="Save manual code"
               accessibilityState={{ disabled: !reason.trim() }} disabled={!reason.trim()}
@@ -104,7 +108,7 @@ export default function BarcodeStep() {
               })}>
               <Text style={{ color: C.white, fontSize: 16, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>Save manual code</Text>
               <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <Icon name="arrowUpRight" size={17} color={C.onPrimary} strokeWidth={2.2} />
+                <Icon name="arrowUpRight" size={17} color={C.onPrimary} />
               </View>
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Cancel manual entry"
@@ -123,6 +127,6 @@ export default function BarcodeStep() {
       <View style={{ paddingHorizontal: S.md, paddingBottom: S.lg }}>
         {idx > 0 ? <GhostButton title="Previous barcode" icon="arrowLeft" onPress={() => router.back()} /> : null}
       </View>
-    </ScrollView></Screen>
+    </ScrollView></KeyboardAvoidingView></Screen>
   );
 }

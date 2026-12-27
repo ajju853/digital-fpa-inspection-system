@@ -120,8 +120,8 @@ if (/change|password/i.test(page.url()) || await page.locator('text=Change passw
   const inputs = page.locator('input[type=password]');
   if (await inputs.count() >= 2) {
     await inputs.nth(0).fill('ChangeMe@123');
-    await inputs.nth(1).fill('ChangeMe@124');
-    if (await inputs.count() >= 3) await inputs.nth(2).fill('ChangeMe@124');
+    await inputs.nth(1).fill('DemoFpa@2026x');
+    if (await inputs.count() >= 3) await inputs.nth(2).fill('DemoFpa@2026x');
     await page.click('button[type=submit]').catch(() => {});
     await page.waitForTimeout(2000);
     console.log('after pw change url:', page.url());

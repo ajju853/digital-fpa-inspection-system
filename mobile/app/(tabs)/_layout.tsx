@@ -10,7 +10,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const icon = (name: IconName) => ({ color, focused }: any) => (
-  <Icon name={name} size={24} color={color} strokeWidth={focused ? 2.1 : 1.8} />
+  <Icon name={name} size={24} color={color} />
 );
 
 /** Raised circular centre Scan orb — the inspector's main action. */
@@ -28,7 +28,7 @@ function CentreScanButton({ onPress, accessibilityState }: any) {
           width: 54, height: 54, borderRadius: 27, marginTop: -19,
           alignItems: 'center', justifyContent: 'center',
           borderWidth: 3, borderColor: C.bg,
-          shadowColor: '#000000', shadowOpacity: 0.35,
+          shadowColor: '#000000', shadowOpacity: 0.22,
           shadowRadius: 6, shadowOffset: { width: 0, height: 3 }, elevation: 4,
         }}>
         <Icon name="qr" size={26} color={C.onPrimary} strokeWidth={2} />
@@ -48,7 +48,7 @@ export default function TabsLayout() {
   useEffect(() => { if (user) api<any>('/notifications/unread-count').then((d) => setUnread(d?.count ?? d?.unread_count ?? 0)).catch(() => {}); }, [user, pathname]);
   const titles: Record<string, string> = {
     index: 'Home', history: 'History', scan: 'Scan machine QR',
-    notifications: 'Alerts', profile: 'Profile', pending: 'Review queue',
+    notifications: 'Notifications', profile: 'Profile', pending: 'Review queue',
   };
   // Floating dark pill: absolute, 14pt margin, radius 32, charcoal fill
   // with a hairline; lime active tint + lime centre QR orb. Screens own
@@ -65,20 +65,23 @@ export default function TabsLayout() {
       headerTitleStyle: { fontWeight: '700', color: C.text, letterSpacing: -0.2 },
       headerShadowVisible: false,
       tabBarStyle: {
-        position: 'absolute', left: 14, right: 14,
+        // Constrained by the centred web shell (app/_layout.tsx); the
+        // maxWidth cap keeps the pill phone-width even if the shell
+        // width ever changes (560 shell - 14pt margins each side).
+        position: 'absolute', left: 14, right: 14, maxWidth: 532, alignSelf: 'center',
         bottom: insets.bottom + 12,
         height: 78, paddingTop: 8, paddingBottom: 12,
         borderRadius: 32, borderTopWidth: 0,
         borderWidth: 1, borderColor: C.border,
         backgroundColor: 'rgba(30,32,30,0.92)',
-        shadowColor: '#000000', shadowOpacity: 0.45, shadowRadius: 24,
-        shadowOffset: { width: 0, height: 8 }, elevation: 10,
+        shadowColor: '#000000', shadowOpacity: 0.25, shadowRadius: 6,
+        shadowOffset: { width: 0, height: 2 }, elevation: 3,
         ...frosted,
       } as any,
       tabBarActiveTintColor: C.primary, tabBarInactiveTintColor: C.faint,
-      tabBarLabelStyle: { fontSize: 11, fontWeight: '600', lineHeight: 14, marginTop: 2 },
+      tabBarLabelStyle: { fontSize: 10, letterSpacing: -0.2, fontWeight: '600', lineHeight: 14, marginTop: 2 },
       tabBarAllowFontScaling: false,
-      tabBarBadgeStyle: { backgroundColor: C.ng, color: C.onPrimary, fontSize: 10, fontWeight: '700' },
+      tabBarBadgeStyle: { backgroundColor: C.ng, color: '#121412', fontSize: 10, fontWeight: '700' },
     }}>
       {BOTTOM_TABS.map((t) => (
         <Tabs.Screen key={t.name} name={t.name}

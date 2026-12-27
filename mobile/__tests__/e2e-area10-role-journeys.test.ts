@@ -99,7 +99,7 @@ describe('all-role journey matrix (mobile gates == backend RBAC)', () => {
     expect(BOTTOM_TABS.filter((t) => t.centre)).toHaveLength(1);
     expect(HIDDEN_TAB_ROUTES).toContain('pending');
     // Entry screens enforce the gate in-code, not just by hiding tabs.
-    for (const f of ['app/scan-qr.tsx', 'app/areas.tsx', 'app/machines.tsx']) {
+    for (const f of ['app/(tabs)/scan.tsx', 'app/areas.tsx', 'app/machines.tsx']) {
       expect(read(f)).toContain('if (!canInspect)');
     }
     expect(read('app/(tabs)/pending.tsx')).toContain('isReviewer &&');

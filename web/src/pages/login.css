@@ -1,48 +1,42 @@
-/* Login — Obsidian Lime (PDF p.03, supersedes the earlier navy reference):
-   split obsidian brand canvas (left) + obsidian side with a pure-white
-   sign-in card; change/forgot/reset modes use dark charcoal cards with
-   lime buttons. Scoped under .login-shell. */
+/* Login — Obsidian Lime v2: flat #121412 brand canvas (lime only on the
+   hero word + sign-in CTA), pure-white sign-in card, charcoal cards for
+   change/forgot/reset. No glows. Scoped under .login-shell. */
 
-.login-shell{--obs:#0B0C0B;--char:#14161A;--char2:#1E201E;--line:#262A26;
-  --lime:#DCFF00;--lime-deep:#C8F000;--paper:#FFFFFF;--ink:#14161A;
-  --mut-dark:#8A8F8A;--mut-light:#5B605B;
+.login-shell{--obs:#121412;--char:#1C1C1C;--char2:#242424;--line:rgba(255,255,255,.12);
+  --lime:#DCFF00;--paper:#FFFFFF;--ink:#121412;
+  --mut-dark:#B0B5B0;--mut-light:#4A4F4A;
   min-height:100vh;display:grid;grid-template-columns:52% 48%;background:var(--obs)}
 
 /* ---------- left brand canvas ---------- */
 .login-shell .login-hero{position:relative;overflow:hidden;color:#fff;min-height:100vh;
-  padding:56px 64px;display:flex;flex-direction:column;justify-content:flex-end;
-  background:
-    radial-gradient(720px 560px at -8% -14%,rgba(220,255,0,.16),transparent 58%),
-    radial-gradient(560px 480px at 112% 116%,rgba(220,255,0,.05),transparent 60%),
-    linear-gradient(160deg,#121412 0%,#0B0C0B 62%)}
+  padding:56px 64px;display:flex;flex-direction:column;justify-content:center;
+  background:#121412;border-right:1px solid rgba(255,255,255,.12)}
 .login-shell .login-brand-block{max-width:520px}
-.login-shell .login-brand-block>svg{display:block;border-radius:15px;
-  box-shadow:0 18px 44px -12px rgba(220,255,0,.35)}
+.login-shell .login-brand-block>svg{display:block;border-radius:15px;box-shadow:none}
 .login-shell .login-hero h1{font-size:clamp(40px,4vw,58px);font-weight:850;line-height:1.04;
   letter-spacing:-.035em;margin:30px 0 0;color:#fff}
 .login-shell .login-hero h1 .lime-text{color:var(--lime)}
-.login-shell .login-hero p{color:#B4BCB4;font-size:15.5px;line-height:1.6;max-width:460px;margin:18px 0 28px}
+.login-shell .login-hero p{color:#B0B5B0;font-size:15.5px;line-height:1.6;max-width:460px;margin:18px 0 28px}
 .login-shell .hero-points{display:flex;gap:9px;flex-wrap:wrap}
 .login-shell .hero-point{display:inline-flex;align-items:center;gap:7px;
-  border:1px solid rgba(220,255,0,.28);background:rgba(220,255,0,.06);
-  padding:7px 14px;border-radius:999px;font-size:12.5px;font-weight:700;color:var(--lime)}
-.login-shell .hero-dot{width:6px;height:6px;border-radius:50%;background:var(--lime);flex:none;
-  box-shadow:0 0 8px rgba(220,255,0,.8)}
+  border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.03);
+  padding:7px 14px;border-radius:999px;font-size:12.5px;font-weight:700;color:#EDEDED}
+.login-shell .hero-dot{width:6px;height:6px;border-radius:50%;background:#A6ABA6;flex:none}
 
 /* ---------- right side / cards ---------- */
 .login-shell .login-side{display:flex;align-items:center;justify-content:center;padding:44px 48px;
-  background:linear-gradient(180deg,#101110,#0B0C0B)}
+  background:#121412}
 .login-shell .login-card{width:100%;max-width:430px;border-radius:24px;flex:none;
-  padding:36px 36px 30px;animation:pageIn .3s var(--ease) both}
+  padding:32px 34px 28px;animation:pageIn .3s var(--ease) both}
 .login-shell .login-card-white{background:var(--paper);color:var(--ink);
-  border:1px solid #E3E5E0;box-shadow:0 34px 80px -28px rgba(0,0,0,.75)}
+  border:1px solid rgba(255,255,255,.2);box-shadow:0 4px 14px -6px rgba(0,0,0,.55)}
 .login-shell .login-card-dark{background:var(--char);color:#F1F2EF;
-  border:1px solid var(--line);box-shadow:0 34px 80px -28px rgba(0,0,0,.8)}
+  border:1px solid var(--line);box-shadow:0 4px 14px -6px rgba(0,0,0,.55)}
 .login-shell .login-mode-eyebrow{font-size:10.5px;font-weight:800;letter-spacing:.14em;
   text-transform:uppercase;border-radius:999px;padding:7px 14px;margin:-6px 0 20px;
   background:var(--char2);color:var(--mut-dark)}
-.login-shell .eyebrow-change{background:var(--lime);color:#0B0C0B}
-.login-shell .eyebrow-reset{background:#12261A;color:#3ECF6E}
+.login-shell .eyebrow-change{background:#FBF0DA;color:#7A4D02}
+.login-shell .eyebrow-reset{background:rgba(22,163,74,.16);color:#4ADE80}
 .login-shell .login-card h2{font-size:27px;font-weight:850;letter-spacing:-.03em}
 .login-shell .login-card-white h2{color:var(--ink)}
 .login-shell .login-card-dark h2{color:#fff}
@@ -52,20 +46,22 @@
 .login-shell .login-form{display:flex;flex-direction:column;gap:15px}
 .login-shell .login-card .field label{display:block;font-size:10.5px;font-weight:800;
   letter-spacing:.13em;text-transform:uppercase;margin-bottom:7px}
-.login-shell .login-card-white .field label{color:#3F4540}
+.login-shell .login-card-white .field label{color:#232723}
 .login-shell .login-card-dark .field label{color:var(--mut-dark)}
 .login-shell .login-card .input{width:100%;padding:12px 14px;border-radius:12px;font-size:14.5px}
-.login-shell .login-card-white .input{background:#F1F2EF;border:1px solid #E3E5E0;color:var(--ink)}
-.login-shell .login-card-white .input::placeholder{color:#8A8F8A}
-.login-shell .login-card-dark .input{background:#0F100F;border:1px solid var(--line);color:#F1F2EF}
-.login-shell .login-card-dark .input::placeholder{color:#5B605B}
-.login-shell .login-card .input:focus{outline:none;border-color:var(--lime-deep);
-  box-shadow:0 0 0 3px rgba(220,255,0,.35)}
+.login-shell .login-card-white .input{background:#F7F8F6;border:1px solid rgba(18,20,18,.22);color:var(--ink)}
+.login-shell .login-card-white .input::placeholder{color:#5B605B}
+.login-shell .login-card-dark .input{background:#171717;border:1px solid rgba(255,255,255,.18);color:#F2F2F0}
+.login-shell .login-card-dark .input::placeholder{color:#A6ABA6}
+.login-shell .login-card-white .input:focus{outline:none;border-color:#121412;
+  box-shadow:0 0 0 3px rgba(18,20,18,.16)}
+.login-shell .login-card-dark .input:focus{outline:none;border-color:#fff;
+  box-shadow:0 0 0 3px rgba(255,255,255,.16)}
 .login-shell .input-icon-wrap{position:relative}
 .login-shell .input-icon-wrap .input,.login-shell .login-card .password-wrap .input{padding-left:40px}
 .login-shell .input-icon-wrap>svg{position:absolute;left:13px;top:50%;transform:translateY(-50%);
   pointer-events:none;width:16px;height:16px}
-.login-shell .login-card-white .input-icon-wrap>svg{color:#5B605B}
+.login-shell .login-card-white .input-icon-wrap>svg{color:#4A4F4A}
 .login-shell .login-card-dark .input-icon-wrap>svg{color:var(--mut-dark)}
 .login-shell .login-card .password-wrap{position:relative}
 .login-shell .login-card .password-wrap::before{content:'';position:absolute;left:13px;top:50%;
@@ -74,40 +70,42 @@
 .login-shell .login-card .password-wrap .input{padding-right:44px}
 .login-shell .login-card-dark .password-eye{color:var(--mut-dark)}
 
-/* lime pill button, black text; sign-in carries a black arrow circle */
+/* lime pill CTA (the one lime action), black text + black arrow circle */
 .login-shell .login-btn{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:10px;
   padding:14px 18px;font-size:15px;font-weight:800;border-radius:999px;margin-top:5px;
   color:#0B0C0B;background:var(--lime);border:none;cursor:pointer;
-  box-shadow:0 14px 30px -12px rgba(220,255,0,.45);transition:filter .15s,transform .15s}
-.login-shell .login-btn:hover:not(:disabled){filter:brightness(1.05);transform:translateY(-1px)}
+  box-shadow:none;transition:filter .15s}
+.login-shell .login-btn:hover:not(:disabled){filter:brightness(1.04)}
 .login-shell .login-btn:disabled{opacity:.6;cursor:wait}
 .login-shell .login-btn .spinner{border-color:rgba(11,12,11,.3);border-top-color:#0B0C0B}
-.login-shell .btn-arrow-circle{margin-left:auto;width:30px;height:30px;border-radius:50%;
-  background:#0B0C0B;color:var(--lime);display:inline-flex;align-items:center;justify-content:center;
+.login-shell .btn-arrow-circle{margin-left:auto;width:30px;height:30px;border-radius:10px;
+  background:#0B0C0B;color:#fff;display:inline-flex;align-items:center;justify-content:center;
   font-size:15px;line-height:1;flex:none}
 .login-shell .login-card-white .login-btn{justify-content:flex-start;padding-left:22px}
 .login-shell .login-link{align-self:center;border:none;background:none;font-weight:650;
   font-size:13.5px;padding:6px 12px;cursor:pointer}
-.login-shell .login-card-white .login-link{color:#3F4540}
-.login-shell .login-card-dark .login-link{color:var(--lime)}
+.login-shell .login-card-white .login-link{color:#4A4F4A}
+.login-shell .login-card-dark .login-link{color:#B0B5B0}
 .login-shell .login-link:hover{text-decoration:underline}
 
 /* notices / errors / password rules inside both card variants */
-.login-shell .login-card-dark .login-notice{background:#12261A;color:#3ECF6E;border:1px solid rgba(62,207,110,.35)}
-.login-shell .login-card-dark .login-error{background:#2A1414;color:#FF7A70;border:1px solid rgba(255,59,48,.4)}
+.login-shell .login-card-dark .login-notice{background:rgba(22,163,74,.14);color:#4ADE80;border:1px solid rgba(74,222,128,.4)}
+.login-shell .login-card-dark .login-error{background:rgba(255,59,48,.12);color:#FF9D94;border:1px solid rgba(255,157,148,.4)}
 .login-shell .login-card-dark .password-rules{color:var(--mut-dark)}
-.login-shell .login-card-dark .password-rules li.ok{color:#3ECF6E}
+.login-shell .login-card-dark .password-rules li.ok{color:#4ADE80}
 
 /* dev quick-fill, inside the white card */
-.login-shell .demo-box{margin-top:22px;border:1px solid #E3E5E0;background:#F7F8F4;
+.login-shell .demo-box{margin-top:22px;border:1px solid rgba(18,20,18,.14);background:#F7F8F6;
   border-radius:16px;padding:16px 18px}
-.login-shell .demo-box b{font-size:10.5px;letter-spacing:.11em;text-transform:uppercase;color:#3F4540}
-.login-shell .demo-users{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}
-.login-shell .demo-user{border:1px solid #D8DBD2;background:#fff;border-radius:999px;
-  padding:8px 9px;font-size:12px;letter-spacing:-.01em;font-weight:650;color:#14161A;cursor:pointer;
-  transition:all .15s var(--ease);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.login-shell .demo-user:hover{background:#0B0C0B;border-color:#0B0C0B;color:var(--lime);transform:translateY(-1px)}
-.login-shell .demo-box .muted{color:#5B605B}
+.login-shell .demo-box b{font-size:10.5px;letter-spacing:.11em;text-transform:uppercase;color:#4A4F4A}
+.login-shell .demo-users{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:12px}
+/* Labels wrap instead of truncating ("Quality Manager · q…") — the
+   pill grows to two lines when the card is narrow. */
+.login-shell .demo-user{border:1px solid rgba(18,20,18,.22);background:#fff;border-radius:999px;
+  padding:8px 10px;font-size:12px;line-height:1.3;letter-spacing:-.01em;font-weight:650;color:#121412;cursor:pointer;
+  transition:all .15s var(--ease);white-space:normal;overflow-wrap:anywhere;text-align:center}
+.login-shell .demo-user:hover{background:#121412;border-color:#121412;color:#fff}
+.login-shell .demo-box .muted{color:#4A4F4A}
 
 /* ---------- responsive: stack on mobile ---------- */
 @media(max-width:960px){
@@ -119,6 +117,10 @@
   .login-shell .login-card{padding:30px 24px 26px;border-radius:20px}
   .login-shell .login-card h2{font-size:24px}
 }
+@media(max-width:640px){
+  /* 16px inputs stop iOS Safari auto-zooming the login form on focus. */
+  .login-shell .login-card .input{font-size:16px}
+}
 @media(max-width:480px){
   .login-shell .demo-users{grid-template-columns:1fr}
 }
@@ -126,3 +128,34 @@
   .login-shell .login-card{animation:none}
   .login-shell .login-btn,.login-shell .demo-user{transition:none}
 }
+
+/* Scope I — login CTA above the fold on phones: the stacked hero
+   (logo + 2-line H1 + paragraph + points) pushed the sign-in
+   button below 844px. Compact brand block, decorative copy
+   hidden, tighter card — CTA lands in the first viewport. */
+@media(max-width:640px){
+  .login-shell .login-hero{padding:18px 20px 4px}
+  .login-shell .login-brand-block>svg{width:36px;height:36px}
+  .login-shell .login-hero h1{font-size:27px;margin-top:12px;line-height:1.12}
+  .login-shell .login-hero p,.login-shell .hero-points{display:none}
+  .login-shell .login-side{padding:16px 14px 36px}
+  .login-shell .login-card{padding:24px 20px 22px}
+  .login-shell .login-card .sub{margin:6px 0 18px}
+  .login-shell .login-form{gap:12px}
+  .login-shell .demo-box{margin-top:16px;padding:14px}
+}
+@media(pointer:coarse){
+  .login-shell .login-btn{min-height:48px}
+  .login-shell .login-link{min-height:40px}
+  .login-shell .demo-user{min-height:40px}
+}
+
+/* Notices on the WHITE sign-in card: styles.css base is pale
+   dark-theme green/red (#4ADE80/#FF9D94) — near-invisible here.
+   Dark-card variants above stay as they are. */
+.login-shell .login-card-white .login-notice{background:#DFF3E7;color:#045C36;
+  border:1px solid rgba(4,92,54,.4)}
+.login-shell .login-card-white .login-error{background:#FDE7E8;color:#8F1D22;
+  border:1px solid rgba(143,29,34,.4)}
+.login-shell .login-card-white .password-rules{color:#4A4F4A}
+.login-shell .login-card-white .password-rules li.ok{color:#166534}

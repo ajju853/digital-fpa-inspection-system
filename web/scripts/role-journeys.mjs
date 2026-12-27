@@ -32,15 +32,15 @@ for (const [role, username] of [['inspector','inspector01'],['quality-engineer',
   const errors = [];
   page.on('pageerror', e => errors.push(String(e).slice(0, 160)));
   let signedIn = false;
-  for (const pw of ['ChangeMe@124', 'ChangeMe@123']) {
+  for (const pw of ['DemoFpa@2026x', 'ChangeMe@123']) {
     await page.goto(`${WEB}/login`, { waitUntil: 'networkidle' });
     await page.fill('#username', username);
     await page.fill('#password', pw);
     await page.click('button[type=submit]');
     await page.waitForTimeout(1600);
     if (await page.locator('#new-password').count()) {
-      await page.fill('#new-password', 'ChangeMe@124');
-      await page.fill('#confirm-password', 'ChangeMe@124');
+      await page.fill('#new-password', 'DemoFpa@2026x');
+      await page.fill('#confirm-password', 'DemoFpa@2026x');
       await page.click('button[type=submit]');
       await page.waitForTimeout(1600);
       continue;

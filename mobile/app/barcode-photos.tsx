@@ -12,7 +12,7 @@ import { VaultImage } from '../src/components/VaultImage';
 
 export default function BarcodePhotos() {
   const { draft } = useApp(); const router = useRouter();
-  if (!draft) return <Screen><EmptyState icon="clipboard" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!draft) return <Screen><EmptyState icon="inspections" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
   const steps = barcodePhotoStatus(draft.photoUris);
   const present = steps.filter((s) => s.present).length;
   const missing = steps.filter((s) => !s.present);
@@ -21,7 +21,7 @@ export default function BarcodePhotos() {
     <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 32 }}>
       {/* No in-page heading: the nav header already says "Barcode photos". */}
       {/* Mandatory-evidence hero — acid-lime, black text, count orb. */}
-      <View style={{ backgroundColor: C.primary, borderRadius: R.hero, padding: S.md, marginBottom: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+      <View style={{ backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontWeight: '800', letterSpacing: 1.2 }}>MANDATORY EVIDENCE</Text>
           <Text style={{ color: C.onPrimary, fontSize: 20, fontWeight: '800', letterSpacing: -0.3, marginTop: 2, lineHeight: 25 }}>Capture all 3 barcode photos</Text>
@@ -34,22 +34,24 @@ export default function BarcodePhotos() {
         </View>
       </View>
       {steps.map((s) => (
-        <Card key={s.photoType} style={{ marginBottom: S.sm, backgroundColor: C.card, borderWidth: s.present ? 1 : 1.5, borderStyle: s.present ? 'solid' : 'dashed', borderColor: s.uploaded ? C.ok : s.present ? C.amber : C.primary }}>
+        <Card key={s.photoType} style={{ marginBottom: S.sm, backgroundColor: C.card, borderWidth: s.present ? 1 : 1.5, borderStyle: s.present ? 'solid' : 'dashed', borderColor: s.uploaded ? C.ok : C.amber }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
             {s.uri
               ? <VaultImage uri={s.uri} style={{ width: 56, height: 56, borderRadius: 12, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
-              : <IconTile name="camera" size={56} iconSize={27} bg={C.primaryTint} color={C.primary} />}
+              : <IconTile name="camera" size={56} iconSize={27} bg={C.surfaceMuted} color={C.neutralIcon} />}
             <View style={{ flex: 1 }}>
               <Text style={{ color: C.text, fontWeight: '800', fontSize: 15 }} numberOfLines={2}>{s.title} photo</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 }}>
-                <Icon name={s.uploaded ? 'checkCircle' : s.present ? 'clock' : 'alert'} size={15}
-                  color={s.uploaded ? C.okDark : s.present ? C.amberDark : C.primary} />
-                <Text style={{ color: s.uploaded ? C.okDark : s.present ? C.amberDark : C.primary, fontWeight: '800', fontSize: 13, flex: 1, lineHeight: 18 }}>
+                <Icon name={s.uploaded ? 'checkCircle' : s.present ? 'clock' : 'alertTriangle'} size={15}
+                  color={s.uploaded ? C.okDark : C.amberDark} />
+                <Text style={{ color: s.uploaded ? C.okDark : C.amberDark, fontWeight: '800', fontSize: 13, flex: 1, lineHeight: 18 }}>
                   {s.uploaded ? 'Done — uploaded' : s.present ? 'Captured — upload pending (needs connection)' : 'Required to proceed'}
                 </Text>
               </View>
             </View>
-            <View style={{ backgroundColor: s.uploaded ? C.okBg : s.present ? C.amberBg : C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
+            {/* Required = bright amber fill + black text (AA); black on
+                the dark amberBg tint was ~1.2:1 and unreadable. */}
+            <View style={{ backgroundColor: s.uploaded ? C.okBg : s.present ? C.amberBg : C.amber, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 6, flexShrink: 0, alignSelf: 'center' }}>
               <Text maxFontSizeMultiplier={1.3} style={{ color: s.uploaded ? C.okDark : s.present ? C.amberDark : C.onPrimary, fontSize: 11, fontWeight: '800' }}>
                 {s.uploaded ? 'Done' : s.present ? 'Pending' : 'Required'}
               </Text>

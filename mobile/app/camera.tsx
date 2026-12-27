@@ -2,7 +2,7 @@
 import React, { useRef, useState } from 'react';
 import { FlatList, Platform, Pressable, Text, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import { CameraView, CameraViewType, useCameraPermissions } from '../src/components/cameraView';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -31,7 +31,7 @@ export default function CameraCapture() {
   const returnTo = validReturnTo(params.returnTo);
   const { draft, setDraft, t } = useApp(); const router = useRouter();
   const [perm, requestPerm] = useCameraPermissions();
-  const cam = useRef<CameraView>(null); const [busy, setBusy] = useState(false);
+  const cam = useRef<CameraViewType>(null); const [busy, setBusy] = useState(false);
   if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="camera" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
   const attach = async (rawUri: string) => {
     setBusy(true);
@@ -87,7 +87,7 @@ export default function CameraCapture() {
           <CameraView ref={cam} style={{ flex: 1 }} facing="back" />
           {/* Encrypted-vault pill over the dark live preview. */}
           <View pointerEvents="none" style={{ position: 'absolute', top: 14, left: 14, backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            <Icon name="lock" size={12} color={C.onPrimary} strokeWidth={2.4} />
+            <Icon name="lock" size={12} color={C.onPrimary} />
             <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8 }}>ENCRYPTED VAULT</Text>
           </View>
           <View pointerEvents="none" style={{ position: 'absolute', bottom: 14, alignSelf: 'center', backgroundColor: 'rgba(18,20,18,0.78)', borderWidth: 1, borderColor: C.border, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 5 }}>
@@ -96,7 +96,7 @@ export default function CameraCapture() {
         </View>
       ) : (
         <Card style={{ margin: S.md, marginBottom: S.sm, alignItems: 'center', paddingVertical: S.lg, backgroundColor: C.card }}>
-          <IconTile name="camera" size={68} iconSize={32} bg={C.primaryTint} color={C.primary} />
+          <IconTile name="camera" size={68} iconSize={32} bg={C.surfaceMuted} color={C.neutralIcon} />
           <Text style={{ color: C.text, fontWeight: '800', fontSize: 16, marginTop: S.md, textAlign: 'center', lineHeight: 21 }}>{Platform.OS === 'web' ? t('camera.usePickerWeb') : t('camera.permissionNeeded')}</Text>
           {Platform.OS !== 'web' && !perm?.granted ? <View style={{ marginTop: S.md, alignSelf: 'stretch' }}><PrimaryButton title={t('camera.allow')} icon="camera" onPress={requestPerm} /></View> : null}
         </Card>
@@ -115,19 +115,21 @@ export default function CameraCapture() {
               })}>
               <View style={{ width: 58, height: 58, borderRadius: 29, borderWidth: 2, borderColor: 'rgba(18,20,18,0.18)' }} />
             </Pressable>
-            <Text accessibilityLiveRegion="polite" style={{ color: busy ? C.primary : C.muted, fontWeight: '700', marginTop: 8 }}>
+            <Text accessibilityLiveRegion="polite" style={{ color: busy ? C.text : C.muted, fontWeight: '700', marginTop: 8 }}>
               {busy ? t('camera.processing') : t('camera.capture')}
             </Text>
           </View>
         ) : null}
         <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.pill, paddingHorizontal: S.md, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }}>
-          <Icon name="shieldCheck" size={16} color={C.primary} />
-          <Text style={{ color: C.muted, fontSize: 12.5, fontWeight: '600', textAlign: 'center', flexShrink: 1, lineHeight: 17 }}>
+          {/* flexShrink 0: without it the row squeezes/clips the icon
+              at 390/430px while the long vault text wraps. */}
+          <View style={{ width: 16, height: 16, flexShrink: 0 }}><Icon name="lock" size={16} color={C.neutralIcon} /></View>
+          <Text style={{ color: C.muted, fontSize: 12.5, fontWeight: '600', textAlign: 'center', flex: 1, minWidth: 0, lineHeight: 17 }}>
             Saved AES-256 encrypted in the on-device vault; uploads when online.
           </Text>
         </View>
         <GhostButton title={t('camera.pickGallery')} icon="image" onPress={pick} />
-        <GhostButton title="Golden sample overlay" icon="layers" onPress={() => router.push('/golden-compare')} />
+        <GhostButton title="Golden sample overlay" icon="goldenSample" onPress={() => router.push('/golden-compare')} />
       </View>
       <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2, lineHeight: 21, paddingHorizontal: S.md, paddingTop: S.md }}>{t('camera.attached', { count: draft.photoUris.length })}</Text>
       <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, paddingHorizontal: S.md, marginTop: 4 }}>{t('camera.instruction')}</Text>
@@ -137,7 +139,7 @@ export default function CameraCapture() {
           <Pressable accessibilityRole="button" accessibilityLabel={`Open attached photo, ${item.photo_type}, ${item.serverPhotoId ? 'uploaded' : 'local only'}`} style={{ flex: 1, maxWidth: '31.5%', margin: 4, minHeight: 48 }} onPress={() => router.push({ pathname: '/image-preview', params: { uri: item.uri, title: item.photo_type } })}>
             <VaultImage uri={item.uri} style={{ height: 96, borderRadius: 18, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}>
-              <Icon name={item.serverPhotoId ? 'checkCircle' : 'clock'} size={13} color={item.serverPhotoId ? C.okDark : C.amber} strokeWidth={2.2} />
+              <Icon name={item.serverPhotoId ? 'checkCircle' : 'clock'} size={13} color={item.serverPhotoId ? C.okDark : C.amber} />
               <Text style={{ color: item.serverPhotoId ? C.okDark : C.amber, fontSize: 11, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>{item.serverPhotoId ? t('camera.uploaded') : t('camera.localOnly')}</Text>
             </View>
           </Pressable>)} />

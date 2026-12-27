@@ -16,9 +16,10 @@ export interface Inspection {
   machine?: { id: string; code?: string; name?: string } | null;
   inspector?: { id: string; full_name?: string; username?: string } | null;
   area_name?: string;
-  surface_grade_id?: string; checkpoints?: Checkpoint[]; results?: CheckpointResult[];
+  surface_grade_id?: string; grade_note?: string; checkpoints?: Checkpoint[]; results?: CheckpointResult[];
+  part?: { id?: string; part_number?: string; name?: string; revision_code?: string } | null;
   barcodes?: BarcodeEntry[]; photos?: { id: string; photo_type: string; url?: string; checkpoint_id?: string | null; upload_status?: string }[];
-  status_reasons?: StatusReason[]; created_at?: string; submitted_at?: string; inspector_name?: string;
+  status_reasons?: StatusReason[]; created_at?: string; submitted_at?: string; closed_at?: string; updated_at?: string; inspector_name?: string;
   reviews?: { id: string; action: string; comment?: string; reviewer_name?: string; created_at?: string }[];
 }
 export interface DraftPhoto { uri: string; photo_type: string; checkpoint_id?: string; serverPhotoId?: string; clientPhotoId?: string }

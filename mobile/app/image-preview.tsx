@@ -22,8 +22,8 @@ export default function ImagePreview() {
           only the real title/zoom state this screen actually knows. */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, padding: S.md, paddingBottom: S.sm }}>
         <Text style={{ color: C.text, fontWeight: '800', fontSize: 16, flex: 1 }} numberOfLines={1} ellipsizeMode="tail">{title || 'Photo'}</Text>
-        <View style={{ borderWidth: 1.5, borderColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
-          <Text maxFontSizeMultiplier={1.3} style={{ color: C.primary, fontSize: 11, fontWeight: '800' }}>{zoomed ? 'ZOOMED' : 'TAP TO ZOOM'}</Text>
+        <View style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 11, fontWeight: '800' }}>{zoomed ? 'ZOOMED' : 'TAP TO ZOOM'}</Text>
         </View>
       </View>
       <ScrollView maximumZoomScale={4} minimumZoomScale={1} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingHorizontal: S.md }}>

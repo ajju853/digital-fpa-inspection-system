@@ -16,7 +16,7 @@ const read = (rel: string) => fs.readFileSync(path.join(MOBILE, rel), 'utf8');
 
 describe('bottom tabs: Home, History, Scan (centre), Alerts, Profile', () => {
   it('order and centre flag are exact', () => {
-    expect(BOTTOM_TABS.map((t) => t.title)).toEqual(['Home', 'History', 'Scan', 'Alerts', 'Profile']);
+    expect(BOTTOM_TABS.map((t) => t.title)).toEqual(['Home', 'History', 'Scan', 'Notifications', 'Profile']);
     expect(BOTTOM_TABS[2].centre).toBe(true);
     expect(BOTTOM_TABS.filter((t) => t.centre)).toHaveLength(1);
   });

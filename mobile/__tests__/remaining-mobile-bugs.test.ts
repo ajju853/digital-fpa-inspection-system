@@ -1,0 +1,104 @@
+/** Remaining mobile bugs (2026-12-27): grade-save blocker, submit
+ * truthfulness, barcode Required contrast, hub UUID/double-lime,
+ * review duplicate pills, detail check contrast, offline pills,
+ * profile pending, checkpoint padding, DEF-014. */
+import { existsSync, readFileSync } from 'fs';
+import { join } from 'path';
+
+const root = join(__dirname, '..');
+const read = (p: string) => readFileSync(join(root, p), 'utf8');
+
+describe('grade save blocker + summary capture', () => {
+  it('Save grade disabled until a grade is selected, with reason', () => {
+    const s = read('app/grades.tsx');
+    expect(s).toContain('disabled={!draft.gradeId}');
+    expect(s).toContain('viewing a tab does not select it');
+  });
+  it('summary lists surface grade and offers select/capture actions', () => {
+    const s = read('app/summary.tsx');
+    expect(s).toContain("label: 'Surface grade'");
+    expect(s).toContain('title="Select surface grade"');
+    expect(s).toContain('title="Capture missing barcode photos"');
+  });
+});
+
+describe('submit truthfulness', () => {
+  const s = read('app/submit.tsx');
+  it('pending checkpoints never read as All OK', () => {
+    expect(s).toContain('pendingCount');
+    expect(s).toContain('not marked yet');
+    expect(s).toContain("pendingCount ? 'clock' : 'checkCircle'");
+  });
+  it('submit disabled while blocked; no duplicate "barcode barcode"', () => {
+    expect(s).toContain('disabled={!!blockedReason}');
+    expect(s).not.toContain('barcode photo(s) first');
+  });
+  it('back falls back to summary with no history', () => {
+    expect(s).toContain("router.replace('/summary'");
+  });
+});
+
+describe('barcode Required contrast/padding', () => {
+  it('Required pill is bright amber + black text, padded', () => {
+    const s = read('app/barcode-photos.tsx');
+    expect(s).toContain('s.present ? C.amberBg : C.amber');
+    expect(s).toContain('paddingHorizontal: 12, paddingVertical: 6');
+  });
+});
+
+describe('hub UUID + double lime', () => {
+  const s = read('app/(tabs)/index.tsx');
+  it('no UUID fragments in hub labels', () => {
+    expect(s).not.toContain('id.slice(0, 8)');
+    expect(s).toContain('draftLabel');
+  });
+  it('Scan CTA is white under the lime hero', () => {
+    expect(s).toContain('backgroundColor: C.white, flexDirection');
+    expect(s).not.toContain("fontSize: 16.5, fontWeight: '800' }}>Scan Machine QR</Text>\n              <Text style={{ color: C.onPrimary");
+  });
+});
+
+describe('review duplicate pills + tab clearance', () => {
+  it('evidence tiles only, no duplicate INT/EXT/BIN pill row', () => {
+    const s = read('app/(tabs)/pending.tsx');
+    expect(s).toContain('EVIDENCE_SLOTS.map');
+    expect(s).not.toContain('· detail');
+    expect(s).toContain("openCount !== '0'");
+  });
+  it.each(['app/(tabs)/index.tsx', 'app/(tabs)/history.tsx', 'app/(tabs)/pending.tsx'])(
+    '%s clears the floating tab bar incl. raised orb', (f) => {
+      expect(read(f)).toContain('paddingBottom: 120 + insets.bottom');
+    });
+});
+
+describe('detail green check + padding', () => {
+  it('OK/NG icons use AA dark variants on their tints', () => {
+    const s = read('app/detail/[id].tsx');
+    expect(s).toContain("? C.okDark : r?.result_value === 'NG' ? C.ngDark");
+    expect(s).not.toContain('id.slice(0, 8)');
+  });
+  it('settings + checkpoint use tight top padding', () => {
+    expect(read('app/settings.tsx')).toContain('paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.md');
+    expect(read('app/checkpoint/[id].tsx')).toContain('paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.md');
+  });
+});
+
+describe('offline sync + profile pending + scan back + DEF-014', () => {
+  it('sync muted/disabled at 0, back header, missing pills capped', () => {
+    const s = read('app/offline-drafts.tsx');
+    expect(s).toContain('disabled={!pendingSync.hasPending}');
+    expect(s).toContain('<ScreenHeader title="Offline drafts & sync" />');
+    expect(s).toContain('slice(0, 3)');
+    expect(s).toContain('more missing');
+  });
+  it('profile pending stat is amber, not alarm-white', () => {
+    const s = read('app/(tabs)/profile.tsx');
+    expect(s).toContain('backgroundColor: highlight ? C.amberBg : C.card');
+  });
+  it('scan is a tab with no back arrow; no root profile shadow (DEF-014)', () => {
+    expect(read('app/(tabs)/scan.tsx')).not.toContain('ScreenHeader');
+    expect(existsSync(join(root, 'app/scan-qr.tsx'))).toBe(false);
+    expect(existsSync(join(root, 'app/profile.tsx'))).toBe(false);
+    expect(existsSync(join(root, 'app/(tabs)/profile.tsx'))).toBe(true);
+  });
+});

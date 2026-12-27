@@ -52,7 +52,7 @@ function WhiteField({ label, secure, rules, ...props }: {
             accessibilityState={{ selected: show }}
             onPress={() => setShow(!show)} hitSlop={4}
             style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
-            <Icon name={show ? 'eyeOff' : 'eye'} size={22} color={show ? INK : '#7C807C'} strokeWidth={1.8} />
+            <Icon name={show ? 'eyeOff' : 'eye'} size={22} color={show ? INK : '#7C807C'} />
           </Pressable>
         ) : null}
       </View>
@@ -60,7 +60,7 @@ function WhiteField({ label, secure, rules, ...props }: {
         <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel="Password rules">
           {rules.map((r) => (
             <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-              <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? '#1E7A34' : '#9AA09A'} strokeWidth={2.2} />
+              <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? '#1E7A34' : '#9AA09A'} />
               <Text style={{ color: r.met ? '#1E7A34' : ON_WHITE_MUTED, fontSize: 13, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 18 }}>{r.label}</Text>
             </View>
           ))}
@@ -83,11 +83,11 @@ function BlackCta({ title, icon, onPress, loading }: {
         paddingLeft: 22, paddingRight: 8, opacity: loading ? 0.6 : pressed ? 0.88 : 1,
         transform: [{ scale: pressed ? 0.988 : 1 }],
       })}>
-      {loading ? <ActivityIndicator color={C.primary} style={{ flex: 1 }} /> : (
+      {loading ? <ActivityIndicator color={C.muted} style={{ flex: 1 }} /> : (
         <>
           <Text numberOfLines={1} style={{ color: C.white, fontSize: 16, fontWeight: '800', flexShrink: 1 }}>{title}</Text>
           <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Icon name={icon} size={21} color={INK} strokeWidth={2.4} />
+            <Icon name={icon} size={21} color={INK} />
           </View>
         </>
       )}
@@ -102,6 +102,15 @@ function TextLink({ title, onPress }: { title: string; onPress: () => void }) {
       <Text style={{ color: INK, fontSize: 15, fontWeight: '600', textAlign: 'center' }}>{title}</Text>
     </Pressable>
   );
+}
+
+
+/** Backend 422s carry the real reason in details.fields (e.g. new
+ * password too common) — surface it instead of blaming the current
+ * password / reset token. */
+function fieldError(e: any, field: string): string {
+  const msg = e?.details?.fields?.[field]?.[0];
+  return typeof msg === 'string' ? msg.replace(/^Value error,\s*/i, '') : '';
 }
 
 export default function ForgotPassword() {
@@ -145,7 +154,9 @@ export default function ForgotPassword() {
       setToken(''); setNext(''); setConfirm('');
       setStep('done');
     } catch (e: any) {
-      setError(e?.status === 422
+      setError(fieldError(e, 'new_password')
+        ? `New password rejected: ${fieldError(e, 'new_password')}`
+        : e?.status === 422
         ? 'That reset token is invalid or has expired. Request a new one.'
         : e?.status === 429
           ? 'Too many attempts. Please wait and try again later.'
@@ -165,7 +176,7 @@ export default function ForgotPassword() {
   return (
     <KeyboardScreen contentContainerStyle={{ padding: S.md, paddingBottom: 48, flexGrow: 1 }}>
       {/* Lime hero card */}
-      <View style={{ backgroundColor: C.primary, borderRadius: 28, padding: 22 }}>
+      <View style={{ backgroundColor: C.primary, borderRadius: 28, paddingVertical: 14, paddingHorizontal: S.md }}>
         <Text style={{ color: INK, fontSize: 11.5, fontWeight: '800', letterSpacing: 1.4 }}>ACCOUNT RECOVERY</Text>
         <Text accessibilityRole="header" style={{ color: INK, fontSize: 27, fontWeight: '800', letterSpacing: -0.6, lineHeight: 33, marginTop: 8 }}>
           {heroTitle}
@@ -176,7 +187,7 @@ export default function ForgotPassword() {
       {/* White form card */}
       <View style={{
         backgroundColor: C.white, borderRadius: 28, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 14, marginTop: S.md,
-        shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 6,
+        shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
       }}>
         {error ? <ErrorBox message={error} /> : null}
         {step === 'request' ? (
@@ -211,7 +222,7 @@ export default function ForgotPassword() {
         flexDirection: 'row', gap: 10, alignItems: 'flex-start', marginTop: S.md,
         backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 20, padding: 16,
       }}>
-        <Icon name="checkCircle" size={19} color={C.primary} strokeWidth={2} />
+        <Icon name="checkCircle" size={19} color={C.okDark} />
         <Text style={{ color: C.muted, lineHeight: 20, fontSize: 13.5, flex: 1 }}>
           If an account matches, reset instructions are queued without revealing account existence.
           {'\n'}No email on your account, or no token arriving? Ask your Quality Manager or Administrator to reset your password from the web Admin panel.
@@ -220,7 +231,7 @@ export default function ForgotPassword() {
       {step !== 'done' ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" onPress={() => router.back()}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, marginTop: S.sm, paddingHorizontal: 4, alignSelf: 'flex-start', opacity: pressed ? 0.65 : 1 })}>
-          <Icon name="arrowLeft" size={19} color={C.primary} strokeWidth={2.2} />
+          <Icon name="arrowLeft" size={19} color={C.neutralIcon} />
           <Text style={{ color: C.text, fontSize: 15, fontWeight: '700' }}>Back to sign in</Text>
         </Pressable>
       ) : null}

@@ -8,7 +8,7 @@ import { useApp } from '../../src/lib/store';
 import { Grade } from '../../src/lib/types';
 import { OkNg } from '../../src/components/okng';
 import { GRADE_COLORS_ON_DARK } from '../../src/lib/grades';
-import { Card, EmptyState, Field, GhostButton, PrimaryButton, ProgressBar, Screen, StickyFooter } from '../../src/components/ui';
+import { Card, EmptyState, ErrorBox, Field, GhostButton, PrimaryButton, ProgressBar, Screen, Skeleton, StickyFooter } from '../../src/components/ui';
 import { Icon } from '../../src/components/icons';
 import { checkpointInstruction, checkpointLabel } from '../../src/i18n';
 import { LanguageSelector } from '../../src/components/LanguageSelector';
@@ -30,10 +30,19 @@ export default function CheckpointDetail() {
   const voice = params.voice === '1' ? '1' : undefined;
   const { draft, setDraft, lang, t, checkpointTranslations } = useApp(); const router = useRouter();
   const [grades, setGrades] = useState<Grade[]>([]);
+  const [gradesLoading, setGradesLoading] = useState(true);
+  const [gradesError, setGradesError] = useState('');
+  const loadGrades = () => {
+    setGradesLoading(true); setGradesError('');
+    api<any>('/surface-grades')
+      .then((d) => setGrades(d.data ?? d ?? []))
+      .catch((e) => setGradesError(safeErrorMessage(e, 'Could not load surface grades.')))
+      .finally(() => setGradesLoading(false));
+  };
   const [gauges, setGauges] = useState<Gauge[]>([]);
   const [gaugeError, setGaugeError] = useState('');
   const [showScanner, setShowScanner] = useState(false);
-  useEffect(() => { api<any>('/surface-grades').then((d) => setGrades(d.data ?? d ?? [])).catch(() => {}); }, []);
+  useEffect(loadGrades, []);
   const gaugeCp = draft?.checkpoints.find((c) => c.checkpoint_id === id);
   const showGauge = !!gaugeCp && (checkpointNeedsGauge(gaugeCp)
     || gaugeCp.snapshot?.result_type === 'NUMERIC');
@@ -43,10 +52,10 @@ export default function CheckpointDetail() {
       .then((d) => { setGauges(d.data ?? []); setGaugeError(''); })
       .catch((e) => setGaugeError(safeErrorMessage(e, 'Could not load gauges. Check connection and retry.')));
   }, [showGauge, id]);
-  if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="clipboard" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="inspections" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
   const idx = draft.checkpoints.findIndex((c) => c.checkpoint_id === id);
   const cp = draft.checkpoints[idx];
-  if (!cp) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="file" title={t('checkpoint.notFound')} actionTitle={t('checkpoint.backToChecklist')} onAction={() => router.replace('/checklist')} /></Screen>;
+  if (!cp) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="template" title={t('checkpoint.notFound')} actionTitle={t('checkpoint.backToChecklist')} onAction={() => router.replace('/checklist')} /></Screen>;
   const result = draft.results[cp.checkpoint_id] ?? { checkpoint_id: cp.checkpoint_id, result_value: null };
   const patch = (p: Partial<typeof result>) => setDraft({ ...draft, results: { ...draft.results, [cp.checkpoint_id]: { ...result, ...p } }, updatedAt: Date.now() });
   const needsGauge = checkpointNeedsGauge(cp);
@@ -74,11 +83,11 @@ export default function CheckpointDetail() {
     else router.replace('/checklist');
   };
   return (
-    <Screen><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: S.md, paddingBottom: 32 }}>
+    <Screen><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.md }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
-        <Text style={{ color: C.primary, fontWeight: '800', fontSize: 12, letterSpacing: 1.3, flexShrink: 1 }} numberOfLines={1}>{cp.code}</Text>
-        <View accessible accessibilityLabel={`Checkpoint ${idx + 1} of ${draft.checkpoints.length}`} style={{ borderWidth: 1.5, borderColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
-          <Text maxFontSizeMultiplier={1.3} style={{ color: C.primary, fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>{idx + 1}/{draft.checkpoints.length}</Text>
+        <Text style={{ color: C.neutralIcon, fontWeight: '800', fontSize: 12, letterSpacing: 1.3, flexShrink: 1 }} numberOfLines={1}>{cp.code}</Text>
+        <View accessible accessibilityLabel={`Checkpoint ${idx + 1} of ${draft.checkpoints.length}`} style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontWeight: '800', fontSize: 12, fontVariant: ['tabular-nums'] }}>{idx + 1}/{draft.checkpoints.length}</Text>
         </View>
       </View>
       <View style={{ marginVertical: 8 }}><ProgressBar done={idx + 1} total={draft.checkpoints.length} /></View>
@@ -90,6 +99,9 @@ export default function CheckpointDetail() {
       {cp.is_required ? <View style={{ flexDirection: 'row', marginTop: 8 }}><View style={{ backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 }}><Text maxFontSizeMultiplier={1.3} style={{ color: C.amber, fontWeight: '800', fontSize: 11, letterSpacing: 0.5 }}>{t('checkpoint.requiredBadge')}</Text></View></View> : null}
 
       <Text style={{ color: C.muted, fontWeight: '800', fontSize: 12, marginTop: S.lg, marginBottom: S.sm, letterSpacing: 1 }}>{t('checkpoint.gradeReference')}</Text>
+      {gradesLoading ? <Skeleton height={110} /> : gradesError ? (
+        <ErrorBox message={gradesError} onRetry={loadGrades} />
+      ) : (
       <View style={{ flexDirection: 'row', gap: S.sm }}>
         {['A', 'B', 'C'].map((code) => {
           const g = grades.find((x) => x.code?.toUpperCase() === code);
@@ -100,11 +112,11 @@ export default function CheckpointDetail() {
                 <Text style={{ color: GRADE_COLORS[code], fontSize: 24, fontWeight: '700' }}>{code}</Text>
               </View>
               <Text style={{ color: C.muted, fontSize: 12, marginTop: 6, textAlign: 'center', lineHeight: 16 }} numberOfLines={2} ellipsizeMode="tail">{g ? (g.name || `Grade ${code}`) : t('checkpoint.gradeNotConfigured')}</Text>
-              {selected ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 4, marginTop: 4 }}><Icon name="check" size={13} color={GRADE_COLORS[code]} strokeWidth={2.6} /><Text style={{ color: GRADE_COLORS[code], fontWeight: '700', fontSize: 11, letterSpacing: 0.5 }}>{t('checkpoint.selected')}</Text></View> : null}
+              {selected ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 4, marginTop: 4 }}><Icon name="check" size={13} color={GRADE_COLORS[code]} /><Text style={{ color: GRADE_COLORS[code], fontWeight: '700', fontSize: 11, letterSpacing: 0.5 }}>{t('checkpoint.selected')}</Text></View> : null}
             </Card>);
         })}
-      </View>
-      <View style={{ marginTop: S.sm }}><GhostButton title={t('checkpoint.gradeGallery')} icon="layers" onPress={() => router.push('/grades')} /></View>
+      </View>)}
+      <View style={{ marginTop: S.sm }}><GhostButton title={t('checkpoint.gradeGallery')} icon="grade" onPress={() => router.push('/grades')} /></View>
 
       <View style={{ marginTop: S.lg }}><OkNg value={result.result_value} onChange={(v) => patch({ result_value: v })}
         labels={{ ok: t('result.okWord'), ng: t('result.ngWord'), markOk: t('result.markOk'), markNg: t('result.markNg') }} /></View>
@@ -196,8 +208,8 @@ export default function CheckpointDetail() {
     {/* Sticky Prev/Next: never clipped below the fold. */}
     <StickyFooter>
       <View style={{ flexDirection: 'row', gap: S.sm }}>
-        <View style={{ flex: 1 }}><GhostButton title={t('common.previous')} icon="arrowLeft" onPress={() => go(idx - 1)} /></View>
-        <View style={{ flex: 1 }}><PrimaryButton title={idx + 1 < draft.checkpoints.length ? t('common.next') : t('common.done')} icon={idx + 1 < draft.checkpoints.length ? 'arrowRight' : 'check'} onPress={() => go(idx + 1)} /></View>
+        <View style={{ flex: 1, minWidth: 0 }}><GhostButton title={t('common.previous')} icon="arrowLeft" onPress={() => go(idx - 1)} /></View>
+        <View style={{ flex: 1, minWidth: 0 }}><PrimaryButton title={idx + 1 < draft.checkpoints.length ? t('common.next') : t('common.done')} icon={idx + 1 < draft.checkpoints.length ? 'arrowRight' : 'check'} onPress={() => go(idx + 1)} /></View>
       </View>
     </StickyFooter>
     </Screen>

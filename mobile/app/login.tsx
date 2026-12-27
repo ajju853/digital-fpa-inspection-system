@@ -68,7 +68,7 @@ export default function Login() {
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <View accessible accessibilityLabel="Digital FPA Inspection logo"
             style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="shieldCheck" size={30} color={INK} strokeWidth={2} />
+            <Icon name="shieldCheck" size={30} color={INK} />
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Server settings" onPress={() => router.push('/settings')}
             style={({ pressed }) => ({
@@ -77,7 +77,7 @@ export default function Login() {
               paddingHorizontal: 14, opacity: pressed ? 0.65 : 1,
             })}>
             <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 11.5, fontWeight: '800', letterSpacing: 1.2 }}>SERVER</Text>
-            <Icon name="chevronRight" size={15} color={C.muted} strokeWidth={2.2} />
+            <Icon name="chevronRight" size={15} color={C.muted} />
           </Pressable>
         </View>
 
@@ -91,7 +91,7 @@ export default function Login() {
         {/* White form card */}
         <View style={{
           backgroundColor: C.white, borderRadius: 28, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 14, marginTop: 24,
-          shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 6,
+          shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
         }}>
           {error ? <ErrorBox message={error} /> : null}
           <Text style={labelStyle}>USERNAME</Text>
@@ -112,7 +112,7 @@ export default function Login() {
             <Pressable accessibilityRole="button" accessibilityLabel={showPw ? 'Hide password' : 'Show password'}
               accessibilityState={{ selected: showPw }} onPress={() => setShowPw(!showPw)} hitSlop={4}
               style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
-              <Icon name={showPw ? 'eyeOff' : 'eye'} size={22} color={showPw ? INK : '#7C807C'} strokeWidth={1.8} />
+              <Icon name={showPw ? 'eyeOff' : 'eye'} size={22} color={showPw ? INK : '#7C807C'} />
             </Pressable>
           </View>
           <Text style={{ color: ON_WHITE_MUTED, fontSize: 12.5, lineHeight: 18, marginTop: 10 }}>
@@ -132,7 +132,7 @@ export default function Login() {
               <>
                 <Text style={{ color: INK, fontSize: 17, fontWeight: '800', letterSpacing: 0.2 }}>Sign in</Text>
                 <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: INK, alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name="arrowRight" size={21} color={C.primary} strokeWidth={2.4} />
+                  <Icon name="arrowRight" size={21} color={C.primary} />
                 </View>
               </>
             )}
@@ -147,7 +147,7 @@ export default function Login() {
         {/* Server settings — real configured base URL */}
         <Pressable accessibilityRole="button" accessibilityLabel="Server settings" onPress={() => router.push('/settings')}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, marginTop: 18, paddingHorizontal: 4, alignSelf: 'flex-start', maxWidth: '100%', opacity: pressed ? 0.65 : 1 })}>
-          <Icon name="gear" size={18} color={C.primary} strokeWidth={1.9} />
+          <Icon name="settings" size={18} color={C.neutralIcon} />
           <Text numberOfLines={1} ellipsizeMode="middle" style={{ color: C.muted, fontSize: 13.5, flexShrink: 1 }}>
             Server settings{serverBase ? ` · ${serverBase}` : ''}
           </Text>

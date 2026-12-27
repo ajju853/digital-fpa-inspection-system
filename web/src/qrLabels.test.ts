@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   activeCount, areasOf, buildPdfRequest, downloadMachineLabel, fetchQrHistory, fetchQrMachines,
   filterQrMachines, generateQrPdf, generatedByLabel, qrStatusMeta, selectionState,
-  setRowsSelected, toggleSelected, type QrMachine,
+  setRowsSelected, sortQrMachines, toggleSelected, type QrMachine,
 } from './qrLabels';
 
 const m = (over: Partial<QrMachine>): QrMachine => ({
@@ -28,7 +28,7 @@ describe('qr machine filtering', () => {
     expect(filterQrMachines(fleet, { search: 'press 2', area: 'ALL', includeInactive: false }).map((x) => x.id))
       .toEqual(['2']);
     expect(filterQrMachines(fleet, { search: 'moulding', area: 'ALL', includeInactive: true })).toHaveLength(3);
-    expect(areasOf(fleet)).toEqual(['Assembly', 'Moulding']);
+    expect(areasOf(fleet)).toEqual(['Moulding', 'Assembly']); // plant order, MLD first
     expect(activeCount(fleet)).toBe(3);
   });
 });
@@ -109,5 +109,25 @@ describe('qr labels API contract', () => {
     expect(seen[4][0]).toBe('/api/v1/qr-labels/history');
     expect(pdf.filename).toBe('labels.pdf');
     expect(single.blob.size).toBeGreaterThan(0);
+  });
+});
+
+describe('qr plant-order sort (MLD first)', () => {
+  it('orders Moulding, Assembly, Firewall, then natural code order', () => {
+    const rows = [
+      m({ id: 'a', code: 'ASM-01', area_name: 'Assembly – Online Inspection' }),
+      m({ id: 'f', code: 'FWL-01', area_name: 'Firewall Inspection' }),
+      m({ id: 'm10', code: 'MLD-10', area_name: 'Moulding' }),
+      m({ id: 'm2', code: 'MLD-02', area_name: 'Moulding' }),
+    ];
+    expect(sortQrMachines(rows).map((x) => x.code))
+      .toEqual(['MLD-02', 'MLD-10', 'ASM-01', 'FWL-01']);
+  });
+  it('falls back to code prefix when area is missing', () => {
+    const rows = [
+      m({ id: 'a', code: 'ASM-01', area_name: null }),
+      m({ id: 'm', code: 'MLD-01', area_name: null }),
+    ];
+    expect(sortQrMachines(rows).map((x) => x.code)).toEqual(['MLD-01', 'ASM-01']);
   });
 });

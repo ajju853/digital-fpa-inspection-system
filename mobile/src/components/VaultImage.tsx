@@ -1,18 +1,21 @@
 /** Image that can display encrypted vault photos (FPA-QA-018):
  * decrypts to a cache temp for display and deletes it on unmount /
- * uri change. Non-vault URIs render directly. */
+ * uri change. Non-vault URIs render directly. Decrypt/load failures
+ * render a labelled placeholder, never a blank box. */
 import React, { useEffect, useState } from 'react';
 import { Image, ImageProps } from 'react-native';
 import { isVaultUri, resolvePhotoForUse } from '../lib/photoVault';
 import { isRemoteImageUri } from '../lib/authImage';
-import { AuthImage } from './AuthImage';
+import { AuthImage, ImagePlaceholder } from './AuthImage';
 
 export function VaultImage(
   { uri, ...props }: { uri: string } & Omit<ImageProps, 'source'>,
 ) {
   const [displayUri, setDisplayUri] = useState<string | null>(
     isVaultUri(uri) ? null : uri);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
+    setFailed(false);
     if (!isVaultUri(uri)) { setDisplayUri(uri); return undefined; }
     let cancelled = false;
     let cleanup: (() => Promise<void>) | null = null;
@@ -22,14 +25,16 @@ export function VaultImage(
         if (cancelled) { void resolved.cleanup(); return; }
         setDisplayUri(resolved.uri);
       })
-      .catch(() => { if (!cancelled) setDisplayUri(null); });
+      .catch(() => { if (!cancelled) { setDisplayUri(null); setFailed(true); } });
     return () => {
       cancelled = true;
       if (cleanup) void cleanup();
     };
   }, [uri]);
-  // Server-hosted photos need Bearer auth (SEC-FPA-027) and must never
+  // Server-hosted photos need Bearer <redacted> (SEC-FPA-027) and must never
   // load from a non-API origin; AuthImage enforces both.
   if (isRemoteImageUri(uri)) return <AuthImage uri={uri} {...props} />;
-  return <Image {...props} source={displayUri ? { uri: displayUri } : undefined} />;
+  if (failed || !uri) return <ImagePlaceholder style={props.style} label="Photo unavailable" />;
+  if (!displayUri) return <ImagePlaceholder style={props.style} label="Loading photo…" loading />;
+  return <Image {...props} source={{ uri: displayUri }} onError={() => setFailed(true)} />;
 }

@@ -196,11 +196,13 @@ export function healthCategoryLabel(category: string): string {
 }
 
 /** Bar colour for a 0–100 health score; null (insufficient data) is neutral. */
-export function scoreColor(score: number | null): string {
-  if (score === null || Number.isNaN(score)) return '#8A8F8A';
-  if (score >= 75) return '#16A34A';
-  if (score >= 60) return '#FBBF24';
-  return '#FF3B30';
+export function scoreColor(score: number | null, daylight = false): string {
+  // Daylight darkens amber/red/green so score text + bars stay AA on
+  // white cards; dark values are unchanged.
+  if (score === null || Number.isNaN(score)) return daylight ? '#5B605B' : '#8A8F8A';
+  if (score >= 75) return daylight ? '#15803D' : '#16A34A';
+  if (score >= 60) return daylight ? '#B45309' : '#FBBF24';
+  return daylight ? '#D92D20' : '#FF3B30';
 }
 
 /** Clamped 0–100 bar width %. Null score → 0 (never shown as healthy). */

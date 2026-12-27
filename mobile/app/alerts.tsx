@@ -69,8 +69,8 @@ export default function Alerts() {
     <Screen>
       <ScreenHeader title="Repeat-defect alerts" />
       <FlatList data={alerts} keyExtractor={(a) => a.id}
-        contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 115 }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(filter, true)} tintColor={C.primary} />}
+        contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 115, width: '100%', maxWidth: 760, alignSelf: 'center' }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(filter, true)} tintColor={C.muted} />}
         ListHeaderComponent={<>
           {/* Header already titles this screen — no duplicate heading. */}
           <Text style={{ color: C.muted, marginBottom: S.sm, lineHeight: 20 }}>
@@ -130,13 +130,13 @@ export default function Alerts() {
                 <Text style={{ color: '#14161A', fontSize: 19, fontWeight: '800', marginTop: S.sm }} numberOfLines={2}>
                   {item.machine_code ?? 'Machine'} · {item.checkpoint_code ?? '—'}
                 </Text>
-                <Text style={{ color: '#5A6577', fontSize: 13, marginTop: 2, lineHeight: 19 }}>
+                <Text style={{ color: '#4A4F4A', fontSize: 13, marginTop: 2, lineHeight: 19 }}>
                   {item.repeat_count} repeat NG occurrence(s) within {item.window_hours}h window.
                 </Text>
-                <Text style={{ color: '#5A6577', fontSize: 13, marginTop: 2, lineHeight: 19 }}>
+                <Text style={{ color: '#4A4F4A', fontSize: 13, marginTop: 2, lineHeight: 19 }}>
                   {where ? `${where} · ` : ''}{item.scope === 'AREA' ? 'Area pattern' : 'Machine pattern'}
                 </Text>
-                <Text style={{ color: '#5A6577', fontSize: 13, marginTop: 2 }}>
+                <Text style={{ color: '#4A4F4A', fontSize: 13, marginTop: 2 }}>
                   Raised {formatDateTime(item.created_at)}
                   {item.acknowledged_at ? ` · Acknowledged ${formatDateTime(item.acknowledged_at)}` : ''}
                 </Text>
@@ -146,7 +146,7 @@ export default function Alerts() {
                       : overdue ? `Escalation overdue since ${formatDateTime(item.escalation_deadline)}`
                       : `Escalates if unacknowledged by ${formatDateTime(item.escalation_deadline)}`}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: S.sm, alignSelf: 'flex-start', backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 7 }}>
-                    <Icon name="alert" size={15} color={C.amberDark} />
+                    <Icon name="alertTriangle" size={15} color={C.amberDark} />
                     <Text style={{ color: C.amberDark, fontSize: 12, fontWeight: '800', flexShrink: 1 }}>
                       {item.status === 'ESCALATED' ? 'Escalated — ack overdue since '
                         : overdue ? 'Escalation overdue since ' : 'Escalates if unacknowledged by '}
@@ -155,7 +155,7 @@ export default function Alerts() {
                   </View>
                 ) : null}
                 {item.resolution_remarks ? (
-                  <Text style={{ color: '#5A6577', fontSize: 13, marginTop: 4 }}>Resolution: {item.resolution_remarks}</Text>
+                  <Text style={{ color: '#4A4F4A', fontSize: 13, marginTop: 4 }}>Resolution: {item.resolution_remarks}</Text>
                 ) : null}
               </Pressable>
 
@@ -172,13 +172,15 @@ export default function Alerts() {
                   <Field label="Remarks (optional)" value={remarks} onChangeText={setRemarks}
                     placeholder="What action is being taken?" multiline />
                   {ackError ? <ErrorBox message={ackError} /> : null}
-                  <View style={{ flexDirection: 'row', gap: S.sm, alignItems: 'center' }}>
+                  {/* Wrap: Confirm + Cancel overflowed the card's right
+                      edge at 390pt (Cancel clipped off-card). */}
+                  <View style={{ flexDirection: 'row', gap: S.sm, alignItems: 'center', flexWrap: 'wrap' }}>
                     <Pressable accessibilityRole="button" accessibilityLabel="Confirm acknowledgement"
                       accessibilityState={{ disabled: acking }} disabled={acking} onPress={() => doAck(item)}
-                      style={({ pressed }) => ({ minHeight: 48, borderRadius: R.pill, backgroundColor: '#14161A', borderWidth: 1, borderColor: C.border, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, opacity: acking ? 0.6 : pressed ? 0.85 : 1 })}>
+                      style={({ pressed }) => ({ minHeight: 48, borderRadius: R.pill, backgroundColor: '#14161A', borderWidth: 1, borderColor: C.border, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, flexShrink: 1, opacity: acking ? 0.6 : pressed ? 0.85 : 1 })}>
                       {acking ? <ActivityIndicator color="#FFFFFF" /> : <>
                         <Icon name="check" size={16} color="#FFFFFF" />
-                        <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Confirm acknowledgement</Text></>}
+                        <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13, flexShrink: 1, textAlign: 'center' }}>Confirm acknowledgement</Text></>}
                     </Pressable>
                     <GhostButton size="small" title="Cancel" onPress={() => { setAckFor(null); setAckError(''); }} />
                   </View>
@@ -187,7 +189,7 @@ export default function Alerts() {
               {!canAck && (item.status === 'OPEN' || item.status === 'ESCALATED') ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: S.md }}>
                   <IconTile name="lock" size={26} iconSize={14} radius={8} bg="#EEF1F6" color="#5A6577" />
-                  <Text style={{ color: '#5A6577', fontSize: 13, flex: 1 }}>
+                  <Text style={{ color: '#4A4F4A', fontSize: 13, flex: 1 }}>
                     Acknowledgement is for Quality Engineer / Quality Manager.
                   </Text>
                 </View>

@@ -7,6 +7,7 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Platform, useWindowDimensions, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from '../src/lib/store';
 import { C } from '../src/theme';
@@ -28,9 +29,24 @@ function AuthGuard() {
   }, [ready, user, segments, router]);
   return null;
 }
+/** Expo-web shell: the phone UI must never stretch across a tablet /
+ * desktop viewport. On web the whole app (stack screens + floating tab
+ * bar, which positions against this container) is capped at 560pt and
+ * centred, with hairline edges once the viewport is wider than the
+ * shell. Native is untouched (full-bleed on phones/tablets). */
+export const WEB_SHELL_MAX_WIDTH = 560;
 export default function RootLayout() {
+  const { width } = useWindowDimensions();
+  const webShell = Platform.OS === 'web';
+  const shellEdges = webShell && width > WEB_SHELL_MAX_WIDTH;
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: C.bg }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center' }}>
+     <View style={{
+       flex: 1, width: '100%', backgroundColor: C.bg,
+       maxWidth: webShell ? WEB_SHELL_MAX_WIDTH : undefined,
+       borderLeftWidth: shellEdges ? 1 : 0, borderRightWidth: shellEdges ? 1 : 0,
+       borderColor: C.border,
+     }}>
      <SafeAreaProvider>
       <AppProvider>
         <StatusBar style="light" />
@@ -43,8 +59,7 @@ export default function RootLayout() {
           <Stack.Screen name="change-password" options={{ title: 'Change password', headerBackVisible: false, gestureEnabled: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="areas" options={{ title: 'Production areas', headerShown: false }} />
-          <Stack.Screen name="machines" options={{ title: 'Machines' }} />
-          <Stack.Screen name="scan-qr" options={{ title: 'Scan machine QR' }} />
+          <Stack.Screen name="machines" options={{ title: 'Machines', headerShown: false }} />
           <Stack.Screen name="part-info" options={{ title: 'Part information' }} />
           <Stack.Screen name="barcode/[step]" options={{ title: 'Barcode scan' }} />
           <Stack.Screen name="barcode-verify" options={{ title: 'Barcode verification' }} />
@@ -59,7 +74,7 @@ export default function RootLayout() {
           <Stack.Screen name="success" options={{ headerShown: false, gestureEnabled: false }} />
           <Stack.Screen name="rejection" options={{ headerShown: false, gestureEnabled: false }} />
           <Stack.Screen name="detail/[id]" options={{ title: 'Inspection detail' }} />
-          <Stack.Screen name="offline-drafts" options={{ title: 'Offline drafts & sync' }} />
+          <Stack.Screen name="offline-drafts" options={{ title: 'Offline drafts & sync', headerShown: false }} />
           {/* No root "profile" screen: Profile is a bottom tab only
               (app/(tabs)/profile.tsx) so /profile keeps the tab bar
               (DEF-014). */}
@@ -74,6 +89,7 @@ export default function RootLayout() {
         </Stack>
       </AppProvider>
      </SafeAreaProvider>
+     </View>
     </GestureHandlerRootView>
   );
 }

@@ -1,50 +1,118 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from './api';
 
-/* ---------- icons (inline SVG, stroke style) ---------- */
-const PATHS: Record<string, ReactNode> = {
-  grid: <><rect x="3" y="3" width="7" height="9" rx="1.5" /><rect x="14" y="3" width="7" height="5" rx="1.5" /><rect x="14" y="12" width="7" height="9" rx="1.5" /><rect x="3" y="16" width="7" height="5" rx="1.5" /></>,
-  shield: <><path d="M12 3l7 2.5V11c0 4.8-3 8.2-7 10-4-1.8-7-5.2-7-10V5.5z" /><path d="M9 11.5l2.2 2.2L15.5 9.5" /></>,
-  clipboard: <><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4.5V3h6v1.5M9 11h6M9 15h4" /></>,
-  factory: <><path d="M3 21V10l6 4v-4l6 4V5h4v16z" /><path d="M7 17h2M12 17h2M17 17h1" /></>,
-  box: <><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" /><path d="M4 7.5l8 4.5 8-4.5M12 12v9" /></>,
-  list: <><path d="M8 6h13M8 12h13M8 18h13" /><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" strokeWidth="2.6" /></>,
-  layers: <><path d="M12 3l9 5-9 5-9-5z" /><path d="M3 13l9 5 9-5" /></>,
-  chart: <><path d="M4 20V10M10 20V4M16 20v-8M22 20H2" /></>,
-  users: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5M16 5.2a3.5 3.5 0 0 1 0 6.1M18.5 15.3c1.6.7 2.7 2.2 3.1 4.7" /></>,
-  scroll: <><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6z" /><path d="M9 8h6M9 12h6M9 16h4" /></>,
-  gear: <><circle cx="12" cy="12" r="3.2" /><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.23.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z" /></>,
-  eyeOff: <><path d="M3 3l18 18" /><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.2 3.5M6.6 6.9A16.9 16.9 0 0 0 2 12s3.5 6 10 6a9.7 9.7 0 0 0 4.4-1" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></>,
-  bell: <><path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16z" /><path d="M10 21a2.2 2.2 0 0 0 4 0" /></>,
-  search: <><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.8-3.8" /></>,
-  check: <path d="M4 12.5l5 5L20 6.5" />,
-  x: <path d="M5 5l14 14M19 5L5 19" />,
-  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.5 2" /></>,
-  alert: <><path d="M12 3l10 17H2z" /><path d="M12 10v4M12 17.5h.01" strokeWidth="2.4" /></>,
-  download: <><path d="M12 3v12M6.5 10L12 15.5 17.5 10M4 20h16" /></>,
-  upload: <><path d="M12 15V3M6.5 8L12 2.5 17.5 8M4 20h16" /></>,
-  copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>,
+/* ---------- icons: unified monoline system (Iconography v1.0) ----------
+ * One 24x24 Lucide-spec family, round caps/joins, optical stroke
+ * (<=16px: 1.6 · 18-24px: 1.75 · >=28px: 1.6). Zero-dependency MIT
+ * Lucide geometry + one custom glyph (moulding press). Acid-lime is an
+ * action accent only: glyphs sit in calm tonal tiles, never neon
+ * circles. Every key owns one meaning — no overloaded factory/award/zap. */
+const PATHS = {
+  dashboard: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /></>,
+  home: <><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M9 22V12h6v10" /></>,
+  history: <><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5M12 7v5l4 2" /></>,
+  review: <><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></>,
+  shield: <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />,
+  inspections: <><rect x="8" y="2" width="8" height="4" rx="1" /><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><path d="m9 14 2 2 4-4" /></>,
+  clipboardList: <><rect x="8" y="2" width="8" height="4" rx="1" /><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01" /></>,
+  tv: <><rect x="2" y="7" width="20" height="14" rx="2" /><path d="m17 2-5 5-5-5" /></>,
+  alerts: <><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>,
+  profile: <><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></>,
+  settings: <><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></>,
+  search: <><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></>,
+  menu: <path d="M4 6h16M4 12h16M4 18h16" />,
+  logout: <><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" /></>,
+  /* Custom press: clamp platens, dual tie-bars, centre mould cavity. */
+  moulding: <><path d="M3 4h18M3 20h18M6 4v16M18 4v16" /><rect x="9" y="9" width="6" height="6" rx="1" /><path d="M12 4v5M12 15v5" /></>,
+  assembly: <><rect x="3" y="3" width="8" height="8" rx="2" /><path d="M7 11v4a2 2 0 0 0 2 2h4" /><rect x="13" y="13" width="8" height="8" rx="2" /></>,
+  firewall: <><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></>,
+  area: <><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z" /><path d="M2 22h20M10 6h4M10 10h4M10 14h4M10 18h4" /></>,
+  machine: <><rect x="4" y="4" width="16" height="16" rx="2" /><rect x="9" y="9" width="6" height="6" /><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" /></>,
+  part: <><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" /><path d="M12 22V12M3.3 7 12 12l8.7-5" /></>,
+  goldenSample: <><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" /><circle cx="12" cy="12" r="3.2" /><circle cx="12" cy="12" r="0.6" fill="currentColor" /></>,
+  template: <><path d="M13 5h8M13 12h8M13 19h8" /><path d="m3 17 2 2 4-4M3 7l2 2 4-4" /></>,
+  grade: <><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" /><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65M22 12.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" /></>,
+  gauge: <><path d="m12 14 4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" /></>,
   qr: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><path d="M14 14h3v3h-3zM21 14v.01M14 21v.01M18 18h3v3h-3z" /></>,
-  camera: <><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" /><circle cx="12" cy="14" r="3.5" /></>,
-  plus: <path d="M12 5v14M5 12h14" />,
-  refresh: <><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4" /></>,
-  logout: <><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h10" /></>,
-  chevR: <path d="M9 5l7 7-7 7" />,
-  chevL: <path d="M15 5l-7 7 7 7" />,
-  eye: <><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
-  zap: <path d="M13 2L4 14h6l-1 8 9-12h-6z" />,
-  award: <><circle cx="12" cy="9" r="6" /><path d="M8.5 14L7 22l5-3 5 3-1.5-8" /></>,
-  menu: <path d="M4 7h16M4 12h16M4 17h16" />,
-  dots: <><circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" /><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none" /></>,
-};
-export function Icon({ name, size = 18, className }: { name: string; size?: number; className?: string }) {
+  barcode: <path d="M3 5v14M7.5 5v14M11 5v14M14.5 5v14M18 5v14M21 5v14" />,
+  camera: <><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" /><circle cx="12" cy="13" r="3" /></>,
+  image: <><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" /></>,
+  mic: <><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3" /></>,
+  file: <><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8" /></>,
+  pencil: <><path d="M21.17 6.83a2.83 2.83 0 1 0-4-4L3.83 16.17a2 2 0 0 0-.5 1.08L2.5 21.5l4.25-.83a2 2 0 0 0 1.08-.5z" /><path d="m15 5 4 4" /></>,
+  keyboard: <><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6" /></>,
+  check: <path d="M20 6 9 17l-5-5" />,
+  checkCircle: <><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></>,
+  x: <path d="M18 6 6 18M6 6l12 12" />,
+  xCircle: <><circle cx="12" cy="12" r="10" /><path d="m15 9-6 6M9 9l6 6" /></>,
+  alertTriangle: <><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></>,
+  clock: <><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></>,
+  eye: <><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0" /><circle cx="12" cy="12" r="3" /></>,
+  eyeOff: <><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10.3 6.5 10.3 7a13.16 13.16 0 0 1-3.2 3.5M6.61 6.61A13.53 13.53 0 0 0 1.7 12c.3.5 3.3 7 10.3 7 1.5 0 2.8-.3 4-.8M9.88 9.88a3 3 0 1 0 4.24 4.24" /><path d="m2 2 20 20" /></>,
+  lock: <><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></>,
+  analytics: <path d="M3 3v18h18M18 17V9M13 17V5M8 17v-3" />,
+  intelligence: <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />,
+  handover: <path d="m16 3 4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16" />,
+  change4m: <><circle cx="5" cy="6" r="3" /><circle cx="19" cy="18" r="3" /><path d="M12 6h5a2 2 0 0 1 2 2v7M12 18H7a2 2 0 0 1-2-2V9" /></>,
+  report: <><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4M8 13h2M14 13h2M8 17h2M14 17h2" /></>,
+  audit: <><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M4.26 19.1A2 2 0 0 0 6 20h6.5M6 2h8l6 6v3.5M14.5 21.5a4.5 4.5 0 1 1 5.5-5.5" /><path d="M17.5 13.5V16l2 1" /></>,
+  users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></>,
+  wifiOff: <><path d="m2 2 20 20M8.5 16.5a5 5 0 0 1 7 0M2 8.82a15 15 0 0 1 4.17-2.65M10.66 5c4.01-.36 8.14.9 11.34 3.76M16.85 11.25a10 10 0 0 1 2.22 1.68M5 13a10 10 0 0 1 5.24-2.76" /><path d="M12 20h.01" /></>,
+  sync: <><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></>,
+  upload: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></>,
+  download: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></>,
+  copy: <><rect x="8" y="8" width="14" height="14" rx="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></>,
+  plus: <path d="M5 12h14M12 5v14" />,
+  sliders: <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4" />,
+  send: <><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></>,
+  arrowUpRight: <path d="M7 7h10v10M7 17 17 7" />,
+  arrowRight: <path d="M5 12h14M12 5l7 7-7 7" />,
+  arrowLeft: <path d="M19 12H5M12 19l-7-7 7-7" />,
+  arrowUp: <path d="M12 19V5M5 12l7-7 7 7" />,
+  arrowDown: <path d="M12 5v14M19 12l-7 7-7-7" />,
+  chevronRight: <path d="m9 18 6-6-6-6" />,
+  chevronLeft: <path d="m15 18-6-6 6-6" />,
+  moreVertical: <><circle cx="12" cy="12" r="1" fill="currentColor" /><circle cx="12" cy="5" r="1" fill="currentColor" /><circle cx="12" cy="19" r="1" fill="currentColor" /></>,
+} satisfies Record<string, ReactNode>;
+export type IconName = keyof typeof PATHS;
+export const ICON_NAMES = Object.keys(PATHS) as IconName[];
+/** Optical stroke hierarchy: micro and hero sizes run slightly lighter
+ * so 14px and 40px renders carry the same visual weight. */
+export function iconStrokeWidth(size: number): number {
+  return size <= 16 || size >= 28 ? 1.6 : 1.75;
+}
+export function Icon({ name, size = 18, className }: { name: IconName | string; size?: number; className?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-      strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">{PATHS[name] ?? PATHS.grid}</svg>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth={iconStrokeWidth(size)} strokeLinecap="round" strokeLinejoin="round"
+      className={className} aria-hidden="true" focusable="false" data-icon={name}>
+      {PATHS[name as IconName] ?? PATHS.dashboard}
+    </svg>
+  );
+}
+/** Distinct production-area glyph: backend code first, then name.
+ * Moulding = custom press, Assembly = workflow, Firewall = shield-check,
+ * anything else = neutral building (never a repeated factory). */
+export function areaIcon(area: { code?: string | null; name?: string | null }): IconName {
+  const key = `${area.code ?? ''} ${area.name ?? ''}`.toLowerCase();
+  if (/mld|mould|mold/.test(key)) return 'moulding';
+  if (/asm|assembl|online/.test(key)) return 'assembly';
+  if (/fwl|firewall/.test(key)) return 'firewall';
+  return 'area';
+}
+/** Calm tonal rounded-square container (36-40px, r=10-12px). Colour comes
+ * from CSS tokens so daylight inverts the tile, never the semantics. */
+export function IconTile({ name, size = 38, iconSize = 20, className }: {
+  name: IconName | string; size?: number; iconSize?: number; className?: string;
+}) {
+  return (
+    <span className={`icon-tile ${className ?? ''}`} style={{ width: size, height: size }} aria-hidden="true">
+      <Icon name={name} size={iconSize} />
+    </span>
   );
 }
 export function Logo({ size = 38 }: { size?: number }) {
-  // Obsidian Lime: acid-lime tile, black shield + check.
+  // Brand tile is one of only two solid acid-lime surfaces allowed.
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
       <rect width="32" height="32" rx="9" fill="#DCFF00" />
@@ -72,7 +140,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} className={`toast toast-${t.kind}`} role={t.kind === 'error' ? 'alert' : undefined}>
-            <Icon name={t.kind === 'success' ? 'check' : t.kind === 'error' ? 'alert' : 'bell'} size={16} />
+            <Icon name={t.kind === 'success' ? 'check' : t.kind === 'error' ? 'alertTriangle' : 'alerts'} size={16} />
             <span>{t.text}</span>
           </div>
         ))}
@@ -121,14 +189,14 @@ const STATUS_META: Record<string, { label: string; cls: string; icon: string }> 
   REJECTED: { label: 'Rejected', cls: 'ng', icon: 'x' },
   UNDER_REVIEW: { label: 'Under Review', cls: 'warn', icon: 'eye' },
   PENDING: { label: 'Pending', cls: 'warn', icon: 'clock' },
-  SUBMITTED: { label: 'Submitted', cls: 'info', icon: 'zap' },
-  DRAFT: { label: 'Draft', cls: 'muted', icon: 'clipboard' },
+  SUBMITTED: { label: 'Submitted', cls: 'info', icon: 'send' },
+  DRAFT: { label: 'Draft', cls: 'muted', icon: 'clipboardList' },
   CLOSED: { label: 'Closed', cls: 'muted', icon: 'check' },
   PUBLISHED: { label: 'Published', cls: 'ok', icon: 'check' },
   RETIRED: { label: 'Retired', cls: 'muted', icon: 'x' },
   COMPLETED: { label: 'Completed', cls: 'ok', icon: 'check' },
-  FAILED: { label: 'Failed', cls: 'ng', icon: 'alert' },
-  RUNNING: { label: 'Running', cls: 'info', icon: 'refresh' },
+  FAILED: { label: 'Failed', cls: 'ng', icon: 'alertTriangle' },
+  RUNNING: { label: 'Running', cls: 'info', icon: 'sync' },
   QUEUED: { label: 'Queued', cls: 'warn', icon: 'clock' },
 };
 /** Backend enum -> Title Case label ("UNDER_INSPECTION" -> "Under
@@ -159,7 +227,7 @@ export function SkeletonRows({ rows = 6 }: { rows?: number }) {
 export function SkeletonCards({ cards = 4 }: { cards?: number }) {
   return <div className="kpi-grid" role="status" aria-busy="true" aria-label="Loading">{Array.from({ length: cards }).map((_, i) => <div key={i} className="skeleton-card" style={{ animationDelay: `${i * 70}ms` }} />)}</div>;
 }
-export function EmptyState({ icon = 'clipboard', title, hint, action }: { icon?: string; title: string; hint?: string; action?: ReactNode }) {
+export function EmptyState({ icon = 'clipboardList', title, hint, action }: { icon?: string; title: string; hint?: string; action?: ReactNode }) {
   return (
     <div className="empty">
       <div className="empty-icon"><Icon name={icon} size={30} /></div>
@@ -170,9 +238,9 @@ export function EmptyState({ icon = 'clipboard', title, hint, action }: { icon?:
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
     <div className="empty empty-error" role="alert">
-      <div className="empty-icon"><Icon name="alert" size={30} /></div>
+      <div className="empty-icon"><Icon name="alertTriangle" size={30} /></div>
       <h3>Couldn’t load this</h3><p>{errText(error)}</p>
-      <button type="button" className="btn btn-primary" onClick={onRetry}><Icon name="refresh" size={15} /> Retry</button>
+      <button type="button" className="btn btn-primary" onClick={onRetry}><Icon name="sync" size={15} /> Retry</button>
     </div>
   );
 }

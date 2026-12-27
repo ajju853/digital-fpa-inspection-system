@@ -32,7 +32,7 @@ describe('tab clearance + headers', () => {
       expect(read(f)).toContain('paddingBottom: 120');
     }
     expect(read('app/(tabs)/profile.tsx')).toContain('paddingBottom: 120');
-    expect(read('app/scan-qr.tsx')).toContain('paddingBottom: 115');
+    expect(read('app/(tabs)/scan.tsx')).toContain('paddingBottom: 115');
   });
   it('checklist/settings/areas/grades/alerts use safe-area back header', () => {
     for (const f of ['app/checklist.tsx', 'app/settings.tsx', 'app/areas.tsx', 'app/grades.tsx', 'app/alerts.tsx']) {
@@ -48,7 +48,7 @@ describe('scanner / voice / language', () => {
     const s = read('src/components/scanner.tsx');
     expect(s).toContain("Platform.OS !== 'web' && !showManual");
     expect(s).toContain('manualFooter');
-    expect(read('app/scan-qr.tsx')).toContain('manualFooter=');
+    expect(read('app/(tabs)/scan.tsx')).toContain('manualFooter=');
   });
   it('language switchers labelled + lime highlight; voice record initial', () => {
     expect(read('src/components/LanguageSelector.tsx')).toContain('भाषा');

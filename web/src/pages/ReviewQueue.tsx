@@ -51,7 +51,7 @@ export default function ReviewQueue() {
           <button type="button" aria-pressed={filter === 'REJECTED'} className={`chip ${filter === 'REJECTED' ? 'active' : ''}`} onClick={() => setFilter('REJECTED')}>Rejected · {counts ? counts.rejected : '…'}</button>
           <button type="button" aria-pressed={filter === 'UNDER_REVIEW'} className={`chip ${filter === 'UNDER_REVIEW' ? 'active' : ''}`} onClick={() => setFilter('UNDER_REVIEW')}>Under Review · {counts ? counts.review : '…'}</button>
         </div>
-        <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => { q.refetch(); countsQ.refetch(); }}><Icon name="refresh" size={15} /> Refresh</button>
+        <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => { q.refetch(); countsQ.refetch(); }}><Icon name="sync" size={15} /> Refresh</button>
       </div>
       <div className="toolbar">
         <label className="small muted" htmlFor="review-area-filter" style={{ fontWeight: 650 }}>Area</label>
@@ -89,26 +89,26 @@ export default function ReviewQueue() {
       {q.isLoading ? <SkeletonRows rows={6} />
         : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
         : rows.length === 0
-          ? <EmptyState icon="shield" title={filtering ? 'No matches on this page' : 'Queue clear — excellent'}
+          ? <EmptyState icon="review" title={filtering ? 'No matches on this page' : 'Queue clear — excellent'}
               hint={filtering ? 'No queued inspection matches these filters. Clear them or check the next page.' : 'No inspection is waiting on a quality decision. New rejections and review requests land here automatically.'}
               action={filtering ? <button type="button" className="btn" onClick={() => { setFilter('ALL'); setAreaId(''); setMachineId(''); setSearch(''); }}><Icon name="x" size={14} /> Clear filters</button> : undefined} />
           : (
-            <div className="table-wrap"><table>
+            <div className="table-wrap"><table style={{ minWidth: 880 }}>
               <thead><tr><th>Reference</th><th>Machine</th><th>Part</th><th>Inspector</th><th>Status</th><th>Waiting</th><th>Submitted</th><th aria-label="Action" /></tr></thead>
               <tbody>
                 {rows.map((r) => {
                   const ageH = r.submitted_at ? (Date.now() - new Date(r.submitted_at).getTime()) / 3600_000 : null;
                   return (
                     <tr key={r.id} className="clickable" onClick={() => navigate(`/inspections/${r.id}`, { state: { from: '/reviews' } })}>
-                      <td className="td-main mono">{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</td>
+                      <td className="td-main mono" style={{ minWidth: 220 }}>{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</td>
                       <td className="mono" style={{ fontWeight: 650 }}>{r.machine?.code ?? '—'}</td>
-                      <td className="mono">{r.part?.part_number ?? '—'}{r.part ? <span className="tag">Rev {r.part.revision_code}</span> : null}</td>
-                      <td title={r.inspector?.full_name ?? undefined}>{r.inspector?.full_name ?? '—'}</td>
+                      <td className="mono" style={{ minWidth: 200 }}>{r.part?.part_number ?? '—'}{r.part ? <span className="tag">Rev {r.part.revision_code}</span> : null}</td>
+                      <td style={{ minWidth: 150 }} title={r.inspector?.full_name ?? undefined}>{r.inspector?.full_name ?? '—'}</td>
                       <td><StatusPill status={r.status} /></td>
                       <td><span className={`pill ${ageH !== null && ageH > 8 ? 'pill-warn' : 'pill-muted'}`} title="Waiting time">
                         <Icon name="clock" size={12} />{ageLabel(ageH)}</span></td>
                       <td className="muted">{fmtDate(r.submitted_at ?? r.created_at)}</td>
-                      <td><button type="button" className="btn btn-sm btn-primary"
+                      <td><button type="button" className="btn btn-sm btn-white"
                         aria-label={`Review inspection ${inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}`}
                         onClick={(e) => { e.stopPropagation(); navigate(`/inspections/${r.id}`, { state: { from: '/reviews' } }); }}>Review</button></td>
                     </tr>
@@ -121,11 +121,11 @@ export default function ReviewQueue() {
         <span>Page {cursors.length}{q.data?.has_more ? ' · more waiting beyond this page' : ''}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
           <button type="button" className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
-            <Icon name="chevL" size={14} /> Previous
+            <Icon name="chevronLeft" size={14} /> Previous
           </button>
           <button type="button" className="btn btn-sm" disabled={!q.data?.has_more}
             onClick={() => q.data?.next_cursor && setCursors((c) => [...c, q.data!.next_cursor])}>
-            Next <Icon name="chevR" size={14} />
+            Next <Icon name="chevronRight" size={14} />
           </button>
         </span>
       </div>}

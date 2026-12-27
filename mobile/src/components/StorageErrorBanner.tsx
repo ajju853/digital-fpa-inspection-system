@@ -21,7 +21,7 @@ export function StorageErrorBanner() {
         backgroundColor: C.ngBg, borderBottomWidth: 1, borderBottomColor: '#FECDCA',
         paddingHorizontal: S.md, paddingVertical: 10,
       }}>
-      <Icon name="alert" size={18} color={C.ngDark} />
+      <Icon name="alertTriangle" size={18} color={C.ngDark} />
       <Text style={{ color: C.ngDark, fontWeight: '700', fontSize: 13, lineHeight: 18, flex: 1 }}>
         {`Not saved on this device: ${storageError}`}
       </Text>

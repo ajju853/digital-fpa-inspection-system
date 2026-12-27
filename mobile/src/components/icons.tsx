@@ -1,8 +1,19 @@
 /**
- * Custom SVG stroke icon set (24×24 grid, 1.8 stroke, round caps/joins).
- * Replaces every emoji/glyph icon in the app. No icon font, no emoji.
- * Default colour is C.text (white on obsidian); on a lime fill pass
- * C.onPrimary (black) — lime only ever carries black glyphs.
+ * Unified professional icon system (Digital FPA Iconography v1.0).
+ *
+ * One monoline family for the whole mobile app: 24x24 viewBox, 2px live
+ * inset, stroke 1.75, round caps/joins, geometry on the canonical Lucide
+ * (MIT) spec — zero new dependencies, the existing <Icon name="..." />
+ * wrapper and decorative a11y props (DEF-013) are preserved. The only
+ * custom glyph is `moulding` (press platens + tie-bars + mold cavity);
+ * every other key is the Lucide metaphor named in the spec, so a glyph
+ * has exactly one job (no factory building for areas/machines/TV, no
+ * medal for gauges, no bolt for intelligence, no raw check/warning
+ * Unicode glyphs anywhere in the UI).
+ *
+ * Acid-Lime is an action accent, never icon wallpaper: glyphs render in
+ * the caller's colour (neutral #A6ABA6 on dark tonal tiles by default
+ * via IconTile; black only on a lime fill).
  */
 import React from 'react';
 import { Platform } from 'react-native';
@@ -15,88 +26,256 @@ type Shape =
   | { c: [number, number, number] }
   | { r: [number, number, number, number, number] };
 
+/** The one optical stroke for the whole family (spec: 18-24px -> 1.75). */
+export const ICON_STROKE_WIDTH = 1.75;
+
+// ShieldCheck geometry is shared by exactly two semantic owners:
+// `review` (Quality Review queue) and `firewall` (final protection
+// gate) — plus the brand mark (`shieldCheck`) on splash/login.
+const SHIELD_CHECK: readonly Shape[] = [
+  { d: 'M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z' },
+  { d: 'm9 12 2 2 4-4' },
+];
+
 const ICONS = {
-  home: [{ d: 'M3.5 10.8 12 3.5l8.5 7.3' }, { d: 'M5.5 9.3V20a.8.8 0 0 0 .8.8h11.4a.8.8 0 0 0 .8-.8V9.3' }, { d: 'M9.8 20.8v-5.6h4.4v5.6' }],
-  list: [{ d: 'M8.5 6H21M8.5 12H21M8.5 18H21' }, { c: [4, 6, 1] }, { c: [4, 12, 1] }, { c: [4, 18, 1] }],
-  history: [{ d: 'M3.6 12a8.4 8.4 0 1 1 2.4 5.9' }, { d: 'M3.2 8.2v4h4' }, { d: 'M12 8v4.2l3 1.8' }],
-  clock: [{ c: [12, 12, 8.6] }, { d: 'M12 7.2V12l3.2 2' }],
-  bell: [{ d: 'M18 15.8v-4.6a6 6 0 1 0-12 0v4.6L4.6 19h14.8L18 15.8Z' }, { d: 'M10.2 21a2 2 0 0 0 3.6 0' }],
-  user: [{ c: [12, 8, 3.8] }, { d: 'M4.8 20.6a7.4 7.4 0 0 1 14.4 0' }],
-  qr: [
-    { r: [3.2, 3.2, 7, 7, 1.6] }, { r: [13.8, 3.2, 7, 7, 1.6] }, { r: [3.2, 13.8, 7, 7, 1.6] },
-    { d: 'M6.7 6.7h.01M17.3 6.7h.01M6.7 17.3h.01' },
-    { d: 'M13.8 13.8h3.2v3.2h-3.2zM20.8 13.8v.01M13.8 20.8h.01M17.4 17.4h3.4v3.4h-3.4z' },
+  // --- Navigation -----------------------------------------------------
+  dashboard: [ // LayoutGrid
+    { r: [3, 3, 7, 7, 1] }, { r: [14, 3, 7, 7, 1] },
+    { r: [14, 14, 7, 7, 1] }, { r: [3, 14, 7, 7, 1] },
   ],
-  barcode: [{ d: 'M4 5v14M7.6 5v14M10.6 5v14M14.4 5v14M17.4 5v14M20.4 5v14' }],
-  camera: [
-    { d: 'M4 8h2.6l1.9-2.6h7L17.4 8H20a1.4 1.4 0 0 1 1.4 1.4v8.4A1.4 1.4 0 0 1 20 19.2H4a1.4 1.4 0 0 1-1.4-1.4V9.4A1.4 1.4 0 0 1 4 8Z' },
-    { c: [12, 13.4, 3.4] },
+  home: [ // Home
+    { d: 'M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8' },
+    { d: 'M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' },
   ],
-  check: [{ d: 'M4.5 12.6 9.8 17.8 19.5 6.6' }],
-  checkCircle: [{ c: [12, 12, 8.6] }, { d: 'm8.4 12.4 2.5 2.5 4.7-5.2' }],
-  x: [{ d: 'M6 6l12 12M18 6 6 18' }],
-  xCircle: [{ c: [12, 12, 8.6] }, { d: 'm9.4 9.4 5.2 5.2M14.6 9.4l-5.2 5.2' }],
-  circle: [{ c: [12, 12, 8.6] }],
-  factory: [{ d: 'M3 20.8V10.4l6 3.8v-3.8l6 3.8V5.6h6v15.2' }, { d: 'M3 20.8h18' }, { d: 'M7.2 17.4h.01M12 17.4h.01M16.8 17.4h.01' }],
-  shield: [{ d: 'M12 3.2 19 5.7v5.2c0 4.7-2.9 8-7 9.9-4.1-1.9-7-5.2-7-9.9V5.7L12 3.2Z' }],
-  shieldCheck: [
-    { d: 'M12 3.2 19 5.7v5.2c0 4.7-2.9 8-7 9.9-4.1-1.9-7-5.2-7-9.9V5.7L12 3.2Z' },
-    { d: 'm9.2 11.6 2 2 3.8-4.2' },
+  history: [ // History
+    { d: 'M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8' },
+    { d: 'M3 3v5h5' }, { d: 'M12 7v5l4 2' },
   ],
-  chevronRight: [{ d: 'm9 5 7 7-7 7' }],
-  chevronLeft: [{ d: 'm15 5-7 7 7 7' }],
-  // Proper cog (toothed outline + hub) — the old circle-and-spokes read
-  // as a sun/brightness icon at small sizes.
-  gear: [
+  review: SHIELD_CHECK, // ShieldCheck — Quality Review queue
+  inspections: [ // ClipboardCheck — inspections register
+    { r: [8, 2, 8, 4, 1] },
+    { d: 'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2' },
+    { d: 'm9 14 2 2 4-4' },
+  ],
+  tv: [ // Monitor — Shop Floor TV wallboard (never a factory)
+    { r: [2, 3, 20, 14, 2] }, { d: 'M8 21h8M12 17v4' },
+  ],
+  alerts: [ // Bell
+    { d: 'M10.268 21a2 2 0 0 0 3.464 0' },
+    { d: 'M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326' },
+  ],
+  profile: [ // User
+    { d: 'M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2' }, { c: [12, 7, 4] },
+  ],
+  settings: [ // Settings cog (toothed outline + hub)
     { c: [12, 12, 3] },
     { d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z' },
   ],
-  wifiOff: [
-    { d: 'M2.8 9.2a14.5 14.5 0 0 1 4.8-3.1M21.2 9.2a14.5 14.5 0 0 0-8.3-3.8' },
-    { d: 'M5.6 12.8a10 10 0 0 1 3.2-1.9M12.2 12c2.3 0 4.5.9 6.2 2.4' },
-    { d: 'M8.8 16.2a5 5 0 0 1 6.4 0' }, { c: [12, 19.6, 0.9] }, { d: 'M3.2 3.2l17.6 17.6' },
+  search: [{ c: [11, 11, 8] }, { d: 'm21 21-4.3-4.3' }],
+  menu: [{ d: 'M4 6h16M4 12h16M4 18h16' }],
+  logout: [ // LogOut
+    { d: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4' },
+    { d: 'm16 17 5-5-5-5M21 12H9' },
   ],
-  file: [{ d: 'M6 3h7.4L18.6 8.2V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z' }, { d: 'M13.2 3v5.4h5.4' }, { d: 'M8.6 13h6.8M8.6 16.6h4.4' }],
-  alert: [{ d: 'M12 3.8 21.6 20a.7.7 0 0 1-.6 1H3a.7.7 0 0 1-.6-1L12 3.8Z' }, { d: 'M12 10v4.4' }, { c: [12, 17.4, 0.9] }],
-  layers: [{ d: 'm12 3.2 8.8 4.8L12 12.8 3.2 8 12 3.2Z' }, { d: 'm3.6 12.8 8.4 4.6 8.4-4.6' }, { d: 'm3.6 16.8 8.4 4.6 8.4-4.6' }],
-  search: [{ c: [11, 11, 6.8] }, { d: 'm20.4 20.4-4.3-4.3' }],
-  arrowLeft: [{ d: 'M20 12H4.4M10.2 5.8 4 12l6.2 6.2' }],
-  arrowRight: [{ d: 'M4 12h15.6M13.8 5.8 20 12l-6.2 6.2' }],
-  arrowUpRight: [{ d: 'M6 18 18 6M9.5 6H18v8.5' }],
-  lock: [{ r: [5, 10.8, 14, 9.6, 2] }, { d: 'M8.2 10.8V8a3.8 3.8 0 0 1 7.6 0v2.8' }, { c: [12, 15.6, 1.1] }],
-  image: [{ r: [3.2, 5, 17.6, 14, 2] }, { c: [8.6, 10, 1.7] }, { d: 'm20.8 15.6-4.8-4.8-8.4 8.2' }],
-  sync: [{ d: 'M20.2 12a8.2 8.2 0 1 1-2.4-5.8' }, { d: 'M20.4 3.4v4.2h-4.2' }],
-  eye: [{ d: 'M2.6 12S6 5.6 12 5.6 21.4 12 21.4 12 18 18.4 12 18.4 2.6 12 2.6 12Z' }, { c: [12, 12, 3] }],
-  eyeOff: [
-    { d: 'M4 4l16 16' },
-    { d: 'M9.9 6.2A9.6 9.6 0 0 1 12 6c6 0 9.4 6 9.4 6a17.4 17.4 0 0 1-3 3.6M6.1 8.4A16.8 16.8 0 0 0 2.6 12S6 18 12 18c1.2 0 2.3-.3 3.3-.7' },
+
+  // --- Manufacturing zones & master data ------------------------------
+  moulding: [ // CUSTOM press: platens, dual tie-bars, center mold cavity
+    { r: [3, 3, 18, 3.5, 1] }, // top (fixed) platen
+    { r: [3, 17.5, 18, 3.5, 1] }, // bottom (moving) platen / base
+    { d: 'M6.5 6.5v11M17.5 6.5v11' }, // tie-bars
+    { d: 'M12 6.5v2.5' }, // ram
+    { r: [9, 9.5, 6, 5, 1] }, // mold cavity
+  ],
+  assembly: [ // Workflow — linked station blocks, online sequence
+    { r: [3, 3, 6, 6, 1] }, { r: [15, 15, 6, 6, 1] },
+    { d: 'M9 6h3a2 2 0 0 1 2 2v7' },
+    { d: 'M15 18h-3a2 2 0 0 1-2-2V9' },
+  ],
+  firewall: SHIELD_CHECK, // ShieldCheck — final customer-protection gate
+  machine: [ // Cpu — 41 machines are equipment, not buildings
+    { r: [6, 6, 12, 12, 2] }, { r: [10, 10, 4, 4, 1] },
+    { d: 'M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4' },
+  ],
+  part: [ // Box — parts & bill of materials
+    { d: 'M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z' },
+    { d: 'm3.3 7 8.7 5 8.7-5' }, { d: 'M12 22V12' },
+  ],
+  gauge: [ // Gauge — dial instrument (never a ribbon medal)
+    { d: 'm12 14 4-4' }, { d: 'M3.34 19a10 10 0 1 1 17.32 0' },
+  ],
+  goldenSample: [ // ScanEye — visual reference (camera is for capture)
+    { d: 'M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2' },
+    { d: 'M7 12s2.5-3.5 5-3.5S17 12 17 12s-2.5 3.5-5 3.5S7 12 7 12Z' },
+    { d: 'M12 12h.01' },
+  ],
+  template: [ // ListChecks — templates & 20 checkpoints
+    { d: 'M3 17l2 2 4-4M3 7l2 2 4-4' }, { d: 'M13 6h8M13 12h8M13 18h8' },
+  ],
+  grade: [ // Layers — surface grades A / B / C strata
+    { d: 'm12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z' },
+    { d: 'm22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65' },
+    { d: 'm22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65' },
+  ],
+  qr: [ // QrCode
+    { r: [3, 3, 7, 7, 1] }, { r: [14, 3, 7, 7, 1] }, { r: [3, 14, 7, 7, 1] },
+    { d: 'M14 14h3v3h-3zM21 14v.01M14 21v.01M17 17h4v4h-4z' },
+    { d: 'M6.5 6.5h.01M17.5 6.5h.01M6.5 17.5h.01' },
+  ],
+  barcode: [ // ScanBarcode — INT / EXT / BIN capture points
+    { d: 'M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2' },
+    { d: 'M7 7v10M10.5 7v10M14 7v10M17 7v10' },
+  ],
+  area: [ // Building2 — neutral all-areas / plant fallback
+    { d: 'M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z' },
+    { d: 'M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2' },
+    { d: 'M9 6h.01M12 6h.01M15 6h.01M9 10h.01M12 10h.01M15 10h.01M9 14h.01M12 14h.01M15 14h.01M10 22v-4h4v4' },
+  ],
+
+  // --- Evidence, status & actions -------------------------------------
+  camera: [
+    { d: 'M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z' },
+    { c: [12, 13, 3] },
+  ],
+  image: [
+    { r: [3, 3, 18, 18, 2] }, { c: [9, 9, 2] },
+    { d: 'm21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21' },
+  ],
+  mic: [
+    { d: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z' },
+    { d: 'M19 10v2a7 7 0 0 1-14 0v-2M12 19v3' },
+  ],
+  file: [ // FileText
+    { d: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z' },
+    { d: 'M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8' },
+  ],
+  pencil: [
+    { d: 'M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z' },
+    { d: 'm15 5 4 4' },
+  ],
+  clipboard: [ // ClipboardList — drafts / checklist empty state
+    { r: [8, 2, 8, 4, 1] },
+    { d: 'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2' },
+    { d: 'M12 11h4M12 16h4M8 11h.01M8 16h.01' },
   ],
   keyboard: [
-    { r: [2.6, 6.2, 18.8, 11.6, 2] },
-    { d: 'M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 13.6h.01M18 13.6h.01M9.4 13.6h5.2' },
+    { r: [2, 6, 20, 12, 2] },
+    { d: 'M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6' },
   ],
-  clipboard: [
-    { r: [5.2, 4.6, 13.6, 16.8, 2] },
-    { d: 'M9.4 4.6V3.4A1.2 1.2 0 0 1 10.6 2.2h2.8a1.2 1.2 0 0 1 1.2 1.2v1.2' },
-    { d: 'M9 11.4h6M9 15.2h4' },
+  check: [{ d: 'M20 6 9 17l-5-5' }],
+  checkCircle: [ // CircleCheck
+    { c: [12, 12, 10] }, { d: 'm9 12 2 2 4-4' },
   ],
-  send: [{ d: 'M21 3.4 10.6 13.8' }, { d: 'M21 3.4l-6.7 17.2-3.7-7.4L3.2 9.5 21 3.4Z' }],
-  sliders: [{ d: 'M4 7.2h8.6M17.4 7.2H20M4 16.8h2.6M11.4 16.8H20' }, { c: [15, 7.2, 2.1] }, { c: [9, 16.8, 2.1] }],
-  box: [{ d: 'M12 3.2 20 7.6v8.8L12 20.8 4 16.4V7.6L12 3.2Z' }, { d: 'M4.2 7.8 12 12l7.8-4.2M12 12v8.6' }],
-  server: [{ r: [3.6, 4, 16.8, 6.4, 1.8] }, { r: [3.6, 13.6, 16.8, 6.4, 1.8] }, { d: 'M6.8 7.2h.01M6.8 16.8h.01' }],
-  logout: [{ d: 'M14.5 4h3A1.7 1.7 0 0 1 19.2 5.7v12.6a1.7 1.7 0 0 1-1.7 1.7h-3' }, { d: 'M10.4 8.2 6.6 12l3.8 3.8M6.8 12h10' }],
-  star: [{ d: 'm12 3.6 2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8L12 3.6Z' }],
-  pencil: [{ d: 'M4.5 19.5 5.6 15.9 16.8 4.7a2.1 2.1 0 0 1 3 3L8.6 18.9 4.5 19.5Z' }, { d: 'm14.8 6.7 3 3' }],
-  mic: [
-    { r: [9, 3, 6, 11, 3] },
-    { d: 'M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7' },
+  x: [{ d: 'M18 6 6 18M6 6l12 12' }],
+  xCircle: [ // CircleX
+    { c: [12, 12, 10] }, { d: 'm15 9-6 6M9 9l6 6' },
   ],
+  alertTriangle: [ // AlertTriangle — replaces every raw warning glyph
+    { d: 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3' },
+    { d: 'M12 9v4M12 17h.01' },
+  ],
+  clock: [{ c: [12, 12, 10] }, { d: 'M12 6v6l4 2' }],
+  eye: [
+    { d: 'M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0' },
+    { c: [12, 12, 3] },
+  ],
+  eyeOff: [
+    { d: 'M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143' },
+    { d: 'm2 2 20 20' },
+  ],
+  lock: [
+    { r: [3, 11, 18, 11, 2] }, { d: 'M7 11V7a5 5 0 0 1 10 0v4' },
+  ],
+  circle: [{ c: [12, 12, 10] }],
+  shieldCheck: SHIELD_CHECK, // brand mark only (splash / login)
+
+  // --- Intelligence, reports & sync -----------------------------------
+  analytics: [ // BarChart3 — KPIs & defect trends
+    { d: 'M3 3v16a2 2 0 0 0 2 2h16' }, { d: 'M18 17V9M13 17V5M8 17v-3' },
+  ],
+  intelligence: [ // Activity — live quality signals (never a bolt)
+    { d: 'M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2' },
+  ],
+  handover: [ // ArrowLeftRight — shift handover A/B/C (never send)
+    { d: 'M8 3 4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4' },
+  ],
+  change4m: [ // GitCompareArrows — 4M change trigger (never clipboard)
+    { c: [5, 6, 3] }, { c: [19, 18, 3] },
+    { d: 'M5 9v6a3 3 0 0 0 3 3h8' }, { d: 'm13 15 3 3-3 3' },
+    { d: 'M19 15V9a3 3 0 0 0-3-3H8' }, { d: 'm11 9-3-3 3-3' },
+  ],
+  report: [ // FileSpreadsheet — reports / Excel / PDF exports
+    { d: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z' },
+    { d: 'M14 2v4a2 2 0 0 0 2 2h4M8 13h8M8 17h8M12 13v8' },
+  ],
+  audit: [ // FileClock — audit logs & immutable timeline
+    { d: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h9' },
+    { d: 'M14 2v4a2 2 0 0 0 2 2h4' },
+    { c: [16, 16, 6] }, { d: 'M16 13v3l2 1' },
+  ],
+  users: [
+    { d: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2' }, { c: [9, 7, 4] },
+    { d: 'M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75' },
+  ],
+  wifiOff: [
+    { d: 'M2 2l20 20M8.5 16.5a5 5 0 0 1 7 0M2 8.82a15 15 0 0 1 4.17-2.65M10.66 5c4.01-.36 8.14.9 11.34 3.76M16.85 11.25a10 10 0 0 1 2.22 1.68M5 13a10 10 0 0 1 5.24-2.76' },
+    { d: 'M12 20h.01' },
+  ],
+  sync: [ // RefreshCw
+    { d: 'M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8' },
+    { d: 'M21 3v5h-5' },
+    { d: 'M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16' },
+    { d: 'M8 16H3v5' },
+  ],
+  upload: [
+    { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12' },
+  ],
+  download: [
+    { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3' },
+  ],
+  copy: [
+    { r: [8, 8, 14, 14, 2] },
+    { d: 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2' },
+  ],
+  plus: [{ d: 'M5 12h14M12 5v14' }],
+  sliders: [ // SlidersHorizontal
+    { d: 'M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3' },
+    { d: 'M14 2v4M8 10v4M16 18v4' },
+  ],
+  send: [ // submitted / dispatch only
+    { d: 'm22 2-7 20-4-9-9-4Z' }, { d: 'M22 2 11 13' },
+  ],
+  arrowUpRight: [{ d: 'M7 7h10v10M7 17 17 7' }],
+  arrowRight: [{ d: 'M5 12h14M12 5l7 7-7 7' }],
+  arrowLeft: [{ d: 'M19 12H5M12 19l-7-7 7-7' }],
+  chevronRight: [{ d: 'm9 18 6-6-6-6' }],
+  moreVertical: [{ d: 'M12 5h.01M12 12h.01M12 19h.01' }],
 } as const satisfies Record<string, readonly Shape[]>;
 
 export type IconName = keyof typeof ICONS;
 
+/** Every key in the unified registry (shared naming with the web portal). */
+export const ICON_NAMES = Object.keys(ICONS) as IconName[];
+
+/**
+ * Production-area glyph: match the backend code first, then the name
+ * (spec helper). Moulding / Assembly / Firewall each get a distinct
+ * glyph; anything unknown falls back to the neutral `area` building —
+ * never the same cartoon factory repeated across zones.
+ */
+export function areaIcon(
+  area: { code?: string | null; name?: string | null; area_code?: string | null; area_name?: string | null } | string | null | undefined,
+): IconName {
+  const key = (typeof area === 'string'
+    ? area
+    : `${area?.code ?? area?.area_code ?? ''} ${area?.name ?? area?.area_name ?? ''}`).toLowerCase();
+  if (/mld|mould|mold/.test(key)) return 'moulding';
+  if (/asm|assembl|online/.test(key)) return 'assembly';
+  if (/fwl|firewall/.test(key)) return 'firewall';
+  return 'area';
+}
+
 export function Icon({
-  name, size = 24, color = C.text, strokeWidth = 1.8,
+  name, size = 24, color = C.text, strokeWidth = ICON_STROKE_WIDTH,
 }: { name: IconName; size?: number; color?: string; strokeWidth?: number }) {
   const common = {
     stroke: color,

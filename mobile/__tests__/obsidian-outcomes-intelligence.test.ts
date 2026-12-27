@@ -17,11 +17,11 @@ describe('outcomes screens', () => {
     expect(s).toContain('disabled={submitBlocked}');
     expect(s).toContain('<StatusPill');
   });
-  it('submit: lime send squircle, Lock & Submit, real detail counts', () => {
+  it('submit: neutral send squircle, Lock & Submit, real detail counts', () => {
     const s = read('app/submit.tsx');
-    expect(s).toContain('bg={C.primary}');
+    expect(s).toContain('bg={C.surfaceMuted}');
     expect(s).toContain('Lock &amp; Submit?');
-    expect(s).toContain('`${okCount} OK · ${ng.length} NG`');
+    expect(s).toContain("${okCount} OK"); expect(s).toContain("${pendingCount} pending");
     expect(s).toContain('queueSubmit(draft)');
   });
   it('success: lime squircle, server status only, never defaults approved', () => {

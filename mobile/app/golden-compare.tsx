@@ -14,7 +14,7 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Image, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import { CameraView, CameraViewType, useCameraPermissions } from '../src/components/cameraView';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { api, getBase, isNetworkError } from '../src/lib/api';
@@ -25,6 +25,7 @@ import {
   overlayStyle,
 } from '../src/lib/golden';
 import { Card, EmptyState, ErrorBox, GhostButton, PrimaryButton, Screen, Skeleton } from '../src/components/ui';
+import { ImagePlaceholder } from '../src/components/AuthImage';
 import { C, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { formatDateIST } from '../src/lib/dates';
@@ -59,7 +60,7 @@ export default function GoldenCompare() {
   const { draft, setDraft } = useApp();
   const router = useRouter();
   const [perm, requestPerm] = useCameraPermissions();
-  const cam = useRef<CameraView>(null);
+  const cam = useRef<CameraViewType>(null);
   const [samples, setSamples] = useState<GoldenSample[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -103,11 +104,11 @@ export default function GoldenCompare() {
   }, [sample?.id]);
 
   if (!draft) {
-    return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="camera" title="No active inspection"
+    return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="inspections" title="No active inspection"
       actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
   }
   if (!draft.part || !draft.revision) {
-    return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="box" title="Select part and revision first"
+    return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="part" title="Select part and revision first"
       hint="The golden sample is matched to the part number and revision of this inspection."
       actionTitle="Back" onAction={() => router.back()} /></Screen>;
   }
@@ -191,7 +192,7 @@ export default function GoldenCompare() {
           {draft.machine ? ` · ${draft.machine.code || draft.machine.name}` : ''}
         </Text>
         <Card style={{ backgroundColor: C.card }}>
-          <Text style={{ color: C.primary, fontWeight: '800', fontSize: 11, letterSpacing: 1.2 }}>VISUAL AID ONLY</Text>
+          <Text style={{ color: C.amberDark, fontWeight: '800', fontSize: 11, letterSpacing: 1.2 }}>VISUAL AID ONLY</Text>
           <Text style={{ color: C.text, fontWeight: '800', marginTop: 4 }}>Golden sample comparison</Text>
           <Text style={{ color: C.muted, marginTop: 4 }}>
             Align the part with the approved master photo by eye. This does not
@@ -203,7 +204,7 @@ export default function GoldenCompare() {
         {error ? <ErrorBox message={error} onRetry={load} />
           : samples === null ? <Skeleton height={220} />
           : samples.length === 0 ? (
-            <EmptyState icon="image" title="No approved golden sample"
+            <EmptyState icon="goldenSample" title="No approved golden sample"
               hint="Quality has not approved a master photo for this part revision yet. Continue with normal evidence photos."
               actionTitle="Back to camera" onAction={() => router.back()} />
           ) : sample ? (
@@ -240,9 +241,10 @@ export default function GoldenCompare() {
                       <View style={{ alignSelf: 'flex-start', backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
                         <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8 }}>GOLDEN</Text>
                       </View>
-                      {refSource ? <Image source={refSource} resizeMode="contain"
+                      {refSource ? <Image source={refSource} resizeMode="contain" onError={() => setRefSource(null)}
                         accessibilityLabel={`Golden sample — ${sample.view_label} rev ${sample.revision_number}`}
-                        style={{ height: 220, borderRadius: 16, backgroundColor: C.obsidian }} /> : null}
+                        style={{ height: 220, borderRadius: 16, backgroundColor: C.obsidian }} />
+                        : <ImagePlaceholder style={{ height: 220, borderRadius: 16 }} label="Golden photo unavailable" />}
                       <Text style={{ color: C.muted, fontSize: 12, marginTop: 8, lineHeight: 17 }} numberOfLines={2}>
                         Approved master · {sample.view_label} rev {sample.revision_number}
                       </Text>
@@ -316,7 +318,7 @@ export default function GoldenCompare() {
                       <View style={{ alignSelf: 'flex-start', backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
                         <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontWeight: '800', letterSpacing: 0.8 }}>GOLDEN</Text>
                       </View>
-                      <Image source={refSource} resizeMode="contain"
+                      <Image source={refSource} resizeMode="contain" onError={() => setRefSource(null)}
                         accessibilityLabel={`Golden sample — ${sample.view_label} rev ${sample.revision_number}`}
                         style={{ height: 300, borderRadius: 16, backgroundColor: C.obsidian }} />
                     </View>

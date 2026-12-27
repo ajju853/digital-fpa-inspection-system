@@ -84,7 +84,7 @@ export function RepeatDefectWarningPanel({
     <Card style={{ marginBottom: S.md, borderLeftWidth: 5, borderLeftColor: C.amber,
                    backgroundColor: C.amberBg }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
-        <Icon name="alert" size={24} color={C.amberDark} />
+        <Icon name="alertTriangle" size={24} color={C.amberDark} />
         <View style={{ flex: 1 }}>
           <Text style={{ color: C.text, fontWeight: '700', fontSize: 16 }}>
             Previous NG — check carefully

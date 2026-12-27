@@ -35,7 +35,7 @@ export function OkNg({ value, onChange, compact, row, labels }: {
       <Pressable key={v} accessibilityRole="button" accessibilityLabel={v === 'OK' ? (labels?.markOk ?? 'Mark OK') : (labels?.markNg ?? 'Mark NG')}
         accessibilityState={{ selected: s.selected }} onPress={() => onChange(v)}
         style={({ pressed }) => ({
-          flex: row ? undefined : 1, width: row ? 60 : undefined, height: h,
+          flex: row ? undefined : 1, minWidth: 0, width: row ? 60 : undefined, minHeight: h, paddingVertical: 6,
           borderRadius: row ? 999 : 20, alignItems: 'center', justifyContent: 'center',
           flexDirection: row ? 'column' : 'row', gap: row ? 1 : 8,
           // Unselected = charcoal glove pill; selected keeps the solid
@@ -43,11 +43,12 @@ export function OkNg({ value, onChange, compact, row, labels }: {
           backgroundColor: s.selected ? s.backgroundColor : C.surfaceMuted,
           borderWidth: s.selected ? 2 : 1.5, borderColor: s.selected ? s.borderColor : C.border,
           opacity: pressed ? 0.88 : 1, transform: [{ scale: pressed ? 0.97 : 1 }],
-          shadowColor: s.backgroundColor, shadowOpacity: s.selected ? 0.3 : 0, shadowRadius: 12,
+          shadowColor: C.obsidian, shadowOpacity: s.selected ? 0.18 : 0, shadowRadius: 4,
           shadowOffset: { width: 0, height: 5 }, elevation: s.selected ? 4 : 0,
         })}>
-        <Icon name={v === 'OK' ? 'check' : 'x'} size={row ? 17 : compact ? 22 : 26} color={s.selected ? C.onPrimary : C.muted} strokeWidth={2.4} />
-        <Text style={{ color: s.selected ? C.onPrimary : C.muted, fontSize: row ? 14 : 19, fontWeight: '700', letterSpacing: 0.4 }}>
+        <Icon name={v === 'OK' ? 'check' : 'x'} size={row ? 17 : compact ? 22 : 26} color={s.selected ? C.onPrimary : C.muted} />
+        <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7}
+          style={{ color: s.selected ? C.onPrimary : C.muted, fontSize: row ? 14 : 17, fontWeight: '700', letterSpacing: 0.4, flexShrink: 1, textAlign: 'center', lineHeight: row ? 17 : 22, paddingHorizontal: 4 }}>
           {row ? v : v === 'OK' ? (labels?.ok ?? v) : (labels?.ng ?? v)}
         </Text>
       </Pressable>

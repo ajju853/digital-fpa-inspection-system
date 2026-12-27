@@ -21,10 +21,10 @@ export default function Splash() {
         style={{
           width: 96, height: 96, borderRadius: 30, backgroundColor: C.primary,
           alignItems: 'center', justifyContent: 'center',
-          shadowColor: C.primary, shadowOpacity: 0.35, shadowRadius: 24,
+          shadowColor: '#000000', shadowOpacity: 0.22, shadowRadius: 6,
           shadowOffset: { width: 0, height: 10 }, elevation: 8,
         }}>
-        <Icon name="shieldCheck" size={54} color={INK} strokeWidth={2} />
+        <Icon name="shieldCheck" size={54} color={INK} />
       </View>
       <Text accessibilityRole="header"
         style={{ color: C.text, fontSize: 34, fontWeight: '800', letterSpacing: -0.8, marginTop: 28, textAlign: 'center', lineHeight: 40 }}>
@@ -40,10 +40,10 @@ export default function Splash() {
         <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: C.border }} />
       </View>
       <View style={{
-        marginTop: 28, borderWidth: 1, borderColor: C.primary, borderRadius: 999,
+        marginTop: 28, borderWidth: 1, borderColor: C.hairline, borderRadius: 999,
         paddingHorizontal: 14, paddingVertical: 6,
       }}>
-        <Text maxFontSizeMultiplier={1.3} style={{ color: C.primary, fontSize: 12, fontWeight: '800', letterSpacing: 0.6 }}>
+        <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 12, fontWeight: '800', letterSpacing: 0.6 }}>
           v1.0 · IST Plant Mode
         </Text>
       </View>

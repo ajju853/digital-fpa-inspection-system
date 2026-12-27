@@ -43,3 +43,10 @@ export async function fetchAllPages<T extends { id: string }>(
   }
   return out;
 }
+
+/** Merge a cursor page into already-shown rows: appends only ids not
+ * already present (rows can shift between pages), preserving order. */
+export function mergeCursorPage<T extends { id: string }>(existing: T[], incoming: T[]): T[] {
+  const seen = new Set(existing.map((r) => r.id));
+  return [...existing, ...incoming.filter((r) => r && !seen.has(r.id))];
+}

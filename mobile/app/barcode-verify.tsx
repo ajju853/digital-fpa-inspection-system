@@ -14,7 +14,7 @@ import { safeErrorMessage } from '../src/lib/validate';
 
 export default function BarcodeVerify() {
   const { draft, setDraft } = useApp(); const router = useRouter(); const [busy, setBusy] = useState(false);
-  if (!draft) return <Screen><EmptyState icon="clipboard" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!draft) return <Screen><EmptyState icon="inspections" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
   const allDone = BARCODE_STEPS.every((s) => draft.barcodes.some((b) => b.barcode_type === s.type));
   const proceed = async () => {
     if (!draft.serverId) {
@@ -79,7 +79,7 @@ export default function BarcodeVerify() {
                     flexDirection: 'row', gap: 6,
                     alignItems: 'center', justifyContent: 'center',
                   })}>
-                  <Icon name="pencil" size={17} color={C.onNested} strokeWidth={2} />
+                  <Icon name="pencil" size={17} color={C.onNested} />
                   <Text style={{ color: C.onNested, fontWeight: '800', fontSize: 13.5 }}>Edit</Text>
                 </Pressable>
               </View>
@@ -88,7 +88,7 @@ export default function BarcodeVerify() {
         })}
       </View>
       <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.card, padding: S.md, marginBottom: S.md, flexDirection: 'row', gap: S.sm, alignItems: 'flex-start' }}>
-        <Icon name="shieldCheck" size={19} color={C.primary} />
+        <Icon name="barcode" size={19} color={C.neutralIcon} />
         <Text style={{ color: C.muted, flex: 1, lineHeight: 19 }}>All 3 labels must be captured, then photographed, before the checklist. The server validates duplicates and format on submit.</Text>
       </View>
       <PrimaryButton title="Continue to barcode photos" icon="arrowRight" onPress={proceed} loading={busy} disabled={!allDone} />

@@ -49,8 +49,8 @@ const tapText = async (text, opts = {}) => {
 };
 
 // Login (demo user; first login on a fresh seed forces a password change,
-// handled below by rotating to ChangeMe@124 on the demo backend only)
-const PASSWORDS = [process.env.FPA_PASSWORD || 'ChangeMe@123', 'ChangeMe@124'];
+// handled below by rotating to DemoFpa@2026x on the demo backend only)
+const PASSWORDS = [process.env.FPA_PASSWORD || 'ChangeMe@123', 'DemoFpa@2026x'];
 await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
 await shot('01-login.png');
 let signedIn = false;
@@ -66,8 +66,8 @@ for (const pw of PASSWORDS) {
   if (body.includes('Change your password')) {
     const fields = page.locator('input[type="password"]');
     await fields.nth(0).fill(pw);
-    await fields.nth(1).fill('ChangeMe@124');
-    await fields.nth(2).fill('ChangeMe@124');
+    await fields.nth(1).fill('DemoFpa@2026x');
+    await fields.nth(2).fill('DemoFpa@2026x');
     await page.getByRole('button', { name: 'Change password' }).click({ timeout: 8000 })
       .catch(async () => { await page.getByText('Change password', { exact: true }).last().click(); });
     await page.waitForTimeout(2500);
@@ -94,7 +94,7 @@ await shot('03-areas.png');
 await tapText('Moulding');
 await shot('04-machines.png');
 // QR scanner screen (camera fallback on web)
-await page.goto(`${BASE}/scan-qr`); await page.waitForTimeout(1400);
+await page.goto(`${BASE}/scan`); await page.waitForTimeout(1400);
 await shot('05-scan-qr.png');
 // Full-page goto above loses SPA history; re-enter via Areas -> Moulding.
 await page.goto(`${BASE}/areas`); await page.waitForTimeout(1400);

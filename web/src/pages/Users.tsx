@@ -83,6 +83,7 @@ export default function Users() {
 
   return (
     <>
+      <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
       <PageHead title="Users" sub={manage ? 'Create accounts, assign roles, deactivate access' : 'Read-only view for Quality Manager'}
         actions={manage ? <button type="button" className="btn btn-primary"
           onClick={() => { setForm({ username: '', full_name: '', password: '', email: '', employee_id: '', roles: ['INSPECTOR'] }); setCreating(true); }}>
@@ -101,13 +102,13 @@ export default function Users() {
         )}
       </div>
       {roles.isError && (
-        <div className="banner banner-warn" role="alert"><Icon name="alert" size={18} />
+        <div className="banner banner-warn" role="alert"><Icon name="alertTriangle" size={18} />
           <div><b>Roles could not be loaded</b>{errText(roles.error)}</div>
           <button type="button" className="btn btn-sm" style={{ marginLeft: 'auto' }} onClick={() => roles.refetch()}>Retry</button>
         </div>
       )}
       {(users.data?.total ?? 0) > (users.data?.data.length ?? 0) && (
-        <div className="banner banner-warn"><Icon name="alert" size={18} />
+        <div className="banner banner-warn"><Icon name="alertTriangle" size={18} />
           <div><b>Showing first {users.data?.data.length} of {users.data?.total} users</b>Search to narrow the list.</div>
         </div>
       )}
@@ -117,7 +118,7 @@ export default function Users() {
           ? <EmptyState icon="users" title={search.trim() ? 'No users match your search' : 'No users'}
               hint={search.trim() ? 'Try a different name or username.' : 'Seeded demo users appear here after backend startup.'} />
           : (
-            <div className="table-wrap"><table>
+            <div className="table-wrap"><table style={{ minWidth: 940 }}>
               <thead><tr><th>User</th><th>Employee ID</th><th>Roles</th><th>Status</th>{manage && <th style={{ textAlign: 'right' }}>Actions</th>}</tr></thead>
               <tbody>
                 {(users.data?.data ?? []).map((u) => (
@@ -125,12 +126,12 @@ export default function Users() {
                     <td>
                       <div style={{ display: 'flex', gap: 11, alignItems: 'center' }}>
                         <span className="avatar" aria-hidden="true">{initials(u.full_name)}</span>
-                        <span><div className="td-main">{u.full_name}{u.id === me?.id && <span className="tag">you</span>}</div>
+                        <span><div className="td-main">{u.full_name}{u.id === me?.id && <span className="tag" style={{ marginLeft: 8 }}>you</span>}</div>
                         <div className="td-sub">@{u.username}{u.email ? ` · ${u.email}` : ''}{u.must_change_password ? ' · must change password' : ''}</div></span>
                       </div>
                     </td>
                     <td className="mono">{u.employee_id ?? '—'}</td>
-                    <td>{u.roles.map((r) => <span key={r} className="tag">{ROLE_LABELS[r] ?? r}</span>)}</td>
+                    <td>{u.roles.map((r) => <span key={r} className="tag" style={{ margin: '0 6px 4px 0' }}>{ROLE_LABELS[r] ?? r}</span>)}</td>
                     <td><span className={`pill ${u.is_active ? 'pill-ok' : 'pill-ng'}`}><><i className="pill-dot" />{u.is_active ? 'Active' : 'Deactivated'}</></span></td>
                     {manage && <td><div className="row-actions">
                       {/* Backend separation of duties: own roles cannot be
