@@ -60,7 +60,7 @@ describe('dashboard counts and overflow guards', () => {
     expect(dashboardSrc).toContain(
       'const pending = (s.UNDER_REVIEW ?? 0) + (s.PENDING ?? 0) + (s.SUBMITTED ?? 0)');
     expect(dashboardSrc).toContain(
-      '{num(s.PENDING ?? 0)} pending · {num(s.UNDER_REVIEW ?? 0)} under review · {num(s.SUBMITTED ?? 0)} submitted');
+      'nowrap">{num(s.SUBMITTED ?? 0)} submitted</span>');
     expect(dashboardSrc).not.toContain('drafts open');
     const s = { PENDING: 3, UNDER_REVIEW: 5, SUBMITTED: 2, DRAFT: 9 };
     expect(s.PENDING + s.UNDER_REVIEW + s.SUBMITTED).toBe(10);

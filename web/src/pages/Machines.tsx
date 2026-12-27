@@ -9,6 +9,15 @@ import {
 import type { Area, Machine, Page } from '../types';
 import { menuTop } from '../webUi';
 
+/** Plant order everywhere: Moulding, then Assembly, then Firewall. */
+export function areaRank(area: { code?: string; name?: string } | null | undefined): number {
+  const s = `${area?.code ?? ''} ${area?.name ?? ''}`.toUpperCase();
+  if (s.includes('MOULD')) return 0;
+  if (s.includes('ASSEMBL')) return 1;
+  if (s.includes('FIREWALL')) return 2;
+  return 3;
+}
+
 export default function Machines() {
   const { user } = useAuth();
   const toast = useToast();
@@ -83,8 +92,12 @@ export default function Machines() {
     onError: (e) => toast('error', errText(e)),
   });
 
+  const orderedAreas = useMemo(() => [...(areas.data ?? [])].sort(
+    (a, b) => areaRank(a) - areaRank(b) || a.name.localeCompare(b.name)), [areas.data]);
   const rows = useMemo(() => {
-    let data = machines.data?.data ?? [];
+    let data = [...(machines.data?.data ?? [])].sort((a, b) =>
+      areaRank(a.area) - areaRank(b.area)
+      || a.code.localeCompare(b.code, undefined, { numeric: true }));
     if (areaId !== 'ALL') data = data.filter((m) => m.area?.id === areaId);
     const needle = search.trim().toLowerCase();
     if (needle) data = data.filter((m) => `${m.code} ${m.name} ${m.description ?? ''} ${m.area?.name ?? ''}`.toLowerCase().includes(needle));
@@ -133,7 +146,7 @@ export default function Machines() {
       <div className="toolbar">
         <div className="chip-row">
           <button type="button" aria-pressed={areaId === 'ALL'} className={`chip ${areaId === 'ALL' ? 'active' : ''}`} onClick={() => setAreaId('ALL')}>All areas · {machines.data?.total ?? 0}</button>
-          {(areas.data ?? []).map((a) => (
+          {orderedAreas.map((a) => (
             <button type="button" key={a.id} aria-pressed={areaId === a.id} className={`chip ${areaId === a.id ? 'active' : ''}`} onClick={() => setAreaId(a.id)}>
               {a.name} · {a.machine_count}
             </button>
@@ -215,7 +228,7 @@ export default function Machines() {
                 <select id="machine-area" className="input" value={form.area_id} required disabled={!areas.data?.length}
                   onChange={(e) => setForm({ ...form, area_id: e.target.value })}>
                   <option value="">{areas.isLoading ? 'Loading areas…' : areas.data?.length ? 'Select area…' : 'No areas available'}</option>
-                  {(areas.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  {orderedAreas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                 </select></div>
               <div className="field full"><label htmlFor="machine-name">Machine name</label>
                 <input id="machine-name" className="input" value={form.name} required maxLength={128} autoFocus={editing !== 'new'} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>

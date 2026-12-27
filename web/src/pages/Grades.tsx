@@ -10,7 +10,7 @@ import { referencePhotoError } from '../validation';
 const GRADE_STYLE: Record<string, { grad: string; bg: string; color: string; fg: string }> = {
   A: { grad: '#DCFF00', bg: 'var(--ok-bg)', color: 'var(--ok)', fg: '#121412' },
   B: { grad: '#1C1F1C', bg: 'var(--warn-bg)', color: 'var(--warn)', fg: '#FFFFFF' },
-  C: { grad: '#1C1F1C', bg: 'var(--ng-bg)', color: 'var(--ng)', fg: '#FF3B30' },
+  C: { grad: 'linear-gradient(135deg,#4A1712,#2A100D)', bg: 'var(--ng-bg)', color: 'var(--ng)', fg: '#FF9D94' },
 };
 
 export default function Grades() {

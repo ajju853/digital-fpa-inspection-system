@@ -127,8 +127,8 @@ export default function ShopFloorTv() {
           <section className="tv-counts" aria-label="Machine status counts">
             <div className="tv-count ok"><b>{counts.APPROVED ?? 0}</b><span>Approved</span></div>
             <div className="tv-count ng"><b>{counts.REJECTED ?? 0}</b><span>Rejected</span></div>
-            <div className="tv-count warn"><b>{pending}</b><span>Pending / Review</span></div>
-            <div className="tv-count warn"><b>{counts.UNDER_INSPECTION ?? 0}</b><span>Under Inspection</span></div>
+            <div className="tv-count warn"><b>{pending}</b><span>Pending / Under Review</span></div>
+            <div className="tv-count info"><b>{counts.UNDER_INSPECTION ?? 0}</b><span>Under Inspection</span></div>
             <div className="tv-count muted">
               <b>{(counts.NONE ?? 0) + (counts.CLOSED ?? 0) + (counts.INACTIVE ?? 0)}</b>
               <span>No / Closed / Inactive</span>

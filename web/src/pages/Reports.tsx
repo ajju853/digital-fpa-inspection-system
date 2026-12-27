@@ -121,7 +121,7 @@ export default function Reports() {
         : (catalog.data ?? []).length === 0
           ? <EmptyState icon="chart" title="No reports in catalog" hint="The report catalog is served by the backend; nothing is available to generate yet." />
         : (
-          <div className="grid-3" style={{ marginBottom: 22 }}>
+          <div className="reports-grid" style={{ marginBottom: 22 }}>
             {(catalog.data ?? []).map((r, i) => (
               <div className="card report-card" key={r.code} style={{ display: 'flex', flexDirection: 'column', animation: `pageIn .4s ${i * 45}ms ease both` }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
@@ -222,7 +222,9 @@ export default function Reports() {
                         onChange={(e) => setParams({ ...params, [p]: e.target.value })} />
                       {dd?.failed
                         ? <span className="hint">Couldn’t load the {(PARAM_LABELS[p] ?? p).toLowerCase()} list — paste the ID, or leave blank{p === 'inspector_id' ? ' for your own inspections' : ' for all'}.</span>
-                        : PARAM_HINTS[p] && <span className="hint">{PARAM_HINTS[p]}</span>}
+                        : paramInputType(p) === 'date'
+                          ? <span className="hint">DD/MM/YYYY{PARAM_HINTS[p] ? ` — ${PARAM_HINTS[p]}` : ''}</span>
+                          : PARAM_HINTS[p] && <span className="hint">{PARAM_HINTS[p]}</span>}
                     </>
                   )}
                 </div>

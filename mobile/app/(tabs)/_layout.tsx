@@ -28,12 +28,12 @@ function CentreScanButton({ onPress, accessibilityState }: any) {
           width: 54, height: 54, borderRadius: 27, marginTop: -19,
           alignItems: 'center', justifyContent: 'center',
           borderWidth: 3, borderColor: C.bg,
-          shadowColor: C.primary, shadowOpacity: focused ? 0.45 : 0.3,
-          shadowRadius: 12, shadowOffset: { width: 0, height: 5 }, elevation: 6,
+          shadowColor: '#000000', shadowOpacity: 0.35,
+          shadowRadius: 6, shadowOffset: { width: 0, height: 3 }, elevation: 4,
         }}>
         <Icon name="qr" size={26} color={C.onPrimary} strokeWidth={2} />
       </LinearGradient>
-      <Text style={{ color: focused ? C.primary : C.faint, fontSize: 11, fontWeight: '600', marginTop: 1 }}>Scan</Text>
+      <Text style={{ color: focused ? C.primary : C.faint, fontSize: 11, fontWeight: '600', lineHeight: 14, marginTop: 2 }}>Scan</Text>
     </Pressable>
   );
 }
@@ -66,8 +66,8 @@ export default function TabsLayout() {
       headerShadowVisible: false,
       tabBarStyle: {
         position: 'absolute', left: 14, right: 14,
-        bottom: Math.max(14, insets.bottom),
-        height: 64, paddingTop: 7, paddingBottom: 7,
+        bottom: insets.bottom + 12,
+        height: 68, paddingTop: 6, paddingBottom: 8,
         borderRadius: 32, borderTopWidth: 0,
         borderWidth: 1, borderColor: C.border,
         backgroundColor: 'rgba(30,32,30,0.92)',
@@ -76,7 +76,7 @@ export default function TabsLayout() {
         ...frosted,
       } as any,
       tabBarActiveTintColor: C.primary, tabBarInactiveTintColor: C.faint,
-      tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
+      tabBarLabelStyle: { fontSize: 11, fontWeight: '600', lineHeight: 14, marginTop: 2 },
       tabBarAllowFontScaling: false,
       tabBarBadgeStyle: { backgroundColor: C.ng, color: C.onPrimary, fontSize: 10, fontWeight: '700' },
     }}>

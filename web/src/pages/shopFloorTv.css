@@ -123,3 +123,7 @@
   .tv-counts{grid-template-columns:repeat(2,minmax(0,1fr))}
   .tv-grid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}
 }
+
+.tv-count.info b{color:#DCFF00}
+.tv-machine.tone-info{border-color:#DCFF00;background:rgba(220,255,0,.10)}
+.tv-machine.tone-info span{color:#DCFF00}

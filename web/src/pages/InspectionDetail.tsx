@@ -162,7 +162,7 @@ export default function InspectionDetail() {
         <div style={wrapAnywhere}>
           <Link to={fromReviews ? '/reviews' : '/inspections'} className="back-link">← {fromReviews ? 'Review Queue' : 'Inspections'}</Link>
           <h1 className="mono" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</h1>
-          <p style={wrapAnywhere}>{r.machine?.code} · {r.part?.part_number} Rev {r.part?.revision_code} · by {r.inspector?.full_name}</p>
+          <p style={wrapAnywhere}>{r.machine?.code} · {r.part?.part_number} <span className="nowrap">Rev {r.part?.revision_code}</span> · by {r.inspector?.full_name}</p>
         </div>
         <div className="page-head-actions"><StatusPill status={r.status} /></div>
       </div>
@@ -181,7 +181,7 @@ export default function InspectionDetail() {
       <div className="card" style={{ marginBottom: 20 }}>
         <div className="meta-grid">
           <div><div className="k">Machine</div><div className="v mono">{r.machine?.code ?? '—'}</div><div className="small muted" style={wrapAnywhere}>{r.machine?.name}</div></div>
-          <div><div className="k">Part / Revision</div><div className="v mono">{r.part?.part_number ?? '—'} · Rev {r.part?.revision_code ?? '—'}</div><div className="small muted" style={wrapAnywhere}>{r.part?.name}</div></div>
+          <div><div className="k">Part / Revision</div><div className="v mono">{r.part?.part_number ?? '—'} · <span className="nowrap">Rev {r.part?.revision_code ?? '—'}</span></div><div className="small muted" style={wrapAnywhere}>{r.part?.name}</div></div>
           <div><div className="k">Inspector</div><div className="v">{r.inspector?.full_name ?? '—'}</div><div className="small muted" style={wrapAnywhere}>@{r.inspector?.username}</div></div>
           <div><div className="k">Batch / Lot</div><div className="v mono">{r.batch_lot ?? '—'}</div></div>
           <div><div className="k">Checkpoints</div><div className="v num"><span style={{ color: 'var(--ok)' }}>{okCount} OK</span> · <span style={{ color: 'var(--ng)' }}>{ngCount} NG</span> <span className="muted">/ {enabledCps.length}</span></div></div>

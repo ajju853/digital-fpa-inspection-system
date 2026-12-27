@@ -140,7 +140,7 @@ export default function Dashboard() {
               : <>No decided inspections yet</>} />
           <Kpi icon="clock" label="Pending / In Review" value={num(pending)} delay={70} color="#B45309"
             onClick={() => navigate(inspectionsPath('UNDER_REVIEW,PENDING,SUBMITTED', kpiCreatedFrom))}
-            sub={<>{num(s.PENDING ?? 0)} pending · {num(s.UNDER_REVIEW ?? 0)} under review · {num(s.SUBMITTED ?? 0)} submitted</>} />
+            sub={<><span className="nowrap">{num(s.PENDING ?? 0)} pending</span> · <span className="nowrap">{num(s.UNDER_REVIEW ?? 0)} under review</span> · <span className="nowrap">{num(s.SUBMITTED ?? 0)} submitted</span></>} />
           <Kpi icon="clipboard" label="Open Drafts" value={num(s.DRAFT ?? 0)} delay={140} color="#6B7280"
             onClick={() => navigate(inspectionsPath('DRAFT', kpiCreatedFrom))}
             sub={<>Not yet submitted</>} />
@@ -173,9 +173,9 @@ export default function Dashboard() {
                     <XAxis dataKey="date" tickFormatter={(v: string) => v.slice(0, 5)} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} minTickGap={28} />
                     <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
                     <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ stroke: 'rgba(220,255,0,.35)' }} />
-                    <Area type="monotone" dataKey="Approved" stroke={C.ok} strokeWidth={2.6} fill="url(#gOk)" dot={false} activeDot={{ r: 4 }} />
-                    <Area type="monotone" dataKey="Rejected" stroke={C.ng} strokeWidth={2.4} strokeDasharray="6 5" fill="url(#gNg)" dot={false} activeDot={{ r: 4 }} />
-                    <Area type="monotone" dataKey="Under Review" stroke={C.warn} strokeWidth={2.2} fill="url(#gWarn)" dot={false} activeDot={{ r: 4 }} />
+                    <Area type="monotone" dataKey="Approved" stroke={C.ok} strokeWidth={2.6} fill="url(#gOk)" dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+                    <Area type="monotone" dataKey="Rejected" stroke={C.ng} strokeWidth={2.4} strokeDasharray="6 5" fill="url(#gNg)" dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+                    <Area type="monotone" dataKey="Under Review" stroke={C.warn} strokeWidth={2.2} fill="url(#gWarn)" dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
                   </AreaChart>
                 </ResponsiveContainer>
               )}
@@ -197,9 +197,9 @@ export default function Dashboard() {
                 <XAxis dataKey="name" tick={{ fontSize: 12.5, fill: '#D1D5DB' }} axisLine={false} tickLine={false} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
                 <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ fill: 'rgba(220,255,0,.06)' }} />
-                <Bar dataKey="Approved" stackId="a" fill={C.ok} radius={[0, 0, 0, 0]} />
-                <Bar dataKey="Under Review" stackId="a" fill={C.warn} />
-                <Bar dataKey="Rejected" stackId="a" fill={C.ng} radius={[7, 7, 0, 0]} />
+                <Bar dataKey="Approved" stackId="a" fill={C.ok} radius={[0, 0, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="Under Review" stackId="a" fill={C.warn} isAnimationActive={false} />
+                <Bar dataKey="Rejected" stackId="a" fill={C.ng} radius={[7, 7, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
             <div className="meta-grid" style={{ marginTop: 8 }}>
@@ -226,10 +226,10 @@ export default function Dashboard() {
                       <YAxis yAxisId="l" allowDecimals={false} tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
                       <YAxis yAxisId="r" orientation="right" domain={[0, 100]} unit="%" tick={{ fontSize: 12, fill: AXIS }} axisLine={false} tickLine={false} />
                       <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ fill: 'rgba(220,255,0,.06)' }} />
-                      <Bar yAxisId="l" dataKey="NG" radius={[7, 7, 0, 0]}>
+                      <Bar yAxisId="l" dataKey="NG" radius={[7, 7, 0, 0]} isAnimationActive={false}>
                         {paretoData.map((_, i) => <Cell key={i} fill={i === 0 ? C.ng : 'rgba(255,59,48,.62)'} />)}
                       </Bar>
-                      <Line yAxisId="r" type="monotone" dataKey="Cumulative" stroke={C.primary} strokeWidth={2.6} dot={{ r: 3.5, fill: C.primary }} />
+                      <Line yAxisId="r" type="monotone" dataKey="Cumulative" stroke={C.primary} strokeWidth={2.6} dot={{ r: 3.5, fill: C.primary }} isAnimationActive={false} />
                     </ComposedChart>
                   </ResponsiveContainer>
                 )}

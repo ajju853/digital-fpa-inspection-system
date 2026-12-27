@@ -127,6 +127,7 @@ export default function Inspections() {
           <input id="insp-date-to" type="date" lang="en-GB" className="input" value={dateTo} min={dateFrom || undefined}
             onChange={(e) => { setDateTo(e.target.value); setCursors([null]); }} aria-label="Submitted to date" />
         </label>
+        <span className="date-hint" aria-hidden="true">DD/MM/YYYY</span>
         {createdFrom && (
           <button type="button" className="chip active" onClick={clearCreatedFrom}
             title="Clear the dashboard window filter">

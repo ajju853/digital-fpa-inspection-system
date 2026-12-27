@@ -309,8 +309,10 @@ def test_duplicate_across_inspections_warns_and_lookup_traces(client, tokens):
 def test_invalid_format_blocks_submit_until_fixed(client, tokens, patterns):
     patterns({"INTERNAL": r"INT-\d+", "EXTERNAL": None, "BIN_CARD": None})
     insp = _draft(client, tokens)
-    version = _complete(client, tokens, insp, uuid.uuid4().hex[:6])
-    # _complete used INT-<hex> which violates INT-\d+ -> INVALID_FORMAT.
+    # Force a letter in the suffix: a random hex suffix is all digits
+    # ~6% of runs, and INT-<digits> MATCHES INT-\d+ (flaky VALID).
+    version = _complete(client, tokens, insp, "Z" + uuid.uuid4().hex[:5])
+    # _complete used INT-Z<hex> which violates INT-\d+ -> INVALID_FORMAT.
     detail = _detail(client, tokens, insp["id"], INSPECTOR)
     internal = next(b for b in detail["barcodes"]
                     if b["barcode_type"] == "INTERNAL")

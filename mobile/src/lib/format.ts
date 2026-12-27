@@ -9,6 +9,8 @@
  * never the device timezone.
  */
 
+import { isValidCalendarDate } from './dates';
+
 const IST = 'Asia/Kolkata';
 
 /** ADMINISTRATOR -> "Administrator", QUALITY_ENGINEER -> "Quality Engineer". */
@@ -38,6 +40,7 @@ export function formatRoles(
 }
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})(?=[T ]|$)/;
 const HAS_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
 
 function toDate(value?: string | number | Date | null): Date | null {
@@ -47,6 +50,8 @@ function toDate(value?: string | number | Date | null): Date | null {
     return Number.isNaN(d.getTime()) ? null : d;
   }
   const s = value.trim();
+  const p = DATE_PREFIX.exec(s);
+  if (p && !isValidCalendarDate(Number(p[1]), Number(p[2]), Number(p[3]))) return null;
   const m = DATE_ONLY.exec(s);
   if (m) {
     // Noon UTC keeps the calendar date intact in IST.

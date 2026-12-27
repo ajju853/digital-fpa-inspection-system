@@ -134,7 +134,7 @@ export default function CommandSearch({ user }: { user: User }) {
       <button type="button" className="cmdk-trigger" onClick={() => setOpen(true)}
         aria-label="Search inspections, machines and pages" aria-keyshortcuts="Meta+K Control+K">
         <Icon name="search" size={16} />
-        <span className="cmdk-trigger-text">Search inspections, machines, pages…</span>
+        <span className="cmdk-trigger-text">Search…</span>
         <kbd className="cmdk-kbd">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
 
@@ -145,7 +145,7 @@ export default function CommandSearch({ user }: { user: User }) {
               <Icon name="search" size={18} />
               <input ref={inputRef} className="cmdk-input" value={query}
                 onChange={(e) => setQuery(e.target.value)} onKeyDown={onInputKey}
-                placeholder="Search inspections, machines, pages…" aria-label="Command search"
+                placeholder="Search…" aria-label="Command search"
                 role="combobox" aria-expanded="true" aria-controls="cmdk-list"
                 aria-activedescendant={items[active] ? `cmdk-${items[active].key}` : undefined} />
               {loading && <span className="spinner" aria-label="Searching" />}

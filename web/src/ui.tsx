@@ -34,6 +34,7 @@ const PATHS: Record<string, ReactNode> = {
   eye: <><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
   zap: <path d="M13 2L4 14h6l-1 8 9-12h-6z" />,
   award: <><circle cx="12" cy="9" r="6" /><path d="M8.5 14L7 22l5-3 5 3-1.5-8" /></>,
+  menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   dots: <><circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" /><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none" /></>,
 };
 export function Icon({ name, size = 18, className }: { name: string; size?: number; className?: string }) {
