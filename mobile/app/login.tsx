@@ -25,14 +25,16 @@ const INPUT_BORDER = '#E2E5DF';
 const inputWrap = (focused: boolean) => ({
   flexDirection: 'row' as const, alignItems: 'center' as const, minHeight: 52,
   backgroundColor: focused ? '#FFFFFF' : INPUT_FILL, borderRadius: 14, paddingLeft: 14, paddingRight: 6, gap: 10,
-  borderWidth: focused ? 2 : 1, borderColor: focused ? '#121412' : INPUT_BORDER,
-  ...(focused ? { shadowColor: '#DCFF00', shadowOpacity: 0.34, shadowRadius: 6, shadowOffset: { width: 0, height: 0 }, elevation: 2 } : {}),
+  // Constant borderWidth + static elevation: toggling either on focus
+  // recreates the Android layer and can dismiss the keyboard (Expo Go).
+  borderWidth: 1.5, borderColor: focused ? '#121412' : INPUT_BORDER, elevation: 0,
+  ...(focused && Platform.OS !== 'android' ? { shadowColor: '#DCFF00', shadowOpacity: 0.34, shadowRadius: 6, shadowOffset: { width: 0, height: 0 } } : {}),
 });
 const labelStyle = {
   color: ON_WHITE_MUTED, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600' as const,
   letterSpacing: 1.2, marginBottom: 8, lineHeight: 16,
 };
-const inputStyle = { flex: 1, minWidth: 0, color: C.onNested, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' as const, outlineStyle: 'none' as const };
+const inputStyle = { flex: 1, minWidth: 0, color: C.onNested, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' as const, ...(Platform.OS === 'web' ? { outlineStyle: 'none' as const } : {}) };
 
 /** Soft radial lime glow — fades to transparent, no sharp circle edge. */
 function SoftGlow({ id, size, peakOpacity, style }: {
@@ -66,6 +68,24 @@ function DotGrid({ color }: { color: string }) {
     </Svg>
   );
 }
+
+/** Decorative backdrop, memoized so focus/typing re-renders never
+ * repaint the radial-gradient SVGs + dot grid (Android keyboard jank). */
+const LoginBackdrop = React.memo(function LoginBackdrop({ isDaylight }: { isDaylight: boolean }) {
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
+      <SoftGlow id="loginGlowTop" size={340} peakOpacity={isDaylight ? 0.12 : 0.06}
+        style={{ top: -140, right: -120 }} />
+      <SoftGlow id="loginGlowBottom" size={320} peakOpacity={isDaylight ? 0.09 : 0.065}
+        style={{ bottom: -160, left: -140 }} />
+      <View style={{
+        position: 'absolute', top: -70, right: -60, width: 230, height: 230, borderRadius: 115,
+        borderWidth: 1.5, borderColor: isDaylight ? 'rgba(163,200,0,0.16)' : 'rgba(220,255,0,0.06)',
+      }} />
+      <DotGrid color={isDaylight ? 'rgba(18,20,18,0.10)' : 'rgba(255,255,255,0.08)'} />
+    </View>
+  );
+});
 
 export default function Login() {
   const { login } = useApp(); const router = useRouter(); const insets = useSafeAreaInsets();
@@ -104,17 +124,7 @@ export default function Login() {
       {/* Architectural depth: ambient lime glows + orbital ring + dot grid.
           overflow hidden clips the off-canvas glows — without it they
           widened the document by 120pt on web (horizontal scroll). */}
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
-        <SoftGlow id="loginGlowTop" size={340} peakOpacity={isDaylight ? 0.12 : 0.06}
-          style={{ top: -140, right: -120 }} />
-        <SoftGlow id="loginGlowBottom" size={320} peakOpacity={isDaylight ? 0.09 : 0.065}
-          style={{ bottom: -160, left: -140 }} />
-        <View style={{
-          position: 'absolute', top: -70, right: -60, width: 230, height: 230, borderRadius: 115,
-          borderWidth: 1.5, borderColor: isDaylight ? 'rgba(163,200,0,0.16)' : 'rgba(220,255,0,0.06)',
-        }} />
-        <DotGrid color={isDaylight ? 'rgba(18,20,18,0.10)' : 'rgba(255,255,255,0.08)'} />
-      </View>
+      <LoginBackdrop isDaylight={isDaylight} />
       <ScrollView keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + 20, paddingHorizontal: 20, paddingBottom: S.lg }}>
         {/* Brand header: lime squircle + wordmark, elevated SERVER pill */}

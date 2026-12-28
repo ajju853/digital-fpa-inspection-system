@@ -4,7 +4,7 @@
 import '../src/lib/csprng';
 import React from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
@@ -59,26 +59,42 @@ function AuthGuard() {
  * centred, with hairline edges once the viewport is wider than the
  * shell. Native is untouched (full-bleed on phones/tablets). */
 export { WEB_SHELL_MAX_WIDTH };
-function ThemedShell() {
-  const { isDaylight } = useTheme();
-  useEffect(() => { loadBundledFonts(); }, []); // non-blocking font swap
+/** Web-only shell frame: subscribes to window dimensions ONLY on web.
+ * On native, useWindowDimensions in the root re-rendered the whole
+ * SafeAreaProvider/AppProvider/Stack tree on every Android adjustResize
+ * (keyboard open/close), which could dismiss the keyboard on Login. */
+function WebShellFrame({ children }: { children: React.ReactNode }) {
   const { width } = useWindowDimensions();
   const webShell = Platform.OS === 'web';
   const shellEdges = webShell && width > WEB_SHELL_MAX_WIDTH;
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center' }}>
-     <View style={{
-       flex: 1, width: '100%', backgroundColor: C.bg,
-       maxWidth: webShell ? WEB_SHELL_MAX_WIDTH : undefined,
-       borderLeftWidth: shellEdges ? 1 : 0, borderRightWidth: shellEdges ? 1 : 0,
-       borderColor: C.border,
-     }}>
+    <View style={{
+      flex: 1, width: '100%', backgroundColor: C.bg,
+      maxWidth: webShell ? WEB_SHELL_MAX_WIDTH : undefined,
+      borderLeftWidth: shellEdges ? 1 : 0, borderRightWidth: shellEdges ? 1 : 0,
+      borderColor: C.border,
+    }}>
+      {children}
+    </View>
+  );
+}
+function ThemedShell() {
+  const { isDaylight } = useTheme();
+  useEffect(() => { loadBundledFonts(); }, []); // non-blocking font swap
+  const headerLeft = useCallback(() => <HeaderBackButton />, []);
+  const screenOptions = useMemo(() => ({
+    headerStyle: { backgroundColor: C.bg }, headerTintColor: C.text,
+    headerTitleStyle: { fontFamily: FONT.heading, fontWeight: '700' as const, color: C.text, letterSpacing: -0.2 },
+    headerShadowVisible: false, contentStyle: { backgroundColor: C.bg },
+    animation: 'slide_from_right' as const, headerLeft,
+  }), [isDaylight, headerLeft]);
+  const app = (
      <SafeAreaProvider>
       <AppProvider>
         <StatusBar style={isDaylight ? 'dark' : 'light'} />
         <AuthGuard />
         <StorageErrorBanner />
-        <Stack screenOptions={{ headerStyle: { backgroundColor: C.bg }, headerTintColor: C.text, headerTitleStyle: { fontFamily: FONT.heading, fontWeight: '700', color: C.text, letterSpacing: -0.2 }, headerShadowVisible: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right', headerLeft: () => <HeaderBackButton /> }}>
+      <Stack screenOptions={screenOptions}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="login" options={{ headerShown: false }} />
           <Stack.Screen name="forgot-password" options={{ title: 'Forgot password' }} />
@@ -115,7 +131,12 @@ function ThemedShell() {
         </Stack>
       </AppProvider>
      </SafeAreaProvider>
-     </View>
+  );
+  return (
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center' }}>
+      {Platform.OS === 'web'
+        ? <WebShellFrame>{app}</WebShellFrame>
+        : <View style={{ flex: 1, width: '100%', backgroundColor: C.bg }}>{app}</View>}
     </GestureHandlerRootView>
   );
 }
