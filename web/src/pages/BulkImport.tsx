@@ -119,12 +119,61 @@ export default function BulkImport() {
     return statusFilter === 'ALL' ? rows : rows.filter((r) => r.status === statusFilter);
   }, [preview, statusFilter]);
 
+  const historyCard = (
+      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+        <div className="card-head" style={{ padding: '20px 22px 0' }}>
+          <div><h2>Import History</h2><div className="sub">Every validation and import job, with its error report</div></div>
+          <button type="button" className="btn btn-sm right" disabled={history.isFetching} onClick={() => history.refetch()}>
+            <Icon name="sync" size={14} /> {history.isFetching ? 'Refreshing…' : 'Refresh'}
+          </button>
+        </div>
+        <div style={{ padding: '0 22px 20px' }}>
+          {history.isLoading ? <SkeletonRows rows={3} />
+            : history.isError ? <ErrorState error={history.error} onRetry={() => history.refetch()} />
+            : (history.data?.data ?? []).length === 0
+              ? <EmptyState icon="upload" title="No imports yet"
+                  hint={allowed.length ? 'Validate a template file above — the job will appear here with its counts and error report.' : 'Import jobs run by an Administrator will appear here with counts and error reports.'} />
+              : (
+                <div className="table-wrap" style={{ boxShadow: 'none' }}><table style={{ minWidth: 1000 }}>
+                  <thead><tr><th>Entity</th><th>File</th><th>Status</th><th>Counts</th><th>Uploaded by</th><th>When</th><th style={{ textAlign: 'right' }}>Error report</th></tr></thead>
+                  <tbody>
+                    {(history.data?.data ?? []).map((h) => (
+                      <tr key={h.id}>
+                        <td className="td-main">{entityLabel(h.entity_type)}</td>
+                        <td className="mono small">{h.file_name}</td>
+                        <td><StatusPill status={h.status} /></td>
+                        <td className="small muted">{countsText(h.counts)}</td>
+                        <td>{uploadedByLabel(h.uploaded_by, h.uploaded_by_username)}</td>
+                        <td className="muted">{fmtDate(h.created_at)}</td>
+                        <td style={{ textAlign: 'right' }}>
+                          <button type="button" className="btn btn-sm" disabled={downloading === h.id}
+                            aria-label={`Download error report for ${h.file_name}`}
+                            onClick={() => runDownload(h.id, () => downloadImportErrors(h.id),
+                              `${h.entity_type}-import-errors.xlsx`, 'Error report downloaded')}>
+                            <Icon name="download" size={14} /> {downloading === h.id ? 'Preparing…' : 'Errors (.xlsx)'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table></div>
+              )}
+        </div>
+      </div>
+  );
+
   if (allowed.length === 0 || !activeEntity) {
+    // QM matrix cell is View: history only, no upload/template UI.
+    // (Route guard already excludes Inspector/QE.)
     return (
       <>
-        <PageHead title="Bulk Import" sub="Import machines, parts and checkpoints from Excel" />
-        <EmptyState icon="upload" title="No import permission"
-          hint="Bulk import needs machines:manage, parts:manage or templates:manage. Ask an administrator if you need it." />
+        <PageHead title="Bulk Import" sub="Import history — uploads are an Administrator action" />
+        <div className="banner banner-info" role="note"><Icon name="eye" size={18} />
+          <div><b>Read-only for your role</b>
+            You can review past import jobs and error reports. Uploading and committing
+            imports needs an Administrator.</div>
+        </div>
+        {historyCard}
       </>
     );
   }
@@ -329,46 +378,7 @@ export default function BulkImport() {
         </>
       )}
 
-      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-        <div className="card-head" style={{ padding: '20px 22px 0' }}>
-          <div><h2>Import History</h2><div className="sub">Every validation and import job, with its error report</div></div>
-          <button type="button" className="btn btn-sm right" disabled={history.isFetching} onClick={() => history.refetch()}>
-            <Icon name="sync" size={14} /> {history.isFetching ? 'Refreshing…' : 'Refresh'}
-          </button>
-        </div>
-        <div style={{ padding: '0 22px 20px' }}>
-          {history.isLoading ? <SkeletonRows rows={3} />
-            : history.isError ? <ErrorState error={history.error} onRetry={() => history.refetch()} />
-            : (history.data?.data ?? []).length === 0
-              ? <EmptyState icon="upload" title="No imports yet"
-                  hint="Validate a template file above — the job will appear here with its counts and error report." />
-              : (
-                <div className="table-wrap" style={{ boxShadow: 'none' }}><table style={{ minWidth: 1000 }}>
-                  <thead><tr><th>Entity</th><th>File</th><th>Status</th><th>Counts</th><th>Uploaded by</th><th>When</th><th style={{ textAlign: 'right' }}>Error report</th></tr></thead>
-                  <tbody>
-                    {(history.data?.data ?? []).map((h) => (
-                      <tr key={h.id}>
-                        <td className="td-main">{entityLabel(h.entity_type)}</td>
-                        <td className="mono small">{h.file_name}</td>
-                        <td><StatusPill status={h.status} /></td>
-                        <td className="small muted">{countsText(h.counts)}</td>
-                        <td>{uploadedByLabel(h.uploaded_by, h.uploaded_by_username)}</td>
-                        <td className="muted">{fmtDate(h.created_at)}</td>
-                        <td style={{ textAlign: 'right' }}>
-                          <button type="button" className="btn btn-sm" disabled={downloading === h.id}
-                            aria-label={`Download error report for ${h.file_name}`}
-                            onClick={() => runDownload(h.id, () => downloadImportErrors(h.id),
-                              `${h.entity_type}-import-errors.xlsx`, 'Error report downloaded')}>
-                            <Icon name="download" size={14} /> {downloading === h.id ? 'Preparing…' : 'Errors (.xlsx)'}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table></div>
-              )}
-        </div>
-      </div>
+      {historyCard}
     </>
   );
 }

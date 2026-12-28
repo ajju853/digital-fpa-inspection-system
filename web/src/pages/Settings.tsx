@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { can } from '../permissions';
+import { canManageSettings } from '../permissions';
 import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, titleCase, useToast } from '../ui';
 import type { Setting } from '../types';
 import { parseSettingValue } from '../validation';
@@ -144,7 +144,7 @@ function AppearanceCard() {
 
 export default function Settings() {
   const { user } = useAuth();
-  const editable = can(user, 'settings:manage');
+  const editable = canManageSettings(user); // Admin only; QM view
   const q = useQuery({ queryKey: ['settings'], queryFn: () => api<Setting[]>('/settings') });
 
   return (

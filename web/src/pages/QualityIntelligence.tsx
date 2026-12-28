@@ -5,7 +5,7 @@ import {
 } from 'recharts';
 import { useAuth } from '../auth';
 import FpaTriggersTab from './FpaTriggersTab';
-import { can } from '../permissions';
+import { canManageAlerts, canManageHandover } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonCards, SkeletonRows,
   errText, fmtDate, fmtDay, timeAgo, titleCase, useToast, IconTile, areaIcon } from '../ui';
@@ -41,8 +41,8 @@ function Pill({ cls, children }: { cls: string; children: React.ReactNode }) {
 export default function QualityIntelligence() {
   const { user } = useAuth();
   const [tab, setTab] = useState<Tab>('alerts');
-  const canManageAlerts = can(user, 'quality_alerts:manage');
-  const canManageHandover = can(user, 'shift_handover:manage');
+  const manageAlerts = canManageAlerts(user); // QE/QM; Admin view-only
+  const manageHandover = canManageHandover(user); // QE/QM; Admin view-only
 
   return (
     <>
@@ -69,9 +69,9 @@ export default function QualityIntelligence() {
           </button>
         ))}
       </div>
-      {tab === 'alerts' && <AlertsTab canManage={canManageAlerts} />}
+      {tab === 'alerts' && <AlertsTab canManage={manageAlerts} />}
       {tab === 'health' && <HealthTab />}
-      {tab === 'handover' && <HandoverTab canManage={canManageHandover} meId={user?.id} />}
+      {tab === 'handover' && <HandoverTab canManage={manageHandover} meId={user?.id} />}
       {tab === 'change-fpa' && <FpaTriggersTab />}
     </>
   );
@@ -676,11 +676,11 @@ function HandoverTab({ canManage, meId }: { canManage: boolean; meId?: string })
                             <Pill cls={roles.has('INCOMING') ? 'pill-ok' : 'pill-muted'}>Incoming</Pill>
                           </td>
                           <td><div className="row-actions" onClick={(e) => e.stopPropagation()}>
-                            {!roles.has('OUTGOING') && (
+                            {canManage && !roles.has('OUTGOING') && (
                               <button type="button" className="btn btn-sm"
                                 onClick={() => { setAck({ handover: h, role: 'OUTGOING' }); setRemarks(''); }}>
                                 Outgoing ack</button>)}
-                            {roles.has('OUTGOING') && !roles.has('INCOMING') && (
+                            {canManage && roles.has('OUTGOING') && !roles.has('INCOMING') && (
                               <button type="button" className="btn btn-sm btn-ok"
                                 disabled={!canAckHandover(h, 'INCOMING', meId)}
                                 title={canAckHandover(h, 'INCOMING', meId) ? undefined

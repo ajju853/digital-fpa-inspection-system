@@ -20,35 +20,48 @@ const mk = (roles: string[], permissions: string[]): User => ({
 
 // Verbatim permission sets from backend/app/permissions.py ROLES.
 const INSPECTOR = mk(['INSPECTOR'], [
-  'machines:read', 'parts:read', 'inspections:create', 'inspections:read',
-  'inspections:update', 'inspections:submit', 'inspections:delete',
-  'photos:upload', 'reports:read', 'quality_alerts:read',
-  'machine_health:read', 'shift_handover:read', 'gauges:read',
+  'machines:read', 'parts:read', 'checkpoints:read', 'grades:read',
+  'golden_samples:read', 'gauges:read', 'dashboard:read',
+  'inspections:create', 'inspections:read', 'inspections:update',
+  'inspections:submit', 'inspections:delete', 'photos:upload',
+  'repeat_defect_warning:read',
 ]);
 const QE = mk(['QUALITY_ENGINEER'], [
-  'machines:read', 'parts:read', 'parts:manage', 'templates:read',
-  'templates:manage', 'grades:manage', 'inspections:create',
+  'machines:read', 'parts:read', 'templates:read', 'checkpoints:read',
+  'grades:read', 'golden_samples:read', 'inspections:create',
   'inspections:read', 'inspections:update', 'inspections:submit',
-  'inspections:delete', 'inspections:review', 'photos:upload',
-  'reports:read', 'reports:generate', 'dashboard:read',
-  'quality_alerts:read', 'quality_alerts:manage', 'machine_health:read',
-  'machine_health:manage', 'shift_handover:read', 'shift_handover:manage',
-  'gauges:read',
+  'inspections:delete', 'inspections:review', 'review_queue:read',
+  'photos:upload', 'reports:read', 'reports:generate', 'dashboard:read',
+  'audit:read', 'quality_alerts:read', 'quality_alerts:manage',
+  'machine_health:read', 'machine_health:manage', 'shift_handover:read',
+  'shift_handover:manage', 'intelligence:configure',
+  'repeat_defect_warning:read', 'gauges:read', 'gauges:manage',
 ]);
 const QM = mk(['QUALITY_MANAGER'], [
-  'users:read', 'machines:read', 'machines:manage', 'parts:read',
-  'parts:manage', 'templates:read', 'templates:manage', 'templates:publish',
-  'grades:manage', 'inspections:create', 'inspections:read',
-  'inspections:update', 'inspections:submit', 'inspections:delete',
-  'inspections:review', 'photos:upload', 'reports:read', 'reports:generate',
+  'users:read', 'machines:read', 'parts:read', 'templates:read',
+  'templates:manage', 'templates:publish', 'checkpoints:read',
+  'grades:read', 'grades:manage', 'golden_samples:read',
+  'golden_samples:manage', 'qr_labels:read', 'bulk_import:read',
+  'inspections:create', 'inspections:read', 'inspections:update',
+  'inspections:submit', 'inspections:delete', 'inspections:review',
+  'review_queue:read', 'photos:upload', 'reports:read', 'reports:generate',
   'dashboard:read', 'audit:read', 'settings:read', 'quality_alerts:read',
   'quality_alerts:manage', 'machine_health:read', 'machine_health:manage',
   'shift_handover:read', 'shift_handover:manage', 'intelligence:configure',
-  'gauges:read', 'gauges:manage',
+  'repeat_defect_warning:read', 'gauges:read', 'gauges:manage',
 ]);
-// Administrator: every permission except inspections:review (separation of duties).
-const ADMIN = mk(['ADMINISTRATOR'], [...new Set([...QM.permissions, ...QE.permissions,
-  'users:manage', 'settings:manage'])].filter((p) => p !== 'inspections:review'));
+// Administrator: explicit list — system admin + view-only quality surfaces.
+// No inspection create/review, no standards manage/publish, no QI manage.
+const ADMIN = mk(['ADMINISTRATOR'], [
+  'users:read', 'users:manage', 'machines:read', 'machines:manage',
+  'parts:read', 'parts:manage', 'templates:read', 'checkpoints:read',
+  'grades:read', 'golden_samples:read', 'qr_labels:read', 'qr_labels:manage',
+  'bulk_import:read', 'bulk_import:manage', 'inspections:read',
+  'review_queue:read', 'reports:read', 'reports:generate', 'dashboard:read',
+  'audit:read', 'settings:read', 'settings:manage', 'notifications:read_all',
+  'quality_alerts:read', 'machine_health:read', 'shift_handover:read',
+  'repeat_defect_warning:read', 'gauges:read', 'gauges:manage',
+]);
 
 const visible = (u: User) => NAV.filter((n) => n.visible(u)).map((n) => n.to);
 const routePaths = [...appSrc.matchAll(/<Route path="([^"]+)"/g)].map((m) => m[1]);
@@ -63,10 +76,13 @@ describe('every page is routed and guarded', () => {
     }
   });
 
-  it('every non-login route except notifications is Guard-wrapped', () => {
+  it('every non-login route except notifications and /tv is Guard-wrapped', () => {
     for (const line of appSrc.split('\n').filter((l) => l.includes('<Route path="/'))) {
+      // /tv is intentionally unguarded: factory wallboard runs without
+      // login (Ajju explicit) on the public sanitized feed.
       if (line.includes('path="/login"') || line.includes('path="/"')
-        || line.includes('path="*"') || line.includes('path="/notifications"')) continue;
+        || line.includes('path="*"') || line.includes('path="/notifications"')
+        || line.includes('path="/tv"')) continue;
       expect(line).toContain('<Guard');
     }
   });
@@ -82,31 +98,29 @@ describe('role journeys with real backend permission sets', () => {
     expect(homePath(QM)).toBe('/dashboard');
   });
 
-  it('QE: no users/audit/settings/QR (machines:manage), review allowed', () => {
+  it('QE: view masters/standards + audit, no users/settings/QR/bulk, review allowed', () => {
     const v = visible(QE);
     for (const p of ['/dashboard', '/reviews', '/inspections', '/machines',
-      '/parts', '/bulk-import', '/gauges', '/golden-samples', '/intelligence',
-      '/reports', '/templates', '/grades', '/tv']) expect(v, p).toContain(p);
-    for (const p of ['/users', '/audit', '/settings', '/qr-labels']) {
+      '/parts', '/gauges', '/golden-samples', '/intelligence',
+      '/reports', '/templates', '/grades', '/audit', '/tv']) expect(v, p).toContain(p);
+    for (const p of ['/users', '/settings', '/qr-labels', '/bulk-import']) {
       expect(v, p).not.toContain(p);
     }
   });
 
-  it('Admin: everything except review queue (separation of duties)', () => {
+  it('Admin: every page incl. read-only review queue (separation of duties)', () => {
     const v = visible(ADMIN);
-    expect(v).not.toContain('/reviews');
-    expect(v).toHaveLength(NAV.length - 1);
+    expect(v).toContain('/reviews'); // view-only; decision buttons gated separately
+    expect(v).toHaveLength(NAV.length);
   });
 
-  it('Inspector: own inspections + notifications, nothing else', () => {
-    // quality_alerts/machine_health/shift_handover :read are granted to
-    // Inspector by the backend (mobile repeat-defect warning), but QI is
-    // hidden by the inspector-only web rule (RBAC audit 2026-12-28), like
-    // machines, parts, gauges and TV.
+  it('Inspector: dashboard (view) + own inspections + golden (view) + notifications', () => {
+    // Operational reads (machines/parts/grades/gauges) never open the
+    // management pages; QI/reports/review/masters stay hidden.
     expect(visible(INSPECTOR)).toEqual(
-      ['/inspections', '/notifications']);
-    expect(homePath(INSPECTOR)).toBe('/inspections');
-    expect(navGroupsFor(INSPECTOR).map((g) => g.label)).toEqual(['Operations']);
+      ['/dashboard', '/inspections', '/golden-samples', '/notifications']);
+    expect(homePath(INSPECTOR)).toBe('/dashboard');
+    expect(navGroupsFor(INSPECTOR).map((g) => g.label)).toEqual(['Operations', 'Setup']);
   });
 });
 

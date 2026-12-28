@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiBlob } from '../api';
 import { useAuth } from '../auth';
-import { can } from '../permissions';
+import { canReviewInspections } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, SkeletonRows, StatusPill, VerdictPill,
   errText, fmtDate, inspectionRefLabel, titleCase, useToast,
@@ -134,7 +134,7 @@ export default function InspectionDetail() {
   if (q.isLoading) return <SkeletonRows rows={8} />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   const r = q.data!;
-  const canReview = can(user, 'inspections:review');
+  const canReview = canReviewInspections(user); // QE/QM; Admin read-only
   const isOwn = user?.id === r.inspector_id;
   // Template order, not payload order: sort_order decides the numbering
   // shown to reviewers (nulls last, stable for equal orders).

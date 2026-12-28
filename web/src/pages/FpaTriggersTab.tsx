@@ -10,7 +10,7 @@ import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { can } from '../permissions';
+import { canConfigureIntelligence, canRecordProductionChange, canReviewInspections } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, SkeletonRows, errText, fmtDate, useToast,
 } from '../ui';
@@ -31,8 +31,9 @@ export default function FpaTriggersTab() {
   const { user } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const canReview = can(user, 'inspections:review');
-  const canConfigure = can(user, 'quality_alerts:manage');
+  const canReview = canReviewInspections(user); // QE/QM; Admin view-only
+  const canConfigure = canConfigureIntelligence(user); // QE/QM; Admin view-only
+  const canRecord = canRecordProductionChange(user); // creators; pure Admin view-only
 
   const machinesQ = useQuery({
     queryKey: ['fpa-trigger-machines'],
@@ -152,7 +153,7 @@ export default function FpaTriggersTab() {
         </div>
       )}
 
-      <section className="card" aria-label="Record production change">
+      {canRecord ? (<section className="card" aria-label="Record production change">
         <div className="card-head">
           <div>
             <h2>Record production change</h2>
@@ -298,7 +299,13 @@ export default function FpaTriggersTab() {
             Record production change
           </button>
         </div>
-      </section>
+      </section>) : (
+        <div className="banner banner-info" role="note"><Icon name="eye" size={18} />
+          <div><b>Read-only for your role</b>
+            Recording production changes is for Inspector / QE / QM. You can view pending
+            requirements and trigger rules below.</div>
+        </div>
+      )}
 
       <section className="card" aria-label="Pending FPA requirements">
         <div className="card-head">

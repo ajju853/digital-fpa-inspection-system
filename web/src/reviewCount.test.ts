@@ -23,7 +23,7 @@ describe('review count truth (single consistent source)', () => {
     expect(counts.all).toBe(2);
   });
   it('sidebar badge and queue chips share the one cached query', () => {
-    expect(appSrc).toContain('useReviewCounts(!!user && can(user, \'inspections:review\'))');
+    expect(appSrc).toContain('useReviewCounts(!!user && canViewReviewQueue(user))');
     expect(queueSrc).toContain('useReviewCounts(true)');
     expect(appSrc).not.toContain("'/reviews/queue?limit=100'");
     expect(queueSrc).not.toContain("has_more ? '+'");

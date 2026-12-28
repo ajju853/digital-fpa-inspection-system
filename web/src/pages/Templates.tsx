@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { can } from '../permissions';
+import { canManageTemplates, canPublishTemplates } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, PageHead, SkeletonRows, StatusPill, errText, titleCase, useToast,
 } from '../ui';
@@ -18,8 +18,8 @@ export default function Templates() {
   const { user } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const manage = can(user, 'templates:manage');
-  const publish = can(user, 'templates:publish');
+  const manage = canManageTemplates(user); // QM only; QE/Admin view
+  const publish = canPublishTemplates(user); // QM only
 
   const templates = useQuery({ queryKey: ['templates'], queryFn: () => api<Template[]>('/inspection-templates') });
   const [templateId, setTemplateId] = useState<string | null>(null);
@@ -130,7 +130,7 @@ export default function Templates() {
     <>
       <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
       <PageHead title="Templates & Checkpoints"
-        sub="Configure the 20 FPA checkpoints and decision rules. QE drafts, QM/Admin publishes."
+        sub="Configure the 20 FPA checkpoints and decision rules. QM drafts and publishes; QE/Admin view-only."
         actions={manage ? (
           <button type="button" className="btn btn-primary" disabled={createDraft.isPending} onClick={() => createDraft.mutate()}>
             <Icon name="plus" size={15} /> {createDraft.isPending ? 'Creating…' : 'New Draft Version'}
@@ -162,7 +162,7 @@ export default function Templates() {
       {version && version.status !== 'DRAFT' && (
         <div className="banner banner-info"><Icon name="shield" size={18} />
           <div><b>{version.status === 'PUBLISHED' ? 'Published version is locked' : 'Retired version is read-only'}</b>
-            {manage ? 'Create a new draft version to make changes — published history never mutates.' : 'Ask a Quality Engineer to draft changes.'}</div>
+            {manage ? 'Create a new draft version to make changes — published history never mutates.' : 'Ask the Quality Manager to draft changes.'}</div>
         </div>
       )}
 
@@ -275,7 +275,7 @@ export default function Templates() {
                       <Icon name="x" size={15} /> Retire Version
                     </button>
                   )}
-                  {!publish && <p className="muted small" style={{ margin: 0 }}>You can draft and configure — publishing needs Quality Manager or Admin.</p>}
+                  {!publish && <p className="muted small" style={{ margin: 0 }}>Read-only for your role — drafting and publishing need the Quality Manager.</p>}
                 </div>
               </>
             )}

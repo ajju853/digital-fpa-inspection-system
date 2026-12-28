@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent, type MouseEvent } from 'r
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, qs } from '../api';
 import { useAuth } from '../auth';
-import { can } from '../permissions';
+import { canManageParts } from '../permissions';
 import { EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, useToast } from '../ui';
 import type { Page, Part } from '../types';
 import { menuTop } from '../webUi';
@@ -11,7 +11,7 @@ export default function Parts() {
   const { user } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const manage = can(user, 'parts:manage');
+  const manage = canManageParts(user); // Admin only; QE/QM view
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Part | 'new' | null>(null);
   const [revFor, setRevFor] = useState<Part | null>(null);
@@ -106,7 +106,7 @@ export default function Parts() {
           ? (search.trim()
             ? <EmptyState icon="search" title="No parts match" hint={`Nothing matches “${search.trim()}” in the loaded parts. Check the spelling or clear the search.`}
                 action={<button type="button" className="btn" onClick={() => setSearch('')}><Icon name="x" size={14} /> Clear search</button>} />
-            : <EmptyState icon="part" title="No parts yet" hint={manage ? 'Add the first part number — inspectors pick part + revision when starting an FPA.' : 'Parts are added by Quality Engineers and Managers.'}
+            : <EmptyState icon="part" title="No parts yet" hint={manage ? 'Add the first part number — inspectors pick part + revision when starting an FPA.' : 'Parts are added by Administrators.'}
                 action={manage ? <button type="button" className="btn btn-primary" onClick={openNew}><Icon name="plus" size={15} /> Add Part</button> : undefined} />)
           : (
             <div className="table-wrap"><table style={{ minWidth: 920 }}>

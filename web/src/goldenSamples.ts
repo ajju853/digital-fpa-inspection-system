@@ -1,12 +1,13 @@
 import type { PartRevision, User } from './types';
-import { hasRole } from './permissions';
+import { canManageGoldenSamples as canManageGolden } from './permissions';
 
 /**
  * Golden Sample (master reference photo) management.
  * Visual aid only — the reference carries no acceptance limits and no
  * automated comparison result. Backend RBAC is the source of truth:
- * create/edit/approve/supersede are Quality Engineer / Quality Manager
- * only; inspectors only ever receive the approved + effective reference.
+ * create/edit/approve/supersede are Quality Manager only (matrix);
+ * Inspector/QE/Administrator view only, and inspectors only ever receive
+ * the approved + effective reference.
  */
 export interface GoldenSample {
   id: string;
@@ -35,7 +36,7 @@ export interface GoldenSample {
 }
 
 export function canManageGoldenSamples(user: User | null): boolean {
-  return hasRole(user, 'QUALITY_ENGINEER', 'QUALITY_MANAGER');
+  return canManageGolden(user);
 }
 
 export function goldenStatusLabel(s: Pick<GoldenSample, 'status' | 'is_effective'>): string {

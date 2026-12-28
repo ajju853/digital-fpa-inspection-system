@@ -8,9 +8,9 @@ import {
 import { NAV, canBulkImport, canQrLabels } from './permissions';
 import type { User } from './types';
 
-const mk = (permissions: string[]): User => ({
+const mk = (permissions: string[], roles: string[] = []): User => ({
   id: '1', username: 'u', full_name: 'U', email: null, employee_id: null,
-  is_active: true, must_change_password: false, roles: [], permissions,
+  is_active: true, must_change_password: false, roles, permissions,
 });
 const preview = (over: Partial<ImportPreview>): ImportPreview => ({
   job_id: 'job-1', entity_type: 'machines', total: 0, valid_count: 0,
@@ -18,23 +18,36 @@ const preview = (over: Partial<ImportPreview>): ImportPreview => ({
 });
 
 describe('bulk import permissions', () => {
-  it('offers only entities the user may manage', () => {
-    expect(allowedEntities(mk(['machines:manage'])).map((e) => e.id)).toEqual(['machines']);
-    expect(allowedEntities(mk(['parts:manage', 'templates:manage'])).map((e) => e.id))
+  it('upload entities are Administrator-only (matrix); QM view, QE/inspector none', () => {
+    // Granular grant covers every entity.
+    expect(allowedEntities(mk(['bulk_import:manage'], ['ADMINISTRATOR'])).map((e) => e.id))
+      .toEqual(['machines', 'parts', 'checkpoints']);
+    // Legacy per-entity bridge, Admin only.
+    expect(allowedEntities(mk(['machines:manage'], ['ADMINISTRATOR'])).map((e) => e.id)).toEqual(['machines']);
+    expect(allowedEntities(mk(['parts:manage', 'templates:manage'], ['ADMINISTRATOR'])).map((e) => e.id))
       .toEqual(['parts', 'checkpoints']);
+    // Legacy manage grants held by QE/QM must NOT surface upload UI.
+    expect(allowedEntities(mk(['parts:manage', 'templates:manage'], ['QUALITY_ENGINEER']))).toEqual([]);
+    expect(allowedEntities(mk(['machines:manage', 'parts:manage', 'templates:manage'], ['QUALITY_MANAGER']))).toEqual([]);
+    // Role alone never grants manage UI.
+    expect(allowedEntities(mk([], ['ADMINISTRATOR']))).toEqual([]);
     expect(allowedEntities(mk(['machines:read', 'parts:read', 'templates:read']))).toEqual([]);
     expect(allowedEntities(null)).toEqual([]);
   });
-  it('nav + guard helpers agree', () => {
-    const qe = mk(['parts:manage', 'templates:manage']);
-    expect(canBulkImport(qe)).toBe(true);
-    expect(canQrLabels(qe)).toBe(false); // QR labels need machines:manage
-    expect(NAV.filter((n) => n.visible(qe)).map((n) => n.to)).toContain('/bulk-import');
+  it('nav + guard helpers agree: QM view-only, QE none, Admin manage', () => {
+    const qe = mk(['parts:manage', 'templates:manage'], ['QUALITY_ENGINEER']);
+    expect(canBulkImport(qe)).toBe(false);
+    expect(canQrLabels(qe)).toBe(false);
+    expect(NAV.filter((n) => n.visible(qe)).map((n) => n.to)).not.toContain('/bulk-import');
     expect(NAV.filter((n) => n.visible(qe)).map((n) => n.to)).not.toContain('/qr-labels');
-    const qm = mk(['machines:manage']);
-    expect(canQrLabels(qm)).toBe(true);
+    const qm = mk(['qr_labels:read', 'bulk_import:read'], ['QUALITY_MANAGER']);
+    expect(canQrLabels(qm)).toBe(true); // view-only page
+    expect(canBulkImport(qm)).toBe(true); // history-only page
     expect(NAV.filter((n) => n.visible(qm)).map((n) => n.to))
       .toEqual(expect.arrayContaining(['/bulk-import', '/qr-labels']));
+    const admin = mk(['qr_labels:manage', 'bulk_import:manage'], ['ADMINISTRATOR']);
+    expect(canQrLabels(admin)).toBe(true);
+    expect(canBulkImport(admin)).toBe(true);
     expect(canBulkImport(null)).toBe(false);
     expect(canQrLabels(null)).toBe(false);
   });

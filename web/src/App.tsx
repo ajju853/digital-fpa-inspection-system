@@ -3,7 +3,7 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
 import { api } from './api';
-import { can, canBulkImport, canQrLabels, canViewGauges, canViewGoldenSamples, canViewGrades, canViewIntelligence, homePath, isInspectorOnly, navGroupsFor, primaryRoleLabel } from './permissions';
+import { can, canAny, canBulkImport, canQrLabels, canViewGauges, canViewGoldenSamples, canViewGrades, canViewIntelligence, canViewReports, canViewReviewQueue, homePath, isInspectorOnly, navGroupsFor, primaryRoleLabel } from './permissions';
 import { Icon, Logo, initials } from './ui';
 import CommandSearch from './CommandSearch';
 import type { User } from './types';
@@ -171,8 +171,8 @@ function Shell({ children }: { children: ReactNode }) {
   }, [navOpen]);
 
   // Exact open-review total, shared cache with the queue chips
-  // (see reviewCount.ts). Admin has no inspections:review -> off.
-  const reviewQ = useReviewCounts(!!user && can(user, 'inspections:review'));
+  // (see reviewCount.ts). Shown to reviewers and read-only Admin alike.
+  const reviewQ = useReviewCounts(!!user && canViewReviewQueue(user));
   const unreadQ = useQuery({
     queryKey: ['unread-count'],
     queryFn: () => api<{ unread_count: number }>('/notifications/unread-count'),
@@ -315,23 +315,26 @@ export default function App() {
     <Suspense fallback={fallback}>
       <Routes>
         <Route path="/login" element={<Login />} />
-        {/* Shop-floor TV: full-screen read-only, outside Shell (no nav) */}
-        <Route path="/tv" element={<Guard allow={() => true}><ShopFloorTv /></Guard>} />
+        {/* Factory TV wallboard: full-screen read-only, outside Shell
+            (no nav) and NO login (Ajju explicit) — Guard would bounce
+            an unauthenticated TV to /login. It reads only the
+            allowlist-sanitized public feed (zero PII). */}
+        <Route path="/tv" element={<ShopFloorTv />} />
         <Route path="/" element={<Navigate to={user ? homePath(user) : '/login'} replace />} />
         <Route path="/dashboard" element={<Shell><Guard allow={(u) => can(u, 'dashboard:read')}><Dashboard /></Guard></Shell>} />
-        <Route path="/reviews" element={<Shell><Guard allow={(u) => can(u, 'inspections:review')}><ReviewQueue /></Guard></Shell>} />
+        <Route path="/reviews" element={<Shell><Guard allow={(u) => canViewReviewQueue(u)}><ReviewQueue /></Guard></Shell>} />
         <Route path="/inspections" element={<Shell><Guard allow={(u) => can(u, 'inspections:read')}><Inspections /></Guard></Shell>} />
         <Route path="/inspections/:id" element={<Shell><Guard allow={(u) => can(u, 'inspections:read')}><InspectionDetail /></Guard></Shell>} />
         <Route path="/machines" element={<Shell><Guard allow={(u) => can(u, 'machines:read') && !isInspectorOnly(u)}><Machines /></Guard></Shell>} />
         <Route path="/parts" element={<Shell><Guard allow={(u) => can(u, 'parts:read') && !isInspectorOnly(u)}><Parts /></Guard></Shell>} />
         <Route path="/golden-samples" element={<Shell><Guard allow={(u) => canViewGoldenSamples(u)}><GoldenSamples /></Guard></Shell>} />
-        <Route path="/templates" element={<Shell><Guard allow={(u) => can(u, 'templates:read')}><Templates /></Guard></Shell>} />
+        <Route path="/templates" element={<Shell><Guard allow={(u) => can(u, 'templates:read') && !isInspectorOnly(u)}><Templates /></Guard></Shell>} />
         <Route path="/grades" element={<Shell><Guard allow={(u) => canViewGrades(u)}><Grades /></Guard></Shell>} />
-        <Route path="/reports" element={<Shell><Guard allow={(u) => can(u, 'reports:generate')}><Reports /></Guard></Shell>} />
+        <Route path="/reports" element={<Shell><Guard allow={(u) => canViewReports(u)}><Reports /></Guard></Shell>} />
         <Route path="/intelligence" element={<Shell><Guard allow={(u) => canViewIntelligence(u)}><QualityIntelligence /></Guard></Shell>} />
-        <Route path="/users" element={<Shell><Guard allow={(u) => can(u, 'users:read')}><Users /></Guard></Shell>} />
-        <Route path="/audit" element={<Shell><Guard allow={(u) => can(u, 'audit:read')}><Audit /></Guard></Shell>} />
-        <Route path="/settings" element={<Shell><Guard allow={(u) => can(u, 'settings:read') || can(u, 'settings:manage')}><Settings /></Guard></Shell>} />
+        <Route path="/users" element={<Shell><Guard allow={(u) => can(u, 'users:read') && !isInspectorOnly(u)}><Users /></Guard></Shell>} />
+        <Route path="/audit" element={<Shell><Guard allow={(u) => can(u, 'audit:read') && !isInspectorOnly(u)}><Audit /></Guard></Shell>} />
+        <Route path="/settings" element={<Shell><Guard allow={(u) => canAny(u, ['settings:read', 'settings:manage']) && !isInspectorOnly(u)}><Settings /></Guard></Shell>} />
         <Route path="/bulk-import" element={<Shell><Guard allow={(u) => canBulkImport(u)}><BulkImport /></Guard></Shell>} />
         <Route path="/qr-labels" element={<Shell><Guard allow={(u) => canQrLabels(u)}><QrLabels /></Guard></Shell>} />
         <Route path="/gauges" element={<Shell><Guard allow={(u) => canViewGauges(u)}><Gauges /></Guard></Shell>} />

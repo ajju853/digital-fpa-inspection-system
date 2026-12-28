@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent, type MouseEvent } from 'r
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiBlob, downloadBlob, qs } from '../api';
 import { useAuth } from '../auth';
-import { can } from '../permissions';
+import { canManageMachines } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, areaIcon, errText, useToast,
 } from '../ui';
@@ -22,7 +22,7 @@ export default function Machines() {
   const { user } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const manage = can(user, 'machines:manage');
+  const manage = canManageMachines(user); // Admin only; QE/QM view
   const [areaId, setAreaId] = useState('ALL');
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Machine | 'new' | null>(null);
@@ -163,7 +163,7 @@ export default function Machines() {
         : machines.isError ? <ErrorState error={machines.error} onRetry={() => machines.refetch()} />
         : rows.length === 0
           ? ((machines.data?.total ?? 0) === 0 && areaId === 'ALL' && !search.trim()
-            ? <EmptyState icon="machine" title="No machines yet" hint={manage ? 'Add the first station — each machine gets a QR identity inspectors scan to start an FPA.' : 'Machines are added by Quality Managers and Admins.'}
+            ? <EmptyState icon="machine" title="No machines yet" hint={manage ? 'Add the first station — each machine gets a QR identity inspectors scan to start an FPA.' : 'Machines are added by Administrators.'}
                 action={manage ? <button type="button" className="btn btn-primary" onClick={() => openForm('new')}><Icon name="plus" size={15} /> Add Machine</button> : undefined} />
             : <EmptyState icon="search" title="No machines match" hint="Try another area or search term."
                 action={<button type="button" className="btn" onClick={() => { setAreaId('ALL'); setSearch(''); }}><Icon name="x" size={14} /> Clear filters</button>} />)
