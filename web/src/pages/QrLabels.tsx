@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { downloadBlob } from '../api';
+import { useAuth } from '../auth';
+import { canManageQrLabels } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, fmtDate, useToast,
 } from '../ui';
@@ -11,6 +13,8 @@ import {
 } from '../qrLabels';
 
 export default function QrLabels() {
+  const { user } = useAuth();
+  const manage = canManageQrLabels(user); // Admin generate/regenerate; QM view-only
   const toast = useToast();
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
@@ -108,7 +112,7 @@ export default function QrLabels() {
         sub={machines.data
           ? `${all.length} machines · ${active} active · ${withQr} with an active QR · print-ready label PDFs`
           : 'Print-ready machine QR label PDFs'}
-        actions={(
+        actions={manage ? (
           <>
             <button type="button" className="btn" disabled={selected.size === 0 || generate.isPending}
               onClick={() => confirmGenerate([...selected])}>
@@ -123,7 +127,14 @@ export default function QrLabels() {
                 ? 'Generating…' : `Generate All ${active} Machine QR Labels`}
             </button>
           </>
-        )} />
+        ) : undefined} />
+      {!manage && (
+        <div className="banner banner-info" role="note"><Icon name="eye" size={18} />
+          <div><b>Read-only for your role</b>
+            QR label generation and regeneration are Administrator actions. You can view
+            machine QR status and download history.</div>
+        </div>
+      )}
 
       <div className="toolbar">
         <div className="chip-row">
@@ -158,7 +169,7 @@ export default function QrLabels() {
               <span className="hint">Show them in the list and allow them in a selected PDF. “Generate All” always covers active machines only.</span>
             </span>
           </label>
-          <label className="toggle-row" htmlFor="qr-regenerate">
+          {manage && (<label className="toggle-row" htmlFor="qr-regenerate">
             <span className="switch">
               <input id="qr-regenerate" type="checkbox" checked={regenerate}
                 onChange={(e) => setRegenerate(e.target.checked)} /><i />
@@ -166,8 +177,8 @@ export default function QrLabels() {
             <span>Regenerate QR codes
               <span className="hint">Issue fresh codes before printing — previously printed labels become invalid.</span>
             </span>
-          </label>
-          {selected.size > 0 && (
+          </label>)}
+          {manage && selected.size > 0 && (
             <button type="button" className="btn btn-sm btn-ghost" style={{ marginLeft: 'auto' }}
               onClick={() => setSelected(new Set())}>
               <Icon name="x" size={14} /> Clear selection ({selected.size})
@@ -187,12 +198,12 @@ export default function QrLabels() {
         ) : (
           <div className="table-wrap" style={{ marginBottom: 20 }}><table style={{ minWidth: 1000 }}>
             <thead><tr>
-              <th className="check-cell">
+              {manage && (<th className="check-cell">
                 <input ref={headerCheck} type="checkbox" className="row-check"
                   checked={headState === 'all'} disabled={rows.length === 0}
                   aria-label="Select all machines shown"
                   onChange={(e) => setSelected(setRowsSelected(selected, rows, e.target.checked))} />
-              </th>
+              </th>)}
               <th>Code</th><th>Machine</th><th>Area</th><th>Status</th>
               <th>QR payload</th><th style={{ textAlign: 'right' }}>Actions</th>
             </tr></thead>
@@ -201,11 +212,11 @@ export default function QrLabels() {
                 const qr = qrStatusMeta(m);
                 return (
                   <tr key={m.id} style={m.is_active ? undefined : { opacity: 0.55 }}>
-                    <td className="check-cell">
+                    {manage && (<td className="check-cell">
                       <input type="checkbox" className="row-check" checked={selected.has(m.id)}
                         aria-label={`Select ${m.code} for label PDF`}
                         onChange={() => setSelected(toggleSelected(selected, m.id))} />
-                    </td>
+                    </td>)}
                     <td className="td-main mono">{m.code}</td>
                     <td style={{ fontWeight: 600 }}>{m.name}</td>
                     <td>{m.area_name ?? '—'}</td>
@@ -226,10 +237,11 @@ export default function QrLabels() {
                             <Icon name="copy" size={14} />
                           </button>
                         )}
+                        {manage && (
                         <button type="button" className="btn btn-sm" disabled={labelBusy === m.id}
                           aria-label={`Download QR label PDF for ${m.code}`} onClick={() => singleLabel(m)}>
                           <Icon name="download" size={14} /> {labelBusy === m.id ? 'Preparing…' : 'Label PDF'}
-                        </button>
+                        </button>)}
                       </div>
                     </td>
                   </tr>
@@ -296,10 +308,11 @@ export default function QrLabels() {
                 <Icon name="copy" size={15} /> Copy payload
               </button>
             )}
+            {manage && (
             <button type="button" className="btn btn-primary" disabled={labelBusy === previewFor.id}
               onClick={() => singleLabel(previewFor)}>
               <Icon name="download" size={15} /> {labelBusy === previewFor.id ? 'Preparing…' : 'Download Label PDF'}
-            </button>
+            </button>)}
             <button type="button" className="btn btn-ghost" style={{ marginLeft: 'auto' }}
               onClick={() => setPreviewFor(null)}>Close</button>
           </div>

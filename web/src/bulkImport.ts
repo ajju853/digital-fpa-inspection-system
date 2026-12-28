@@ -1,5 +1,5 @@
 import { api, apiBlob } from './api';
-import { can } from './permissions';
+import { canManageBulkEntity } from './permissions';
 import type { User } from './types';
 
 // Bulk import (machines / parts / checkpoints) — backend contract:
@@ -36,9 +36,12 @@ export const IMPORT_MODES: { id: ImportMode; label: string; hint: string }[] = [
   { id: 'create_or_update', label: 'Create or update', hint: 'Existing records are updated from the file.' },
 ];
 
-/** Entities this user may import — mirrors the per-entity backend permission. */
+/** Entities this user may import (upload UI). Administrator only per the
+ * matrix — QM gets the read-only history view, QE/inspector nothing.
+ * bulk_import:manage covers all entities; legacy per-entity manage
+ * grants bridge until the granular permission lands. */
 export function allowedEntities(user: User | null): ImportEntityMeta[] {
-  return IMPORT_ENTITIES.filter((e) => can(user, e.permission));
+  return IMPORT_ENTITIES.filter((e) => canManageBulkEntity(user, e.permission));
 }
 
 export interface PreviewRow {

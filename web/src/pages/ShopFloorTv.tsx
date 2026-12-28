@@ -19,6 +19,10 @@ import './shopFloorTv.css';
 // computed from the live payload — nothing is hard-coded.
 // Live updates: polling with backoff reconnect (docs/SHOP-FLOOR-TV.md).
 // Configure via URL: /tv?refresh=15&rotate=20&area=MOULDING
+// NO login (Ajju explicit): reads the public, allowlist-sanitized feed
+// (machine/area/status/counts only — zero PII, no inspection numbers),
+// so a factory TV never needs a session and never redirects to /login.
+// Default poll is 15s (parseRefreshSeconds).
 
 const n = (counts: Record<string, number>, key: string) => counts[key] ?? 0;
 
@@ -99,7 +103,7 @@ export default function ShopFloorTv() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
       try {
-        const payload = await api<ShopFloorPayload>('/dashboard/shop-floor');
+        const payload = await api<ShopFloorPayload>('/dashboard/shop-floor/public');
         if (cancelled) return;
         failuresRef.current = 0;
         setFailures(0);

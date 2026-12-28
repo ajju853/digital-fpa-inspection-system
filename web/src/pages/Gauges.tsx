@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiBlob, downloadBlob, qs } from '../api';
 import { useAuth } from '../auth';
-import { can } from '../permissions';
+import { canManageGauges } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, fmtDate, fmtDay, useToast,
 } from '../ui';
@@ -26,7 +26,7 @@ export default function Gauges() {
   const { user } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const manage = can(user, 'gauges:manage');
+  const manage = canManageGauges(user); // QE/QM/Admin
   const [tab, setTab] = useState<Tab>('all');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -533,7 +533,7 @@ export default function Gauges() {
                 </table></div>
               )}
           <h3 style={{ marginBottom: 6 }}>Usage history</h3>
-          {!manage ? <p className="muted small">Usage history is available to Quality Manager / Administrator.</p>
+          {!manage ? <p className="muted small">Usage history is available with gauge-manage access (QE / QM / Administrator).</p>
             : usage.isLoading ? <SkeletonRows rows={3} />
             : usage.isError ? <ErrorState error={usage.error} onRetry={() => usage.refetch()} />
             : (usage.data?.data ?? []).length === 0

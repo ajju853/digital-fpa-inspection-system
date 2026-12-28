@@ -59,13 +59,13 @@ describe('role guards (static)', () => {
       expect(line, route).toContain('<Guard');
     }
     expect(app).toContain("can(u, 'dashboard:read')");
-    expect(app).toContain("can(u, 'inspections:review')");
+    expect(app).toContain("canViewReviewQueue(u)");
     expect(app).toContain("can(u, 'templates:read')");
     expect(app).toContain("can(u, 'users:read')");
     expect(app).toContain("can(u, 'audit:read')");
   });
 
-  it('inspector-only nav is own inspections + notifications; admin has no review nav', () => {
+  it('inspector-only nav is restricted; admin review nav is view-only', () => {
     const inspector = mk(['INSPECTOR'],
       ['machines:read', 'parts:read', 'inspections:read', 'reports:read']);
     expect(NAV.filter((n) => n.visible(inspector)).map((n) => n.to))
@@ -76,7 +76,7 @@ describe('role guards (static)', () => {
        'templates:publish', 'grades:manage', 'reports:generate', 'users:read', 'users:manage',
        'audit:read', 'settings:read', 'settings:manage']);
     const adminNav = NAV.filter((n) => n.visible(admin)).map((n) => n.to);
-    expect(adminNav).not.toContain('/reviews');
+    expect(adminNav).toContain('/reviews'); // read-only queue; no decision buttons
     expect(adminNav).toContain('/users');
     // QE: no publish, no users/audit/settings
     const qe = mk(['QUALITY_ENGINEER'],
@@ -88,10 +88,10 @@ describe('role guards (static)', () => {
     expect(qeNav).not.toContain('/settings');
     // QM: users read-only — page gates create/roles/deactivate on users:manage
     const users = read('pages/Users.tsx');
-    expect(users).toContain("can(me, 'users:manage')");
+    expect(users).toContain('canManageUsers(me)');
     expect(users).toContain('Read-only view for Quality Manager');
     // Templates publish gated on templates:publish (QE cannot publish)
-    expect(read('pages/Templates.tsx')).toContain("can(user, 'templates:publish')");
+    expect(read('pages/Templates.tsx')).toContain('canPublishTemplates(user)');
     // No inspection overwrite/edit UI anywhere in web
     for (const [name, s] of allSources) {
       expect(s, name).not.toMatch(/method: '(PUT|PATCH|DELETE)'[^)]*\/inspections\//);
@@ -148,7 +148,7 @@ describe('accessibility / responsive (static)', () => {
       expect(read(name), name).not.toMatch(/<div[^>]*onClick/);
     }
     expect(read('pages/Inspections.tsx')).toContain('aria-label={`View inspection');
-    expect(read('pages/ReviewQueue.tsx')).toContain('aria-label={`Review inspection');
+    expect(read('pages/ReviewQueue.tsx')).toContain("aria-label={`${canDecide ? 'Review' : 'View'} inspection");
   });
   it('mobile CSS keeps navigation reachable instead of hiding the sidebar', () => {
     const css = read('styles.css');

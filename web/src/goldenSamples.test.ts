@@ -5,9 +5,9 @@ import {
 } from './goldenSamples';
 import type { User } from './types';
 
-const user = (roles: string[]): User => ({
+const user = (roles: string[], permissions: string[] = []): User => ({
   id: 'u1', username: 'x', full_name: 'X', email: null, employee_id: null,
-  is_active: true, must_change_password: false, roles, permissions: [],
+  is_active: true, must_change_password: false, roles, permissions,
 });
 
 const sample = (over: Partial<GoldenSample>): GoldenSample => ({
@@ -22,11 +22,14 @@ const sample = (over: Partial<GoldenSample>): GoldenSample => ({
 });
 
 describe('golden sample management RBAC (UI mirror of backend)', () => {
-  it('QE and QM can manage; inspector and admin cannot', () => {
-    expect(canManageGoldenSamples(user(['QUALITY_ENGINEER']))).toBe(true);
-    expect(canManageGoldenSamples(user(['QUALITY_MANAGER']))).toBe(true);
-    expect(canManageGoldenSamples(user(['INSPECTOR']))).toBe(false);
-    expect(canManageGoldenSamples(user(['ADMINISTRATOR']))).toBe(false);
+  it('only QM can manage (matrix); QE/inspector/admin view-only, role alone never grants', () => {
+    expect(canManageGoldenSamples(user(['QUALITY_MANAGER'], ['golden_samples:manage']))).toBe(true);
+    // Legacy bridge: QM + parts:manage until the granular grant lands.
+    expect(canManageGoldenSamples(user(['QUALITY_MANAGER'], ['parts:manage']))).toBe(true);
+    expect(canManageGoldenSamples(user(['QUALITY_ENGINEER'], ['golden_samples:read', 'parts:manage']))).toBe(false);
+    expect(canManageGoldenSamples(user(['INSPECTOR'], ['golden_samples:read']))).toBe(false);
+    expect(canManageGoldenSamples(user(['ADMINISTRATOR'], ['golden_samples:read', 'parts:manage']))).toBe(false);
+    expect(canManageGoldenSamples(user(['QUALITY_MANAGER']))).toBe(false); // no permission
     expect(canManageGoldenSamples(null)).toBe(false);
   });
 });

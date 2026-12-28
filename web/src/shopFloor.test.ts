@@ -95,13 +95,22 @@ describe('TV view is read-only', () => {
     expect(tvSrc).not.toContain('<input');
     expect(tvSrc).not.toContain('<form');
     expect(tvSrc).not.toContain('navigate(');
-    // Only the read endpoint is fetched.
-    expect(tvSrc).toContain("'/dashboard/shop-floor'");
+    // Only the public read endpoint is fetched (no-login wallboard).
+    expect(tvSrc).toContain("'/dashboard/shop-floor/public'");
+    expect(tvSrc).not.toContain("'/dashboard/shop-floor'");
   });
   it('route exists outside the portal shell (full-screen, no sidebar)', () => {
     expect(appSrc).toContain('path="/tv"');
-    expect(appSrc).toContain('<Guard allow={() => true}><ShopFloorTv /></Guard>');
     expect(appSrc).not.toContain('<Shell><Guard allow={() => true}><ShopFloorTv');
+  });
+  it('factory TV needs NO login: /tv has no Guard, so no /login redirect', () => {
+    // Guard bounces unauthenticated users to /login — /tv must not use
+    // it at all (Ajju explicit: wallboard bina login).
+    expect(appSrc).toContain(
+      '<Route path="/tv" element={<ShopFloorTv />} />');
+    expect(appSrc).not.toMatch(/path="\/tv"[^>]*Guard/);
+    // Default poll stays 15s.
+    expect(parseRefreshSeconds(null)).toBe(15);
   });
   it('shows stale banner and connection status', () => {
     expect(tvSrc).toContain('STALE DATA');

@@ -6,8 +6,12 @@ import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, StatusPill, ageLa
 import type { Area, CursorPage, Inspection } from '../types';
 import { areaOptions, filterReviewRows, queueMachineOptions } from '../listFilters';
 import { useReviewCounts } from '../reviewCount';
+import { useAuth } from '../auth';
+import { canReviewInspections } from '../permissions';
 
 export default function ReviewQueue() {
+  const { user } = useAuth();
+  const canDecide = canReviewInspections(user); // QE/QM; Admin read-only queue
   const navigate = useNavigate();
   const [filter, setFilterRaw] = useState<'ALL' | 'REJECTED' | 'UNDER_REVIEW'>('ALL');
   const [areaId, setAreaIdRaw] = useState('');
@@ -44,7 +48,9 @@ export default function ReviewQueue() {
 
   return (
     <>
-      <PageHead title="Quality Review Queue" sub="Rejected and under-review FPAs awaiting a quality decision — oldest first. Four-eyes rule applies: you cannot approve your own inspection." />
+      <PageHead title="Quality Review Queue" sub={canDecide
+        ? 'Rejected and under-review FPAs awaiting a quality decision — oldest first. Four-eyes rule applies: you cannot approve your own inspection.'
+        : 'Read-only view — rejected and under-review FPAs awaiting a QE/QM quality decision, oldest first.'} />
       <div className="toolbar">
         <div className="chip-row">
           <button type="button" aria-pressed={filter === 'ALL'} className={`chip ${filter === 'ALL' ? 'active' : ''}`} onClick={() => setFilter('ALL')}>All open · {counts ? counts.all : '…'}</button>
@@ -109,8 +115,8 @@ export default function ReviewQueue() {
                         <Icon name="clock" size={12} />{ageLabel(ageH)}</span></td>
                       <td className="muted">{fmtDate(r.submitted_at ?? r.created_at)}</td>
                       <td><button type="button" className="btn btn-sm btn-white"
-                        aria-label={`Review inspection ${inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}`}
-                        onClick={(e) => { e.stopPropagation(); navigate(`/inspections/${r.id}`, { state: { from: '/reviews' } }); }}>Review</button></td>
+                        aria-label={`${canDecide ? 'Review' : 'View'} inspection ${inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}`}
+                        onClick={(e) => { e.stopPropagation(); navigate(`/inspections/${r.id}`, { state: { from: '/reviews' } }); }}>{canDecide ? 'Review' : 'View'}</button></td>
                     </tr>
                   );
                 })}

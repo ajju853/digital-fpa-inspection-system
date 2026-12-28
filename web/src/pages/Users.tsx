@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, qs } from '../api';
 import { useAuth } from '../auth';
-import { ROLE_LABELS, can } from '../permissions';
+import { ROLE_LABELS, canManageUsers } from '../permissions';
 import { EmptyState, ErrorState, Icon, Modal, PageHead, PasswordField, SkeletonRows, errText, initials, useToast } from '../ui';
 import type { Page, Role, User } from '../types';
 
@@ -10,7 +10,7 @@ export default function Users() {
   const { user: me } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const manage = can(me, 'users:manage');
+  const manage = canManageUsers(me); // Admin only; QM view
   const [creating, setCreating] = useState(false);
   const [rolesFor, setRolesFor] = useState<User | null>(null);
   const [pickedRoles, setPickedRoles] = useState<string[]>([]);

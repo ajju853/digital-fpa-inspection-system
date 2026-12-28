@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { can } from '../permissions';
+import { canManageGrades } from '../permissions';
 import { EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, useToast } from '../ui';
 import type { Grade } from '../types';
 import { referencePhotoError } from '../validation';
@@ -18,7 +18,7 @@ export default function Grades() {
   const { user } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const manage = can(user, 'grades:manage');
+  const manage = canManageGrades(user); // QM only; QE/Admin view
   const [editing, setEditing] = useState<Grade | null>(null);
   const [form, setForm] = useState({ label: '', description: '' });
   const fileRef = useRef<HTMLInputElement>(null);

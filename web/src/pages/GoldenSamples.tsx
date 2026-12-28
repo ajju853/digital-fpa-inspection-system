@@ -130,7 +130,7 @@ export default function GoldenSamples() {
     <>
       <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
       <PageHead title="Golden Samples"
-        sub="QE-managed master reference photos per part, revision and view — inspectors overlay the approved photo while capturing evidence"
+        sub="QM-managed master reference photos per part, revision and view — inspectors overlay the approved photo while capturing evidence"
         actions={manage && part ? (
           <button type="button" className="btn btn-primary" onClick={() => setUploadOpen(true)}>
             <Icon name="plus" size={15} /> Upload Master Photo

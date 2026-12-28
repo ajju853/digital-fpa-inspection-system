@@ -6,7 +6,7 @@ import {
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { api } from '../api';
-import { can } from '../permissions';
+import { canViewReviewQueue } from '../permissions';
 import { useAuth } from '../auth';
 import {
   EmptyState, ErrorState, Icon, PageHead, SkeletonCards, SkeletonRows, StatusPill,
@@ -390,7 +390,7 @@ export default function Dashboard() {
           <div className="card dash-card">
             <div className="card-head">
               <div><h2>Review Aging</h2><div className="sub">Oldest open decisions first</div></div>
-              {can(user, 'inspections:review') && <Link className="right small" to="/reviews" style={{ fontWeight: 700 }}>Open queue <Icon name="arrowRight" size={14} /></Link>}
+              {canViewReviewQueue(user) && <Link className="right small" to="/reviews" style={{ fontWeight: 700 }}>Open queue <Icon name="arrowRight" size={14} /></Link>}
             </div>
             {aging.isLoading ? <SkeletonRows rows={3} /> : aging.isError
               ? <ErrorState error={aging.error} onRetry={() => aging.refetch()} />
