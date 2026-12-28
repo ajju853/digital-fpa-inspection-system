@@ -73,6 +73,14 @@ describe('login industrial redesign', () => {
   it('memoized CAD backdrop clipped', () => {
     expect(login).toContain('React.memo(function LoginBackdrop');
     expect(login).toContain("[StyleSheet.absoluteFill, { overflow: 'hidden' }]");
+    // Grid fades via radial mask — no hard rectangular seam
+    expect(login).toContain('<Mask id="loginGridMask">');
+    expect(login).toContain('<G mask="url(#loginGridMask)">');
+    expect(login).toContain('id="loginGridFade" cx="100%" cy="0%" r="85%"');
+  });
+  it('hero + card optically centered, no fixed hero margin', () => {
+    expect(login).toContain("flex: 1, justifyContent: 'center', paddingVertical: 20");
+    expect(login).not.toContain('marginTop: 26');
   });
   it('layout: no native useWindowDimensions subscription', () => {
     expect(layout).toContain('function WebShellFrame');
