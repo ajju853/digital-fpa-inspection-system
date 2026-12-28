@@ -1,6 +1,6 @@
 /** Screen 2 — Login (Obsidian Lime). Role is assigned by backend
  * (no self-select privilege). Auth logic unchanged. */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
@@ -20,18 +20,19 @@ import { keyboardBehavior } from '../src/lib/layout';
 
 const ON_WHITE_MUTED = C.onNestedMuted;
 const INPUT_FILL = '#F1F2EF';
-const INPUT_BORDER = '#E3E5E0';
+const INPUT_BORDER = '#E2E5DF';
 
 const inputWrap = (focused: boolean) => ({
-  flexDirection: 'row' as const, alignItems: 'center' as const, minHeight: 56,
-  backgroundColor: INPUT_FILL, borderRadius: 14, paddingLeft: 14, paddingRight: 6, gap: 10,
-  borderWidth: focused ? 2 : 1, borderColor: focused ? C.onNested : INPUT_BORDER,
+  flexDirection: 'row' as const, alignItems: 'center' as const, minHeight: 52,
+  backgroundColor: focused ? '#FFFFFF' : INPUT_FILL, borderRadius: 14, paddingLeft: 14, paddingRight: 6, gap: 10,
+  borderWidth: focused ? 2 : 1, borderColor: focused ? '#121412' : INPUT_BORDER,
+  ...(focused ? { shadowColor: '#DCFF00', shadowOpacity: 0.34, shadowRadius: 6, shadowOffset: { width: 0, height: 0 }, elevation: 2 } : {}),
 });
 const labelStyle = {
   color: ON_WHITE_MUTED, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600' as const,
   letterSpacing: 1.2, marginBottom: 8, lineHeight: 16,
 };
-const inputStyle = { flex: 1, minWidth: 0, color: C.onNested, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' as const };
+const inputStyle = { flex: 1, minWidth: 0, color: C.onNested, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' as const, outlineStyle: 'none' as const };
 
 /** Soft radial lime glow — fades to transparent, no sharp circle edge. */
 function SoftGlow({ id, size, peakOpacity, style }: {
@@ -73,6 +74,7 @@ export default function Login() {
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [focus, setFocus] = useState<'user' | 'pw' | null>(null);
+  const pwRef = useRef<TextInput>(null);
   const [serverBase, setServerBase] = useState('');
   useEffect(() => { getBase().then(setServerBase).catch(() => {}); }, []);
   const submit = async () => {
@@ -103,9 +105,9 @@ export default function Login() {
           overflow hidden clips the off-canvas glows — without it they
           widened the document by 120pt on web (horizontal scroll). */}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
-        <SoftGlow id="loginGlowTop" size={340} peakOpacity={isDaylight ? 0.12 : 0.05}
+        <SoftGlow id="loginGlowTop" size={340} peakOpacity={isDaylight ? 0.12 : 0.06}
           style={{ top: -140, right: -120 }} />
-        <SoftGlow id="loginGlowBottom" size={320} peakOpacity={isDaylight ? 0.09 : 0.035}
+        <SoftGlow id="loginGlowBottom" size={320} peakOpacity={isDaylight ? 0.09 : 0.065}
           style={{ bottom: -160, left: -140 }} />
         <View style={{
           position: 'absolute', top: -70, right: -60, width: 230, height: 230, borderRadius: 115,
@@ -152,23 +154,24 @@ export default function Login() {
 
         {/* White form card */}
         <View style={{
-          backgroundColor: C.nested, borderWidth: 1, borderColor: C.border, borderRadius: 28, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 14, marginTop: 24,
+          backgroundColor: C.nested, borderWidth: 1, borderColor: C.border, borderRadius: 26, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 14, marginTop: 24,
           shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
         }}>
           {error ? <ErrorBox message={error} /> : null}
           <Text style={labelStyle}>USERNAME</Text>
           <View style={inputWrap(focus === 'user')}>
-            <Icon name="profile" size={20} color={C.onNestedMuted} />
+            <Icon name="profile" size={20} color={focus === 'user' ? C.onNested : C.onNestedMuted} />
             <TextInput value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false}
               autoComplete="username" textContentType="username" placeholder="e.g. inspector01" placeholderTextColor={C.onNestedMuted}
-              accessibilityLabel="Username" returnKeyType="next"
+              accessibilityLabel="Username" returnKeyType="next" blurOnSubmit={false}
+              onSubmitEditing={() => pwRef.current?.focus()}
               onFocus={() => setFocus('user')} onBlur={() => setFocus(null)} style={inputStyle} />
           </View>
 
           <Text style={[labelStyle, { marginTop: 20 }]}>PASSWORD</Text>
           <View style={inputWrap(focus === 'pw')}>
-            <Icon name="lock" size={20} color={C.onNestedMuted} />
-            <TextInput value={password} onChangeText={setPassword} secureTextEntry={!showPw}
+            <Icon name="lock" size={20} color={focus === 'pw' ? C.onNested : C.onNestedMuted} />
+            <TextInput ref={pwRef} value={password} onChangeText={setPassword} secureTextEntry={!showPw}
               autoCapitalize="none" autoCorrect={false} autoComplete="password" textContentType="password"
               placeholder="••••••••" placeholderTextColor={C.onNestedMuted} accessibilityLabel="Password"
               returnKeyType="go" onSubmitEditing={submit}
@@ -181,12 +184,12 @@ export default function Login() {
           </View>
           <View style={{
             flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12,
-            backgroundColor: isDaylight ? '#F2F7E4' : C.primaryTint, borderWidth: 1,
-            borderColor: isDaylight ? '#DCE8BC' : C.border, borderRadius: 12,
+            backgroundColor: '#F2F7E4', borderWidth: 1,
+            borderColor: '#DCE8BC', borderRadius: 12,
             paddingHorizontal: 12, paddingVertical: 9,
           }}>
-            <Icon name="info" size={16} color={isDaylight ? '#3F6212' : C.primaryDeep} />
-            <Text style={{ color: isDaylight ? ON_WHITE_MUTED : C.muted, fontSize: 12.5, lineHeight: 17, flexShrink: 1 }}>
+            <Icon name="info" size={16} color="#3F6212" />
+            <Text style={{ color: ON_WHITE_MUTED, fontSize: 12.5, lineHeight: 17, flexShrink: 1 }}>
               {`Min ${PASSWORD_MIN_LENGTH} characters · tap eye to view`}
             </Text>
           </View>
@@ -201,13 +204,13 @@ export default function Login() {
             })}>
             <LinearGradient colors={[...GRAD_HERO]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
               style={{
-                minHeight: 60, borderRadius: 999, flexDirection: 'row', alignItems: 'center',
+                minHeight: 54, borderRadius: 999, flexDirection: 'row', alignItems: 'center',
                 justifyContent: 'space-between', paddingLeft: 22, paddingRight: 8,
               }}>
               {busy ? <ActivityIndicator color={C.onPrimary} style={{ flex: 1 }} /> : (
                 <>
                   <Text style={{ color: C.onPrimary, fontSize: 17, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.2 }}>Sign in</Text>
-                  <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
+                  <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
                     <Icon name="arrowRight" size={21} color={C.white} />
                   </View>
                 </>
@@ -235,7 +238,7 @@ export default function Login() {
             {serverBase ? serverDisplayLabel(serverBase) : 'Server settings'}
           </Text>
         </Pressable>
-        <Text style={{ color: C.faint, fontSize: 11.5, textAlign: 'center', marginTop: 10 }}>
+        <Text style={{ color: C.muted, fontSize: 11.5, textAlign: 'center', marginTop: 10 }}>
           Offline ready · Encrypted vault · v1.0
         </Text>
       </ScrollView>
