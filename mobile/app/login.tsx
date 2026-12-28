@@ -99,8 +99,10 @@ export default function Login() {
   return (
     <KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)} style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar style={isDaylight ? 'dark' : 'light'} />
-      {/* Architectural depth: ambient lime glows + orbital ring + dot grid */}
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {/* Architectural depth: ambient lime glows + orbital ring + dot grid.
+          overflow hidden clips the off-canvas glows — without it they
+          widened the document by 120pt on web (horizontal scroll). */}
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
         <SoftGlow id="loginGlowTop" size={340} peakOpacity={isDaylight ? 0.12 : 0.05}
           style={{ top: -140, right: -120 }} />
         <SoftGlow id="loginGlowBottom" size={320} peakOpacity={isDaylight ? 0.09 : 0.035}

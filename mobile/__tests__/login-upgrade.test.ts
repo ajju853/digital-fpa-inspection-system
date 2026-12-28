@@ -49,6 +49,10 @@ describe('login upgrade', () => {
     expect(login).not.toContain('10.17.175.201');
   });
 
+  it('decorative glows are clipped (no horizontal document overflow on web)', () => {
+    expect(login).toContain("[StyleSheet.absoluteFill, { overflow: 'hidden' }]");
+  });
+
   it('auth logic preserved', () => {
     expect(login).toContain('login(username.trim(), password)');
     expect(login).toContain('userSwitchWarning');
