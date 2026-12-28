@@ -106,24 +106,37 @@ export type Executor = (op: OutboxOp) => Promise<void>;
  * every later draft's sync until the user taps Sync again. Later ops
  * for the SAME inspection as a conflicted op are skipped this drain. */
 export async function drain(queue: OutboxOp[], exec: Executor, now = Date.now()): Promise<{ queue: OutboxOp[]; sent: number }> {
-  let q = queue; let sent = 0;
+  // Single FIFO pass. Eligibility of an unprocessed op never changes
+  // during a drain (only processed ops change state, and the blocked
+  // set only grows), so scanning the createdAt-sorted queue once is
+  // exactly equivalent to repeatedly picking the earliest eligible op
+  // — without re-sorting and re-mapping the whole queue per op
+  // (previously O(n^2 log n) allocations on every Sync-now drain).
+  // Returned queue preserves the input order; untouched ops keep
+  // their identity, done ops are removed, failed ops are replaced.
+  let sent = 0;
   const blockedInspections = new Set<string>();
-  for (;;) {
-    const eligible = [...q].sort((a, b) => a.createdAt - b.createdAt)
-      .find((op) => op.state === 'queued' && op.nextAttemptAt <= now
-        && op.attempts < MAX_ATTEMPTS
-        && !blockedInspections.has(op.inspectionLocalId)) ?? null;
-    if (!eligible) break;
-    const op = eligible;
-    q = markSending(q, op.id);
-    try { await exec(op); q = markDone(q, op.id); sent += 1; }
+  const updates = new Map<string, OutboxOp | null>(); // null = done/removed
+  const ordered = [...queue].sort((a, b) => a.createdAt - b.createdAt);
+  for (const op of ordered) {
+    if (op.state !== 'queued' || op.nextAttemptAt > now
+      || op.attempts >= MAX_ATTEMPTS
+      || blockedInspections.has(op.inspectionLocalId)) continue;
+    try { await exec(op); updates.set(op.id, null); sent += 1; }
     catch (e: any) {
-      q = markFailed(q, op.id, String(e?.message ?? 'sync failed'), e?.status, now);
-      const parked = q.find((x) => x.id === op.id);
-      if (parked?.state !== 'conflict') break; // transient: preserve FIFO
+      const [parked] = markFailed([op], op.id,
+        String(e?.message ?? 'sync failed'), e?.status, now);
+      updates.set(op.id, parked);
+      if (parked.state !== 'conflict') break; // transient: preserve FIFO
       blockedInspections.add(op.inspectionLocalId);
     }
   }
+  if (!updates.size) return { queue, sent };
+  const q = queue.flatMap((op) => {
+    if (!updates.has(op.id)) return [op];
+    const next = updates.get(op.id);
+    return next ? [next] : [];
+  });
   return { queue: q, sent };
 }
 

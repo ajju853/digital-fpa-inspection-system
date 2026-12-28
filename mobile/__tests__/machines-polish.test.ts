@@ -57,12 +57,12 @@ describe('machines.tsx polish wiring', () => {
     expect(s).toContain('areaIcon({ code: item.area?.code ?? item.code');
     expect(s).toContain("'No recent FPA' : 'Unavailable'");
     expect(s).toContain('name="chevronRight"');
-    expect(s).toContain('cleanMachineDisplayName(item.name).name');
+    expect(s).toContain('cleanMachineDisplayName(m.name)'); // precomputed into searchIndex
   });
   it('preserves pagination, area filter, status, role guard, pick', () => {
     expect(s).toContain('fetchAllPages');
     expect(s).toContain('filterMachinesForArea(all, areaId)');
-    expect(s).toContain('machineFpaStatus(item.id, latestByMachine)');
+    expect(s).toContain('machineFpaStatus(m.id, latestByMachine)'); // precomputed into fpaByMachine
     expect(s).toContain('if (!canInspect)');
     expect(s).toContain("router.push('/part-info')");
   });

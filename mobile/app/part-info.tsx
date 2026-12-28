@@ -1,11 +1,11 @@
 /** Screen 9 — Part information → POST /inspections (Idempotency-Key) */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { api, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
-import { Checkpoint, Inspection, Part } from '../src/lib/types';
+import { Checkpoint, Inspection, Part, PartRevision } from '../src/lib/types';
 import { EmptyState, ErrorBox, PrimaryButton, Screen, SectionTitle, Skeleton, StickyFooter } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, FONT, R, S } from '../src/theme';
@@ -18,6 +18,85 @@ import { cleanMachineDisplayName } from '../src/lib/machines';
 import { cleanPartDisplayName, formatRevisionLabel } from '../src/lib/parts';
 import { keyboardBehavior } from '../src/lib/layout';
 import { useTheme } from '../src/lib/themeContext';
+
+const keyExtractor = (p: Part) => p.id;
+
+/** Memoised row: typing in search or batch/lot re-renders only rows
+ * whose selection/first/last state actually changed, not all ~100. */
+const PartRow = memo(function PartRow({ item, first, last, selected, clean, selectedRevisionId, isDaylight, onPickPart, onPickRevision }: {
+  item: Part; first: boolean; last: boolean; selected: boolean;
+  clean: { name: string; isUnapproved: boolean };
+  selectedRevisionId?: string; isDaylight: boolean;
+  onPickPart: (p: Part) => void;
+  onPickRevision: (p: Part, r: PartRevision) => void;
+}) {
+  const revisions = item.revisions ?? [];
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Select part ${item.part_number}, ${clean.name}`} accessibilityState={{ selected }} onPress={() => onPickPart(item)}
+      style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
+      <View style={{
+        backgroundColor: selected ? C.primaryTint : C.card,
+        borderWidth: 1, borderColor: C.border,
+        borderTopWidth: first ? 1 : 0, borderBottomWidth: 1,
+        borderTopLeftRadius: first ? 18 : 0, borderTopRightRadius: first ? 18 : 0,
+        borderBottomLeftRadius: last ? 18 : 0, borderBottomRightRadius: last ? 18 : 0,
+        paddingHorizontal: 12, paddingVertical: 10,
+      }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ width: 18, height: 18, borderRadius: 9, borderWidth: 2, flexShrink: 0,
+            borderColor: selected ? (isDaylight ? C.obsidian : C.lime) : C.faint,
+            backgroundColor: selected && isDaylight ? C.obsidian : 'transparent',
+            alignItems: 'center', justifyContent: 'center' }}>
+            {selected ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: C.lime }} /> : null}
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 13.5, fontVariant: ['tabular-nums'], flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{item.part_number}</Text>
+              {clean.isUnapproved ? (
+                <View style={{ height: 18, paddingHorizontal: 6, borderRadius: R.pill, backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <Text maxFontSizeMultiplier={1.2} style={{ color: C.amberDark, fontSize: 9, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>Unapproved</Text>
+                </View>) : null}
+            </View>
+            <Text style={{ color: C.muted, fontSize: 11.5, marginTop: 1, lineHeight: 15 }} numberOfLines={1} ellipsizeMode="tail">{clean.name}</Text>
+            {revisions.length > 1 ? (
+              <View style={{ flexDirection: 'row', gap: 6, marginTop: 7, flexWrap: 'wrap' }}>
+                {revisions.map((r) => {
+                  const revSelected = selectedRevisionId === r.id;
+                  return (
+                    <Pressable key={r.id} accessibilityRole="button" hitSlop={8}
+                      accessibilityLabel={`Select revision ${formatRevisionLabel(r.revision_code)}${r.is_current ? ', current' : ''} for part ${item.part_number}`}
+                      accessibilityState={{ selected: revSelected }}
+                      onPress={() => onPickRevision(item, r)}
+                      style={{ height: 26, justifyContent: 'center', paddingHorizontal: 10, borderRadius: R.pill, borderWidth: 1,
+                        backgroundColor: revSelected ? C.obsidian : C.surfaceMuted,
+                        borderColor: revSelected ? C.obsidian : C.border }}>
+                      <Text style={{ color: revSelected ? C.lime : C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 11, includeFontPadding: false }} numberOfLines={1}>
+                        {formatRevisionLabel(r.revision_code)}{r.is_current ? ' · current' : ''}
+                      </Text>
+                    </Pressable>);
+                })}
+              </View>) : null}
+          </View>
+          {revisions.length === 1 ? (() => {
+            const r = revisions[0];
+            const revSelected = selectedRevisionId === r.id;
+            return (
+              <Pressable accessibilityRole="button" hitSlop={8}
+                accessibilityLabel={`Select revision ${formatRevisionLabel(r.revision_code)}${r.is_current ? ', current' : ''} for part ${item.part_number}`}
+                accessibilityState={{ selected: revSelected }}
+                onPress={() => onPickRevision(item, r)}
+                style={{ height: 26, justifyContent: 'center', paddingHorizontal: 10, borderRadius: R.pill, borderWidth: 1, flexShrink: 0,
+                  backgroundColor: revSelected ? C.obsidian : C.surfaceMuted,
+                  borderColor: revSelected ? C.obsidian : C.border }}>
+                <Text style={{ color: revSelected ? C.lime : C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 11, includeFontPadding: false }} numberOfLines={1}>
+                  {formatRevisionLabel(r.revision_code)}
+                </Text>
+              </Pressable>);
+          })() : null}
+        </View>
+      </View>
+    </Pressable>);
+});
 
 export default function PartInfo() {
   const { draft, setDraft } = useApp(); const router = useRouter(); const { isDaylight } = useTheme();
@@ -45,20 +124,50 @@ export default function PartInfo() {
   };
   useEffect(loadParts, []);
   // Client-side search over the loaded (or cached) parts — 100 rows is
-  // too many to scroll; zero API change, works offline too.
+  // too many to scroll; zero API change, works offline too. The index
+  // (cleaned name + lowercase haystack) is built once per parts load,
+  // so a search keystroke no longer re-cleans/re-lowercases every part.
+  const searchIndex = useMemo(() => {
+    const index = new Map<string, { haystack: string; clean: { name: string; isUnapproved: boolean } }>();
+    for (const p of parts) {
+      const clean = cleanPartDisplayName(p.name);
+      index.set(p.id, { haystack: `${p.part_number} ${clean.name}`.toLowerCase(), clean });
+    }
+    return index;
+  }, [parts]);
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     if (!needle) return parts;
-    return parts.filter((p) => `${p.part_number} ${cleanPartDisplayName(p.name).name}`.toLowerCase().includes(needle));
-  }, [parts, q]);
+    return parts.filter((p) => searchIndex.get(p.id)?.haystack.includes(needle));
+  }, [parts, q, searchIndex]);
+  // Latest-draft ref so the stable row callbacks below never write a
+  // stale draft (e.g. clobbering batch/lot typed after the row mounted).
+  const draftRef = useRef(draft); draftRef.current = draft;
+  const pickPart = useCallback((p: Part) => {
+    const base = draftRef.current;
+    if (!base) return;
+    const rev = p.revisions?.find((r) => r.is_current) ?? p.revisions?.[0];
+    setDraft({ ...base, part: p, revision: rev, updatedAt: Date.now() });
+  }, [setDraft]);
+  const pickRevision = useCallback((p: Part, r: PartRevision) => {
+    const base = draftRef.current;
+    if (!base) return;
+    setDraft({ ...base, part: p, revision: r });
+  }, [setDraft]);
+  const selectedPartId = draft?.part?.id;
+  const selectedRevisionId = draft?.revision?.id;
+  const filteredLength = filtered.length;
+  const renderItem = useCallback(({ item, index }: { item: Part; index: number }) => (
+    <PartRow item={item} first={index === 0} last={index === filteredLength - 1}
+      selected={selectedPartId === item.id}
+      clean={searchIndex.get(item.id)?.clean ?? cleanPartDisplayName(item.name)}
+      selectedRevisionId={selectedRevisionId} isDaylight={isDaylight}
+      onPickPart={pickPart} onPickRevision={pickRevision} />
+  ), [filteredLength, selectedPartId, searchIndex, selectedRevisionId, isDaylight, pickPart, pickRevision]);
   if (!draft?.machine) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="machine" title="No machine selected" hint="Scan a machine QR or pick a machine first." actionTitle="Scan machine QR" onAction={() => router.replace('/(tabs)/scan')} /></Screen>;
   const cleanMachine = cleanMachineDisplayName(draft.machine.name);
   const areaName = draft.machine.area?.name || draft.machine.area_name;
   const heroSubtitle = [draft.machine.code ? cleanMachine.name : null, areaName].filter(Boolean).join(' · ');
-  const pickPart = (p: Part) => {
-    const rev = p.revisions?.find((r) => r.is_current) ?? p.revisions?.[0];
-    setDraft({ ...draft, part: p, revision: rev, updatedAt: Date.now() });
-  };
   const proceed = async () => {
     if (!draft.part || !draft.revision) return showAlert('Select a part', 'Choose the part being produced.');
     const lot = validateBatchLot(draft.batchLot);
@@ -91,7 +200,8 @@ export default function PartInfo() {
   };
   return (
     <Screen><KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)} style={{ flex: 1 }}>
-    <FlatList data={filtered} keyExtractor={(p) => p.id} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+    <FlatList data={filtered} keyExtractor={keyExtractor} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      initialNumToRender={12} maxToRenderPerBatch={10} windowSize={7} updateCellsBatchingPeriod={50} removeClippedSubviews
       contentContainerStyle={{ padding: S.md, paddingBottom: S.md }}
       ListHeaderComponent={<>
         {/* Selected-machine hero — acid-lime, black text, black check orb.
@@ -129,77 +239,7 @@ export default function PartInfo() {
       ListEmptyComponent={loading ? <><Skeleton height={58} /><Skeleton height={58} /></> : error && !parts.length ? null
         : q.trim() ? <EmptyState icon="search" title="No parts match" hint={`Nothing matches “${q.trim()}”. Try another part number or name.`} />
         : <EmptyState icon="part" title="No parts available" hint="Parts are managed by QE/QM on the web portal." />}
-      renderItem={({ item, index }) => {
-        const selected = draft.part?.id === item.id;
-        const clean = cleanPartDisplayName(item.name);
-        const revisions = item.revisions ?? [];
-        const first = index === 0; const last = index === filtered.length - 1;
-        return (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Select part ${item.part_number}, ${clean.name}`} accessibilityState={{ selected }} onPress={() => pickPart(item)}
-            style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
-            <View style={{
-              backgroundColor: selected ? C.primaryTint : C.card,
-              borderWidth: 1, borderColor: C.border,
-              borderTopWidth: first ? 1 : 0, borderBottomWidth: 1,
-              borderTopLeftRadius: first ? 18 : 0, borderTopRightRadius: first ? 18 : 0,
-              borderBottomLeftRadius: last ? 18 : 0, borderBottomRightRadius: last ? 18 : 0,
-              paddingHorizontal: 12, paddingVertical: 10,
-            }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <View style={{ width: 18, height: 18, borderRadius: 9, borderWidth: 2, flexShrink: 0,
-                  borderColor: selected ? (isDaylight ? C.obsidian : C.lime) : C.faint,
-                  backgroundColor: selected && isDaylight ? C.obsidian : 'transparent',
-                  alignItems: 'center', justifyContent: 'center' }}>
-                  {selected ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: C.lime }} /> : null}
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 13.5, fontVariant: ['tabular-nums'], flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{item.part_number}</Text>
-                    {clean.isUnapproved ? (
-                      <View style={{ height: 18, paddingHorizontal: 6, borderRadius: R.pill, backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <Text maxFontSizeMultiplier={1.2} style={{ color: C.amberDark, fontSize: 9, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>Unapproved</Text>
-                      </View>) : null}
-                  </View>
-                  <Text style={{ color: C.muted, fontSize: 11.5, marginTop: 1, lineHeight: 15 }} numberOfLines={1} ellipsizeMode="tail">{clean.name}</Text>
-                  {revisions.length > 1 ? (
-                    <View style={{ flexDirection: 'row', gap: 6, marginTop: 7, flexWrap: 'wrap' }}>
-                      {revisions.map((r) => {
-                        const revSelected = draft.revision?.id === r.id;
-                        return (
-                          <Pressable key={r.id} accessibilityRole="button" hitSlop={8}
-                            accessibilityLabel={`Select revision ${formatRevisionLabel(r.revision_code)}${r.is_current ? ', current' : ''} for part ${item.part_number}`}
-                            accessibilityState={{ selected: revSelected }}
-                            onPress={() => setDraft({ ...draft, part: item, revision: r })}
-                            style={{ height: 26, justifyContent: 'center', paddingHorizontal: 10, borderRadius: R.pill, borderWidth: 1,
-                              backgroundColor: revSelected ? C.obsidian : C.surfaceMuted,
-                              borderColor: revSelected ? C.obsidian : C.border }}>
-                            <Text style={{ color: revSelected ? C.lime : C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 11, includeFontPadding: false }} numberOfLines={1}>
-                              {formatRevisionLabel(r.revision_code)}{r.is_current ? ' · current' : ''}
-                            </Text>
-                          </Pressable>);
-                      })}
-                    </View>) : null}
-                </View>
-                {revisions.length === 1 ? (() => {
-                  const r = revisions[0];
-                  const revSelected = draft.revision?.id === r.id;
-                  return (
-                    <Pressable accessibilityRole="button" hitSlop={8}
-                      accessibilityLabel={`Select revision ${formatRevisionLabel(r.revision_code)}${r.is_current ? ', current' : ''} for part ${item.part_number}`}
-                      accessibilityState={{ selected: revSelected }}
-                      onPress={() => setDraft({ ...draft, part: item, revision: r })}
-                      style={{ height: 26, justifyContent: 'center', paddingHorizontal: 10, borderRadius: R.pill, borderWidth: 1, flexShrink: 0,
-                        backgroundColor: revSelected ? C.obsidian : C.surfaceMuted,
-                        borderColor: revSelected ? C.obsidian : C.border }}>
-                      <Text style={{ color: revSelected ? C.lime : C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 11, includeFontPadding: false }} numberOfLines={1}>
-                        {formatRevisionLabel(r.revision_code)}
-                      </Text>
-                    </Pressable>);
-                })() : null}
-              </View>
-            </View>
-          </Pressable>);
-      }} />
+      renderItem={renderItem} />
     {/* Batch/lot + CTA pinned: never buried below 100 part rows. */}
     <StickyFooter>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginBottom: 8 }}>

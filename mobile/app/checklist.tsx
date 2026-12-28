@@ -1,7 +1,14 @@
 /** Screen 14 — Inspection checklist: compact rows (5–6 checkpoints per
  * screen) with OK/NG on the right of each row, NG remark + photo inline,
- * Next-pending jump, disabled placeholders hidden. No bulk marking. */
-import React, { useRef, useState } from 'react';
+ * Next-pending jump, disabled placeholders hidden. No bulk marking.
+ *
+ * Performance: rows are memoised and every callback is stable, so an
+ * OK/NG toggle or an NG-remark keystroke re-renders only the touched
+ * row (patchResult preserves the identity of every other result object)
+ * instead of the whole list. Derived counts are memoised on the results
+ * map, and per-checkpoint photo counts come from one pass over
+ * photoUris instead of a filter per row. */
+import React, { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { showAlert } from '../src/lib/alert';
@@ -24,6 +31,94 @@ import {
   ngMissingRemarkCount, pendingCheckpoints, requiredMissingCount,
 } from '../src/lib/checklist';
 
+const keyExtractor = (c: Checkpoint) => c.checkpoint_id;
+
+type RowProps = {
+  item: Checkpoint; index: number; total: number;
+  result?: CheckpointResult; highlighted: boolean; photoCount: number;
+  lang: ReturnType<typeof useApp>['lang'];
+  t: ReturnType<typeof useApp>['t'];
+  checkpointTranslations: ReturnType<typeof useApp>['checkpointTranslations'];
+  okNgLabels: { ok: string; ng: string; markOk: string; markNg: string };
+  onSetResult: (index: number, id: string, v: 'OK' | 'NG') => void;
+  onPatchRemark: (id: string, text: string) => void;
+  onOpenDetail: (id: string) => void;
+  onAddPhoto: (id: string) => void;
+  onVoice: (id: string) => void;
+};
+
+const ChecklistRow = memo(function ChecklistRow({
+  item, index, total, result, highlighted, photoCount,
+  lang, t, checkpointTranslations, okNgLabels,
+  onSetResult, onPatchRemark, onOpenDetail, onAddPhoto, onVoice,
+}: RowProps) {
+  const isNg = result?.result_value === 'NG';
+  return (
+    <Card style={{
+      marginBottom: 6, paddingVertical: 8, paddingHorizontal: 10,
+      borderColor: highlighted ? C.primaryDeep : isNg ? C.ng : C.border,
+      borderWidth: highlighted ? 2 : 1,
+      backgroundColor: highlighted ? C.surfaceMuted : C.card,
+    }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
+        <Pressable accessibilityRole="button"
+          accessibilityLabel={`${item.code} ${t('checklist.detailRemarkPhoto')}`}
+          onPress={() => onOpenDetail(item.checkpoint_id)}
+          style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 52, justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>
+          <Text style={{ color: C.neutralIcon, fontFamily: FONT.medium, fontWeight: '500', fontSize: 10.5, letterSpacing: 1.1, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
+            {item.code} · {index + 1}/{total}{item.is_required ? ` · ${t('common.required')}` : ''}
+          </Text>
+          <Text style={{ color: C.text, fontSize: 14, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.1, marginTop: 1, lineHeight: 17 }}
+            numberOfLines={2} ellipsizeMode="tail">
+            {checkpointLabel(lang, item, checkpointTranslations)}
+          </Text>
+        </Pressable>
+        <OkNg row value={result?.result_value ?? null}
+          onChange={(v) => onSetResult(index, item.checkpoint_id, v)}
+          labels={okNgLabels} />
+      </View>
+      {checkpointNeedsGauge(item) ? (
+        <Text style={{ color: result?.gauge_code ? C.okDark : C.amberDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, marginTop: 6, lineHeight: 18 }}>
+          {result?.gauge_code
+            ? `Gauge ${result.gauge_code} selected`
+            : 'Calibrated gauge required — open detail to select/scan'}
+        </Text>
+      ) : null}
+      {isNg ? (
+        <View style={{ marginTop: S.sm, borderTopWidth: 1, borderColor: C.ngBg, paddingTop: S.sm }}>
+          <TextInput
+            accessibilityLabel={`${item.code} ${t('checklist.ngRemarkInline')}`}
+            value={result?.remark || ''}
+            onChangeText={(text) => onPatchRemark(item.checkpoint_id, text)}
+            placeholder={t('checklist.ngRemarkInline')}
+            placeholderTextColor={C.faint}
+            multiline
+            style={{
+              minHeight: 48, borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8,
+              borderColor: result?.remark?.trim() ? C.border : C.ng, backgroundColor: C.inputBg,
+              color: C.text, fontSize: 14, textAlignVertical: 'top',
+            }} />
+          {!result?.remark?.trim() ? (
+            <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 12, marginTop: 5 }}>
+              {t('checklist.ngRemarkMissing')}
+            </Text>
+          ) : null}
+          <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.sm }}>
+            <View style={{ flex: 1 }}>
+              <GhostButton size="small" title={`${t('checklist.addPhoto')}${photoCount ? ` (${photoCount})` : ''}`} icon="camera"
+                onPress={() => onAddPhoto(item.checkpoint_id)} />
+            </View>
+            <View style={{ flex: 1.35 }}>
+              <GhostButton size="small" title={t('voice.add')} icon="mic" danger
+                onPress={() => onVoice(item.checkpoint_id)} />
+            </View>
+          </View>
+        </View>
+      ) : null}
+    </Card>
+  );
+});
+
 export default function Checklist() {
   const { draft, setDraft, lang, t, checkpointTranslations } = useApp(); const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -36,28 +131,78 @@ export default function Checklist() {
   // Save must not fire two PUTs.
   const draftRef = useRef(draft); draftRef.current = draft;
   const savingRef = useRef(false);
-  if (!draft) return <Screen><EmptyState icon="inspections" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
-  const cps = draft.checkpoints.filter((x) => x.is_enabled !== false); // disabled placeholders hidden
-  const hasResult = (c: Checkpoint) => hasCheckpointResult(draft.results[c.checkpoint_id]);
-  const done = cps.filter(hasResult).length;
-  const ngCount = cps.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'NG').length;
-  const pending = pendingCheckpoints(cps, draft.results);
-  const reqMissing = requiredMissingCount(cps, draft.results);
-  const ngNoRemark = ngMissingRemarkCount(cps, draft.results);
-  const gaugeMissing = cps.filter((c) => checkpointNeedsGauge(c) && hasResult(c)
-    && !draft.results[c.checkpoint_id]?.gauge_id && !draft.results[c.checkpoint_id]?.gauge_code);
-  const saveBlocked = isSaveBlocked(cps, draft.results, gaugeMissing.length);
-
-  const patchResult = (id: string, p: Partial<CheckpointResult>) => {
-    const base = draftRef.current ?? draft;
+  // Hooks stay above the no-draft return so a draft appearing/clearing
+  // while mounted can never change the hook count.
+  const checkpoints = draft?.checkpoints;
+  const results = draft?.results;
+  const photoUris = draft?.photoUris;
+  const cps = useMemo(
+    () => (checkpoints ?? []).filter((x) => x.is_enabled !== false), // disabled placeholders hidden
+    [checkpoints]);
+  const stats = useMemo(() => {
+    const draftResults = results ?? {};
+    const hasResult = (c: Checkpoint) => hasCheckpointResult(draftResults[c.checkpoint_id]);
+    const gaugeMissing = cps.filter((c) => checkpointNeedsGauge(c) && hasResult(c)
+      && !draftResults[c.checkpoint_id]?.gauge_id && !draftResults[c.checkpoint_id]?.gauge_code);
+    return {
+      done: cps.filter(hasResult).length,
+      ngCount: cps.filter((c) => draftResults[c.checkpoint_id]?.result_value === 'NG').length,
+      pending: pendingCheckpoints(cps, draftResults),
+      reqMissing: requiredMissingCount(cps, draftResults),
+      ngNoRemark: ngMissingRemarkCount(cps, draftResults),
+      gaugeMissing,
+      saveBlocked: isSaveBlocked(cps, draftResults, gaugeMissing.length),
+    };
+  }, [cps, results]);
+  const photoCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const p of photoUris ?? []) {
+      if (p.checkpoint_id) counts[p.checkpoint_id] = (counts[p.checkpoint_id] ?? 0) + 1;
+    }
+    return counts;
+  }, [photoUris]);
+  const okNgLabels = useMemo(() => ({
+    ok: t('result.okWord'), ng: t('result.ngWord'),
+    markOk: t('result.markOk'), markNg: t('result.markNg'),
+  }), [t]);
+  const patchResult = useCallback((id: string, p: Partial<CheckpointResult>) => {
+    const base = draftRef.current;
+    if (!base) return;
     const prev: CheckpointResult = base.results[id] ?? { checkpoint_id: id, result_value: null };
     const next = { ...base, results: { ...base.results, [id]: { ...prev, ...p } }, updatedAt: Date.now() };
     draftRef.current = next; setDraft(next);
-  };
-  const setResult = (index: number, id: string, v: 'OK' | 'NG') => {
+  }, [setDraft]);
+  const setResult = useCallback((index: number, id: string, v: 'OK' | 'NG') => {
     patchResult(id, { result_value: v });
     setCursor(index); setHighlight(-1);
-  };
+  }, [patchResult]);
+  const patchRemark = useCallback((id: string, text: string) => {
+    patchResult(id, { remark: text });
+  }, [patchResult]);
+  const openDetail = useCallback((id: string) => {
+    router.push({ pathname: '/checkpoint/[id]', params: { id } });
+  }, [router]);
+  const addPhoto = useCallback((id: string) => {
+    router.push({ pathname: '/camera', params: { photoType: 'CHECKPOINT', checkpointId: id } });
+  }, [router]);
+  const openVoice = useCallback((id: string) => {
+    router.push({ pathname: '/checkpoint/[id]', params: { id, voice: '1' } });
+  }, [router]);
+  const total = cps.length;
+  const renderItem = useCallback(({ item, index }: { item: Checkpoint; index: number }) => (
+    <ChecklistRow item={item} index={index} total={total}
+      result={results?.[item.checkpoint_id]}
+      highlighted={index === highlight}
+      photoCount={photoCounts[item.checkpoint_id] ?? 0}
+      lang={lang} t={t} checkpointTranslations={checkpointTranslations}
+      okNgLabels={okNgLabels}
+      onSetResult={setResult} onPatchRemark={patchRemark}
+      onOpenDetail={openDetail} onAddPhoto={addPhoto} onVoice={openVoice} />
+  ), [total, results, highlight, photoCounts, lang, t, checkpointTranslations,
+    okNgLabels, setResult, patchRemark, openDetail, addPhoto, openVoice]);
+  if (!draft) return <Screen><EmptyState icon="inspections" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
+  const { done, ngCount, pending, reqMissing, ngNoRemark, gaugeMissing, saveBlocked } = stats;
+  const hasResult = (c: Checkpoint) => hasCheckpointResult(draft.results[c.checkpoint_id]);
   const jumpToNextPending = () => {
     const i = nextPendingIndex(cps, draft.results, cursor);
     if (i < 0) return;
@@ -131,80 +276,13 @@ export default function Checklist() {
         </View>
       </View>
       <KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)} style={{ flex: 1 }}>
-      <FlatList ref={listRef} data={cps} keyExtractor={(c) => c.checkpoint_id}
+      <FlatList ref={listRef} data={cps} keyExtractor={keyExtractor}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets
+        initialNumToRender={8} maxToRenderPerBatch={8} windowSize={7} updateCellsBatchingPeriod={50}
         contentContainerStyle={{ padding: S.md, paddingTop: 0, paddingBottom: 24 + insets.bottom }}
         onScrollToIndexFailed={(info) => listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true })}
         ListEmptyComponent={<EmptyState icon="template" title={t('checklist.emptyTitle')} hint={t('checklist.emptyHint')} />}
-        renderItem={({ item, index }) => {
-          const result = draft.results[item.checkpoint_id];
-          const isNg = result?.result_value === 'NG';
-          const photoCount = draft.photoUris.filter((p) => p.checkpoint_id === item.checkpoint_id).length;
-          return (
-            <Card style={{
-              marginBottom: 6, paddingVertical: 8, paddingHorizontal: 10,
-              borderColor: index === highlight ? C.primaryDeep : isNg ? C.ng : C.border,
-              borderWidth: index === highlight ? 2 : 1,
-              backgroundColor: index === highlight ? C.surfaceMuted : C.card,
-            }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
-                <Pressable accessibilityRole="button"
-                  accessibilityLabel={`${item.code} ${t('checklist.detailRemarkPhoto')}`}
-                  onPress={() => router.push({ pathname: '/checkpoint/[id]', params: { id: item.checkpoint_id } })}
-                  style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 52, justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>
-                  <Text style={{ color: C.neutralIcon, fontFamily: FONT.medium, fontWeight: '500', fontSize: 10.5, letterSpacing: 1.1, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
-                    {item.code} · {index + 1}/{cps.length}{item.is_required ? ` · ${t('common.required')}` : ''}
-                  </Text>
-                  <Text style={{ color: C.text, fontSize: 14, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.1, marginTop: 1, lineHeight: 17 }}
-                    numberOfLines={2} ellipsizeMode="tail">
-                    {checkpointLabel(lang, item, checkpointTranslations)}
-                  </Text>
-                </Pressable>
-                <OkNg row value={result?.result_value ?? null}
-                  onChange={(v) => setResult(index, item.checkpoint_id, v)}
-                  labels={{ ok: t('result.okWord'), ng: t('result.ngWord'), markOk: t('result.markOk'), markNg: t('result.markNg') }} />
-              </View>
-              {checkpointNeedsGauge(item) ? (
-                <Text style={{ color: result?.gauge_code ? C.okDark : C.amberDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, marginTop: 6, lineHeight: 18 }}>
-                  {result?.gauge_code
-                    ? `Gauge ${result.gauge_code} selected`
-                    : 'Calibrated gauge required — open detail to select/scan'}
-                </Text>
-              ) : null}
-              {isNg ? (
-                <View style={{ marginTop: S.sm, borderTopWidth: 1, borderColor: C.ngBg, paddingTop: S.sm }}>
-                  <TextInput
-                    accessibilityLabel={`${item.code} ${t('checklist.ngRemarkInline')}`}
-                    value={result?.remark || ''}
-                    onChangeText={(text) => patchResult(item.checkpoint_id, { remark: text })}
-                    placeholder={t('checklist.ngRemarkInline')}
-                    placeholderTextColor={C.faint}
-                    multiline
-                    style={{
-                      minHeight: 48, borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8,
-                      borderColor: result?.remark?.trim() ? C.border : C.ng, backgroundColor: C.inputBg,
-                      color: C.text, fontSize: 14, textAlignVertical: 'top',
-                    }} />
-                  {!result?.remark?.trim() ? (
-                    <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 12, marginTop: 5 }}>
-                      {t('checklist.ngRemarkMissing')}
-                    </Text>
-                  ) : null}
-                  <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.sm }}>
-                    <View style={{ flex: 1 }}>
-                      <GhostButton size="small" title={`${t('checklist.addPhoto')}${photoCount ? ` (${photoCount})` : ''}`} icon="camera"
-                        onPress={() => router.push({ pathname: '/camera', params: { photoType: 'CHECKPOINT', checkpointId: item.checkpoint_id } })} />
-                    </View>
-                    <View style={{ flex: 1.35 }}>
-                      <GhostButton size="small" title={t('voice.add')} icon="mic" danger
-                        onPress={() => router.push({ pathname: '/checkpoint/[id]', params: { id: item.checkpoint_id, voice: '1' } })} />
-                    </View>
-                  </View>
-                </View>
-              ) : null}
-            </Card>
-          );
-        }} />
+        renderItem={renderItem} />
       <View style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12) + 4, borderTopWidth: 1, borderColor: C.border, backgroundColor: C.bg }}>
         {saveBlocked && blockedHint ? (
           <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, marginBottom: S.sm, lineHeight: 18 }}>

@@ -31,7 +31,10 @@ describe('DEF-013 decorative icon accessibility props', () => {
 
   it('Icon spreads the platform-aware props instead of hardcoding native props on <Svg>', () => {
     const icons = read('src/components/icons.tsx');
-    expect(icons).toMatch(/<Svg[^>]*\{\.\.\.decorativeIconA11yProps\(Platform\.OS\)\}/);
+    // Props are resolved once into a module constant (Platform.OS never
+    // changes) and spread on the <Svg> — same platform-aware values.
+    expect(icons).toContain('const DECORATIVE_A11Y = decorativeIconA11yProps(Platform.OS);');
+    expect(icons).toMatch(/<Svg[^>]*\{\.\.\.DECORATIVE_A11Y\}/);
     expect(icons).not.toMatch(/<Svg[^>]*accessibilityElementsHidden/);
     expect(icons).not.toMatch(/<Svg[^>]*importantForAccessibility/);
   });

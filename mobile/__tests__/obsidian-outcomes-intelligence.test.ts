@@ -30,13 +30,14 @@ describe('outcomes screens', () => {
     expect(s).toContain('backgroundColor: C.primary');
     expect(s).toContain("st === 'APPROVED'");
     expect(s).not.toContain("status || 'APPROVED'");
-    expect(s).toContain('<StatusBar style="light" />');
+    expect(s).toContain("<StatusBar style={isDaylight ? 'dark' : 'light'} />");
   });
   it('rejection: red squircle/title, real reasons + NG list in why card', () => {
     const s = read('app/rejection.tsx');
     expect(s).toContain('backgroundColor: C.ng');
     expect(s).toContain('Why this status');
-    expect(s).toContain('ngList.map');
+    // NG list arrives via params (draft is removed before navigation).
+    expect(s).toContain('ngLines.map');
     expect(s).not.toContain("status || 'REJECTED'");
   });
 });

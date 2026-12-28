@@ -46,9 +46,9 @@ export function OkNg({ value, onChange, compact, row, labels }: {
           shadowColor: C.obsidian, shadowOpacity: s.selected ? 0.18 : 0, shadowRadius: 4,
           shadowOffset: { width: 0, height: 5 }, elevation: s.selected ? 4 : 0,
         })}>
-        <Icon name={v === 'OK' ? 'check' : 'x'} size={row ? 17 : compact ? 22 : 26} color={s.selected ? C.onPrimary : C.muted} />
+        <Icon name={v === 'OK' ? 'check' : 'x'} size={row ? 17 : compact ? 22 : 26} color={s.selected ? s.textColor : C.muted} />
         <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7}
-          style={{ color: s.selected ? C.onPrimary : C.muted, fontSize: row ? 14 : 17, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.4, flexShrink: 1, textAlign: 'center', lineHeight: row ? 17 : 22, paddingHorizontal: 4 }}>
+          style={{ color: s.selected ? s.textColor : C.muted, fontSize: row ? 14 : 17, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.4, flexShrink: 1, textAlign: 'center', lineHeight: row ? 17 : 22, paddingHorizontal: 4 }}>
           {row ? v : v === 'OK' ? (labels?.ok ?? v) : (labels?.ng ?? v)}
         </Text>
       </Pressable>

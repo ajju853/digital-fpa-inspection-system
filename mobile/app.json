@@ -39,7 +39,25 @@
           "photosPermission": "Allow Digital FPA Inspection to attach inspection evidence photos."
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/Inter_400Regular.ttf",
+            "./assets/fonts/Inter_500Medium.ttf",
+            "./assets/fonts/Inter_600SemiBold.ttf",
+            "./assets/fonts/Inter_700Bold.ttf",
+            "./assets/fonts/Inter_800ExtraBold.ttf",
+            "./assets/fonts/JetBrainsMono_400Regular.ttf",
+            "./assets/fonts/JetBrainsMono_600SemiBold.ttf",
+            "./assets/fonts/JetBrainsMono_700Bold.ttf",
+            "./assets/fonts/NotoSansDevanagari_400Regular.ttf",
+            "./assets/fonts/NotoSansDevanagari_600SemiBold.ttf",
+            "./assets/fonts/NotoSansDevanagari_700Bold.ttf"
+          ]
+        }
+      ]
     ],
     "scheme": "fpa-inspection",
     "slug": "digital-fpa-inspection",

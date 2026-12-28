@@ -17,7 +17,7 @@ export function LanguageSelector({ compact }: { compact?: boolean }) {
   return (
     <View>
       {/* Visible label so the switcher is never three mystery pills. */}
-      <Text style={{ color: C.muted, fontFamily: FONT.devanagariSemibold, fontWeight: '700', fontSize: 11.5, letterSpacing: 1, marginBottom: 6 }}>
+      <Text style={{ color: C.muted, fontFamily: FONT.devanagariSemibold, fontWeight: '600', fontSize: 11.5, letterSpacing: 1, marginBottom: 6 }}>
         {t('language.title').toUpperCase()} / भाषा
       </Text>
       <View style={{
@@ -48,7 +48,7 @@ export function LanguageSelector({ compact }: { compact?: boolean }) {
               <Text style={{
                 fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold,
                 color: selected ? C.onPrimary : C.muted,
-                fontWeight: selected ? '700' : '600',
+                fontWeight: '600',
                 fontSize: compact ? 13 : 15, textAlign: 'center',
               }}>{compact ? ({ en: 'EN', hi: 'हिन्दी', mr: 'मराठी' } as Record<string,string>)[code] : translate(code as Locale, labelKey)}</Text>
             </Pressable>

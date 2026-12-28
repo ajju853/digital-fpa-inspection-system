@@ -51,7 +51,15 @@ export default function Submit() {
       // → checkpoints → barcodes → grade → photos → submit. Server alone
       // decides APPROVED / REJECTED / UNDER REVIEW.
       const res = await submitDraft(draft);
-      const params = { number: res.inspectionNumber || '', status: res.serverStatus || '', reasons: (res.statusReasons ?? []).map((r: any) => (typeof r === 'string' ? r : r.message || r.code || '')).join('\n') };
+      // NG list travels in params: submitDraft already removed the
+      // draft from the store, so the rejection screen cannot read it
+      // back from `draft` (it rendered an empty NG list). Bounded
+      // one line per NG checkpoint; rejection re-bounds on read.
+      const ngParam = ng.map((c) => {
+        const remark = draft.results[c.checkpoint_id]?.remark?.trim();
+        return `${c.code} — ${c.label}${remark ? `: “${remark}”` : ''}`.slice(0, 240);
+      }).join('\n');
+      const params = { number: res.inspectionNumber || '', status: res.serverStatus || '', reasons: (res.statusReasons ?? []).map((r: any) => (typeof r === 'string' ? r : r.message || r.code || '')).join('\n'), ng: ngParam };
       if ((res.serverStatus || '').toUpperCase() === 'REJECTED') router.replace({ pathname: '/rejection', params });
       else router.replace({ pathname: '/success', params });
     } catch (e: any) {
@@ -83,7 +91,7 @@ export default function Submit() {
   return (
     <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: 32, alignItems: 'center' }}>
       <IconTile name="send" size={68} iconSize={32} radius={18} bg={C.surfaceMuted} color={C.text} />
-      <Text style={{ color: C.text, fontSize: 28, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, lineHeight: 34, marginTop: S.md, textAlign: 'center' }}>Lock &amp; Submit?</Text>
+      <Text style={{ color: C.text, fontSize: 28, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, lineHeight: 37, marginTop: S.md, textAlign: 'center' }}>Lock &amp; Submit?</Text>
       <Text style={{ color: C.muted, marginTop: 6, lineHeight: 21, textAlign: 'center' }}>Backend calculates final status. Submitted records are audit-locked.</Text>
       <Card style={{ marginTop: S.lg, alignSelf: 'stretch' }}>
         {detailRow('Machine', draft.machine?.name || '—')}

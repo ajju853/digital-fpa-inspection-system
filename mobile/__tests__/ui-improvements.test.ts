@@ -93,7 +93,7 @@ describe('password eye inside field + visible rules', () => {
     expect(read('app/login.tsx')).toContain('secureTextEntry={!showPw}');
     expect(read('app/login.tsx')).not.toContain('Show password</Text>');
     expect(read('app/change-password.tsx')).toContain('rules={passwordRules(next, current, confirm)}');
-    expect(read('app/settings.tsx')).toContain('rules={passwordRules(next, cur)}');
+    expect(read('app/settings.tsx')).toContain('rules={rules}');
   });
 });
 

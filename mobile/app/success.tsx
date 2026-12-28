@@ -8,6 +8,8 @@ import { Card, GhostButton, PrimaryButton, StatusPill } from '../src/components/
 import { Icon } from '../src/components/icons';
 import { StatusBar } from 'expo-status-bar';
 import { C, FONT, S } from '../src/theme';
+import { useTheme } from '../src/lib/themeContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../src/lib/store';
 import { safeParamText, validResultStatus } from '../src/lib/deeplink';
 
@@ -18,20 +20,20 @@ export default function Success() {
   const number = safeParamText(params.number, 64);
   const status = validResultStatus(params.status);
   const reasons = safeParamText(params.reasons, 500);
-  const router = useRouter(); const { setDraft } = useApp();
+  const router = useRouter(); const { setDraft } = useApp(); const { isDaylight } = useTheme(); const insets = useSafeAreaInsets();
   const scale = useRef(new Animated.Value(0.4)).current;
   useEffect(() => { Animated.spring(scale, { toValue: 1, friction: 5, useNativeDriver: true }).start(); }, [scale]);
   const st = (status || '').toUpperCase();
   const underReview = st === 'UNDER_REVIEW';
   const approved = st === 'APPROVED'; // unknown/missing status is NEVER shown as approved
   return (
-    <><StatusBar style="light" /><View style={{ flex: 1, backgroundColor: C.bg }}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1, padding: S.lg, paddingVertical: S.xl, justifyContent: 'center', alignItems: 'center' }}>
+    <><StatusBar style={isDaylight ? 'dark' : 'light'} /><View style={{ flex: 1, backgroundColor: C.bg }}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1, padding: S.lg, paddingTop: insets.top + S.xl, paddingBottom: insets.bottom + S.xl, justifyContent: 'center', alignItems: 'center' }}>
       <Animated.View accessible accessibilityLabel={approved ? 'Approved' : underReview ? 'Under review' : 'Submitted'}
         style={{ width: 104, height: 104, borderRadius: 32, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', transform: [{ scale }] }}>
         <Icon name={approved || underReview ? 'check' : 'clock'} size={52} color={C.onPrimary} />
       </Animated.View>
-      <Text style={{ color: C.text, fontSize: 28, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, lineHeight: 34, marginTop: S.lg, textAlign: 'center' }}>{approved ? 'Inspection approved' : underReview ? 'Inspection Submitted' : 'Inspection submitted'}</Text>
+      <Text style={{ color: C.text, fontSize: 28, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, lineHeight: 37, marginTop: S.lg, textAlign: 'center' }}>{approved ? 'Inspection approved' : underReview ? 'Inspection Submitted' : 'Inspection submitted'}</Text>
       <View style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
         <StatusPill status={status || 'UNKNOWN'} />
         {number ? <Text style={{ color: C.muted, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{number}</Text> : null}

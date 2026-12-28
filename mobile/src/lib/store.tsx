@@ -1,6 +1,6 @@
 /** App state: auth (role-aware), active draft, outbox, sync engine. */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { api, isNetworkError, logoutSession, uploadPhoto } from './api';
 import { KEYS, getJSON, setJSON, tokens } from './storage';
 import { Draft, Inspection, User } from './types';
@@ -11,6 +11,7 @@ import {
 } from './offlineSync';
 import {
   PendingSyncSummary, draftNeedsSync, guardedLogout, pendingSyncSummary,
+  shouldAutoSync,
 } from './pendingSync';
 import {
   QuarantinedWork, isDifferentUser, quarantinedWork, switchUserWork,
@@ -656,6 +657,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     run.finally(() => { if (syncingRef.current === run) syncingRef.current = null; }).catch(() => {});
     return run;
   }, [applyDrafts, applyOutbox, applyVoiceQueue, persist, queueSubmit, syncProgress, updateDraft]);
+
+  // Auto-sync (offline queue): queued submits / voice remarks sync
+  // without the inspector hunting for the Sync button — on login/boot
+  // with pending work, when the app returns to the foreground, when
+  // the browser reports connectivity back (web), and on a 30s retry
+  // timer while anything stays queued (covers native connectivity
+  // returning while the app sits open; no NetInfo dependency).
+  // syncNow dedupes concurrent runs and holds the sync lock, and the
+  // predicate only fires for explicitly queued work — never for a
+  // merely-edited in-progress draft, and never for another user's
+  // quarantined work (refs hold only this session's active queues).
+  useEffect(() => {
+    if (!ready || !user) return;
+    const attempt = () => {
+      if (logoutInProgressRef.current) return;
+      if (shouldAutoSync({
+        drafts: draftsRef.current, outbox: outboxRef.current,
+        voiceQueue: voiceQueueRef.current,
+      })) void syncNow().catch(() => { /* stays queued; timer retries */ });
+    };
+    attempt();
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') attempt();
+    });
+    const timer = setInterval(attempt, 30000);
+    const onOnline = () => attempt();
+    if (Platform.OS === 'web' && typeof window !== 'undefined'
+      && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', onOnline);
+    }
+    return () => {
+      sub.remove(); clearInterval(timer);
+      if (Platform.OS === 'web' && typeof window !== 'undefined'
+        && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('online', onOnline);
+      }
+    };
+  }, [ready, user, syncNow]);
 
   // Separation of duties (QA-01): ADMINISTRATOR cannot review inspections.
   const isReviewer = useMemo(() => canReview(user), [user]);

@@ -35,7 +35,7 @@ describe('scan polish — reticle, torch, merged fallback', () => {
     expect(scanner).toContain("'Type code'");
     expect(scanner).toContain('manualFooter');
     expect(scanner).toContain('instead ›');
-    expect(scan).toContain("onPickFallback={{ label: 'Pick machine', icon: 'machine'");
+    expect(scan).toContain("label: 'Pick machine', icon: 'machine' as const");
     expect(scan).toContain("router.push('/areas')");
     expect(scan).not.toContain('Pick machine manually');
     expect(scan).not.toContain("Can't scan? Pick the machine manually.");

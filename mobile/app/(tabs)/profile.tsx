@@ -6,9 +6,9 @@
  * user/role with an honest placeholder and a Scan CTA — never a fake
  * machine, template, area or QR code. Stat blocks are real on-device
  * pending-sync counts. Menu, language and guarded logout preserved. */
-import React, { useEffect, useState } from 'react';
+import React, { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
 import { useApp } from '../../src/lib/store';
 import { User } from '../../src/lib/types';
@@ -34,11 +34,101 @@ const MENU: { icon: IconName; label: string; href: string }[] = [
 
 const LANG_LABEL: Record<string, string> = { en: 'EN', hi: 'हिन्दी', mr: 'मराठी' };
 
+/** Memoized rows/blocks: the app store context re-renders this screen
+ * on any store change (pending-sync counts etc.), but unchanged
+ * menu/language/stat subtrees skip re-render. `isDaylight` busts the
+ * memo on theme switch because palette `C` is mutated in place. */
+const StatBlock = memo(function StatBlock({ label, value, highlight, isDaylight }: {
+  label: string; value: number; highlight: boolean; isDaylight: boolean;
+}) {
+  void isDaylight;
+  return (
+    <View accessible accessibilityLabel={`${label}: ${value}`}
+      style={{
+        flex: 1, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8,
+        backgroundColor: highlight ? C.amberBg : C.card,
+        borderWidth: 1, borderColor: highlight ? C.amber : C.border,
+      }}>
+      <Text style={{ color: highlight ? C.amberDark : C.text, fontSize: 26, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
+        {value}
+      </Text>
+      <Text numberOfLines={1} style={{ color: highlight ? C.amberDark : C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 3, lineHeight: 16 }}>
+        {label}
+      </Text>
+    </View>
+  );
+});
+
+const MenuRow = memo(function MenuRow({ icon, label, href, first, isDaylight, onNavigate }: {
+  icon: IconName; label: string; href: string; first: boolean;
+  isDaylight: boolean; onNavigate: (href: string) => void;
+}) {
+  void isDaylight;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={() => onNavigate(href)}
+      style={({ pressed }) => ({
+        flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, paddingVertical: 3,
+        opacity: pressed ? 0.7 : 1, borderTopWidth: first ? 0 : 1, borderTopColor: C.border,
+      })}>
+      <Icon name={icon} size={22} color={C.neutralIcon} />
+      <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 15.5, flex: 1, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{label}</Text>
+      <Icon name="chevronRight" size={20} color={C.muted} />
+    </Pressable>
+  );
+});
+
+const LanguageOption = memo(function LanguageOption({ code, labelKey, selected, isDaylight, onSelect }: {
+  code: Locale; labelKey: (typeof LOCALE_OPTIONS)[number]['labelKey']; selected: boolean; isDaylight: boolean;
+  onSelect: (code: Locale) => void;
+}) {
+  return (
+    <Pressable accessibilityRole="radio"
+      accessibilityLabel={translate(code, labelKey)}
+      accessibilityState={{ selected }}
+      onPress={() => onSelect(code)}
+      style={({ pressed }) => ({
+        flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
+        paddingHorizontal: 6, backgroundColor: selected ? (isDaylight ? '#121412' : '#FFFFFF') : 'transparent',
+        opacity: pressed && !selected ? 0.6 : 1,
+      })}>
+      {selected ? <Icon name="check" size={13} color={isDaylight ? '#FFFFFF' : '#121412'} /> : null}
+      <Text style={{ color: selected ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold, fontWeight: selected ? '700' : '500', fontSize: 14, textAlign: 'center' }}>
+        {LANG_LABEL[code] ?? code}
+      </Text>
+    </Pressable>
+  );
+});
+
 export default function Profile() {
   const { user, pendingSync, lang, setLang, t, canInspect } = useApp();
   const router = useRouter(); const confirmLogout = useLogoutFlow(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset(); const layout = useLayout(); const { isDaylight } = useTheme();
   const [me, setMe] = useState<User | null>(user); const [loading, setLoading] = useState(!user);
-  useEffect(() => { api<User>('/auth/me').then(setMe).catch(() => {}).finally(() => setLoading(false)); }, []);
+  // Tab screens stay mounted: a mount-only /auth/me kept a stale
+  // role/name for the whole session. Refetch on focus, but throttled
+  // (60s, same user) and deduped in-flight, so tab-hopping is free.
+  // An unchanged payload keeps the previous object identity, so the
+  // screen does not re-render when nothing actually changed.
+  const meFetchRef = useRef<{ userId: string; at: number; inFlight: boolean }>({ userId: '', at: 0, inFlight: false });
+  const userId = user?.id ?? '';
+  useFocusEffect(useCallback(() => {
+    const f = meFetchRef.current;
+    if (f.inFlight || (f.userId === userId && Date.now() - f.at < 60_000)) return;
+    f.inFlight = true;
+    api<User>('/auth/me')
+      .then((fresh) => {
+        f.userId = userId; f.at = Date.now();
+        setMe((prev) => (prev && fresh
+          && prev.id === fresh.id && prev.username === fresh.username
+          && prev.full_name === fresh.full_name && prev.is_active === fresh.is_active
+          && (prev.roles ?? []).join(',') === (fresh.roles ?? []).join(',')
+          ? prev : fresh));
+      })
+      .catch(() => {})
+      .finally(() => { f.inFlight = false; setLoading(false); });
+  }, [userId]));
+  const onNavigate = useCallback((href: string) => { router.push(href as any); }, [router]);
+  const onScan = useCallback(() => { router.push('/(tabs)/scan' as any); }, [router]);
+  const contentStyle = useMemo(() => ({ padding: S.md, paddingTop: insets.top + 8, paddingBottom: tabBarInset, width: '100%' as const, maxWidth: 760, alignSelf: 'center' as const }), [insets.top, tabBarInset]);
   const doLogout = confirmLogout; // pending-sync aware: warns with counts, sync-or-discard
   if (loading) return <Screen><View style={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: tabBarInset }}><Skeleton height={140} /><Skeleton /></View></Screen>;
   const rawName = me?.full_name || me?.username || '—';
@@ -54,13 +144,8 @@ export default function Profile() {
   const blockedCopy = inspectBlockedCopy(profileUser);
   const isActive = me?.is_active !== false;
   const cardBg = isDaylight ? '#121412' : '#1C1F1C';
-  const stats = [
-    { label: 'Pending', value: pendingSync.total },
-    { label: 'Drafts', value: pendingSync.drafts },
-    { label: 'Queued ops', value: pendingSync.outbox + pendingSync.voice },
-  ];
   return (
-    <Screen><ScrollView contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: tabBarInset, width: '100%', maxWidth: 760, alignSelf: 'center' }}>
+    <Screen><ScrollView contentContainerStyle={contentStyle}>
       <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, lineHeight: 26, textAlign: 'center' }}>
         Machine Pass
       </Text>
@@ -127,7 +212,7 @@ export default function Profile() {
             </Text>
           </View>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={() => router.push('/(tabs)/scan' as any)}
+        <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={onScan}
           style={({ pressed }) => ({
             marginTop: 10, minHeight: 48, borderRadius: 999, backgroundColor: INK,
             flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
@@ -179,38 +264,16 @@ export default function Profile() {
         On this device
       </Text>
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        {stats.map((st, i) => {
-          const highlight = i === 0 && st.value > 0; // pending > 0 = amber, 0 = calm charcoal
-          return (
-          <View key={st.label} accessible accessibilityLabel={`${st.label}: ${st.value}`}
-            style={{
-              flex: 1, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8,
-              backgroundColor: highlight ? C.amberBg : C.card,
-              borderWidth: 1, borderColor: highlight ? C.amber : C.border,
-            }}>
-            <Text style={{ color: highlight ? C.amberDark : C.text, fontSize: 26, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
-              {st.value}
-            </Text>
-            <Text numberOfLines={1} style={{ color: highlight ? C.amberDark : C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 3, lineHeight: 16 }}>
-              {st.label}
-            </Text>
-          </View>
-          );
-        })}
+        <StatBlock label="Pending" value={pendingSync.total} highlight={pendingSync.total > 0} isDaylight={isDaylight} />
+        <StatBlock label="Drafts" value={pendingSync.drafts} highlight={false} isDaylight={isDaylight} />
+        <StatBlock label="Queued ops" value={pendingSync.outbox + pendingSync.voice} highlight={false} isDaylight={isDaylight} />
       </View>
 
       {/* Dark grouped menu */}
       <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 24, paddingHorizontal: 18, paddingVertical: 2, marginTop: S.md }}>
         {MENU.map(({ icon, label, href }, i) => (
-          <Pressable key={href} accessibilityRole="button" accessibilityLabel={label} onPress={() => router.push(href as any)}
-            style={({ pressed }) => ({
-              flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, paddingVertical: 3,
-              opacity: pressed ? 0.7 : 1, borderTopWidth: i ? 1 : 0, borderTopColor: C.border,
-            })}>
-            <Icon name={icon} size={22} color={C.neutralIcon} />
-            <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 15.5, flex: 1, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{label}</Text>
-            <Icon name="chevronRight" size={20} color={C.muted} />
-          </Pressable>
+          <MenuRow key={href} icon={icon} label={label} href={href} first={i === 0}
+            isDaylight={isDaylight} onNavigate={onNavigate} />
         ))}
       </View>
 
@@ -220,25 +283,10 @@ export default function Profile() {
       </Text>
       <View style={{ flexDirection: 'row', backgroundColor: C.card2, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 4 }}
         accessibilityRole="radiogroup" accessibilityLabel={t('language.title')}>
-        {LOCALE_OPTIONS.map(({ code, labelKey }) => {
-          const selected = lang === code;
-          return (
-            <Pressable key={code} accessibilityRole="radio"
-              accessibilityLabel={translate(code as Locale, labelKey)}
-              accessibilityState={{ selected }}
-              onPress={() => setLang(code as Locale)}
-              style={({ pressed }) => ({
-                flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
-                paddingHorizontal: 6, backgroundColor: selected ? (isDaylight ? '#121412' : '#FFFFFF') : 'transparent',
-                opacity: pressed && !selected ? 0.6 : 1,
-              })}>
-              {selected ? <Icon name="check" size={13} color={isDaylight ? '#FFFFFF' : '#121412'} /> : null}
-              <Text style={{ color: selected ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold, fontWeight: selected ? '700' : '500', fontSize: 14, textAlign: 'center' }}>
-                {LANG_LABEL[code] ?? code}
-              </Text>
-            </Pressable>
-          );
-        })}
+        {LOCALE_OPTIONS.map(({ code, labelKey }) => (
+          <LanguageOption key={code} code={code} labelKey={labelKey}
+            selected={lang === code} isDaylight={isDaylight} onSelect={setLang} />
+        ))}
       </View>
       <Text style={{ color: C.faint, fontSize: 11, lineHeight: 15, marginTop: 6, marginLeft: 6 }}>
         Applies to inspection checklists, prompts &amp; voice remarks.

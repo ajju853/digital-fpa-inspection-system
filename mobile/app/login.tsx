@@ -294,7 +294,7 @@ export default function Login() {
             <Pressable accessibilityRole="button" accessibilityLabel="Server settings" hitSlop={8}
               onPress={() => router.push('/settings')}
               style={({ pressed }) => ({
-                flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1,
+                flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1, minHeight: 44,
                 opacity: pressed ? 0.65 : 1,
               })}>
               <Icon name="settings" size={14} color={C.muted} />

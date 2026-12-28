@@ -18,7 +18,7 @@
 import React from 'react';
 import { Platform } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
-import { C } from '../theme';
+import { C, getActiveThemeMode } from '../theme';
 import { decorativeIconA11yProps } from '../lib/iconA11y';
 
 type Shape =
@@ -295,26 +295,48 @@ const LEGACY_ALIASES: Record<string, IconName> = {
   shield: 'shieldCheck', star: 'checkCircle', user: 'profile',
 };
 
-export function Icon({
+type IconProps = { name: IconName; size?: number; color?: string; strokeWidth?: number };
+
+/** Platform never changes at runtime: resolve the decorative a11y props
+ * once instead of allocating a fresh object on every icon render. */
+const DECORATIVE_A11Y = decorativeIconA11yProps(Platform.OS);
+/** Shared stroke presentation for every glyph (spec: round caps/joins). */
+const STROKE_PRESENTATION = {
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  fill: 'none' as const,
+};
+
+/**
+ * Memoized glyph: list screens render dozens of icons, and a parent
+ * re-render (search typing, sync state, scroll-driven state) must not
+ * rebuild every Svg/Path subtree when nothing about the icon changed.
+ * All props are primitives, so shallow memo is exact.
+ *
+ * The `gen` prop is the safety valve for the live-palette design: the
+ * default colour reads the mutated global C, so a bare memo would keep
+ * the old theme's colour for callers that omit `color`. Passing the
+ * active theme mode through the (cheap, unmemoized) wrapper forces one
+ * re-render on an Obsidian/Daylight flip — the same ancestor re-render
+ * the inline-C design already relies on — and memo bails otherwise.
+ */
+export function Icon(props: IconProps) {
+  return <IconMemo {...props} gen={getActiveThemeMode()} />;
+}
+
+const IconMemo = React.memo(function IconInner({
   name, size = 24, color = C.text, strokeWidth = ICON_STROKE_WIDTH,
-}: { name: IconName; size?: number; color?: string; strokeWidth?: number }) {
+}: IconProps & { gen: string }) {
   // Never crash on an unknown/legacy name (stale route or bundle):
   // resolve alias, else fall back to a neutral circle.
   const shapes = ICONS[name] ?? ICONS[LEGACY_ALIASES[name as string]] ?? ICONS.circle;
-  const common = {
-    stroke: color,
-    strokeWidth,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-    fill: 'none' as const,
-  };
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" {...decorativeIconA11yProps(Platform.OS)}>
+    <Svg width={size} height={size} viewBox="0 0 24 24" {...DECORATIVE_A11Y}>
       {shapes.map((s, i) => {
-        if ('d' in s) return <Path key={i} d={s.d} {...common} />;
-        if ('c' in s) return <Circle key={i} cx={s.c[0]} cy={s.c[1]} r={s.c[2]} {...common} />;
-        return <Rect key={i} x={s.r[0]} y={s.r[1]} width={s.r[2]} height={s.r[3]} rx={s.r[4]} {...common} />;
+        if ('d' in s) return <Path key={i} d={s.d} stroke={color} strokeWidth={strokeWidth} {...STROKE_PRESENTATION} />;
+        if ('c' in s) return <Circle key={i} cx={s.c[0]} cy={s.c[1]} r={s.c[2]} stroke={color} strokeWidth={strokeWidth} {...STROKE_PRESENTATION} />;
+        return <Rect key={i} x={s.r[0]} y={s.r[1]} width={s.r[2]} height={s.r[3]} rx={s.r[4]} stroke={color} strokeWidth={strokeWidth} {...STROKE_PRESENTATION} />;
       })}
     </Svg>
   );
-}
+});
