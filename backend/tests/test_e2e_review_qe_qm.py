@@ -385,3 +385,24 @@ def test_revisions_list_visibility(client, tokens):
                           headers=auth(tokens, user)).status_code == 200
     assert client.get(f"/api/v1/inspections/{insp['id']}/revisions"
                       ).status_code == 401
+
+
+def test_double_reject_confirm_409_but_escalate_rearms(client, tokens):
+    """Sequential double-tap REJECT_CONFIRM (no idempotency key) must not
+    duplicate the review; ESCALATE re-arms a legitimate re-confirm."""
+    insp, body = _submitted(client, tokens, "MLD-17", ng_code="CP-05",
+                            ng_remark="double confirm NG")
+    assert body["status"] == "REJECTED"
+    assert _review(client, tokens, insp["id"], "REJECT_CONFIRM",
+                   comment="NG confirmed").status_code == 200
+    assert _review(client, tokens, insp["id"], "REJECT_CONFIRM",
+                   comment="double tap").status_code == 409
+    detail = _detail(client, tokens, insp["id"])
+    assert [r["action"] for r in detail["reviews"]] == ["REJECT_CONFIRM"]
+    # Escalate -> UNDER_REVIEW -> confirm again is a new disposition.
+    assert _review(client, tokens, insp["id"], "ESCALATE",
+                   comment="QM to re-check").status_code == 200
+    assert _review(client, tokens, insp["id"], "REJECT_CONFIRM",
+                   user="qm01", comment="rejection upheld").status_code == 200
+    assert _review(client, tokens, insp["id"], "REJECT_CONFIRM",
+                   user="qm01", comment="double tap").status_code == 409

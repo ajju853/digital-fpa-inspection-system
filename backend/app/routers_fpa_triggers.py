@@ -14,7 +14,9 @@ without a permission migration:
 Object-level rules: a non-reviewer sees only production changes they
 recorded (detail of another user's change is 404, like inspections);
 pending FPA requirements are an operational work queue visible to anyone
-who can read inspections. Linking requires owning the inspection unless
+who can read inspections, but the embedded full change event follows the
+same owner/reviewer rule (redacted otherwise). Linking requires owning
+the inspection unless
 the user is a reviewer/dashboard reader.
 """
 import uuid
@@ -354,7 +356,15 @@ def get_fpa_requirement(requirement_id: uuid.UUID,
         raise ApiError(404, "NOT_FOUND", "FPA requirement not found")
     out = ct.requirement_out(requirement)
     event = ct.get_event(db, requirement.change_event_id)
-    out["change_event"] = ct.change_event_out(event) if event else None
+    # Object-level rule must match GET /production-changes/{id}: the full
+    # change event (operator, mould/material, reason, notes) is visible
+    # only to its recorder or a reviewer/dashboard reader. Other
+    # inspectors see the work-queue requirement fields, not the event —
+    # embedding it here was an IDOR bypass of that 404.
+    if event and (_is_reviewer(user) or event.changed_by == user.id):
+        out["change_event"] = ct.change_event_out(event)
+    else:
+        out["change_event"] = None
     return out
 
 

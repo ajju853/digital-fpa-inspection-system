@@ -1701,6 +1701,22 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
         _reject_attempt("invalid_state_transition")
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        f"Cannot {action} an inspection in {from_status} state")
+    if action == "REJECT_CONFIRM" and from_status == "REJECTED":
+        # Double-tap guard: REJECTED -> REJECTED is the legitimate first
+        # confirmation of an auto-rejected (NG) record, but repeating it
+        # when the latest disposition already is REJECT_CONFIRM only
+        # duplicates the review/audit/notification. An intervening
+        # ESCALATE (latest disposition) re-arms confirmation.
+        latest = (db.query(models.QualityReview)
+                  .filter_by(inspection_id=insp.id)
+                  .filter(models.QualityReview.action.notin_(
+                      ("COMMENT", "REQUEST_REVISION")))
+                  .order_by(models.QualityReview.created_at.desc())
+                  .first())
+        if latest is not None and latest.action == "REJECT_CONFIRM":
+            _reject_attempt("already_reject_confirmed")
+            raise ApiError(409, "INVALID_STATE_TRANSITION",
+                           "Rejection already confirmed; reload latest")
     # Every review action records remarks (PRD J-02 mandatory remarks;
     # ESCALATE/COMMENT included — an empty comment is not a comment).
     if not (body.comment or "").strip():
