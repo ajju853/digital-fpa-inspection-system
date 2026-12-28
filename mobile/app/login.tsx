@@ -8,7 +8,7 @@
  * Android 3-button navigation bar. */
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import Svg, { Defs, Line, RadialGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, G, Line, Mask, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { useApp } from '../src/lib/store';
@@ -82,7 +82,17 @@ const LoginBackdrop = React.memo(function LoginBackdrop({ isDaylight }: { isDayl
         <Rect x={0} y={0} width={260} height={260} fill="url(#loginWash)" />
       </Svg>
       <Svg width={220} height={176} style={{ position: 'absolute', top: 0, right: 0 }}>
-        {lines}
+        <Defs>
+          <RadialGradient id="loginGridFade" cx="100%" cy="0%" r="85%">
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={0.9} />
+            <Stop offset="55%" stopColor="#FFFFFF" stopOpacity={0.35} />
+            <Stop offset="100%" stopColor="#000000" stopOpacity={0} />
+          </RadialGradient>
+          <Mask id="loginGridMask">
+            <Rect x={0} y={0} width={220} height={176} fill="url(#loginGridFade)" />
+          </Mask>
+        </Defs>
+        <G mask="url(#loginGridMask)">{lines}</G>
       </Svg>
     </View>
   );
@@ -168,8 +178,10 @@ export default function Login() {
           </Pressable>
         </View>
 
+        {/* Hero + card optically centered on tall phones, compact on short */}
+        <View style={{ flex: 1, justifyContent: 'center', paddingVertical: 20 }}>
         {/* Hero: eyebrow + one-line headline + one-line subtitle */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 26 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <View style={{ width: 12, height: 2, backgroundColor: isDaylight ? '#121412' : '#DCFF00' }} />
           <Text maxFontSizeMultiplier={1.3} style={{ color: C.muted, fontSize: 10, fontFamily: FONT.monoSemibold, letterSpacing: 1.1, lineHeight: 14, includeFontPadding: false }}>
             OPERATOR &amp; QUALITY SIGN-IN
@@ -268,6 +280,7 @@ export default function Login() {
               </>
             )}
           </Pressable>
+        </View>
         </View>
 
         {/* Quiet footer: real configured server + version, no fake dot */}
