@@ -258,7 +258,8 @@ def assert_part_out(p, ctx="part"):
     assert_int(p["version"], ctx)
     assert isinstance(p["revisions"], list)
     for rev in p["revisions"]:
-        assert_keys(rev, {"id", "revision_code", "is_current"}, f"{ctx}.revision")
+        assert_keys(rev, {"id", "revision_code", "is_current", "notes",
+                          "effective_from"}, f"{ctx}.revision")
         assert_uuid(rev["id"], ctx)
         assert isinstance(rev["revision_code"], str)
         assert_bool(rev["is_current"], ctx)
@@ -295,7 +296,7 @@ def assert_checkpoint_version_out(cv, ctx="checkpoint_version"):
 
 TEMPLATE_VERSION_KEYS = {"id", "template_id", "version_number", "status",
                          "rule_set", "rule_set_version", "change_note",
-                         "checkpoints"}
+                         "published_by", "published_at", "checkpoints"}
 
 
 def assert_template_version_out(tv, ctx="template_version"):
@@ -307,6 +308,9 @@ def assert_template_version_out(tv, ctx="template_version"):
     assert isinstance(tv["rule_set"], dict)
     assert_int(tv["rule_set_version"], ctx)
     assert_str_or_none(tv["change_note"], ctx)
+    if tv["published_by"] is not None:
+        assert_uuid(tv["published_by"], ctx)
+    assert_str_or_none(tv["published_at"], ctx)
     assert isinstance(tv["checkpoints"], list)
     for cv in tv["checkpoints"]:
         assert_checkpoint_version_out(cv, f"{ctx}.checkpoint")
@@ -363,7 +367,9 @@ INSPECTION_KEYS = {
     "status_reasons", "submitted_at", "closed_at", "created_at",
     "updated_at",
     "machine", "part", "inspector", "machine_name", "inspector_name",
-    "area_name", "checkpoints", "barcodes", "photos", "reviews",
+    "area_name", "surface_grade", "grade_code", "grade_label",
+    "checkpoint_count", "barcode_count", "photo_count", "review_count",
+    "checkpoints", "barcodes", "photos", "reviews",
     "gauge_usages"}
 
 
@@ -400,8 +406,19 @@ def assert_inspection_out(i, ctx="inspection"):
         assert_keys(i["inspector"], {"id", "full_name", "username"},
                     f"{ctx}.inspector")
         assert_uuid(i["inspector"]["id"], ctx)
-    for f in ("machine_name", "inspector_name", "area_name"):
+    for f in ("machine_name", "inspector_name", "area_name",
+              "grade_code", "grade_label"):
         assert_str_or_none(i[f], f"{ctx}.{f}")
+    if i["surface_grade"] is not None:
+        assert_keys(i["surface_grade"], {"id", "code", "label"},
+                    f"{ctx}.surface_grade")
+        assert_uuid(i["surface_grade"]["id"], ctx)
+        assert i["grade_code"] == i["surface_grade"]["code"]
+        assert i["grade_label"] == i["surface_grade"]["label"]
+    for f in ("checkpoint_count", "barcode_count", "photo_count",
+              "review_count"):
+        assert_int(i[f], f"{ctx}.{f}")
+        assert i[f] >= 0
     for cp in i["checkpoints"]:
         assert_keys(cp, {"id", "checkpoint_id", "code", "label", "result_type",
                          "is_required", "is_enabled", "sort_order",

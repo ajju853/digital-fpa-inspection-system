@@ -147,7 +147,17 @@ def change_event_out(event: tm.ProductionChangeEvent) -> dict:
     }
 
 
-def requirement_out(req: tm.FpaRequirement) -> dict:
+def requirement_out(req: tm.FpaRequirement,
+                    can_see_change_reason: bool = False) -> dict:
+    """Serialize a requirement for the work queue.
+
+    ``change_reason`` is part of the full production-change event, so it
+    follows the same owner/reviewer rule as GET /production-changes/{id}
+    (and the embedded ``change_event`` on the requirement detail): only
+    the recorder or a reviewer/review-queue reader may see it. Callers
+    must opt in explicitly; the default redacts (fail closed) so a new
+    call site cannot leak the reason to other inspectors.
+    """
     event = req.change_event
     return {
         "id": str(req.id),
@@ -164,7 +174,8 @@ def requirement_out(req: tm.FpaRequirement) -> dict:
         "status": req.status,
         "reasons": req.reasons or [],
         "change_types": (event.change_types or []) if event else [],
-        "change_reason": event.reason if event else None,
+        "change_reason": (event.reason
+                          if event and can_see_change_reason else None),
         "change_occurred_at": utc_iso(aware(event.occurred_at)) if event else None,
         "config_version": req.config_version,
         "linked_inspection_id": (str(req.linked_inspection_id)

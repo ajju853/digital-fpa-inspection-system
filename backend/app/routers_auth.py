@@ -144,6 +144,11 @@ def _revoke_all_sessions(db: Session, user: models.User) -> None:
     Caller commits."""
     db.query(models.RefreshToken).filter_by(user_id=user.id).update(
         {"revoked_at": utcnow()})
+    # Outstanding reset links must not survive a password change,
+    # deactivation, or email change (old mailbox possession is not
+    # proof of identity after the credential/contact changes).
+    db.query(models.PasswordResetToken).filter_by(
+        user_id=user.id, used_at=None).update({"used_at": utcnow()})
     _revoke_access_tokens(db, user_id=user.id)
     user.token_version = int(user.token_version or 0) + 1
 
@@ -183,9 +188,12 @@ def login(body: schemas.LoginRequest, request: Request, db: Session = Depends(ge
     if _login_rate_limited(key, now):
         raise ApiError(429, "RATE_LIMITED", "Too many login attempts; retry later")
 
+    # Case-insensitive like username uniqueness (create) and the
+    # forgot-password lookup: "Admin" must log in as "admin".
     user = (db.query(models.User)
             .options(joinedload(models.User.roles).joinedload(models.Role.permissions))
-            .filter(models.User.username == body.username).first())
+            .filter(func.lower(models.User.username)
+                    == body.username.lower()).first())
     if not user or not user.is_active:
         verify_password(body.password, _DUMMY_HASH)  # timing equalization
         # SEC-FPA-018: failed attempts against unknown/inactive
@@ -623,8 +631,14 @@ def patch_user(user_id: uuid.UUID, body: schemas.UserPatch,
         db.commit()
         raise ApiError(409, "CONFLICT", "You cannot deactivate your own account")
     before = {"full_name": target.full_name, "is_active": target.is_active}
+    email_changed = ("email" in updates
+                     and updates["email"] != target.email)
     for field, value in updates.items():
         setattr(target, field, value)
+    if email_changed:
+        # Old-mailbox reset links and live sessions must not survive
+        # an admin email change.
+        _revoke_all_sessions(db, target)
     if before["is_active"] and updates.get("is_active") is False:
         # Deactivation via PATCH must kill sessions exactly like the
         # /deactivate endpoint; otherwise reactivating the account

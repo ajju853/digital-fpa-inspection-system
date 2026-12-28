@@ -242,13 +242,20 @@ def run_expiry_reminders(body: ReminderRun,
     within = body.within_days
     if within is None:
         configured = get_setting(db, "gauges.reminder_window_days", None)
-        if configured is None:
+        try:
+            if isinstance(configured, bool):
+                raise ValueError("bool is not a day count")
+            within = int(configured)
+            if within < 0:
+                raise ValueError("negative day count")
+        except (TypeError, ValueError):
+            # Unset (null) or a corrupt/legacy value: treat as
+            # unconfigured with the actionable 422, never a 500.
             raise ApiError(
                 422, "VALIDATION_ERROR",
                 "Reminder window not configured: pass within_days or set "
                 "the gauges.reminder_window_days setting",
                 {"fields": {"within_days": ["required"]}})
-        within = int(configured)
     today = today_ist()
     horizon = today + timedelta(days=within)
     gauges = (db.query(Gauge)

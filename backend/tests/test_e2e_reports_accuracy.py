@@ -270,11 +270,13 @@ def _assert_dashboard_vs_sql(d, where="1=1", **params):
     # by_area: every area present, totals + status split == SQL
     assert len(d["by_area"]) == 3
     for area in d["by_area"]:
-        truth = {r["status"]: r["n"] for r in sql(
+        # Nested by_status is zero-filled for all statuses (API audit fix).
+        truth = {s: 0 for s in STATUSES}
+        truth.update({r["status"]: r["n"] for r in sql(
             "SELECT i.status, COUNT(*) n FROM inspections i "
             "JOIN production_areas a ON a.id=i.area_id "
             f"WHERE a.code=:code AND {where} GROUP BY i.status",
-            code=area["code"], **params)}
+            code=area["code"], **params)})
         assert area["by_status"] == truth, area["code"]
         assert area["total"] == sum(truth.values())
     assert sum(a["total"] for a in d["by_area"]) == total
@@ -326,7 +328,8 @@ def test_dashboard_ist_window_and_trend_reconcile_with_sql(client, tokens, demo)
                  "status, COUNT(*) n FROM inspections "
                  "WHERE created_at >= :start GROUP BY d, status",
                  start=db_ts(start_utc)):
-        trend_truth.setdefault(r["d"], {})[r["status"]] = r["n"]
+        trend_truth.setdefault(
+            r["d"], {s: 0 for s in STATUSES})[r["status"]] = r["n"]
     trend_api = {t["date"]: t for t in d["trend"] if t["total"]}
     assert {k: v["by_status"] for k, v in trend_api.items()} == trend_truth
     assert sum(t["total"] for t in d["trend"]) == total

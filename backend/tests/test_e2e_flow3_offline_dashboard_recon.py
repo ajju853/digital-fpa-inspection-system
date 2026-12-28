@@ -369,11 +369,12 @@ def _assert_summary_vs_sql(d, where="1=1", **params):
     # by_area reconciles and sums to total
     assert sum(a["total"] for a in d["by_area"]) == total
     for area in d["by_area"]:
-        truth = {r["status"]: r["n"] for r in sql(
+        truth = {s: 0 for s in STATUSES}
+        truth.update({r["status"]: r["n"] for r in sql(
             "SELECT i.status, COUNT(*) n FROM inspections i "
             "JOIN production_areas a ON a.id=i.area_id "
             f"WHERE a.code=:code AND {where} GROUP BY i.status",
-            code=area["code"], **params)}
+            code=area["code"], **params)})
         assert area["by_status"] == truth and area["total"] == sum(truth.values())
     # by_machine: EVERY machine with inspections (46 > seeded 41)
     machine_truth = {r["code"]: r["n"] for r in sql(
@@ -384,11 +385,12 @@ def _assert_summary_vs_sql(d, where="1=1", **params):
         machine_truth
     assert sum(m["total"] for m in d["by_machine"]) == total
     for m in d["by_machine"]:
-        truth = {r["status"]: r["n"] for r in sql(
+        truth = {s: 0 for s in STATUSES}
+        truth.update({r["status"]: r["n"] for r in sql(
             "SELECT i.status, COUNT(*) n FROM inspections i "
             "JOIN machines mm ON mm.id=i.machine_id "
             f"WHERE mm.code=:code AND {where} GROUP BY i.status",
-            code=m["machine_code"], **params)}
+            code=m["machine_code"], **params)})
         assert m["by_status"] == truth
     inspector_truth = {r["full_name"]: r["n"] for r in sql(
         "SELECT u.full_name, COUNT(*) n FROM inspections i "
@@ -427,7 +429,8 @@ def test_dashboard_summary_pareto_aging_vs_sql_at_scale(client, tokens,
                  "status, COUNT(*) n FROM inspections "
                  "WHERE created_at >= :s AND created_at <= :e "
                  "GROUP BY d, status", s=db_ts(start), e=db_ts(end)):
-        trend_truth.setdefault(r["d"], {})[r["status"]] = r["n"]
+        trend_truth.setdefault(
+            r["d"], {s: 0 for s in STATUSES})[r["status"]] = r["n"]
     assert {t["date"]: t["by_status"] for t in ranged["trend"] if t["total"]} \
         == trend_truth
     assert sum(t["total"] for t in ranged["trend"]) == ranged_total

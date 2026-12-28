@@ -169,7 +169,8 @@ def build_template(db: Session, entity: str) -> bytes:
         lines += ["", "part_description becomes the part name on create. On update",
                   "(create_or_update) the existing part name is NEVER overwritten;",
                   "only description, revision, active status and details change.",
-                  "revision defaults to A when blank. A new revision becomes current."]
+                  "revision defaults to A when blank on create; blank on update keeps the",
+                  "current revision. A new revision becomes current."]
     else:
         lines += ["", "sequence_number must be unique (within the file and against",
                   "checkpoints not in the file). Changes land in the latest DRAFT",
@@ -656,7 +657,11 @@ def _apply_parts(db, rows, mode, user, summary):
         if part is not None and part.deleted_at is not None:
             summary["skipped"] += 1
             continue
-        revision_code = data.get("revision") or "A"
+        # Blank revision defaults to "A" ONLY on create. On
+        # create_or_update a blank cell means "keep the current
+        # revision" — defaulting it to "A" silently reverted a part
+        # whose current revision had moved on (e.g. B -> A).
+        revision_code = data.get("revision") or None
         if part is None:
             # part_description is both the display name and description on
             # create (the template has no separate name column).
@@ -667,7 +672,7 @@ def _apply_parts(db, rows, mode, user, summary):
                 is_active=data.get("active_status") is not False)
             existing[number] = part
             revision = models.PartRevision(
-                part_id=part.id, revision_code=revision_code,
+                part_id=part.id, revision_code=revision_code or "A",
                 is_current=True)
             revisions_by_part[part.id] = [revision]
             new_objects += [part, revision]
@@ -680,18 +685,24 @@ def _apply_parts(db, rows, mode, user, summary):
                 part.is_active = bool(data["active_status"])
             part.version += 1
             revisions = revisions_by_part.setdefault(part.id, [])
-            revision = next((r for r in revisions
-                             if r.revision_code == revision_code), None)
-            for other in revisions:
-                other.is_current = False
-            if revision is None:
-                revision = models.PartRevision(
-                    part_id=part.id, revision_code=revision_code,
-                    is_current=True)
-                revisions.append(revision)
-                new_objects.append(revision)
-            else:
-                revision.is_current = True
+            if revision_code is not None or not revisions:
+                # Explicit revision switches current; a part with no
+                # revision rows at all still gets the "A" default so
+                # it is never left without a current revision.
+                code = revision_code or "A"
+                revision = next((r for r in revisions
+                                 if r.revision_code == code), None)
+                for other in revisions:
+                    other.is_current = False
+                if revision is None:
+                    revision = models.PartRevision(
+                        part_id=part.id, revision_code=code,
+                        is_current=True)
+                    revisions.append(revision)
+                    new_objects.append(revision)
+                else:
+                    revision.is_current = True
+            # else: blank revision on update — current revision untouched.
             summary["updated"] += 1
         else:
             summary["skipped"] += 1
@@ -968,6 +979,10 @@ def _mark_import_failed(db, job_id):
 # ---------------- error report ----------------
 def _safe_cell(value):
     text = "" if value is None else str(value)
+    # Strip C0/DEL controls (except tab/CR/LF handled below) so a
+    # control-char prefix cannot smuggle a formula past the check.
+    text = "".join(ch for ch in text
+                   if ch in "\t\r\n" or ord(ch) >= 32 and ord(ch) != 127)
     # Same guard as app.reports._safe: leading whitespace must not smuggle
     # a formula past the check, and |/% are formula starts in some
     # spreadsheet apps (Lotus/legacy import modes).

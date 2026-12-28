@@ -510,13 +510,20 @@ def test_admin_notifications_all_others_own(client, tokens):
         note_id = str(note.id)
     finally:
         db.close()
+    # Own rows by default for every role, admin included; global
+    # visibility is explicit ?scope=all (notifications:read_all).
     listed_admin = client.get("/api/v1/notifications?limit=100",
                               headers=auth(tokens, ADMIN)).json()["data"]
-    assert any(n["id"] == note_id for n in listed_admin)
+    assert all(n["id"] != note_id for n in listed_admin)
+    listed_admin_all = client.get(
+        "/api/v1/notifications?limit=100&scope=all",
+        headers=auth(tokens, ADMIN)).json()["data"]
+    assert any(n["id"] == note_id for n in listed_admin_all)
     listed_qe = client.get("/api/v1/notifications?limit=100",
                            headers=auth(tokens, QE)).json()["data"]
     assert all(n["id"] != note_id for n in listed_qe)
     assert client.post(f"/api/v1/notifications/{note_id}/read",
                        headers=auth(tokens, QE)).status_code == 404
+    # Marking read is own-only even for admin.
     assert client.post(f"/api/v1/notifications/{note_id}/read",
-                       headers=auth(tokens, ADMIN)).status_code == 200
+                       headers=auth(tokens, ADMIN)).status_code == 404

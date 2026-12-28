@@ -87,6 +87,22 @@ def seed(db: Session, demo_users: bool | None = None,
             "placeholder checkpoints stay disabled until QE configures "
             "real names/limits.")
         demo_placeholders = False
+    if production:
+        # A promoted/restored demo DB must not carry known-password
+        # demo accounts into production. Fail closed at startup;
+        # operators deactivate/remove them before switching APP_ENV.
+        demo_names = [name for name, _full, _role in DEMO_USERS]
+        stale = (db.query(models.User.username)
+                 .filter(models.User.username.in_(demo_names),
+                         models.User.is_active.is_(True),
+                         models.User.must_change_password.is_(True))
+                 .all())
+        if stale:
+            raise RuntimeError(
+                "Refusing production startup: active demo account(s) "
+                f"{sorted(r[0] for r in stale)} still have the known "
+                "demo password pending change. Deactivate/remove demo "
+                "users before APP_ENV=production.")
     created = {"machines": 0, "checkpoints": 0, "users": 0, "parts": 0}
     perms = {}
     for code in PERMISSIONS:

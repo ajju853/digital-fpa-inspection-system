@@ -1,11 +1,12 @@
 """Pydantic request/response schemas — every route declares response_model
 (contract tests enforce this, docs/API-CONTRACT-AND-PERFORMANCE.md)."""
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Any
 
 from pydantic import (BaseModel, ConfigDict, Field, PlainSerializer,
-                      WithJsonSchema, field_validator, model_validator)
+                      StringConstraints, WithJsonSchema, field_validator,
+                      model_validator)
 
 
 def utc_iso(value: datetime | None) -> str | None:
@@ -105,7 +106,7 @@ class TokenResponse(BaseModel):
 
 
 class RefreshRequest(RequestModel):
-    refresh_token: str
+    refresh_token: str = Field(min_length=1, max_length=512)
 
 
 class ForgotPasswordRequest(RequestModel):
@@ -194,6 +195,23 @@ class CursorPageOut(BaseModel):
     page_size: int | None = None
 
 
+# Master-data identity strings: stripped, non-blank, and bounded by the
+# DB column width (models.py) so empty/whitespace/overlong values are a
+# 422 here, never a stored blank or a PostgreSQL truncation 500.
+def _bounded_str(max_length: int):
+    return Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=max_length)]
+
+
+_Str32 = _bounded_str(32)    # machines.code, part_revisions.revision_code
+_Str64 = _bounded_str(64)    # parts.part_number, inspection_templates.code
+_Str128 = _bounded_str(128)  # machines.name
+_Str255 = _bounded_str(255)  # parts.name, inspection_templates.name
+_MachineCode = Annotated[str, StringConstraints(
+    strip_whitespace=True, min_length=1, max_length=32,
+    pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")]
+
+
 # ---- Master data ----
 class AreaOut(BaseModel):
     id: uuid.UUID
@@ -224,13 +242,13 @@ class MachineOut(BaseModel):
 
 class MachineCreate(RequestModel):
     area_id: uuid.UUID
-    code: str = Field(max_length=32)
-    name: str
+    code: _MachineCode
+    name: _Str128
     description: str | None = None
 
 
 class MachinePatch(RequestModel):
-    name: str | None = None
+    name: _Str128 | None = None
     description: str | None = None
     is_active: bool | None = None
     area_id: uuid.UUID | None = None
@@ -257,22 +275,23 @@ class PartOut(BaseModel):
 
 
 class PartCreate(RequestModel):
-    part_number: str
-    name: str
+    part_number: _Str64
+    name: _Str255
     description: str | None = None
-    revision_code: str = "A"
+    revision_code: _Str32 = "A"
 
 
 class PartPatch(RequestModel):
-    name: str | None = None
+    name: _Str255 | None = None
     description: str | None = None
     is_active: bool | None = None
 
 
 class RevisionCreate(RequestModel):
-    revision_code: str
+    revision_code: _Str32
     make_current: bool = True
     notes: str | None = None
+    effective_from: date | None = None
 
 
 # ---- Templates / checkpoints / grades ----
@@ -304,6 +323,8 @@ class TemplateVersionOut(BaseModel):
     rule_set: dict
     rule_set_version: int
     change_note: str | None = None
+    published_by: uuid.UUID | None = None
+    published_at: UtcDateTime | None = None
     checkpoints: list[CheckpointVersionOut] = []
 
 
@@ -319,8 +340,8 @@ class TemplateOut(BaseModel):
 
 
 class TemplateCreate(RequestModel):
-    code: str
-    name: str
+    code: _Str64
+    name: _Str255
     description: str | None = None
     area_id: uuid.UUID | None = None
     part_id: uuid.UUID | None = None
@@ -510,6 +531,15 @@ class InspectionOut(BaseModel):
     machine_name: str | None = None
     inspector_name: str | None = None
     area_name: str | None = None
+    # Additive (API audit B): grade code/label + real nested counts,
+    # present in list/queue mode too where the arrays below are [].
+    surface_grade: dict[str, Any] | None = None
+    grade_code: str | None = None
+    grade_label: str | None = None
+    checkpoint_count: int = 0
+    barcode_count: int = 0
+    photo_count: int = 0
+    review_count: int = 0
     checkpoints: list[dict[str, Any]] = []
     gauge_usages: list[dict[str, Any]] = []
     barcodes: list[dict[str, Any]] = []

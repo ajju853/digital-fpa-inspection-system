@@ -96,8 +96,9 @@ def test_idor_photo_report_notification(client, tokens):
     export = client.post("/api/v1/reports/exports", headers=auth(tokens, "qe01"),
                          json={"report_code": "R6", "format": "EXCEL",
                                "parameters": {}}).json()
+    # Authenticated but no reports:read -> 403 (401 is unauthenticated only).
     assert client.get(f"/api/v1/reports/exports/{export['id']}/download",
-                      headers=other_h).status_code == 401
+                      headers=other_h).status_code == 403
     notifs = client.get("/api/v1/notifications",
                         headers=auth(tokens, "inspector01")).json()["data"]
     if notifs:
