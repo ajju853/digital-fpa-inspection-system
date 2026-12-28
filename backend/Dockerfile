@@ -1,6 +1,6 @@
 # FPA-QA-012: exact version tag (digest unavailable offline; see
 # docs/DEPENDENCY-AUDIT.md). Bump deliberately, with lockfile review.
-FROM python:3.12.7-slim
+FROM python:3.15.3-slim
 WORKDIR /app
 # Pinned runtime-only lockfile (exact versions, no pytest/httpx dev deps).
 # Loose requirements.txt is never installed in the image: builds must be
