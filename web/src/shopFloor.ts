@@ -23,11 +23,20 @@ export interface TvMachine {
   open_repeat_defect_alerts: number;
 }
 
+/** Inspection-level first-pass (dashboard formula): approved without
+ *  review / submitted. NOT latest-machine approved/decided. */
+export interface FirstPass {
+  first_pass_approved: number;
+  submitted_count: number;
+  first_pass_rate: number | null;
+}
+
 export interface TvArea {
   area_code: string;
   area_name: string;
   machine_total: number;
   machine_status_counts: Record<string, number>;
+  first_pass?: FirstPass;
   machines: TvMachine[];
 }
 
@@ -54,6 +63,7 @@ export interface ShopFloorPayload {
   machine_status_counts: Record<string, number>;
   inspection_status_counts: Record<string, number>;
   inspection_total: number;
+  first_pass?: FirstPass;
   areas: TvArea[];
   machines_under_inspection: {
     machine_code: string; area_code: string;

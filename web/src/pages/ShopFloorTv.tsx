@@ -6,7 +6,7 @@ import {
   connectionState, effectiveView, isStale,
   nextPollDelayMs, nextRotationView,
   parseRefreshSeconds, parseRotateSeconds, statusLabel, statusTone,
-  visibleAreas, type ShopFloorPayload, type TvArea,
+  visibleAreas, type FirstPass, type ShopFloorPayload, type TvArea,
 } from '../shopFloor';
 import { Icon, Logo, areaIcon } from '../ui';
 import './shopFloorTv.css';
@@ -22,13 +22,15 @@ import './shopFloorTv.css';
 
 const n = (counts: Record<string, number>, key: string) => counts[key] ?? 0;
 
-/** First-pass rate over decided machines (approved vs rejected). */
-function firstPass(counts: Record<string, number>) {
-  const approved = n(counts, 'APPROVED');
-  const rejected = n(counts, 'REJECTED');
-  const decided = approved + rejected;
-  return { approved, rejected, decided,
-    pct: decided > 0 ? (approved / decided) * 100 : null };
+/** True first-pass from the payload (dashboard formula: approved
+ *  without review / submitted inspections). Deriving it from
+ *  latest-machine APPROVED/(APPROVED+REJECTED) showed 50% on the
+ *  seeded DB while the dashboard first-pass rate was 0/6 = 0%. */
+function firstPassView(fp: FirstPass | undefined) {
+  const approved = fp?.first_pass_approved ?? 0;
+  const submitted = fp?.submitted_count ?? 0;
+  return { approved, submitted,
+    pct: fp?.first_pass_rate != null ? fp.first_pass_rate * 100 : null };
 }
 
 const pct1 = (v: number | null) => (v === null ? '—'
@@ -144,12 +146,14 @@ export default function ShopFloorTv() {
   const inactive = n(counts, 'NONE') + n(counts, 'CLOSED')
     + n(counts, 'INACTIVE');
   const total = data?.machine_total ?? 0;
-  const fp = firstPass(counts);
-  const approvedShare = total > 0 ? (fp.approved / total) * 100 : 0;
+  const fp = firstPassView(data?.first_pass);
+  const approvedMachines = n(counts, 'APPROVED');
+  const rejectedMachines = n(counts, 'REJECTED');
+  const approvedShare = total > 0 ? (approvedMachines / total) * 100 : 0;
 
   const mix = [
-    { key: 'ok', value: fp.approved },
-    { key: 'ng', value: fp.rejected },
+    { key: 'ok', value: approvedMachines },
+    { key: 'ng', value: rejectedMachines },
     { key: 'warn', value: pending + underReview },
     { key: 'live', value: inspecting },
     { key: 'muted', value: inactive },
@@ -180,7 +184,7 @@ export default function ShopFloorTv() {
 
   const renderArea = (area: TvArea, wide: boolean, growBy: 'rows' | 'cols') => {
     const c = area.machine_status_counts;
-    const zoneFp = firstPass(c);
+    const zoneFp = firstPassView(area.first_pass);
     const cells = area.machines.length + 1; // + rate tile closes the grid
     const cols = colsFor(cells, single);
     const rows = Math.ceil(cells / cols);
@@ -245,12 +249,12 @@ export default function ShopFloorTv() {
           ))}
           <div className="tv-rate" aria-label={
             `${area.area_name} first-pass rate ${pct1(zoneFp.pct)}, `
-            + `${zoneFp.approved} of ${zoneFp.decided} decided`}>
+            + `${zoneFp.approved} of ${zoneFp.submitted} submitted`}>
             <span className="tv-rate-label">{zonePrefix(area)} rate</span>
             <b className={zoneFp.pct !== null && zoneFp.pct >= 90
               ? 'tv-rate-good' : ''}>{pct1(zoneFp.pct)}</b>
             <span className="tv-rate-sub">
-              {zoneFp.approved} of {zoneFp.decided} decided
+              {zoneFp.approved} of {zoneFp.submitted} submitted
             </span>
           </div>
         </div>
@@ -320,13 +324,13 @@ export default function ShopFloorTv() {
               <div className="tv-count-top">
                 <span className="tv-count-label">First-Pass Rate</span>
                 <span className="tv-count-tag">
-                  {fp.approved} / {fp.decided} decided
+                  {fp.approved} / {fp.submitted} submitted
                 </span>
               </div>
               <div className="tv-count-main">
                 <b>{pct1(fp.pct)}</b>
                 <span className="tv-count-sub">
-                  {approvedShare.toFixed(1)}% of {total}
+                  approved without review
                 </span>
               </div>
               <div className="tv-fp-bar" aria-hidden="true">
@@ -339,15 +343,15 @@ export default function ShopFloorTv() {
             <div className="tv-count ok">
               <div className="tv-count-top"><span className="tv-count-label">Approved</span>
                 <Icon name="checkCircle" size={17} /></div>
-              <div className="tv-count-main"><b>{fp.approved}</b>
+              <div className="tv-count-main"><b>{approvedMachines}</b>
                 <span className="tv-count-sub">{approvedShare.toFixed(1)}%</span></div>
             </div>
             <div className="tv-count ng">
               <div className="tv-count-top"><span className="tv-count-label">Rejected</span>
                 <Icon name="xCircle" size={17} /></div>
-              <div className="tv-count-main"><b>{fp.rejected}</b>
+              <div className="tv-count-main"><b>{rejectedMachines}</b>
                 <span className="tv-count-sub tv-count-alert">
-                  {fp.rejected > 0 ? 'Action needed' : 'All clear'}</span></div>
+                  {rejectedMachines > 0 ? 'Action needed' : 'All clear'}</span></div>
             </div>
             <div className="tv-count warn">
               <div className="tv-count-top"><span className="tv-count-label">Pending / Review</span>

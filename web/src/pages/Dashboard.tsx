@@ -27,8 +27,8 @@ const num = (v: number) => v.toLocaleString('en-IN');
 /* IMP-06 trend: stacked rounded daily bars by default, Lines on toggle.
    Stack order bottom-to-top; only the outermost non-zero segments get
    rounded corners, so a day with no Rejected still rounds its top. */
-const TREND_STACK = ['Approved', 'Under Review', 'Rejected'] as const;
-type TrendRow = { date: string; Approved: number; Rejected: number; 'Under Review': number; Total: number };
+const TREND_STACK = ['Approved', 'Under Review', 'Other', 'Rejected'] as const;
+type TrendRow = { date: string; Approved: number; Rejected: number; 'Under Review': number; Other: number; Total: number };
 
 function roundedStackShape(key: (typeof TREND_STACK)[number]) {
   return (props: unknown) => {
@@ -70,6 +70,7 @@ function TrendTooltip({ active, payload, label, palette }: {
     ['Approved', palette.ok, num(row.Approved)],
     ['Rejected', palette.ng, num(row.Rejected)],
     ['Under Review', palette.warn, num(row['Under Review'])],
+    ['Other (draft/pending/closed)', palette.slate, num(row.Other)],
   ];
   return (
     <div style={{ ...palette.tooltip, padding: '10px 12px', minWidth: 168 }}>
@@ -147,7 +148,12 @@ export default function Dashboard() {
   // through today instead of ending at the last day that has data.
   const trend = fillTrendDays(d.trend, range === 'all' ? null : Number(range)).map((t) => ({
     date: fmtDay(t.date), Approved: t.by_status.APPROVED ?? 0, Rejected: t.by_status.REJECTED ?? 0,
-    'Under Review': t.by_status.UNDER_REVIEW ?? 0, Total: t.total,
+    'Under Review': t.by_status.UNDER_REVIEW ?? 0,
+    // Other keeps stacked height == Total (drafts/pending/submitted/
+    // closed were previously invisible: 6 stacked vs Total 15).
+    Other: (t.by_status.DRAFT ?? 0) + (t.by_status.PENDING ?? 0)
+      + (t.by_status.SUBMITTED ?? 0) + (t.by_status.CLOSED ?? 0),
+    Total: t.total,
   }));
   const donut = [
     { name: 'Approved', value: s.APPROVED ?? 0, color: C.ok },
@@ -158,6 +164,8 @@ export default function Dashboard() {
   const areaBars = d.by_area.map((a) => ({
     name: a.name.replace(' – Online Inspection', '').replace(' Inspection', ''),
     Approved: a.by_status.APPROVED ?? 0, Rejected: a.by_status.REJECTED ?? 0, 'Under Review': a.by_status.UNDER_REVIEW ?? 0,
+    Other: (a.by_status.DRAFT ?? 0) + (a.by_status.PENDING ?? 0)
+      + (a.by_status.SUBMITTED ?? 0) + (a.by_status.CLOSED ?? 0),
   }));
   const paretoData = (pareto.data ?? []).map((p) => ({ code: p.checkpoint_code, NG: p.ng_count, Cumulative: Math.round(p.cumulative_share * 100) }));
   const okTotal = d.ok_vs_ng.OK + d.ok_vs_ng.NG;
@@ -228,7 +236,7 @@ export default function Dashboard() {
               <div><h2>Inspection Trends</h2><div className="sub">Daily volume by outcome ({range === 'all' ? 'all time' : `last ${range} days`})</div></div>
               <div className="right dash-trend-tools">
                 <div className="dash-legend">
-                  <span className="pill pill-ok"><i className="pill-dot" />Approved</span><span className="pill pill-ng"><i className="pill-dot" />Rejected</span><span className="pill pill-warn"><i className="pill-dot" />Under Review</span>
+                  <span className="pill pill-ok"><i className="pill-dot" />Approved</span><span className="pill pill-ng"><i className="pill-dot" />Rejected</span><span className="pill pill-warn"><i className="pill-dot" />Under Review</span><span className="pill pill-muted"><i className="pill-dot" />Other</span>
                 </div>
                 <div className="dash-segmented dash-chart-toggle" role="group" aria-label="Trend chart type">
                   <button type="button" aria-label="Stacked daily bars" aria-pressed={trendView === 'bars'}
@@ -251,6 +259,7 @@ export default function Dashboard() {
                       <Tooltip content={<TrendTooltip palette={palette} />} cursor={{ fill: palette.grid }} />
                       <Bar dataKey="Approved" stackId="trend" fill={C.ok} shape={roundedStackShape('Approved')} isAnimationActive={false} />
                       <Bar dataKey="Under Review" stackId="trend" fill={C.warn} shape={roundedStackShape('Under Review')} isAnimationActive={false} />
+                      <Bar dataKey="Other" stackId="trend" fill={C.slate} shape={roundedStackShape('Other')} isAnimationActive={false} />
                       <Bar dataKey="Rejected" stackId="trend" fill={C.ng} shape={roundedStackShape('Rejected')} isAnimationActive={false} />
                     </BarChart>
                   ) : (
@@ -262,6 +271,7 @@ export default function Dashboard() {
                       <Line type="monotone" dataKey="Approved" stroke={C.ok} strokeWidth={2.6} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
                       <Line type="monotone" dataKey="Rejected" stroke={C.ng} strokeWidth={2.4} strokeDasharray="6 5" dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
                       <Line type="monotone" dataKey="Under Review" stroke={C.warn} strokeWidth={2.2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+                      <Line type="monotone" dataKey="Other" stroke={C.slate} strokeWidth={2.2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
                     </LineChart>
                   )}
                 </ResponsiveContainer>
@@ -273,7 +283,7 @@ export default function Dashboard() {
             <div className="card-head">
               <div><h2>Area Performance</h2><div className="sub">Moulding vs Assembly vs Firewall outcomes</div></div>
               <div className="right dash-legend">
-                <span className="pill pill-ok"><i className="pill-dot" />Approved</span><span className="pill pill-warn"><i className="pill-dot" />Under Review</span><span className="pill pill-ng"><i className="pill-dot" />Rejected</span>
+                <span className="pill pill-ok"><i className="pill-dot" />Approved</span><span className="pill pill-warn"><i className="pill-dot" />Under Review</span><span className="pill pill-ng"><i className="pill-dot" />Rejected</span><span className="pill pill-muted"><i className="pill-dot" />Other</span>
               </div>
             </div>
             {!areaHasData
@@ -287,6 +297,7 @@ export default function Dashboard() {
                 <Tooltip contentStyle={tooltipStyle} labelStyle={tooltipLabel} cursor={{ fill: palette.grid }} />
                 <Bar dataKey="Approved" stackId="a" fill={C.ok} radius={[0, 0, 0, 0]} isAnimationActive={false} />
                 <Bar dataKey="Under Review" stackId="a" fill={C.warn} isAnimationActive={false} />
+                <Bar dataKey="Other" stackId="a" fill={C.slate} isAnimationActive={false} />
                 <Bar dataKey="Rejected" stackId="a" fill={C.ng} radius={[7, 7, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>

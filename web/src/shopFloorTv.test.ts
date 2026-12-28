@@ -28,9 +28,13 @@ describe('TV 16:9 one-screen fit (approved wallboard design)', () => {
     expect(tvCss).toContain(
       'grid-template-columns:1.72fr repeat(5,minmax(0,1fr)) .92fr');
     expect(tvSrc).toContain('First-Pass Rate');
-    expect(tvSrc).toContain('function firstPass(counts: Record<string, number>)');
+    // True first-pass (approved without review / submitted) from the
+    // payload, never latest-machine approved/decided (50% vs 0/6 bug).
+    expect(tvSrc).toContain('firstPassView(data?.first_pass)');
+    expect(tvSrc).toContain('firstPassView(area.first_pass)');
+    expect(tvSrc).not.toContain('decided');
     expect(tvSrc).toContain('Plant Status Mix');
-    expect(tvSrc).toContain('decided');
+    expect(tvSrc).toContain('submitted');
     // No hard-coded approved-image figures.
     for (const hard of ['76.7', '72.7', '66.7']) {
       expect(tvSrc).not.toContain(hard);
@@ -108,5 +112,11 @@ describe('TV zone label + tile clipping regressions (Ajju screenshot)', () => {
   it('rate tile cannot overflow-overlap neighbours', () => {
     expect(tvCss).toMatch(/\.tv-rate\{[^}]*overflow:hidden/);
     expect(tvSrc).toContain('flexGrow: 1.3 *');
+  });
+  it('area heading is width-capped so FIREWALL INSPECTION never clips', () => {
+    // 1024x768: vh-only sizing ellipsised the heading (scrollW 206 > 172).
+    expect(tvCss).toContain(
+      '.tv-area h2{font-size:min(clamp(15px,2.15vh,28px),1.25vw)');
+    expect(tvCss).toMatch(/\.tv-area-pills\{[^}]*flex-wrap:wrap/);
   });
 });

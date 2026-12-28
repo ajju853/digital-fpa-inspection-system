@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { NAV, can, hasRole, homePath, isInspectorOnly, navGroupsFor, primaryRoleLabel } from './permissions';
+import { NAV, can, canViewIntelligence, hasRole, homePath, isInspectorOnly, navGroupsFor, primaryRoleLabel } from './permissions';
 import type { User } from './types';
 
 const mk = (roles: string[], permissions: string[]): User => ({
   id: '1', username: 'u', full_name: 'U', email: null, employee_id: null,
   is_active: true, must_change_password: false, roles, permissions,
 });
-const inspector = mk(['INSPECTOR'], ['machines:read', 'parts:read', 'inspections:read', 'reports:read']);
+// Real seeded Inspector permissions include quality_alerts:read etc. for
+// the repeat-defect warning — that must not surface the QI page/nav.
+const inspector = mk(['INSPECTOR'], ['machines:read', 'parts:read', 'inspections:read', 'reports:read', 'quality_alerts:read', 'machine_health:read', 'shift_handover:read', 'gauges:read']);
 const qe = mk(['QUALITY_ENGINEER'], ['dashboard:read', 'inspections:review', 'inspections:read', 'machines:read', 'parts:read', 'parts:manage', 'templates:read', 'templates:manage', 'grades:manage', 'reports:read', 'reports:generate']);
 const qm = mk(['QUALITY_MANAGER'], [...qe.permissions, 'templates:publish', 'machines:manage', 'users:read', 'audit:read', 'settings:read']);
 const admin = mk(['ADMINISTRATOR'], [...qm.permissions, 'users:manage', 'settings:manage']);
@@ -24,6 +26,7 @@ describe('permission helpers', () => {
     expect(isInspectorOnly(inspector)).toBe(true);
     expect(isInspectorOnly(qe)).toBe(false);
     expect(visible(inspector)).toEqual(['/inspections', '/notifications']);
+    expect(canViewIntelligence(inspector)).toBe(false);
     expect(homePath(inspector)).toBe('/inspections');
   });
   it('QE: no users/audit/settings, no publish', () => {
