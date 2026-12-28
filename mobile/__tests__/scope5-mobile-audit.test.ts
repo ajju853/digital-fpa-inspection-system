@@ -48,7 +48,7 @@ describe('profile / role copy: admin is only pure Administrator', () => {
 describe('back POP guard: native header back goes through goBackOrHome', () => {
   it('root layout installs a guarded headerLeft; change-password has no back', () => {
     const layout = read('app/_layout.tsx');
-    expect(layout).toContain('headerLeft: () => <HeaderBackButton />');
+    expect(layout).toContain('const headerLeft = useCallback(() => <HeaderBackButton />, []);');
     expect(layout).toContain('goBackOrHome(router)');
     expect(layout).toContain('headerLeft: () => null');
     // success/rejection stay headerless + gesture-locked

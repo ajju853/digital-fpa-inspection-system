@@ -76,6 +76,13 @@ describe('login upgrade', () => {
     expect(login).toContain("backgroundColor: focused ? '#FFFFFF' : INPUT_FILL");
     expect(login).toContain("borderColor: focused ? '#121412' : INPUT_BORDER");
     expect(login).toContain("shadowColor: '#DCFF00', shadowOpacity: 0.34, shadowRadius: 6");
+    // Android Expo Go keyboard-dismiss guard: constant border, no
+    // dynamic elevation/shadow toggle on Android, web-only outline.
+    expect(login).toContain('borderWidth: 1.5');
+    expect(login).toContain("focused && Platform.OS !== 'android'");
+    expect(login).toContain('elevation: 0');
+    expect(login).toContain("Platform.OS === 'web' ? { outlineStyle: 'none' as const }");
+    expect(login).toContain('React.memo(function LoginBackdrop');
     expect(login).toContain("color={focus === 'user' ? C.onNested : C.onNestedMuted}");
     expect(login).toContain("color={focus === 'pw' ? C.onNested : C.onNestedMuted}");
     expect(login).toContain('color: C.muted, fontSize: 11.5');
