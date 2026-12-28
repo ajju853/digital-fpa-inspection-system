@@ -20,9 +20,9 @@ describe('second mobile UI audit fixes', () => {
     expect(tabs).toContain('insets.bottom');
   });
 
-  it('dark hero screens use light status bar; login is theme-aware', () => {
+  it('splash/success status bar is theme-aware like login (Daylight canvas is light)', () => {
     for (const f of ['app/index.tsx', 'app/success.tsx']) {
-      expect(read(f)).toContain('<StatusBar style="light" />');
+      expect(read(f)).toContain("<StatusBar style={isDaylight ? 'dark' : 'light'} />");
     }
     // Login supports Daylight: white icons were invisible on the light canvas.
     expect(read('app/login.tsx')).toContain("<StatusBar style={isDaylight ? 'dark' : 'light'} />");

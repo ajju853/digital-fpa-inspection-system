@@ -113,6 +113,6 @@ export function okNgSelectionStyle(value: ResultValue, kind: 'OK' | 'NG'): OkNgS
     selected,
     backgroundColor: selected ? solid : tint,
     borderColor: selected ? solid : solid + '66',
-    textColor: selected ? '#121412' : dark, // black on green/red fills = AA; white fails
+    textColor: selected ? (kind === 'NG' ? C.onNg : '#121412') : dark, // obsidian: black on #FF3B30; daylight NG #DC2626 needs white (C.onNg)
   };
 }

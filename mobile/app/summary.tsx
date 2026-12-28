@@ -2,7 +2,7 @@
  * Obsidian & Acid-Lime: lime stats hero (real counts + ready progress),
  * collapsible missing summary, grouped checklist card with Done/Fix ›
  * pills (incomplete rows tap straight to their screen), sticky submit. */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { api } from '../src/lib/api';
@@ -32,44 +32,58 @@ export default function Summary() {
   const [server, setServer] = useState<Inspection | null>(null);
   const [missingOpen, setMissingOpen] = useState(false);
   useEffect(() => { if (draft?.serverId) api<Inspection>(`/inspections/${draft.serverId}`).then(setServer).catch(() => {}); }, [draft?.serverId]);
-  if (!draft) return <Screen><EmptyState icon="inspections" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
-  const ok = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'OK').length;
-  const ng = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'NG').length;
-  const pending = draft.checkpoints.length - ok - ng;
-  // 0 checkpoints loaded is NOT done — pending === 0 alone marked an
-  // empty 0/0/0 draft green Done.
-  const hasCheckpoints = draft.checkpoints.length > 0;
-  const missing = missingItems(draft);
-  // Only items that actually block submit disable the button. Sync itself
-  // resolves server creation / photo uploads (same filter as submit.tsx),
-  // so a complete-but-offline draft can still reach Review & submit and
-  // queue. Everything else missing => button greyed/disabled.
-  const submitBlockers = missing.filter((m) =>
-    !m.includes('Not created on server') && !m.includes('not uploaded yet')
-    && !m.includes('(capture + upload)'));
-  const submitBlocked = submitBlockers.length > 0;
-  const bcPhotos = barcodePhotoStatus(draft.photoUris);
-  const cleanMachine = cleanMachineDisplayName(draft.machine?.name);
-  const machineLabel = draft.machine
-    ? [draft.machine.code, cleanMachine.name].filter(Boolean).join(' · ') || 'Machine'
-    : '—';
-  const revisionLabel = formatRevisionLabel(draft.revision?.revision_code);
-  const uploadedPhotos = draft.photoUris.filter((p) => p.serverPhotoId).length;
-  const checklist: ChecklistItem[] = [
-    { label: 'Machine', value: machineLabel, done: !!draft.machine },
-    { label: 'Part', value: draft.part ? [draft.part.part_number, revisionLabel].filter(Boolean).join(' · ') : '—', done: !!draft.part },
-    { label: 'Batch / lot', value: draft.batchLot || 'Not entered', done: !!draft.batchLot, href: '/part-info' },
-    { label: 'Barcodes', value: `${draft.barcodes.length} / 3 captured`, done: draft.barcodes.length >= 3, href: '/barcode/1' },
-    { label: 'Barcode photos', value: `${bcPhotos.filter((s) => s.present).length} / 3 captured · ${bcPhotos.filter((s) => s.uploaded).length} uploaded`, done: bcPhotos.every((s) => s.present), href: '/barcode-photos' },
-    { label: 'Checkpoints', value: hasCheckpoints ? `${ok} OK · ${ng} NG · ${pending} pending` : 'No checkpoints loaded yet', done: hasCheckpoints && pending === 0, href: '/checklist' },
-    { label: 'Surface grade', value: draft.gradeId ? 'Selected' : 'Not selected', done: !!draft.gradeId, href: '/grades' },
-    { label: 'Evidence photos', value: `${draft.photoUris.length} attached${uploadedPhotos ? ` · ${uploadedPhotos} uploaded` : ''}`, done: draft.photoUris.length > 0, href: '/camera' },
-    { label: 'Inspection no.', value: server?.inspection_number || 'Assigned on submit', done: !!server?.inspection_number, auto: !server?.inspection_number },
-  ];
-  // Ready progress excludes the server-generated Inspection no. row.
-  const requiredItems = checklist.filter((item) => item.label !== 'Inspection no.');
-  const readyCount = requiredItems.filter((item) => item.done).length;
-  const requiredCount = requiredItems.length;
+  // All derived state memoised on draft/server: toggling the missing
+  // details (or any local state) no longer re-runs missingItems and
+  // the checkpoint/photo scans. Submit blockers are unchanged.
+  const derived = useMemo(() => {
+    if (!draft) return null;
+    let ok = 0; let ng = 0;
+    for (const c of draft.checkpoints) {
+      const v = draft.results[c.checkpoint_id]?.result_value;
+      if (v === 'OK') ok += 1; else if (v === 'NG') ng += 1;
+    }
+    const pending = draft.checkpoints.length - ok - ng;
+    // 0 checkpoints loaded is NOT done — pending === 0 alone marked an
+    // empty 0/0/0 draft green Done.
+    const hasCheckpoints = draft.checkpoints.length > 0;
+    const missing = missingItems(draft);
+    // Only items that actually block submit disable the button. Sync itself
+    // resolves server creation / photo uploads (same filter as submit.tsx),
+    // so a complete-but-offline draft can still reach Review & submit and
+    // queue. Everything else missing => button greyed/disabled.
+    const submitBlockers = missing.filter((m) =>
+      !m.includes('Not created on server') && !m.includes('not uploaded yet')
+      && !m.includes('(capture + upload)'));
+    const bcPhotos = barcodePhotoStatus(draft.photoUris);
+    const cleanMachine = cleanMachineDisplayName(draft.machine?.name);
+    const machineLabel = draft.machine
+      ? [draft.machine.code, cleanMachine.name].filter(Boolean).join(' · ') || 'Machine'
+      : '—';
+    const revisionLabel = formatRevisionLabel(draft.revision?.revision_code);
+    const uploadedPhotos = draft.photoUris.filter((p) => p.serverPhotoId).length;
+    const checklist: ChecklistItem[] = [
+      { label: 'Machine', value: machineLabel, done: !!draft.machine },
+      { label: 'Part', value: draft.part ? [draft.part.part_number, revisionLabel].filter(Boolean).join(' · ') : '—', done: !!draft.part },
+      { label: 'Batch / lot', value: draft.batchLot || 'Not entered', done: !!draft.batchLot, href: '/part-info' },
+      { label: 'Barcodes', value: `${draft.barcodes.length} / 3 captured`, done: draft.barcodes.length >= 3, href: '/barcode/1' },
+      { label: 'Barcode photos', value: `${bcPhotos.filter((s) => s.present).length} / 3 captured · ${bcPhotos.filter((s) => s.uploaded).length} uploaded`, done: bcPhotos.every((s) => s.present), href: '/barcode-photos' },
+      { label: 'Checkpoints', value: hasCheckpoints ? `${ok} OK · ${ng} NG · ${pending} pending` : 'No checkpoints loaded yet', done: hasCheckpoints && pending === 0, href: '/checklist' },
+      { label: 'Surface grade', value: draft.gradeId ? 'Selected' : 'Not selected', done: !!draft.gradeId, href: '/grades' },
+      { label: 'Evidence photos', value: `${draft.photoUris.length} attached${uploadedPhotos ? ` · ${uploadedPhotos} uploaded` : ''}`, done: draft.photoUris.length > 0, href: '/camera' },
+      { label: 'Inspection no.', value: server?.inspection_number || 'Assigned on submit', done: !!server?.inspection_number, auto: !server?.inspection_number },
+    ];
+    // Ready progress excludes the server-generated Inspection no. row.
+    const requiredItems = checklist.filter((item) => item.label !== 'Inspection no.');
+    return {
+      ok, ng, pending, missing, submitBlockers,
+      submitBlocked: submitBlockers.length > 0,
+      machineLabel, checklist,
+      readyCount: requiredItems.filter((item) => item.done).length,
+      requiredCount: requiredItems.length,
+    };
+  }, [draft, server]);
+  if (!draft || !derived) return <Screen><EmptyState icon="inspections" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  const { ok, ng, pending, missing, submitBlockers, submitBlocked, machineLabel, checklist, readyCount, requiredCount } = derived;
   const stat = (label: string, value: number) => (
     <View accessible accessibilityLabel={`${label}: ${value}`} style={{ flex: 1 }}>
       <Text style={{ color: C.onPrimary, fontSize: 30, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>{value}</Text>

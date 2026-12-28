@@ -2,7 +2,7 @@
  * route — no duplicate stack route, no back arrow on a tab).
  * POST /machines/qr/validate → Machine Identified sheet. Camera is
  * native expo-camera, no CDN decoder — manual entry works fully offline. */
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Modal, ScrollView, Text, View } from 'react-native';
 import { showAlert } from '../../src/lib/alert';
 import { useRouter } from 'expo-router';
@@ -21,16 +21,24 @@ import { inspectBlockedCopy } from '../../src/lib/roles';
 export default function ScanQr() {
   const router = useRouter(); const { setDraft, canInspect, user } = useApp(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
   const [machine, setMachine] = useState<Machine | null>(null); const [busy, setBusy] = useState(false);
-  const onCode = async (raw: string) => {
+  // Synchronous guard: the scanner lock releases after 1200ms, but a
+  // slow validate would otherwise re-fire from the same QR still in
+  // frame and stack duplicate requests / alerts.
+  const busyRef = useRef(false);
+  const onCode = useCallback(async (raw: string) => {
+    if (busyRef.current) return;
     const v = validateQrPayload(raw);
     if (!v.ok) return showAlert('Invalid QR', v.error);
-    setBusy(true);
+    busyRef.current = true; setBusy(true);
     try {
       const d = await api<any>('/machines/qr/validate', { method: 'POST', body: { qr_payload: v.value } });
       setMachine(d.machine ?? d);
     } catch (e: any) { showAlert('Machine not identified', e?.status === 404 || e?.status === 422 ? 'This QR is not a valid machine label. Check the label or pick the machine manually.' : safeErrorMessage(e)); }
-    finally { setBusy(false); }
-  };
+    finally { busyRef.current = false; setBusy(false); }
+  }, []);
+  // Stable identity so the memoised Scanner (and its CameraView) is
+  // not re-rendered by busy/machine state changes on this screen.
+  const pickFallback = useMemo(() => ({ label: 'Pick machine', icon: 'machine' as const, onPress: () => router.push('/areas') }), [router]);
   if (!canInspect) { const blocked = inspectBlockedCopy(user); return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center', paddingBottom: tabBarInset }} icon="lock" title={blocked.title} hint={blocked.hint} actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>; }
   const start = () => {
     if (!machine) return;
@@ -49,8 +57,8 @@ export default function ScanQr() {
       {/* One compact fallback card inside the scanner: Type code |
           Pick machine side by side — never two stacked sections
           clipping under the floating tab bar. */}
-      <Scanner hint="" manualLabel="Machine QR payload" onCode={onCode}
-        onPickFallback={{ label: 'Pick machine', icon: 'machine', onPress: () => router.push('/areas') }} />
+      <Scanner hint="" manualLabel="Machine QR payload" onCode={onCode} active={!machine}
+        onPickFallback={pickFallback} />
       {busy ? <Text accessibilityLiveRegion="polite" style={{ color: C.text, textAlign: 'center', marginTop: S.sm, lineHeight: 20, fontFamily: FONT.heading, fontWeight: '700' }}>Validating QR with server…</Text> : null}
       </ScrollView>
       <Modal visible={!!machine} transparent animationType="slide" onRequestClose={() => setMachine(null)}>

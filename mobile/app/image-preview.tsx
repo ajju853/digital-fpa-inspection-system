@@ -7,6 +7,7 @@ import { C, FONT, R, S } from '../src/theme';
 import { VaultImage } from '../src/components/VaultImage';
 import { isAllowedPreviewUri, safeParamText } from '../src/lib/deeplink';
 import { goBackOrHome } from '../src/lib/navigation';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function ImagePreview() {
   const params = useLocalSearchParams<{ uri?: string; title?: string }>();
@@ -15,7 +16,7 @@ export default function ImagePreview() {
   const uri = isAllowedPreviewUri(params.uri) ? params.uri : undefined;
   const title = safeParamText(params.title, 80);
   const router = useRouter(); const [zoomed, setZoomed] = useState(false);
-  const { width, height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions(); const insets = useSafeAreaInsets();
   if (!uri) return <Screen><EmptyState icon="image" title="No image" actionTitle="Go back" onAction={() => goBackOrHome(router)} /></Screen>;
   return (
     <Screen>
@@ -50,7 +51,7 @@ export default function ImagePreview() {
           </View>
         </View>
       </View>
-      <View style={{ padding: S.md }}><GhostButton title="Back" icon="arrowLeft" onPress={() => goBackOrHome(router)} /></View>
+      <View style={{ padding: S.md, paddingBottom: Math.max(insets.bottom, S.md) }}><GhostButton title="Back" icon="arrowLeft" onPress={() => goBackOrHome(router)} /></View>
     </Screen>
   );
 }

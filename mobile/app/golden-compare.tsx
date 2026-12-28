@@ -29,6 +29,7 @@ import { Card, EmptyState, ErrorBox, GhostButton, PrimaryButton, Screen, Skeleto
 import { ImagePlaceholder } from '../src/components/AuthImage';
 import { C, FONT, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
+import { formatRevisionLabel } from '../src/lib/parts';
 import { formatDateIST } from '../src/lib/dates';
 import { deleteRawPhotoCache, persistCapturedPhoto } from '../src/lib/photoVault';
 import { newUuid } from '../src/lib/offlineSync';
@@ -104,6 +105,24 @@ export default function GoldenCompare() {
     return () => { live = false; };
   }, [sample?.id]);
 
+  // SEC-FPA-015: the captured-but-not-yet-accepted photo is a plaintext
+  // cache file. Replacing it or leaving the screen must delete it;
+  // accepting vaults it (persistCapturedPhoto deletes the source).
+  // Hooks live ABOVE the conditional returns below — draft/part can
+  // appear or clear while this screen is mounted (submit, discard,
+  // user switch), and a hook after an early return changes hook order
+  // between renders and crashes the screen.
+  const capturedRef = useRef<string | null>(null);
+  const replaceCaptured = (uri: string | null) => {
+    const prev = capturedRef.current;
+    capturedRef.current = uri;
+    setCapturedUri(uri);
+    if (prev && prev !== uri) void deleteRawPhotoCache(prev);
+  };
+  useEffect(() => () => {
+    if (capturedRef.current) void deleteRawPhotoCache(capturedRef.current);
+  }, []);
+
   if (!draft) {
     return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="inspections" title="No active inspection"
       actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
@@ -132,19 +151,6 @@ export default function GoldenCompare() {
     return data;
   };
 
-  // SEC-FPA-015: the captured-but-not-yet-accepted photo is a plaintext
-  // cache file. Replacing it or leaving the screen must delete it;
-  // accepting vaults it (persistCapturedPhoto deletes the source).
-  const capturedRef = useRef<string | null>(null);
-  const replaceCaptured = (uri: string | null) => {
-    const prev = capturedRef.current;
-    capturedRef.current = uri;
-    setCapturedUri(uri);
-    if (prev && prev !== uri) void deleteRawPhotoCache(prev);
-  };
-  useEffect(() => () => {
-    if (capturedRef.current) void deleteRawPhotoCache(capturedRef.current);
-  }, []);
   const shoot = async () => {
     const pic = await cam.current?.takePictureAsync({ quality: 0.85 });
     if (pic?.uri) replaceCaptured(pic.uri);
@@ -189,7 +195,7 @@ export default function GoldenCompare() {
       <ScrollView contentContainerStyle={{ padding: S.md, paddingBottom: S.xl, gap: S.md }}>
         {/* Header already titles this screen — no in-page duplicate. */}
         <Text style={{ color: C.muted, lineHeight: 20 }}>
-          {draft.part.part_number} · Rev {draft.revision.revision_code}
+          {draft.part.part_number} · {formatRevisionLabel(draft.revision.revision_code)}
           {draft.machine ? ` · ${draft.machine.code || draft.machine.name}` : ''}
         </Text>
         <Card style={{ backgroundColor: C.card }}>

@@ -83,7 +83,7 @@ function BlackCta({ title, icon, onPress, loading }: {
         paddingLeft: 22, paddingRight: 8, opacity: loading ? 0.6 : pressed ? 0.88 : 1,
         transform: [{ scale: pressed ? 0.988 : 1 }],
       })}>
-      {loading ? <ActivityIndicator color={C.muted} style={{ flex: 1 }} /> : (
+      {loading ? <ActivityIndicator color={C.white} style={{ flex: 1 }} /> : (
         <>
           <Text numberOfLines={1} style={{ color: C.white, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }}>{title}</Text>
           <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>

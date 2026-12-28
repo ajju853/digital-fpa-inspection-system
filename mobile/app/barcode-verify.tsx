@@ -14,7 +14,7 @@ import { safeErrorMessage } from '../src/lib/validate';
 
 export default function BarcodeVerify() {
   const { draft, setDraft } = useApp(); const router = useRouter(); const [busy, setBusy] = useState(false);
-  if (!draft) return <Screen><EmptyState icon="inspections" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="inspections" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
   const allDone = BARCODE_STEPS.every((s) => draft.barcodes.some((b) => b.barcode_type === s.type));
   const proceed = async () => {
     if (!draft.serverId) {
@@ -52,8 +52,8 @@ export default function BarcodeVerify() {
           const valid = !!b?.validation_status && /VALID/i.test(b.validation_status) && !/INVALID/i.test(b.validation_status);
           return (
             <View key={s.type} style={{ paddingVertical: i === 0 ? 2 : S.sm, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: 'rgba(18,20,18,0.10)' }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
-                <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, flexWrap: 'wrap' }}>
+                <View style={{ flex: 1, minWidth: 150 }}>
                   <Text style={{ color: C.onNested, opacity: 0.62, fontSize: 11, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.1 }}>{s.title.toUpperCase()}</Text>
                   <Text style={{ color: C.onNested, fontSize: 19, fontFamily: FONT.heading, fontWeight: '700', marginTop: 2, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">{b ? b.value : 'Not scanned yet'}</Text>
                   {b?.manual_reason ? <Text style={{ color: C.onNested, opacity: 0.72, fontSize: 12, marginTop: 3, lineHeight: 17 }} numberOfLines={2} ellipsizeMode="tail">Reason: {b.manual_reason}</Text> : null}

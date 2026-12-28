@@ -62,16 +62,51 @@ async function secureGet(k: string): Promise<string | null> {
   if (Platform.OS === 'web') return sessionStorage.getItem(k);
   return SecureStore.getItemAsync(k);
 }
+// Access-token memory cache: getAccess() runs on EVERY api() call and
+// image load, and each SecureStore read is a native keychain/keystore
+// round-trip — a focus-refetch burst paid it dozens of times. The token
+// is already held in JS memory while requests are built; caching it
+// here only avoids re-reading it. It is never persisted anywhere new,
+// is replaced on save() (login/refresh rotation), dropped on clear()
+// and on logout wipe, and a generation counter stops a read that raced
+// a clear/wipe from resurrecting the previous user's token into the
+// cache. The refresh token is deliberately NOT cached (rarely read,
+// longer-lived, more sensitive).
+let accessCache: string | null | undefined; // undefined = not read yet
+let accessGeneration = 0;
+let accessRead: Promise<string | null> | null = null;
 export const tokens = {
   // Defensive (IMP-09): SecureStore/sessionStorage can throw (locked
   // keychain, corrupted entry, unavailable storage). Treat as logged out
   // instead of crashing/hanging boot or every api() call.
   async getAccess(): Promise<string | null> {
-    try { return await secureGet(ACCESS); } catch { return null; }
+    if (wipeInProgress) return null; // never serve/populate cache mid-wipe
+    if (accessCache !== undefined) return accessCache;
+    if (!accessRead) {
+      const generation = accessGeneration;
+      accessRead = (async () => {
+        try {
+          const value = await secureGet(ACCESS);
+          if (generation === accessGeneration && !wipeInProgress) {
+            accessCache = value;
+          }
+          return value;
+        } catch { return null; } finally { accessRead = null; }
+      })();
+    }
+    return accessRead;
   },
   getRefresh: () => secureGet(REFRESH),
-  async save(access: string, refresh: string) { await secureSet(ACCESS, access); await secureSet(REFRESH, refresh); },
-  async clear() { await secureSet(ACCESS, null); await secureSet(REFRESH, null); },
+  async save(access: string, refresh: string) {
+    await secureSet(ACCESS, access); await secureSet(REFRESH, refresh);
+    accessGeneration += 1; accessCache = access;
+  },
+  async clear() {
+    // null (known logged-out), not undefined: a getAccess racing the
+    // deletes below must not re-read and re-cache the old token.
+    accessGeneration += 1; accessCache = null;
+    await secureSet(ACCESS, null); await secureSet(REFRESH, null);
+  },
 };
 export const KEYS = {
   serverUrl: 'fpa_server_url', lang: 'fpa_lang', theme: 'fpa_theme', drafts: 'fpa_drafts_v1',

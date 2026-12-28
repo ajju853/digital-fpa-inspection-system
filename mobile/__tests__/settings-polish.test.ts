@@ -54,4 +54,23 @@ describe('settings polish — 7 fixes', () => {
     expect(src).toContain('Change server?');
     expect(src).toContain('confirmLogout');
   });
+
+  it('server change revokes/logout on OLD base before setBase; failure is visible', () => {
+    // logoutSession POSTs {refresh_token} to the current base — switching
+    // base first would leak the old token to the new host, skip revoking
+    // the old session, and (on PendingSyncError) leave the old access
+    // token being sent to the new server.
+    const apply = src.slice(src.indexOf('const apply = async () => {'));
+    expect(apply.indexOf('await logout()')).toBeGreaterThan(-1);
+    expect(apply.indexOf('await logout()')).toBeLessThan(apply.indexOf('await setBase(v.value)'));
+    // apply() rejection must surface, not be swallowed by `void apply()`.
+    expect(apply).toContain('catch (e)');
+    expect(apply).toContain("showAlert('Server not changed'");
+    expect(apply).toContain('e instanceof PendingSyncError');
+  });
+
+  it('unsynced-work guard blocks server change even when logged out', () => {
+    expect(src).toContain('if (previous !== v.value && pendingSync.hasPending)');
+    expect(src).not.toContain('if (user && previous !== v.value && pendingSync.hasPending)');
+  });
 });

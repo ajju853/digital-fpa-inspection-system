@@ -1,5 +1,5 @@
 /** Screen 16 — Surface reference gallery A/B/C + grade select (PATCH inspection) */
-import React, { useCallback, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -17,6 +17,22 @@ import { useTheme } from '../src/lib/themeContext';
 
 // Obsidian & Lime: segmented grade track (obsidian active in Daylight,
 // white active in Obsidian), lime hero, balanced reference gallery.
+type ReferencePhoto = NonNullable<Grade['reference_photos']>[number];
+const keyExtractor = (p: ReferencePhoto) => p.id;
+
+/** Memoised gallery cell: tab/grade-selection changes don't re-render
+ * every reference photo (AuthImage) already on screen. */
+const ReferencePhotoCell = memo(function ReferencePhotoCell({ item, base, tab, onOpen }: {
+  item: ReferencePhoto; base: string; tab: string;
+  onOpen: (uri: string, title: string) => void;
+}) {
+  const uri = item.url ? (item.url.startsWith('http') ? item.url : `${base}${item.url}`) : '';
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Open Grade ${tab} reference photo`} style={{ flex: 1, maxWidth: '48%', margin: 4, minHeight: 48 }} onPress={() => onOpen(uri, `Grade ${tab} reference`)}>
+      <AuthImage uri={item.url?.startsWith('http') ? item.url : `${base}${item.url ?? ''}`} style={{ height: 150, borderRadius: 20, backgroundColor: C.card, borderWidth: 1, borderColor: C.border }} resizeMode="cover" />
+    </Pressable>);
+});
+
 export default function Grades() {
   const { draft, setDraft } = useApp(); const router = useRouter();
   const { isDaylight } = useTheme();
@@ -39,8 +55,21 @@ export default function Grades() {
     } finally { setLoading(false); }
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
-  const current = grades.find((g) => g.code?.toUpperCase() === tab);
+  // Grade lookup by code built once per load instead of a find() in the
+  // segmented track, hero and footer on every render.
+  const gradeByCode = useMemo(() => {
+    const map = new Map<string, Grade>();
+    for (const g of grades) if (g.code) map.set(g.code.toUpperCase(), g);
+    return map;
+  }, [grades]);
+  const current = gradeByCode.get(tab);
   const photos = current?.reference_photos ?? [];
+  const openPhoto = useCallback((uri: string, title: string) => {
+    router.push({ pathname: '/image-preview', params: { uri, title } });
+  }, [router]);
+  const renderItem = useCallback(({ item }: { item: ReferencePhoto }) => (
+    <ReferencePhotoCell item={item} base={base} tab={tab} onOpen={openPhoto} />
+  ), [base, tab, openPhoto]);
   const proceed = async () => {
     if (!draft) return router.push('/camera');
     if (!draft.gradeId) return showAlert('Select surface grade', 'Tap Grade A, B or C to record the observed surface grade.');
@@ -64,7 +93,7 @@ export default function Grades() {
             white in Obsidian, never white-on-white. */}
         <View style={{ flexDirection: 'row', gap: 4, marginVertical: S.sm, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 4 }}>
           {['A', 'B', 'C'].map((code) => {
-            const g = grades.find((x) => x.code?.toUpperCase() === code);
+            const g = gradeByCode.get(code);
             const selected = draft?.gradeId && g && draft.gradeId === g.id;
             const active = tab === code;
             const activeText = isDaylight ? C.white : C.onNested;
@@ -129,7 +158,9 @@ export default function Grades() {
           </View>
         ) : draft ? <Text style={{ color: C.muted, marginBottom: S.sm, lineHeight: 20 }}>Grade {tab} is not configured yet — QE setup pending.</Text> : null}
       </View>
-      <FlatList data={photos} keyExtractor={(p) => p.id} numColumns={2} contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 32 }}
+      <FlatList data={photos} keyExtractor={keyExtractor} numColumns={2}
+        initialNumToRender={6} maxToRenderPerBatch={6} windowSize={7} updateCellsBatchingPeriod={50} removeClippedSubviews
+        contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 32 }}
         ListHeaderComponent={loading ? null : (
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm, marginBottom: S.sm }}>
             <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 1.1 }}>REFERENCE PHOTOS</Text>
@@ -163,7 +194,7 @@ export default function Grades() {
             {/* Live A/B/C overview — real reference_photos counts only. */}
             <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 18, overflow: 'hidden' }}>
               {['A', 'B', 'C'].map((code, i) => {
-                const g = grades.find((x) => x.code?.toUpperCase() === code);
+                const g = gradeByCode.get(code);
                 const count = g?.reference_photos?.length ?? 0;
                 const viewing = tab === code;
                 return (
@@ -189,10 +220,7 @@ export default function Grades() {
               Reference only — backend decides final inspection status.
             </Text>
           </View>) : null}
-        renderItem={({ item }) => (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Open Grade ${tab} reference photo`} style={{ flex: 1, maxWidth: '48%', margin: 4, minHeight: 48 }} onPress={() => router.push({ pathname: '/image-preview', params: { uri: item.url ? (item.url.startsWith('http') ? item.url : `${base}${item.url}`) : '', title: `Grade ${tab} reference` } })}>
-            <AuthImage uri={item.url?.startsWith('http') ? item.url : `${base}${item.url ?? ''}`} style={{ height: 150, borderRadius: 20, backgroundColor: C.card, borderWidth: 1, borderColor: C.border }} resizeMode="cover" />
-          </Pressable>)} />
+        renderItem={renderItem}  />
       {draft ? <StickyFooter>
         {!draft.gradeId ? (
           <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, lineHeight: 18, textAlign: 'center', marginBottom: 8 }}>

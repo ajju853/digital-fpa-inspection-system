@@ -50,6 +50,19 @@ export function pendingSyncSummary(input: {
   return { drafts, outbox, voice, total, hasPending: total > 0 };
 }
 
+/** Auto-sync trigger predicate: only work the user explicitly queued
+ * (offline submit ops, queued voice remarks) auto-syncs when the app
+ * foregrounds / connectivity returns / on the retry timer. A merely
+ * edited in-progress draft is NOT auto-pushed — the inspector may
+ * still be typing, and manual Sync now remains the explicit push. */
+export function shouldAutoSync(input: {
+  drafts: Draft[]; outbox: OutboxOp[]; voiceQueue: QueuedVoiceRemark[];
+}): boolean {
+  return pendingCount(input.outbox) > 0
+    || input.voiceQueue.length > 0
+    || input.drafts.some((d) => d.queuedSubmit);
+}
+
 export function pendingSyncMessage(s: PendingSyncSummary): string {
   const parts: string[] = [];
   if (s.drafts) parts.push(`${s.drafts} unsynced draft(s)`);

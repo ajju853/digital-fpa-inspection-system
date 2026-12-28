@@ -39,6 +39,16 @@ export function missingItems(draft: any): string[] {
   const photoMissing = cps.filter((c: any) => c.photo_required &&
     !photoUris.some((p: any) => p?.checkpoint_id === c.checkpoint_id && p.serverPhotoId));
   if (photoMissing.length) m.push(`Photo required for checkpoint(s): ${photoMissing.map((c: any) => c.code).join(', ')} (capture + upload)`);
+  // DEF-002: EVERY NG checkpoint needs a defect photo linked to that
+  // checkpoint, whether or not photo_required is set — the server
+  // rejects the submit without a READY one. A captured-but-not-yet-
+  // uploaded local photo satisfies this gate (sync uploads it before
+  // submitting, online or from the offline queue); never capturing
+  // one must block here instead of failing later as a sync conflict.
+  const ngNoPhoto = cps.filter((c: any) =>
+    results[c.checkpoint_id]?.result_value === 'NG'
+    && !photoUris.some((p: any) => p?.checkpoint_id === c.checkpoint_id));
+  if (ngNoPhoto.length) m.push(`NG defect photo required for checkpoint(s): ${ngNoPhoto.map((c: any) => c.code).join(', ')} (open checkpoint detail and capture)`);
   for (const s of barcodePhotoStatus(photoUris)) {
     if (!s.present) m.push(`${s.title} photo missing (capture barcode label photo)`);
     else if (!s.uploaded) m.push(`${s.title} photo not uploaded yet (reconnect to upload)`);

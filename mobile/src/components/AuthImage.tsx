@@ -28,6 +28,25 @@ export function ImagePlaceholder({ style, label, loading }: {
   );
 }
 
+/** Single-flight credential lookup shared by concurrent mounts.
+ * Evidence grids mount many AuthImages in one commit (pending renders
+ * 3 thumbnails per card, detail a full photo grid); each used to hit
+ * SecureStore (Keychain/Keystore IPC) separately and flash its own
+ * placeholder. Concurrent mounts now share one in-flight lookup.
+ * Deliberately NOT a cache: the promise is dropped as soon as it
+ * settles, so no token is retained in module state across logout or
+ * token refresh — the next mount always re-reads SecureStore. */
+let credsInFlight: Promise<{ base: string; token: string | null }> | null = null;
+function resolveCreds(): Promise<{ base: string; token: string | null }> {
+  if (!credsInFlight) {
+    credsInFlight = Promise.all([
+      getBase(), tokens.getAccess().catch(() => null),
+    ]).then(([base, token]) => ({ base, token }))
+      .finally(() => { credsInFlight = null; });
+  }
+  return credsInFlight;
+}
+
 export function AuthImage(
   { uri, ...props }: { uri: string } & Omit<ImageProps, 'source'>,
 ) {
@@ -38,12 +57,11 @@ export function AuthImage(
   useEffect(() => {
     let live = true;
     setFailed(false); setLoaded(false); setSource(null); setResolved(false);
-    (async () => {
-      const [base, token] = await Promise.all([
-        getBase(), tokens.getAccess().catch(() => null),
-      ]);
-      if (live) { setSource(serverImageSource(uri, base, token)); setResolved(true); }
-    })().catch(() => { if (live) setFailed(true); });
+    resolveCreds()
+      .then(({ base, token }) => {
+        if (live) { setSource(serverImageSource(uri, base, token)); setResolved(true); }
+      })
+      .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, [uri]);
   if (failed || (resolved && !source)) {
@@ -54,7 +72,14 @@ export function AuthImage(
   }
   return (
     <View style={props.style as any}>
-      <Image {...props} source={source}
+      {/* resizeMethod="resize": Android downsamples the decode to the
+          laid-out box instead of decoding the full 1600px evidence
+          photo into a 36dp thumbnail bitmap (memory + scroll jank).
+          fadeDuration 0: the labelled placeholder already covers
+          loading; Android's default 300ms fade per grid cell is pure
+          compositing cost. Both defaults sit before {...props} so a
+          caller can still override them. */}
+      <Image resizeMethod="resize" fadeDuration={0} {...props} source={source}
         style={[props.style as any, { width: '100%', height: '100%' }]}
         onLoad={() => setLoaded(true)}
         onError={() => setFailed(true)} />

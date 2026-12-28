@@ -5,28 +5,37 @@ import React from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useApp } from '../src/lib/store';
-import { safeParamText, validResultStatus } from '../src/lib/deeplink';
+import { safeParamLines, safeParamText, validResultStatus } from '../src/lib/deeplink';
 import { Card, GhostButton, PrimaryButton, Screen, StatusPill } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function Rejection() {
-  const params = useLocalSearchParams<{ number?: string; status?: string; reasons?: string }>();
+  const params = useLocalSearchParams<{ number?: string; status?: string; reasons?: string; ng?: string }>();
   // SEC-FPA-030: a deep link must not fake an approval — status is
   // allowlisted (unknown is never APPROVED) and text is bounded.
   const number = safeParamText(params.number, 64);
   const status = validResultStatus(params.status);
-  const reasons = safeParamText(params.reasons, 500);
-  const router = useRouter(); const { draft, setDraft } = useApp();
-  const ngList = (draft?.checkpoints ?? []).filter((c) => draft?.results[c.checkpoint_id]?.result_value === 'NG');
+  const reasonLines = safeParamLines(params.reasons);
+  const router = useRouter(); const { draft, setDraft } = useApp(); const insets = useSafeAreaInsets();
+  // The submitted draft is removed from the store before navigation,
+  // so the NG list arrives via params; a still-resident draft (deep
+  // link / review path) is only a fallback. Works fully offline —
+  // no fetch is needed to explain the rejection.
+  const draftNg = (draft?.checkpoints ?? [])
+    .filter((c) => draft?.results[c.checkpoint_id]?.result_value === 'NG')
+    .map((c) => `${c.code} — ${c.label}${draft?.results[c.checkpoint_id]?.remark ? `: “${draft.results[c.checkpoint_id]?.remark}”` : ''}`);
+  const ngLines = safeParamLines(params.ng, 20).length
+    ? safeParamLines(params.ng, 20) : draftNg;
   const rejected = (status || '').toUpperCase() === 'REJECTED';
   return (
-    <Screen><ScrollView contentContainerStyle={{ padding: S.lg, paddingBottom: S.xl, alignItems: 'center' }}>
+    <Screen><ScrollView contentContainerStyle={{ padding: S.lg, paddingTop: insets.top + S.lg, paddingBottom: insets.bottom + S.xl, alignItems: 'center' }}>
       <View accessible accessibilityLabel={rejected ? 'Rejected' : 'Submitted'}
         style={{ width: 104, height: 104, borderRadius: 32, backgroundColor: C.ng, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name="x" size={52} color={C.onNg} />
       </View>
-      <Text style={{ color: C.ngDark, fontSize: 28, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, lineHeight: 34, marginTop: S.lg, textAlign: 'center' }}>{rejected ? 'Inspection Rejected' : 'Inspection submitted'}</Text>
+      <Text style={{ color: C.ngDark, fontSize: 28, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, lineHeight: 37, marginTop: S.lg, textAlign: 'center' }}>{rejected ? 'Inspection Rejected' : 'Inspection submitted'}</Text>
       <View style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
         <StatusPill status={status || 'UNKNOWN'} />
         {number ? <Text style={{ color: C.muted, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{number}</Text> : null}
@@ -35,17 +44,17 @@ export default function Rejection() {
         <Text style={{ color: C.ngDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, letterSpacing: 0.4 }}>Why this status</Text>
         <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1, marginTop: S.md }}>REFERENCE NUMBER</Text>
         <Text style={{ color: C.text, fontSize: 20, fontFamily: FONT.heading, fontWeight: '700', marginTop: 4, lineHeight: 25, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{number || '—'}</Text>
-        {reasons ? reasons.split('\n').filter(Boolean).map((r, i) => (
-          <Text key={i} style={{ color: C.muted, marginTop: 6, lineHeight: 20 }}>• {r}</Text>)) : null}
-        {ngList.length ? <>
-          <Text style={{ color: C.ngDark, fontFamily: FONT.heading, fontWeight: '700', lineHeight: 21, marginTop: S.md }}>NG checkpoints ({ngList.length})</Text>
-          {ngList.map((c) => (
-            <View key={c.checkpoint_id} style={{ flexDirection: 'row', gap: 8, marginTop: 8, alignItems: 'flex-start' }}>
+        {reasonLines.map((r, i) => (
+          <Text key={i} style={{ color: C.muted, marginTop: 6, lineHeight: 20 }}>• {r}</Text>))}
+        {ngLines.length ? <>
+          <Text style={{ color: C.ngDark, fontFamily: FONT.heading, fontWeight: '700', lineHeight: 21, marginTop: S.md }}>NG checkpoints ({ngLines.length})</Text>
+          {ngLines.map((line, i) => (
+            <View key={i} style={{ flexDirection: 'row', gap: 8, marginTop: 8, alignItems: 'flex-start' }}>
               <Icon name="xCircle" size={17} color={C.ng} />
-              <Text style={{ color: C.muted, flex: 1, lineHeight: 20 }}>{c.code} — {c.label}{draft?.results[c.checkpoint_id]?.remark ? `\n“${draft.results[c.checkpoint_id]?.remark}”` : ''}</Text>
+              <Text style={{ color: C.muted, flex: 1, lineHeight: 20 }}>{line}</Text>
             </View>))}
         </> : null}
-        {!reasons && !ngList.length ? (
+        {!reasonLines.length && !ngLines.length ? (
           <Text style={{ color: C.muted, marginTop: 6, lineHeight: 20 }}>No server reasons were returned with this result — open the inspection in History for the full audit record.</Text>
         ) : null}
       </Card>

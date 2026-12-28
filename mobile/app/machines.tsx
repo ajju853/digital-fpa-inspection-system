@@ -1,7 +1,7 @@
 /** Screen 7 — Machine selection with search.
  * Obsidian Lime: dark search pill, lime Scan QR CTA (black text),
  * grouped charcoal rows with real status pills. */
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { api } from '../src/lib/api';
@@ -17,6 +17,54 @@ import { cleanMachineDisplayName, filterMachinesForArea, latestInspectionByMachi
 import { fetchAllPages } from '../src/lib/pagination';
 import { EmptyState as BlockedState } from '../src/components/ui';
 import { inspectBlockedCopy } from '../src/lib/roles';
+
+const keyExtractor = (m: Machine) => m.id;
+
+/** Memoised row: a search keystroke re-renders only rows whose own
+ * props changed, not every visible station card. */
+const MachineRow = memo(function MachineRow({ item, first, last, cleanName, areaName, statusKnown, fpa, onPick }: {
+  item: Machine; first: boolean; last: boolean; cleanName: string;
+  areaName?: string; statusKnown: boolean;
+  fpa: ReturnType<typeof machineFpaStatus>; onPick: (m: Machine) => void;
+}) {
+  const zone = areaIcon({ code: item.area?.code ?? item.code, name: item.area?.name ?? areaName });
+  return (
+    <Pressable accessibilityRole="button"
+      accessibilityLabel={`Select machine ${cleanName}${item.code ? `, code ${item.code}` : ''}${fpa.status ? `, ${fpa.caption} FPA ${fpa.status.replace(/_/g, ' ')}` : ''}`}
+      onPress={() => onPick(item)}
+      style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
+      <View style={{
+        backgroundColor: C.card, borderWidth: 1, borderColor: C.border,
+        borderTopWidth: first ? 1 : 0, borderBottomWidth: last ? 1 : 0,
+        borderTopLeftRadius: first ? 20 : 0, borderTopRightRadius: first ? 20 : 0,
+        borderBottomLeftRadius: last ? 20 : 0, borderBottomRightRadius: last ? 20 : 0,
+        paddingHorizontal: 12, paddingVertical: 10.5, minHeight: 48,
+      }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Icon name={zone === 'area' ? 'machine' : zone} size={18} color={C.neutralIcon} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }} numberOfLines={1} ellipsizeMode="tail">{item.code || cleanName}</Text>
+            <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', marginTop: 1 }} numberOfLines={1} ellipsizeMode="tail">
+              {item.code ? cleanName : (item.area?.name || item.area_name || '')}
+            </Text>
+          </View>
+          <View style={{ alignItems: 'flex-end', gap: 2.5, flexShrink: 0 }}>
+            {fpa.status ? <>
+              <StatusPill status={fpa.status} />
+              <Text style={{ color: fpa.kind === 'today' ? C.text : C.faint, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{fpa.caption}</Text>
+            </> : (
+              <View style={{ backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2.5 }}>
+                <Text maxFontSizeMultiplier={1.25} style={{ color: C.faint, fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600' }}>{statusKnown ? 'No recent FPA' : 'Unavailable'}</Text>
+              </View>)}
+          </View>
+          <Icon name="chevronRight" size={16} color={C.faint} />
+        </View>
+        {!last ? <View style={{ position: 'absolute', bottom: 0, left: 12, right: 12, height: 1, backgroundColor: C.border }} /> : null}
+      </View>
+    </Pressable>);
+});
 
 export default function Machines() {
   const params = useLocalSearchParams<{ areaId?: string; areaName?: string }>();
@@ -59,20 +107,59 @@ export default function Machines() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
   // Hooks must run before any conditional return (React #310 when canInspect
   // flips after auth loads — caught in live screenshot flow 2026-12-26).
-  const filtered = useMemo(() => machines.filter((m) => `${m.name} ${m.code ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())), [machines, q]);
-  const summary = statusKnown ? machineFpaSummary(filtered, latestByMachine) : '';
-  const namesNeedConfirm = machines.some((m) => cleanMachineDisplayName(m.name).needsConfirm);
-  if (!canInspect) { const blocked = inspectBlockedCopy(user); return <Screen><BlockedState icon="lock" title={blocked.title} hint={blocked.hint} actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>; }
-  const pick = (m: Machine) => {
+  // Search index built once per machine load: a keystroke then only
+  // runs includes() over ready lowercase strings instead of rebuilding
+  // + lowercasing a haystack (and re-cleaning names) for every machine.
+  const searchIndex = useMemo(() => {
+    const index = new Map<string, { haystack: string; cleanName: string; needsConfirm: boolean }>();
+    for (const m of machines) {
+      const clean = cleanMachineDisplayName(m.name);
+      index.set(m.id, {
+        haystack: `${m.name} ${m.code ?? ''}`.toLowerCase(),
+        cleanName: clean.name, needsConfirm: clean.needsConfirm,
+      });
+    }
+    return index;
+  }, [machines]);
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    if (!needle) return machines;
+    return machines.filter((m) => searchIndex.get(m.id)?.haystack.includes(needle));
+  }, [machines, q, searchIndex]);
+  const summary = useMemo(
+    () => (statusKnown ? machineFpaSummary(filtered, latestByMachine) : ''),
+    [statusKnown, filtered, latestByMachine]);
+  const namesNeedConfirm = useMemo(
+    () => machines.some((m) => searchIndex.get(m.id)?.needsConfirm),
+    [machines, searchIndex]);
+  // Per-machine FPA status resolved once per inspection load, not per
+  // row per render (machineFpaStatus formats IST dates each call).
+  const fpaByMachine = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof machineFpaStatus>>();
+    for (const m of machines) map.set(m.id, machineFpaStatus(m.id, latestByMachine));
+    return map;
+  }, [machines, latestByMachine]);
+  const pick = useCallback((m: Machine) => {
     setDraft({ localId: newId('draft'), machine: m, batchLot: '', barcodes: [], checkpoints: [], results: {}, photoUris: [], idempotencyKey: newIdempotencyKey(), clientInspectionId: newUuid(), updatedAt: Date.now() });
     router.push('/part-info');
-  };
+  }, [router, setDraft]);
+  const filteredLength = filtered.length;
+  const renderItem = useCallback(({ item, index }: { item: Machine; index: number }) => (
+    <MachineRow item={item} first={index === 0} last={index === filteredLength - 1}
+      cleanName={searchIndex.get(item.id)?.cleanName ?? item.name}
+      areaName={areaName} statusKnown={statusKnown}
+      fpa={fpaByMachine.get(item.id) ?? { kind: 'none' as const, status: null, caption: 'No recent FPA' }}
+      onPick={pick} />
+  ), [filteredLength, searchIndex, areaName, statusKnown, fpaByMachine, pick]);
+  if (!canInspect) { const blocked = inspectBlockedCopy(user); return <Screen><BlockedState icon="lock" title={blocked.title} hint={blocked.hint} actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>; }
   return (
     <Screen><ScreenHeader title="Machines" right={
       <View accessible accessibilityLabel={`${filtered.length} stations shown`}
         style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, flexShrink: 0 }}>
         <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{filtered.length} stations</Text>
-      </View>} /><FlatList data={filtered} keyExtractor={(m) => m.id} contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
+      </View>} /><FlatList data={filtered} keyExtractor={keyExtractor}
+      initialNumToRender={12} maxToRenderPerBatch={10} windowSize={7} updateCellsBatchingPeriod={50} removeClippedSubviews
+      contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
       ListHeaderComponent={<>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 16, minHeight: 52, marginBottom: S.sm }}>
@@ -107,47 +194,6 @@ export default function Machines() {
           <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', flex: 1 }}>Amber dot: Station names awaiting plant confirmation.</Text>
         </View>) : null}
       ListEmptyComponent={loading ? <><Skeleton height={76} /><Skeleton height={76} /></> : error ? null : <EmptyState icon="machine" title="No machines found" hint="Try another search or area." actionTitle="Retry" onAction={load} />}
-      renderItem={({ item, index }) => {
-        const fpa = machineFpaStatus(item.id, latestByMachine);
-        const first = index === 0; const last = index === filtered.length - 1;
-        const cleanName = cleanMachineDisplayName(item.name).name;
-        const zone = areaIcon({ code: item.area?.code ?? item.code, name: item.area?.name ?? areaName });
-        return (
-        <Pressable accessibilityRole="button"
-          accessibilityLabel={`Select machine ${cleanName}${item.code ? `, code ${item.code}` : ''}${fpa.status ? `, ${fpa.caption} FPA ${fpa.status.replace(/_/g, ' ')}` : ''}`}
-          onPress={() => pick(item)}
-          style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
-          <View style={{
-            backgroundColor: C.card, borderWidth: 1, borderColor: C.border,
-            borderTopWidth: first ? 1 : 0, borderBottomWidth: last ? 1 : 0,
-            borderTopLeftRadius: first ? 20 : 0, borderTopRightRadius: first ? 20 : 0,
-            borderBottomLeftRadius: last ? 20 : 0, borderBottomRightRadius: last ? 20 : 0,
-            paddingHorizontal: 12, paddingVertical: 10.5, minHeight: 48,
-          }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <Icon name={zone === 'area' ? 'machine' : zone} size={18} color={C.neutralIcon} />
-              </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }} numberOfLines={1} ellipsizeMode="tail">{item.code || cleanName}</Text>
-                <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', marginTop: 1 }} numberOfLines={1} ellipsizeMode="tail">
-                  {item.code ? cleanName : (item.area?.name || item.area_name || '')}
-                </Text>
-              </View>
-              <View style={{ alignItems: 'flex-end', gap: 2.5, flexShrink: 0 }}>
-                {fpa.status ? <>
-                  <StatusPill status={fpa.status} />
-                  <Text style={{ color: fpa.kind === 'today' ? C.text : C.faint, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{fpa.caption}</Text>
-                </> : (
-                  <View style={{ backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2.5 }}>
-                    <Text maxFontSizeMultiplier={1.25} style={{ color: C.faint, fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600' }}>{statusKnown ? 'No recent FPA' : 'Unavailable'}</Text>
-                  </View>)}
-              </View>
-              <Icon name="chevronRight" size={16} color={C.faint} />
-            </View>
-            {!last ? <View style={{ position: 'absolute', bottom: 0, left: 12, right: 12, height: 1, backgroundColor: C.border }} /> : null}
-          </View>
-        </Pressable>);
-      }} /></Screen>
+      renderItem={renderItem} /></Screen>
   );
 }

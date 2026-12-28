@@ -2,7 +2,7 @@
  * 5 circular filter orbs (lime active, the single filter row), lime hero for the latest real inspection matching the
  * filter with a 2x2 white bento. Real data only — checkpoint stats and
  * bento cells render only when the payload actually carries them. */
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -21,6 +21,7 @@ import { formatDateWithYearIST, formatRoles, greetingDisplayName, greetingIST } 
 import { canViewReviewQueue, isAdminOnly } from '../../src/lib/roles';
 import { KEYS, getJSON, setJSON } from '../../src/lib/storage';
 import { cleanMachineName, compactDraftLabel, draftLabel } from '../../src/lib/draftLabel';
+import { useTheme } from '../../src/lib/themeContext';
 
 interface ShopFloorArea {
   area_code?: string; area_name?: string; machine_total?: number;
@@ -37,8 +38,44 @@ const ORBS: { value: string; label: string; icon: IconName }[] = [
   { value: 'DRAFT', label: 'Draft', icon: 'clipboard' },
 ];
 
+const DONE_STATUSES = new Set(['APPROVED', 'REJECTED', 'UNDER_REVIEW']);
+const REVIEW_STATUSES = new Set(['UNDER_REVIEW', 'SUBMITTED', 'PENDING']);
+const keyExtractor = (i: Inspection) => i.id;
+
+/** Recent-inspection row. Memoized so secondary-feed arrivals
+ * (reviewCount / shopFloor / loading) do not re-render every row when
+ * `rest` and `renderItem` are stable. Subscribes to the theme context
+ * because the live C palette is mutated in place on a mode switch —
+ * without it a memoized row would keep the previous theme's colours. */
+const RecentRow = React.memo(function RecentRow({ item, onOpen }: { item: Inspection; onOpen: (id: string) => void }) {
+  useTheme();
+  const title = item.inspection_number || compactDraftLabel(item as any);
+  const meta = [item.machine?.code || cleanMachineName(item.machine?.name || item.machine_name), item.batch_lot || ''].filter(Boolean).join(' · ');
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Open inspection ${title}, status ${statusLabel(item.status)}`}
+      onPress={() => onOpen(item.id)}
+      style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
+      <View style={{ marginBottom: S.sm, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.card, padding: 12, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <Icon name={areaIcon({ code: item.machine?.code, name: item.area_name })} size={18} color={C.neutralIcon} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
+            <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: C.text, fontSize: 13, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'], flex: 1, lineHeight: 18, includeFontPadding: false }}>{title}</Text>
+            <View style={{ flexShrink: 0 }}><StatusPill status={item.status} /></View>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginTop: 2 }}>
+            <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', flex: 1, lineHeight: 17, includeFontPadding: false }}>{meta}</Text>
+            <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', fontVariant: ['tabular-nums'], flexShrink: 0, includeFontPadding: false }}>{formatDateShortIST(item.created_at)}</Text>
+          </View>
+        </View>
+        <Icon name="chevronRight" size={15} color={C.faint} />
+      </View>
+    </Pressable>);
+});
+
 export default function Home() {
-  const { user, outbox, drafts, isReviewer, canInspect, online, setOnline } = useApp(); const queueView = canViewReviewQueue(user); const router = useRouter(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
+  const { user, outbox, drafts, isReviewer, canInspect, online, setOnline } = useApp(); const { mode: themeMode } = useTheme(); const queueView = canViewReviewQueue(user); const router = useRouter(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
   const [items, setItems] = useState<Inspection[]>([]); const [areas, setAreas] = useState<Area[]>([]);
   const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [offline, setOffline] = useState(false);
   const [filter, setFilter] = useState('ALL');
@@ -46,7 +83,13 @@ export default function Home() {
   // failed, in which case the badge is omitted rather than guessed.
   const [reviewCount, setReviewCount] = useState<string | null>(null);
   const [shopFloor, setShopFloor] = useState<ShopFloorArea[] | null>(null);
-  const load = useCallback(async () => {
+  const inFlight = useRef<{ queueView: boolean; promise: Promise<void> } | null>(null);
+  const load = useCallback(() => {
+    // Focus + pull-to-refresh can race: share one in-flight load instead
+    // of firing the same four requests twice. Keyed by queueView so a
+    // role change never reuses a load started for the previous role.
+    if (inFlight.current?.queueView === queueView) return inFlight.current.promise;
+    const promise = (async () => {
     setLoading(true); setError('');
     // Secondary, best-effort feeds: failures omit their UI, never block
     // or error the Home screen itself.
@@ -71,71 +114,129 @@ export default function Home() {
       if (isNetworkError(e)) { setOffline(true); setOnline(false); const cache = await getJSON<any>(KEYS.refCache, {}); setAreas(cache.areas ?? []); }
       else setError(safeErrorMessage(e));
     } finally { setLoading(false); }
+    })();
+    inFlight.current = { queueView, promise };
+    // Clear only our own entry so the next focus/refresh refetches.
+    const clear = () => { if (inFlight.current?.promise === promise) inFlight.current = null; };
+    void promise.then(clear, clear);
+    return promise;
   }, [queueView, setOnline]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
-  const today = items.filter((i) => i.created_at && formatDateIST(i.created_at) === formatDateIST(Date.now())); // IST calendar day
-  const doneToday = today.filter((i) => ['APPROVED', 'REJECTED', 'UNDER_REVIEW'].includes(i.status)).length;
-  const queued = pendingCount(outbox);
+  // Derived data is memoized on its real inputs: secondary feeds
+  // (reviewCount/shopFloor) and loading toggles re-render Home several
+  // times per focus, and none of them should recompute these or hand
+  // FlatList a fresh `rest` array (which re-rendered every row).
+  const { today, doneToday } = useMemo(() => {
+    const todayStr = formatDateIST(Date.now()); // IST calendar day, computed once
+    const t: Inspection[] = []; let done = 0;
+    for (const i of items) {
+      if (i.created_at && formatDateIST(i.created_at) === todayStr) {
+        t.push(i);
+        if (DONE_STATUSES.has(i.status)) done += 1;
+      }
+    }
+    return { today: t, doneToday: done };
+  }, [items]);
+  const queued = useMemo(() => pendingCount(outbox), [outbox]);
   const isOffline = offline || !online;
-  const roleLabel = formatRoles(user?.roles ?? []) || 'Role not assigned — contact Admin';
-  const filtered = filter === 'ALL' ? items : items.filter((i) => filter === 'UNDER_REVIEW'
-    ? ['UNDER_REVIEW', 'SUBMITTED', 'PENDING'].includes(norm(i.status)) : norm(i.status) === filter);
-  const hero = filtered[0] ?? null;
-  const rest = filtered.slice(1, 10);
-  const healthFor = (a: Area) => {
-    const match = (shopFloor ?? []).find((s) =>
-      (a.code && norm(s.area_code) === norm(a.code)) || norm(s.area_name) === norm(a.name));
-    if (!match?.machine_status_counts) return null;
-    const c = match.machine_status_counts;
-    const approved = c.APPROVED ?? 0;
-    const pending = (c.PENDING ?? 0) + (c.UNDER_REVIEW ?? 0) + (c.UNDER_INSPECTION ?? 0);
-    const rejected = c.REJECTED ?? 0;
-    const total = match.machine_total ?? a.machine_count ?? (approved + pending + rejected);
-    if (!total || approved + pending + rejected === 0) return null;
-    return { approved, pending, rejected, rest: Math.max(0, total - approved - pending - rejected), machineTotal: match.machine_total };
-  };
-  const strip: { label: string; value: number }[] = [
+  const roleLabel = useMemo(() => formatRoles(user?.roles ?? []) || 'Role not assigned — contact Admin', [user]);
+  const { filtered, hero, rest } = useMemo(() => {
+    const f = filter === 'ALL' ? items : items.filter((i) => filter === 'UNDER_REVIEW'
+      ? REVIEW_STATUSES.has(norm(i.status)) : norm(i.status) === filter);
+    return { filtered: f, hero: f[0] ?? null, rest: f.slice(1, 10) };
+  }, [items, filter]);
+  // Area health keyed by area id. Shop-floor rows are indexed once by
+  // normalised code/name (first index wins, matching the previous
+  // linear find's first-match-by-either-key semantics) instead of a
+  // find + norm() scan per area on every render.
+  const healthByArea = useMemo(() => {
+    const byCode = new Map<string, number>(); const byName = new Map<string, number>();
+    (shopFloor ?? []).forEach((sf, idx) => {
+      const code = norm(sf.area_code); if (!byCode.has(code)) byCode.set(code, idx);
+      const name = norm(sf.area_name); if (!byName.has(name)) byName.set(name, idx);
+    });
+    const out = new Map<string, { approved: number; pending: number; rejected: number; rest: number; machineTotal?: number } | null>();
+    for (const a of areas) {
+      const codeIdx = a.code ? byCode.get(norm(a.code)) : undefined;
+      const nameIdx = byName.get(norm(a.name));
+      const idx = codeIdx == null ? nameIdx : nameIdx == null ? codeIdx : Math.min(codeIdx, nameIdx);
+      const match = idx == null ? undefined : (shopFloor ?? [])[idx];
+      if (!match?.machine_status_counts) { out.set(a.id, null); continue; }
+      const c = match.machine_status_counts;
+      const approved = c.APPROVED ?? 0;
+      const pending = (c.PENDING ?? 0) + (c.UNDER_REVIEW ?? 0) + (c.UNDER_INSPECTION ?? 0);
+      const rejected = c.REJECTED ?? 0;
+      const total = match.machine_total ?? a.machine_count ?? (approved + pending + rejected);
+      out.set(a.id, !total || approved + pending + rejected === 0 ? null
+        : { approved, pending, rejected, rest: Math.max(0, total - approved - pending - rejected), machineTotal: match.machine_total });
+    }
+    return out;
+  }, [areas, shopFloor]);
+  const areaRows = useMemo(
+    () => Array.from({ length: Math.ceil(areas.length / 2) }, (_, r) => areas.slice(r * 2, r * 2 + 2)),
+    [areas]);
+  const strip: { label: string; value: number }[] = useMemo(() => [
     { label: 'Started', value: today.length },
     { label: 'Done', value: doneToday },
     { label: queued ? `Drafts · ${queued} to sync` : 'Drafts offline', value: drafts.length },
-  ];
+  ], [today.length, doneToday, queued, drafts.length]);
   // Hero checkpoint stats + bento: real payload fields only. The list
   // endpoint returns checkpoints/photos empty, so stats are omitted
-  // rather than invented (no fake 20/19/1).
-  const heroRows: any[] = hero ? [...(hero.checkpoints ?? []), ...(hero.results ?? [])] : [];
-  const heroStats = heroRows.length ? [
-    { label: 'Checkpoints', value: heroRows.length, color: C.onPrimary },
-    { label: 'OK Passed', value: heroRows.filter((r) => (r?.result_value || r?.verdict) === 'OK').length, color: C.onPrimary },
-    { label: 'NG Found', value: heroRows.filter((r) => (r?.result_value || r?.verdict) === 'NG').length, color: '#9E1B22' }, // dark red on lime hero (both themes)
-  ] : null;
-  const heroMachine = hero ? cleanMachineName(hero.machine?.code || hero.machine?.name || hero.machine_name || '') : '';
-  // "Firewall Inspection" -> "Firewall" when paired with a machine code.
-  const shortArea = (hero?.area_name ?? '').replace(/\s+inspection\s*$/i, '').trim();
-  const heroTitle = heroMachine && shortArea ? `${heroMachine} · ${shortArea}` : heroMachine || shortArea || 'Latest inspection';
-  const bento: { icon: IconName; iconColor: string; label: string; value: string }[] = hero ? [
-    {
-      icon: (norm(hero.status) === 'APPROVED' ? 'checkCircle' : norm(hero.status) === 'REJECTED' ? 'xCircle' : norm(hero.status) === 'DRAFT' ? 'clipboard' : 'clock') as IconName,
-      iconColor: norm(hero.status) === 'APPROVED' ? C.ok : norm(hero.status) === 'REJECTED' ? C.ng : norm(hero.status) === 'DRAFT' ? C.onNestedMuted : '#B45309', // dark amber icon on nested-white bento (both themes)
-      label: 'Status', value: statusLabel(hero.status),
-    },
-    ...(heroMachine ? [{ icon: 'machine' as IconName, iconColor: C.onNested, label: 'Machine', value: heroMachine }] : []),
-    ...(hero.area_name
-      ? [{ icon: areaIcon({ name: hero.area_name, code: heroMachine }), iconColor: C.onNested, label: 'Area', value: shortArea }]
-      : hero.batch_lot ? [{ icon: 'part' as IconName, iconColor: C.onNested, label: 'Batch lot', value: hero.batch_lot }] : []),
-    ...(hero.created_at
-      ? [{ icon: 'calendar' as IconName, iconColor: C.onNested, label: 'Date', value: formatDateWithYearIST(hero.created_at) }]
-      : hero.inspector?.full_name || hero.inspector_name
-        ? [{ icon: 'profile' as IconName, iconColor: C.onNested, label: 'Inspector', value: hero.inspector?.full_name || hero.inspector_name || '' }] : []),
-  ].slice(0, 4) : [];
+  // rather than invented (no fake 20/19/1). themeMode is a dependency
+  // because the bento/stats embed live-palette colours.
+  const { heroStats, heroMachine, heroTitle, bentoRows } = useMemo(() => {
+    const heroRows: any[] = hero ? [...(hero.checkpoints ?? []), ...(hero.results ?? [])] : [];
+    let ok = 0; let ng = 0;
+    for (const r of heroRows) {
+      const v = r?.result_value || r?.verdict;
+      if (v === 'OK') ok += 1; else if (v === 'NG') ng += 1;
+    }
+    const stats = heroRows.length ? [
+      { label: 'Checkpoints', value: heroRows.length, color: C.onPrimary },
+      { label: 'OK Passed', value: ok, color: C.onPrimary },
+      { label: 'NG Found', value: ng, color: '#9E1B22' }, // dark red on lime hero (both themes)
+    ] : null;
+    const heroMachine = hero ? cleanMachineName(hero.machine?.code || hero.machine?.name || hero.machine_name || '') : '';
+    // "Firewall Inspection" -> "Firewall" when paired with a machine code.
+    const shortArea = (hero?.area_name ?? '').replace(/\s+inspection\s*$/i, '').trim();
+    const heroTitle = heroMachine && shortArea ? `${heroMachine} · ${shortArea}` : heroMachine || shortArea || 'Latest inspection';
+    const bento: { icon: IconName; iconColor: string; label: string; value: string }[] = hero ? [
+      {
+        icon: (norm(hero.status) === 'APPROVED' ? 'checkCircle' : norm(hero.status) === 'REJECTED' ? 'xCircle' : norm(hero.status) === 'DRAFT' ? 'clipboard' : 'clock') as IconName,
+        iconColor: norm(hero.status) === 'APPROVED' ? C.ok : norm(hero.status) === 'REJECTED' ? C.ng : norm(hero.status) === 'DRAFT' ? C.onNestedMuted : '#B45309', // dark amber icon on nested-white bento (both themes)
+        label: 'Status', value: statusLabel(hero.status),
+      },
+      ...(heroMachine ? [{ icon: 'machine' as IconName, iconColor: C.onNested, label: 'Machine', value: heroMachine }] : []),
+      ...(hero.area_name
+        ? [{ icon: areaIcon({ name: hero.area_name, code: heroMachine }), iconColor: C.onNested, label: 'Area', value: shortArea }]
+        : hero.batch_lot ? [{ icon: 'part' as IconName, iconColor: C.onNested, label: 'Batch lot', value: hero.batch_lot }] : []),
+      ...(hero.created_at
+        ? [{ icon: 'calendar' as IconName, iconColor: C.onNested, label: 'Date', value: formatDateWithYearIST(hero.created_at) }]
+        : hero.inspector?.full_name || hero.inspector_name
+          ? [{ icon: 'profile' as IconName, iconColor: C.onNested, label: 'Inspector', value: hero.inspector?.full_name || hero.inspector_name || '' }] : []),
+    ].slice(0, 4) : [];
+    return {
+      heroStats: stats, heroMachine, heroTitle,
+      bentoRows: Array.from({ length: Math.ceil(bento.length / 2) }, (_, r) => bento.slice(r * 2, r * 2 + 2)),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- themeMode busts colour-bearing memo on palette swap
+  }, [hero, themeMode]);
+  const openInspection = useCallback((id: string) => router.push({ pathname: '/detail/[id]', params: { id } }), [router]);
+  const renderItem = useCallback(({ item }: { item: Inspection }) => <RecentRow item={item} onOpen={openInspection} />, [openInspection]);
+  const contentContainerStyle = useMemo(() => ({ padding: S.md, paddingTop: insets.top + 8, paddingBottom: tabBarInset, width: '100%' as const, maxWidth: 760, alignSelf: 'center' as const }), [insets.top, tabBarInset]);
+  const refreshControl = useMemo(
+    () => <RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- themeMode busts tint colour on palette swap
+    [loading, load, themeMode]);
   const ringR = 24; const ringCirc = 2 * Math.PI * ringR;
   const ringPct = today.length ? Math.min(1, doneToday / today.length) : 0;
   return (
     <Screen>
       <OfflineBanner queued={queued} />
       <FlatList
-        data={rest} keyExtractor={(i) => i.id}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
-        contentContainerStyle={{ padding: S.md, paddingTop: insets.top + 8, paddingBottom: tabBarInset, width: '100%', maxWidth: 760, alignSelf: 'center' }}
+        data={rest} keyExtractor={keyExtractor}
+        refreshControl={refreshControl}
+        contentContainerStyle={contentContainerStyle}
         ListHeaderComponent={<>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm, marginBottom: S.md }}>
             <View style={{ flex: 1, minWidth: 0 }}>
@@ -211,7 +312,7 @@ export default function Home() {
                   </View>) : null}
                 {/* 2x2 white bento — real fields only. */}
                 <View style={{ gap: 8, marginTop: 10 }}>
-                  {Array.from({ length: Math.ceil(bento.length / 2) }, (_, r) => bento.slice(r * 2, r * 2 + 2)).map((row, r) => (
+                  {bentoRows.map((row, r) => (
                     <View key={r} style={{ flexDirection: 'row', gap: 8, alignItems: 'stretch' }}>
                       {row.map((cell) => (
                         <View key={cell.label} style={{ flex: 1, backgroundColor: C.nested, borderRadius: 16, paddingVertical: 10, paddingHorizontal: 11, minHeight: 64 }}>
@@ -271,10 +372,10 @@ export default function Home() {
               {/* Rows of two with flex:1 + stretch: equal-height cards,
                   full area names wrap, odd last card keeps half width
                   via the spacer. */}
-              {Array.from({ length: Math.ceil(areas.length / 2) }, (_, r) => areas.slice(r * 2, r * 2 + 2)).map((row, r) => (
+              {areaRows.map((row, r) => (
                 <View key={r} style={{ flexDirection: 'row', gap: S.sm, alignItems: 'stretch' }}>
                   {row.map((a) => {
-                    const health = healthFor(a);
+                    const health = healthByArea.get(a.id) ?? null;
                     const machineCount = a.machine_count ?? health?.machineTotal;
                     return (
                       <Pressable key={a.id} accessibilityRole="button" accessibilityLabel={canInspect ? `Browse machines in ${a.name}` : a.name} accessibilityState={{ disabled: !canInspect }} disabled={!canInspect} onPress={() => router.push({ pathname: '/machines', params: { areaId: a.id, areaName: a.name } })} style={{ flex: 1, minHeight: 48 }}>
@@ -333,31 +434,7 @@ export default function Home() {
             </Pressable>
           </View>
         ) : null}
-        renderItem={({ item }) => {
-          const title = item.inspection_number || compactDraftLabel(item as any);
-          const meta = [item.machine?.code || cleanMachineName(item.machine?.name || item.machine_name), item.batch_lot || ''].filter(Boolean).join(' · ');
-          return (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Open inspection ${title}, status ${statusLabel(item.status)}`}
-            onPress={() => router.push({ pathname: '/detail/[id]', params: { id: item.id } })}
-            style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
-            <View style={{ marginBottom: S.sm, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.card, padding: 12, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <Icon name={areaIcon({ code: item.machine?.code, name: item.area_name })} size={18} color={C.neutralIcon} />
-              </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
-                  <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: C.text, fontSize: 13, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'], flex: 1, lineHeight: 18, includeFontPadding: false }}>{title}</Text>
-                  <View style={{ flexShrink: 0 }}><StatusPill status={item.status} /></View>
-                </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginTop: 2 }}>
-                  <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', flex: 1, lineHeight: 17, includeFontPadding: false }}>{meta}</Text>
-                  <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', fontVariant: ['tabular-nums'], flexShrink: 0, includeFontPadding: false }}>{formatDateShortIST(item.created_at)}</Text>
-                </View>
-              </View>
-              <Icon name="chevronRight" size={15} color={C.faint} />
-            </View>
-          </Pressable>);
-        }}
+        renderItem={renderItem}
       />
     </Screen>
   );

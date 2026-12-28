@@ -13,9 +13,10 @@ import { offlineDisplayStatus } from '../src/lib/outbox';
 import { missingItems } from '../src/lib/completeness';
 import { formatDateTimeIST } from '../src/lib/dates';
 import { draftLabel } from '../src/lib/draftLabel';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function OfflineDrafts() {
-  const { drafts, outbox, syncNow, retryOutboxOp, setDraft, canInspect, pendingSync, discardDraft, voiceQueue } = useApp(); const router = useRouter();
+  const { drafts, outbox, syncNow, retryOutboxOp, setDraft, canInspect, pendingSync, discardDraft, voiceQueue } = useApp(); const router = useRouter(); const insets = useSafeAreaInsets();
   // Per-draft busy: only the tapped draft (or Sync All) shows the
   // spinner/label; every other action disables so discard/resume can't
   // race a sync of the same draft.
@@ -49,7 +50,7 @@ export default function OfflineDrafts() {
       ...plainDrafts.map((item) => ({ type: 'draft' as const, key: item.localId, item }))] : []),
   ];
   return (
-    <Screen><ScreenHeader title="Offline drafts & sync" /><FlatList data={rows} keyExtractor={(r) => r.key} contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: 40 }}
+    <Screen><ScreenHeader title="Offline drafts & sync" /><FlatList data={rows} keyExtractor={(r) => r.key} contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: insets.bottom + 40 }}
       ListHeaderComponent={<>
         {/* Amber pending banner — real pending counts, never "approved". */}
         <View accessible accessibilityLabel={pendingSync.hasPending
@@ -112,7 +113,7 @@ export default function OfflineDrafts() {
             <Pressable accessibilityRole="button" accessibilityLabel={`Sync now, ${draftLabel(item)}`}
               accessibilityState={{ disabled: busy || !!discardingId, busy: busyId === item.localId }} disabled={busy || !!discardingId} onPress={() => sync(item.localId)}
               style={({ pressed }) => ({ flex: 1, minHeight: 48, borderRadius: R.pill, backgroundColor: C.text, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, opacity: busy && busyId !== item.localId ? 0.5 : pressed ? 0.85 : 1 })}>
-              {busyId === item.localId ? <><ActivityIndicator color={C.bg} /><Text style={{ color: C.bg, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13 }}>Syncing this draft…</Text></> : <>
+              {busyId === item.localId ? <><ActivityIndicator color={C.bg} /><Text numberOfLines={2} style={{ color: C.bg, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, flexShrink: 1, textAlign: 'center' }}>Syncing this draft…</Text></> : <>
                 <Icon name="sync" size={16} color={C.bg} />
                 <Text style={{ color: C.bg, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13 }}>{busy ? 'Syncing…' : 'Sync now'}</Text></>}
             </Pressable>

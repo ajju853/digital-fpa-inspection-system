@@ -36,8 +36,59 @@ export async function setBase(url: string): Promise<string> {
   const v = validateServerUrl(url);
   if (!v.ok) throw new Error(v.error ?? 'Invalid server URL.');
   baseCache = v.value;
+  clearApiCache(); // cached reads belong to the previous server
   await AsyncStorage.setItem(KEYS.serverUrl, v.value);
   return v.value;
+}
+
+/**
+ * GET de-duplication + short-TTL cache (focus-refetch storms: every
+ * screen refetches on focus and several mount at once asking for the
+ * same reference data — /surface-grades alone is fetched by 4 screens,
+ * /notifications/unread-count on every tab change).
+ *
+ * - In-flight sharing applies to ALL GETs: concurrent identical GETs
+ *   share one network request. No staleness beyond the concurrency
+ *   window itself.
+ * - TTL caching applies ONLY to the allowlisted reference/badge reads
+ *   below. Inspection records, review queues, history, /auth/me etc.
+ *   are never TTL-cached, so sync/conflict decisions always read live
+ *   server state. Callers may opt in/out per request via
+ *   opts.cacheTtlMs, or force a live read with opts.fresh.
+ * - ANY non-GET request (login, logout, every mutation — success or
+ *   failure, since a timed-out mutation may still have applied)
+ *   invalidates the whole cache and the in-flight map, and bumps a
+ *   generation counter so a GET that started before the mutation
+ *   cannot repopulate the cache with pre-mutation data when it lands.
+ *   That also covers user switch: login/logout are POSTs, so one
+ *   user's cached reads can never serve the next user. Backend RBAC
+ *   remains the authority regardless — this cache only skips reads.
+ * - Cached/shared results are JSON-cloned for every caller except the
+ *   first, so a screen mutating its copy cannot pollute the cache or
+ *   another screen's data. (Responses are JSON by construction.)
+ */
+const GET_TTL_RULES: { re: RegExp; ttlMs: number }[] = [
+  { re: /^\/i18n\/checkpoint-translations(\?|$)/, ttlMs: 300_000 },
+  { re: /^\/(surface-grades|production-areas)(\?|$)/, ttlMs: 60_000 },
+  { re: /^\/(machines|parts|gauges)(\?|$)/, ttlMs: 60_000 },
+  { re: /^\/notifications\/unread-count(\?|$)/, ttlMs: 10_000 },
+  { re: /^\/dashboard\/shop-floor(\?|$)/, ttlMs: 10_000 },
+];
+const MAX_CACHE_ENTRIES = 64;
+interface CacheEntry { at: number; ttlMs: number; data: unknown }
+const getCache = new Map<string, CacheEntry>();
+const inFlightGets = new Map<string, Promise<any>>();
+let cacheGeneration = 0;
+export function clearApiCache(): void {
+  cacheGeneration += 1;
+  getCache.clear();
+  inFlightGets.clear();
+}
+const cloneJson = <T,>(v: T): T =>
+  (v === null || typeof v !== 'object' ? v : JSON.parse(JSON.stringify(v)));
+function ttlFor(path: string, opts: Opts): number {
+  if (opts.cacheTtlMs !== undefined) return opts.cacheTtlMs;
+  return GET_TTL_RULES.find((r) => r.re.test(path))?.ttlMs ?? 0;
 }
 
 export class ApiError extends Error {
@@ -63,8 +114,79 @@ async function tryRefresh(): Promise<boolean> {
   })();
   return refreshing;
 }
-interface Opts { method?: string; body?: any; idempotencyKey?: string; auth?: boolean; timeoutMs?: number; }
+interface Opts {
+  method?: string; body?: any; idempotencyKey?: string; auth?: boolean;
+  timeoutMs?: number;
+  /** GET only: TTL-cache lifetime override (0 = never cache). */
+  cacheTtlMs?: number;
+  /** GET only: bypass cache + in-flight sharing, always hit network. */
+  fresh?: boolean;
+}
 export async function api<T = any>(path: string, opts: Opts = {}, retried = false): Promise<T> {
+  const method = (opts.method ?? 'GET').toUpperCase();
+  if (method !== 'GET' || retried) {
+    try {
+      return await apiInner<T>(path, opts, retried);
+    } finally {
+      // Any mutation (or login/logout) may have changed what cached
+      // GETs would return — invalidate even on failure/timeout.
+      if (method !== 'GET') clearApiCache();
+    }
+  }
+  if (opts.fresh) {
+    const generation = cacheGeneration;
+    const data = await apiInner<T>(path, opts, false);
+    const ttlMs = ttlFor(path, opts);
+    if (ttlMs > 0 && generation === cacheGeneration) {
+      await storeCached(path, opts, ttlMs, data);
+    }
+    return data;
+  }
+  const key = await getKey(path, opts);
+  const ttlMs = ttlFor(path, opts);
+  if (ttlMs > 0) {
+    const hit = getCache.get(key);
+    if (hit && Date.now() - hit.at < hit.ttlMs) {
+      getCache.delete(key); getCache.set(key, hit); // LRU touch
+      return cloneJson(hit.data) as T;
+    }
+    if (hit) getCache.delete(key);
+  }
+  const pending = inFlightGets.get(key);
+  if (pending) return cloneJson(await pending) as T;
+  const generation = cacheGeneration;
+  const request = apiInner<T>(path, opts, false);
+  inFlightGets.set(key, request);
+  try {
+    const data = await request;
+    // A mutation settled while this GET was in flight: its result may
+    // predate that mutation, so it must not enter the cache.
+    if (ttlMs > 0 && generation === cacheGeneration) {
+      storeCachedEntry(key, ttlMs, data);
+    }
+    return data;
+  } finally {
+    if (inFlightGets.get(key) === request) inFlightGets.delete(key);
+  }
+}
+async function getKey(path: string, opts: Opts): Promise<string> {
+  const base = await getBase();
+  // timeoutMs is part of the key: a 5s boot probe must not join (or be
+  // joined by) a default-timeout read with different failure semantics.
+  return `${base}|${opts.auth === false ? 'anon' : 'auth'}|${opts.timeoutMs ?? ''}|${path}`;
+}
+function storeCachedEntry(key: string, ttlMs: number, data: unknown): void {
+  getCache.delete(key);
+  getCache.set(key, { at: Date.now(), ttlMs, data: cloneJson(data) });
+  while (getCache.size > MAX_CACHE_ENTRIES) {
+    const oldest = getCache.keys().next().value as string;
+    getCache.delete(oldest);
+  }
+}
+async function storeCached(path: string, opts: Opts, ttlMs: number, data: unknown): Promise<void> {
+  storeCachedEntry(await getKey(path, opts), ttlMs, data);
+}
+async function apiInner<T = any>(path: string, opts: Opts = {}, retried = false): Promise<T> {
   const base = await getBase();
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
   if (opts.auth !== false) { const t = await tokens.getAccess(); if (t) headers.Authorization = `Bearer ${t}`; }
@@ -105,6 +227,7 @@ export async function uploadPhoto(photoId: string, uri: string): Promise<any> {
     if (!res.ok) throw new ApiError(res.status, 'UPLOAD', 'Photo upload failed. Please retry.');
     return await res.json().catch(() => ({}));
   } finally {
+    clearApiCache(); // photo state changed server-side (or may have)
     await resolved.cleanup();
   }
 }
@@ -124,5 +247,6 @@ export async function logoutSession(): Promise<void> {
     const refresh = await tokens.getRefresh();
     if (refresh) await api('/auth/logout', { method: 'POST', body: { refresh_token: refresh } });
   } catch { /* offline / already revoked — local wipe below still happens */ }
+  clearApiCache(); // also when no refresh token meant no logout POST ran
   await wipeLocalData();
 }

@@ -12,7 +12,7 @@ import { VaultImage } from '../src/components/VaultImage';
 
 export default function BarcodePhotos() {
   const { draft } = useApp(); const router = useRouter();
-  if (!draft) return <Screen><EmptyState icon="inspections" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+  if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="inspections" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
   const steps = barcodePhotoStatus(draft.photoUris);
   const present = steps.filter((s) => s.present).length;
   const missing = steps.filter((s) => !s.present);

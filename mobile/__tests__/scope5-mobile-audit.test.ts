@@ -107,7 +107,7 @@ describe('checklist + submit: double-tap and stale-overwrite guards', () => {
     const s = read('app/checklist.tsx');
     expect(s).toContain('const savingRef = useRef(false)');
     expect(s).toContain('if (savingRef.current) return;');
-    expect(s).toContain('const base = draftRef.current ?? draft');
+    expect(s).toContain('const base = draftRef.current;');
     expect(s).toContain('const latest = draftRef.current ?? saving');
     expect(s).not.toContain('setDraft({ ...draft, version:');
   });

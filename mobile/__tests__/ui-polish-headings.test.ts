@@ -98,7 +98,7 @@ describe('grades empty state + Grade C red + segmented track', () => {
 describe('summary Review & submit disabled state', () => {
   it('button disabled while submit blockers remain, with hint', () => {
     const s = read('app/summary.tsx');
-    expect(s).toContain('const submitBlocked = submitBlockers.length > 0');
+    expect(s).toContain('submitBlocked: submitBlockers.length > 0');
     expect(s).toContain('title="Review & submit"');
     expect(s).toContain('disabled={submitBlocked}');
     expect(s).toContain('Tap any “Fix ›” row above to complete before submit.');

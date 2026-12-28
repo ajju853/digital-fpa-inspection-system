@@ -76,6 +76,35 @@ export default function Alerts() {
         contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: Math.max(insets.bottom, 20) + 24, width: '100%', maxWidth: 760, alignSelf: 'center' }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(filter, true)} tintColor={C.muted} />}
         ListHeaderComponent={<>
+          {/* Quality Intelligence hub entry — this screen is already
+              canViewIntelligence-gated above (QE/QM act, Admin view,
+              Inspector none); the explicit qiView guard keeps the card
+              role-correct even if that gate ever moves. Without this
+              link the hub (machine health / shift handover / defect
+              history / 4M change) had no inbound navigation. */}
+          {qiView ? (
+            <Pressable accessibilityRole="button"
+              accessibilityLabel="Open Quality intelligence: machine health, shift handover, defect history and 4M changes"
+              onPress={() => router.push('/intelligence')}
+              style={({ pressed }) => ({
+                flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48,
+                backgroundColor: C.card, borderRadius: 24, borderWidth: 1, borderColor: C.border,
+                padding: S.md, marginBottom: S.sm, opacity: pressed ? 0.85 : 1,
+              })}>
+              <IconTile name="intelligence" size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21 }} numberOfLines={2}>
+                  Quality intelligence
+                </Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18 }}>
+                  Machine health · shift handover · defect history · 4M changes
+                </Text>
+              </View>
+              <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: C.surfaceMuted, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="arrowRight" size={16} color={C.text} />
+              </View>
+            </Pressable>
+          ) : null}
           {/* Header already titles this screen — no duplicate heading. */}
           <Text style={{ color: C.muted, marginBottom: S.sm, lineHeight: 20 }}>
             Raised automatically when the same checkpoint keeps failing NG. Tap an alert for its defect history.

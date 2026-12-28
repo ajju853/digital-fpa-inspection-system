@@ -1,11 +1,11 @@
 /** Screen 17 — Camera capture: compress → POST photos → multipart upload */
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { CameraView, CameraViewType, useCameraPermissions } from '../src/components/cameraView';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { api, uploadPhoto, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
 import { Card, EmptyState, GhostButton, IconTile, PrimaryButton, Screen, StickyFooter } from '../src/components/ui';
@@ -18,12 +18,35 @@ import { deleteRawPhotoCache, persistCapturedPhoto } from '../src/lib/photoVault
 import { VaultImage } from '../src/components/VaultImage';
 import { validPhotoType, validReturnTo, validUuidParam } from '../src/lib/deeplink';
 
-export async function compress(uri: string): Promise<string> {
+const FLEX1 = { flex: 1 } as const;
+
+export async function compress(uri: string, sourceWidth?: number): Promise<string> {
   try {
-    const r = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: 1600 } }], { compress: 0.72, format: ImageManipulator.SaveFormat.JPEG });
+    // Evidence rule is a 1600px-max JPEG. Resizing an already-smaller
+    // image UP to 1600 only inflates the vault file and upload, so
+    // skip the resize pass then; format/quality normalisation stays.
+    const actions = sourceWidth && sourceWidth <= 1600 ? [] : [{ resize: { width: 1600 } }];
+    const r = await ImageManipulator.manipulateAsync(uri, actions, { compress: 0.72, format: ImageManipulator.SaveFormat.JPEG });
     return r.uri;
   } catch { return uri; }
 }
+
+// Memoised so busy toggles / draft edits don't re-render (and
+// re-decrypt) every attached-photo thumbnail.
+const PhotoTile = React.memo(function PhotoTile({ item, uploadedLabel, localLabel, onOpen }: {
+  item: { uri: string; photo_type: string; serverPhotoId?: string };
+  uploadedLabel: string; localLabel: string; onOpen: (uri: string, title: string) => void;
+}) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Open attached photo, ${item.photo_type}, ${item.serverPhotoId ? 'uploaded' : 'local only'}`} style={{ width: '31%', minHeight: 48 }} onPress={() => onOpen(item.uri, item.photo_type)}>
+      <VaultImage uri={item.uri} style={{ height: 96, borderRadius: 18, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}>
+        <Icon name={item.serverPhotoId ? 'checkCircle' : 'clock'} size={13} color={item.serverPhotoId ? C.okDark : C.amberDark} />
+        <Text style={{ color: item.serverPhotoId ? C.okDark : C.amberDark, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>{item.serverPhotoId ? uploadedLabel : localLabel}</Text>
+      </View>
+    </Pressable>
+  );
+});
 export default function CameraCapture() {
   const params = useLocalSearchParams<{ photoType?: string; checkpointId?: string; returnTo?: string }>();
   // SEC-FPA-030: allowlist deep-link params before they shape the draft.
@@ -38,6 +61,18 @@ export default function CameraCapture() {
   // on the stale draft closure and lose a photo.
   const busyRef = useRef(false);
   const draftRef = useRef(draft); draftRef.current = draft;
+  // Source width of the capture/pick being attached, so compress()
+  // can skip the resize pass for already-small images.
+  const captureWidthRef = useRef<number | undefined>(undefined);
+  // This screen stays mounted under pushed routes (golden-compare,
+  // image-preview, summary) — unmount the native camera on blur so
+  // it isn't held (and draining battery) behind them.
+  const [focused, setFocused] = useState(true);
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    return () => setFocused(false);
+  }, []));
+  const openPhoto = useCallback((uri: string, title: string) => router.push({ pathname: '/image-preview', params: { uri, title } }), [router]);
   if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="camera" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
   const attach = async (rawUri: string, guardHeld = false) => {
     if (!guardHeld) {
@@ -45,7 +80,8 @@ export default function CameraCapture() {
       busyRef.current = true; setBusy(true);
     }
     try {
-      const compressed = await compress(rawUri);
+      const compressed = await compress(rawUri, captureWidthRef.current);
+      captureWidthRef.current = undefined;
       const clientPhotoId = newUuid();
       // Copy into the encrypted app-private vault (FPA-QA-018) — the
       // cache URI from camera/picker/manipulator is plaintext and
@@ -97,7 +133,7 @@ export default function CameraCapture() {
     busyRef.current = true; setBusy(true);
     try {
       const pic = await cam.current?.takePictureAsync({ quality: 0.85 });
-      if (pic?.uri) await attach(pic.uri, true);
+      if (pic?.uri) { captureWidthRef.current = pic.width; await attach(pic.uri, true); }
       else { busyRef.current = false; setBusy(false); showAlert(t('camera.capture'), 'Camera is not ready yet — wait a moment and try again.'); }
     } catch (e: any) {
       busyRef.current = false; setBusy(false);
@@ -109,7 +145,7 @@ export default function CameraCapture() {
     busyRef.current = true; setBusy(true);
     try {
       const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.9 });
-      if (!r.canceled && r.assets[0]) await attach(r.assets[0].uri, true);
+      if (!r.canceled && r.assets[0]) { captureWidthRef.current = r.assets[0].width; await attach(r.assets[0].uri, true); }
       else { busyRef.current = false; setBusy(false); }
     } catch (e: any) {
       busyRef.current = false; setBusy(false);
@@ -121,7 +157,7 @@ export default function CameraCapture() {
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: S.md }}>
       {Platform.OS !== 'web' && perm?.granted ? (
         <View style={{ height: Math.min(360, Math.max(210, layout.height * 0.4)), margin: S.md, marginBottom: S.sm, borderRadius: R.hero, overflow: 'hidden', backgroundColor: C.obsidian, borderWidth: 1, borderColor: C.border }}>
-          <CameraView ref={cam} style={{ flex: 1 }} facing="back" />
+          {focused ? <CameraView ref={cam} style={FLEX1} facing="back" /> : <View style={FLEX1} />}
           {/* Encrypted-vault pill over the dark live preview. */}
           <View pointerEvents="none" style={{ position: 'absolute', top: 14, left: 14, backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             <Icon name="lock" size={12} color={C.onPrimary} />
@@ -175,13 +211,7 @@ export default function CameraCapture() {
       ) : (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: S.md, paddingTop: S.sm }}>
           {draft.photoUris.map((item, i) => (
-            <Pressable key={`${item.uri}-${i}`} accessibilityRole="button" accessibilityLabel={`Open attached photo, ${item.photo_type}, ${item.serverPhotoId ? 'uploaded' : 'local only'}`} style={{ width: '31%', minHeight: 48 }} onPress={() => router.push({ pathname: '/image-preview', params: { uri: item.uri, title: item.photo_type } })}>
-              <VaultImage uri={item.uri} style={{ height: 96, borderRadius: 18, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                <Icon name={item.serverPhotoId ? 'checkCircle' : 'clock'} size={13} color={item.serverPhotoId ? C.okDark : C.amberDark} />
-                <Text style={{ color: item.serverPhotoId ? C.okDark : C.amberDark, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>{item.serverPhotoId ? t('camera.uploaded') : t('camera.localOnly')}</Text>
-              </View>
-            </Pressable>
+            <PhotoTile key={`${item.uri}-${i}`} item={item} uploadedLabel={t('camera.uploaded')} localLabel={t('camera.localOnly')} onOpen={openPhoto} />
           ))}
         </View>
       )}

@@ -1,6 +1,7 @@
 /** Camera scanner — Obsidian viewfinder, acid-lime corner brackets +
  * scan line; manual entry always available in the dark fallback card. */
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { CameraView, useCameraPermissions } from './cameraView';
 import { Card, Field, IconTile, PrimaryButton } from './ui';
@@ -10,13 +11,39 @@ import { shouldShowManualReason } from '../lib/barcodes';
 
 export type ScannerPickFallback = { label: string; icon?: IconName; onPress: () => void };
 
-export function Scanner({ title, hint, onCode, manualLabel, belowHeading, manualFooter, onPickFallback }: { title?: string; hint: string; onCode: (code: string, source: 'SCAN' | 'MANUAL') => void; manualLabel: string; belowHeading?: React.ReactNode; manualFooter?: React.ReactNode; onPickFallback?: ScannerPickFallback }) {
+// Module-stable CameraView props: a fresh settings object / style /
+// callback on every render forces a native view update on each
+// keystroke, torch toggle and parent re-render.
+const BARCODE_SETTINGS: { barcodeTypes: Array<'qr' | 'code128' | 'code39' | 'ean13' | 'ean8' | 'upc_a' | 'datamatrix' | 'pdf417'> } =
+  { barcodeTypes: ['qr', 'code128', 'code39', 'ean13', 'ean8', 'upc_a', 'datamatrix', 'pdf417'] };
+const CAMERA_FILL = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } as const;
+
+export const Scanner = React.memo(function Scanner({ title, hint, onCode, manualLabel, belowHeading, manualFooter, onPickFallback, active = true }: { title?: string; hint: string; onCode: (code: string, source: 'SCAN' | 'MANUAL') => void; manualLabel: string; belowHeading?: React.ReactNode; manualFooter?: React.ReactNode; onPickFallback?: ScannerPickFallback; active?: boolean }) {
   const [perm, requestPerm] = useCameraPermissions();
   const [manual, setManual] = useState(''); const [showManual, setShowManual] = useState(Platform.OS === 'web'); // web: manual entry open by default
   const [torch, setTorch] = useState(false);
-  const lock = useRef(false);
-  const handle = (code: string, source: 'SCAN' | 'MANUAL') => { if (lock.current) return; lock.current = true; onCode(code, source); setTimeout(() => { lock.current = false; }, 1200); };
-  const cameraLive = Platform.OS !== 'web' && !showManual && perm?.granted; // never mount CameraView on web (mirrored/green preview)
+  const lock = useRef(false); const lockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Latest-callback refs keep `handle` identity-stable even when a
+  // caller passes an inline onCode, so CameraView never re-subscribes.
+  const onCodeRef = useRef(onCode); onCodeRef.current = onCode;
+  const activeRef = useRef(active); activeRef.current = active;
+  const handle = useCallback((code: string, source: 'SCAN' | 'MANUAL') => {
+    if (lock.current || !activeRef.current) return;
+    lock.current = true; onCodeRef.current(code, source);
+    lockTimer.current = setTimeout(() => { lock.current = false; }, 1200);
+  }, []);
+  const onBarcodeScanned = useCallback(({ data }: { data: string }) => handle(data, 'SCAN'), [handle]);
+  useEffect(() => () => { if (lockTimer.current) clearTimeout(lockTimer.current); }, []);
+  // Tab/stack screens stay mounted while blurred — without this the
+  // native camera (and torch) keeps running on other tabs, draining
+  // battery and holding the device camera. Unmount on blur, remount
+  // on focus; torch resets so it never relights unexpectedly.
+  const [focused, setFocused] = useState(true);
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    return () => { setFocused(false); setTorch(false); };
+  }, []));
+  const cameraLive = Platform.OS !== 'web' && !showManual && perm?.granted && focused && active; // never mount CameraView on web (mirrored/green preview)
   const fallbackBtn = (label: string, icon: IconName, onPress: () => void, a11y: string) => (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={a11y} hitSlop={{ top: 1, bottom: 1 }}
       style={({ pressed }) => ({
@@ -35,8 +62,8 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading, manual
       {shouldShowManualReason(showManual) && belowHeading ? <View style={{ marginBottom: S.sm }}>{belowHeading}</View> : null}
       {cameraLive ? (
         <View style={{ borderRadius: 24, overflow: 'hidden', height: 308, backgroundColor: C.obsidian, borderWidth: 1, borderColor: C.border, padding: 12 }}>
-          <CameraView style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} facing="back" enableTorch={torch} barcodeScannerSettings={{ barcodeTypes: ['qr', 'code128', 'code39', 'ean13', 'ean8', 'upc_a', 'datamatrix', 'pdf417'] }}
-            onBarcodeScanned={({ data }) => handle(data, 'SCAN')} />
+          <CameraView style={CAMERA_FILL} facing="back" enableTorch={torch} barcodeScannerSettings={BARCODE_SETTINGS}
+            onBarcodeScanned={onBarcodeScanned} />
           {/* Soft dark outer mask — the centred reticle stays the clear window. */}
           <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(10,12,10,0.36)' }} />
           <View style={{ flex: 1, justifyContent: 'space-between' }}>
@@ -77,6 +104,13 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading, manual
               <Text style={{ color: C.white, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>Align the code inside the frame</Text>
             </View>
           </View>
+        </View>
+      ) : Platform.OS !== 'web' && !showManual && perm?.granted ? (
+        /* Blurred tab / paused (machine sheet open): CameraView is
+           unmounted to release the native camera; keep the same
+           308px frame so nothing shifts when it remounts. */
+        <View accessible accessibilityLabel="Camera paused" style={{ borderRadius: 24, height: 308, backgroundColor: C.obsidian, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center' }}>
+          <IconTile name="qr" size={56} iconSize={26} radius={16} bg={C.surfaceMuted} color={C.muted} />
         </View>
       ) : Platform.OS === 'web' ? (
         /* Clean dark frame on web — no live preview, no mirrored/green
@@ -141,4 +175,4 @@ export function Scanner({ title, hint, onCode, manualLabel, belowHeading, manual
       )}
     </View>
   );
-}
+});

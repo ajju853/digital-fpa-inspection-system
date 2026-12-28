@@ -59,6 +59,18 @@ export const safeParamText = (v: unknown, max = 200): string => {
   return v.replace(/[\x00-\x1F\x7F]/g, ' ').trim().slice(0, max);
 };
 
+/** Bounded multi-line display text (rejection reasons / NG list):
+ * newlines survive as line separators, every other control char is
+ * stripped, each line and the line count are capped. */
+export const safeParamLines = (v: unknown, maxLines = 25, maxLine = 240): string[] => {
+  if (typeof v !== 'string') return [];
+  return v.split('\n')
+    // eslint-disable-next-line no-control-regex
+    .map((l) => l.replace(/[\x00-\x09\x0B-\x1F\x7F]/g, ' ').trim().slice(0, maxLine))
+    .filter(Boolean)
+    .slice(0, maxLines);
+};
+
 /** Checkpoint/machine codes from params: short printable token only. */
 export const validCodeParam = (v: unknown): string => {
   const s = safeParamText(v, 64);

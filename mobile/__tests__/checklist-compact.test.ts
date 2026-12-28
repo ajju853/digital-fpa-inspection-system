@@ -108,7 +108,7 @@ describe('NG inline remark + photo', () => {
     expect(s).toContain('{isNg ? (');
     expect(s).toContain('ngRemarkInline');
     expect(s).toContain("photoType: 'CHECKPOINT'");
-    expect(s).toContain('checkpointId: item.checkpoint_id');
+    expect(s).toContain('checkpointId: id'); // stable addPhoto callback
   });
   it('no bulk marking anywhere in the checklist flow', () => {
     expect(read('app/checklist.tsx')).not.toMatch(/mark all/i);
@@ -198,7 +198,7 @@ describe('gate hardening (UNSET / disabled / empty / stale cursor)', () => {
     expect(isSaveBlocked(cps, done)).toBe(false);
     expect(isSaveBlocked(cps, done, 1)).toBe(true);
     expect(isSaveBlocked(cps, {})).toBe(true);
-    expect(read('app/checklist.tsx')).toContain('isSaveBlocked(cps, draft.results, gaugeMissing.length)');
+    expect(read('app/checklist.tsx')).toContain('isSaveBlocked(cps, draftResults, gaugeMissing.length)');
   });
   it('stale/out-of-range Next-pending cursor never crashes or indexes -1', () => {
     const results: any = { c1: { result_value: 'OK' } };

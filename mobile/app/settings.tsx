@@ -3,7 +3,7 @@
  * incl. pre-login where a swapped server would harvest the next
  * sign-in), language, change password. Dark grouped sections;
  * security logic unchanged. */
-import React, { useEffect, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
@@ -17,7 +17,7 @@ import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage, validateServerUrl } from '../src/lib/validate';
 import { LOCALE_OPTIONS, Locale, translate } from '../src/i18n';
 import { useLogoutFlow } from '../src/components/useLogoutFlow';
-import { pendingSyncMessage } from '../src/lib/pendingSync';
+import { PendingSyncError, pendingSyncMessage } from '../src/lib/pendingSync';
 import { keyboardBehavior } from '../src/lib/layout';
 import { useTheme } from '../src/lib/themeContext';
 
@@ -34,18 +34,21 @@ function Group({ children, style }: { children: React.ReactNode; style?: object 
 }
 
 function GroupLabel({ children }: { children: string }) {
+  const devanagari = /[\u0900-\u097F]/.test(children);
   return (
     <Text accessibilityRole="header"
-      style={{ color: C.muted, fontSize: 11.5, fontFamily: /[\u0900-\u097F]/.test(children) ? FONT.devanagariSemibold : FONT.medium, fontWeight: '500', letterSpacing: /[\u0900-\u097F]/.test(children) ? 0 : 1.2, textTransform: 'uppercase', marginBottom: 12 }}>
+      style={{ color: C.muted, fontSize: 11.5, fontFamily: devanagari ? FONT.devanagariSemibold : FONT.medium, fontWeight: '500', letterSpacing: devanagari ? 0 : 1.2, textTransform: 'uppercase', marginBottom: 12 }}>
       {children}
     </Text>
   );
 }
 
 /** Dark pill field inside a charcoal group; optional eye + live rules. */
-function DarkField({ label, error, secure, rules, mono, hideLabel, ...props }: {
+const DarkField = memo(function DarkField({ label, error, secure, rules, mono, hideLabel, isDaylight, ...props }: {
+  isDaylight?: boolean; // memo-buster: palette C is mutated in place on theme switch
   label: string; error?: string; secure?: boolean; rules?: PasswordRule[]; mono?: boolean; hideLabel?: boolean;
 } & Record<string, any>) {
+  void isDaylight;
   const [show, setShow] = useState(false);
   const [focused, setFocused] = useState(false);
   return (
@@ -92,12 +95,14 @@ function DarkField({ label, error, secure, rules, mono, hideLabel, ...props }: {
       ) : null}
     </View>
   );
-}
+});
 
 /** Lime CTA with black orb. */
-function LimeCta({ title, icon, onPress, loading, disabled }: {
+const LimeCta = memo(function LimeCta({ title, icon, onPress, loading, disabled, isDaylight }: {
   title: string; icon: IconName; onPress: () => void; loading?: boolean; disabled?: boolean;
+  isDaylight?: boolean; // memo-buster (see DarkField)
 }) {
+  void isDaylight;
   const off = disabled || loading;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled: !!off }}
@@ -118,7 +123,106 @@ function LimeCta({ title, icon, onPress, loading, disabled }: {
       )}
     </Pressable>
   );
-}
+});
+
+
+const APPEARANCE_OPTIONS = [['obsidian', 'Obsidian', 'Obsidian (dark)'], ['daylight', 'Daylight', 'Daylight (bright areas)']] as const;
+const NAV_ROWS: { icon: IconName; label: string; href: string }[] = [
+  { icon: 'wifiOff', label: 'Offline drafts & sync', href: '/offline-drafts' },
+  { icon: 'grade', label: 'Surface grade refs', href: '/grades' },
+];
+
+/** Memoized sections: typing in the server/password fields re-renders
+ * Settings, but these subtrees (segmented controls, nav rows) skip
+ * re-render while their primitive props are unchanged. */
+const AppearanceGroup = memo(function AppearanceGroup({ themeMode, isDaylight, onSelect }: {
+  themeMode: string; isDaylight: boolean; onSelect: (m: 'obsidian' | 'daylight') => void;
+}) {
+  return (
+    <Group>
+      <GroupLabel>Appearance</GroupLabel>
+      <Text style={{ color: C.muted, fontSize: 12, marginBottom: 10 }}>This device only · saved automatically</Text>
+      <View style={{ flexDirection: 'row', backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 3 }}
+        accessibilityRole="radiogroup" accessibilityLabel="Appearance">
+        {APPEARANCE_OPTIONS.map(([value, label, a11yLabel]) => {
+          const selected = themeMode === value;
+          return (
+            <Pressable key={value} accessibilityRole="radio" accessibilityLabel={a11yLabel}
+              accessibilityState={{ selected }} onPress={() => onSelect(value)} hitSlop={4}
+              style={({ pressed }) => ({
+                flex: 1, minHeight: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
+                paddingHorizontal: 6, backgroundColor: selected ? (isDaylight ? '#121412' : C.white) : 'transparent',
+                opacity: pressed && !selected ? 0.6 : 1,
+              })}>
+              {selected ? <Icon name="check" size={13} color={isDaylight ? '#FFFFFF' : '#121412'} /> : null}
+              <Text numberOfLines={1} style={{ color: selected ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontWeight: selected ? '700' : '600', fontSize: 13.5, textAlign: 'center', includeFontPadding: false }}>{label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <Text style={{ color: C.muted, fontSize: 12, marginTop: 10, lineHeight: 17 }}>
+        Daylight raises contrast for bright offices and shop-floor glare. Status colours (green OK · red NG · amber review · grey draft) mean the same in both.
+      </Text>
+    </Group>
+  );
+});
+
+const LanguageGroup = memo(function LanguageGroup({ title, note, lang, isDaylight, onSelect }: {
+  title: string; note: string; lang: Locale; isDaylight: boolean;
+  onSelect: (code: Locale) => void;
+}) {
+  return (
+    <Group style={{ marginTop: S.md }}>
+      <GroupLabel>{title}</GroupLabel>
+      <View style={{ flexDirection: 'row', backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 3 }}
+        accessibilityRole="radiogroup" accessibilityLabel={title}>
+        {LOCALE_OPTIONS.map(({ code, labelKey }) => {
+          const selected = lang === code;
+          return (
+            <Pressable key={code} accessibilityRole="radio"
+              accessibilityLabel={translate(code, labelKey)}
+              accessibilityState={{ selected }}
+              onPress={() => onSelect(code)} hitSlop={4}
+              style={({ pressed }) => ({
+                flex: 1, minHeight: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
+                paddingHorizontal: 6, backgroundColor: selected ? (isDaylight ? '#121412' : C.white) : 'transparent',
+                opacity: pressed && !selected ? 0.6 : 1,
+              })}>
+              {selected ? <Icon name="check" size={13} color={isDaylight ? '#FFFFFF' : '#121412'} /> : null}
+              <Text style={{ color: selected ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold, fontWeight: selected ? '700' : '600', fontSize: 14.5, textAlign: 'center', includeFontPadding: false }}>
+                {LANG_LABEL[code] ?? code}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <Text style={{ color: C.muted, fontSize: 12, marginTop: 10, lineHeight: 17 }}>
+        {note}
+      </Text>
+    </Group>
+  );
+});
+
+const NavRows = memo(function NavRows({ isDaylight, onNavigate }: {
+  isDaylight: boolean; onNavigate: (href: string) => void;
+}) {
+  void isDaylight; // memo-buster (see DarkField)
+  return (
+    <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 24, paddingHorizontal: 18, paddingVertical: 4, marginTop: S.md }}>
+      {NAV_ROWS.map(({ icon, label, href }, i) => (
+        <Pressable key={href} accessibilityRole="button" accessibilityLabel={label} onPress={() => onNavigate(href)}
+          style={({ pressed }) => ({
+            flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 50, paddingVertical: 6,
+            opacity: pressed ? 0.7 : 1, borderTopWidth: i ? 1 : 0, borderTopColor: C.border,
+          })}>
+          <Icon name={icon} size={22} color={C.neutralIcon} />
+          <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 15.5, flex: 1, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{label}</Text>
+          <Icon name="chevronRight" size={20} color={C.muted} />
+        </Pressable>
+      ))}
+    </View>
+  );
+});
 
 export default function Settings() {
   const { user, t, lang, setLang, logout, login, pendingSync } = useApp();
@@ -127,25 +231,38 @@ export default function Settings() {
   const [url, setUrl] = useState(''); const [urlError, setUrlError] = useState('');
   const [devHelpOpen, setDevHelpOpen] = useState(false);
   const [cur, setCur] = useState(''); const [next, setNext] = useState(''); const [busy, setBusy] = useState(false);
-  useEffect(() => { getBase().then(setUrl); }, []);
-  const saveUrl = async () => {
+  useEffect(() => { let live = true; getBase().then((b) => { if (live) setUrl(b); }); return () => { live = false; }; }, []);
+  const onSelectTheme = useCallback((m: 'obsidian' | 'daylight') => setThemeMode(m), [setThemeMode]);
+  const onNavigate = useCallback((href: string) => { router.push(href as any); }, [router]);
+  const saveUrl = useCallback(async () => {
     const v = validateServerUrl(url);
     if (!v.ok) return setUrlError(v.error!);
     setUrlError('');
     const previous = await getBase();
-    if (user && previous !== v.value && pendingSync.hasPending) {
-      // Changing server forces a logout that wipes local data — never
-      // destroy unsynced work as a side effect of a settings edit.
+    if (previous !== v.value && pendingSync.hasPending) {
+      // Changing server forces a logout that wipes local data (and, when
+      // logged out, would strand a previous session's unsynced work on
+      // the wrong server) — never destroy/orphan it via a settings edit.
       return showAlert('Unsynced work on this device',
         `${pendingSyncMessage(pendingSync)}\n\nSync or discard it (Profile → Log out) before changing the server.`);
     }
     const apply = async () => {
-      await setBase(v.value);
-      // Never send the old server's tokens to a different server: force re-login.
-      if (user && previous !== v.value) {
-        await logout();
-        showAlert('Server changed', 'You have been logged out. Sign in on the new server.', [{ text: 'OK', onPress: () => router.replace('/login') }]);
-      } else showAlert('Server saved', `API base: ${v.value}`);
+      try {
+        // Revoke/logout against the OLD base FIRST: logoutSession POSTs
+        // {refresh_token} to the current base, so repointing first would
+        // leak the old server's token to the new host and never revoke
+        // the old session. Only switch base once logout has succeeded —
+        // if it throws (e.g. PendingSyncError), base and session stay put.
+        if (user && previous !== v.value) await logout();
+        await setBase(v.value);
+        if (user && previous !== v.value) {
+          showAlert('Server changed', 'You have been logged out. Sign in on the new server.', [{ text: 'OK', onPress: () => router.replace('/login') }]);
+        } else showAlert('Server saved', `API base: ${v.value}`);
+      } catch (e) {
+        showAlert('Server not changed', e instanceof PendingSyncError
+          ? `You are still signed in on the current server.\n\n${e.message}\n\nSync or discard it (Profile → Log out) before changing the server.`
+          : safeErrorMessage(e, 'Could not change the server. Please try again.'));
+      }
     };
     if (previous === v.value) return apply();
     // SEC-FPA-001 gate: repointing the app at another host is a
@@ -164,8 +281,8 @@ export default function Settings() {
         { text: 'Cancel', style: 'cancel' },
         { text: 'Change server', style: 'destructive', onPress: () => { void apply(); } },
       ]);
-  };
-  const changePassword = async () => {
+  }, [url, user, pendingSync, logout, router]);
+  const changePassword = useCallback(async () => {
     if (!cur) return showAlert('Current password required', 'Enter your current password to change it.');
     if (next.length < PASSWORD_MIN_LENGTH || next.length > 128) return showAlert('Weak password', `New password must be ${PASSWORD_MIN_LENGTH}–128 characters.`);
     if (next === cur) return showAlert('Weak password', 'New password must be different from the current password.');
@@ -191,74 +308,21 @@ export default function Settings() {
         : safeErrorMessage(e));
     }
     finally { setBusy(false); }
-  };
-  const rows: { icon: IconName; label: string; href: string }[] = [
-    { icon: 'wifiOff', label: 'Offline drafts & sync', href: '/offline-drafts' },
-    { icon: 'grade', label: 'Surface grade refs', href: '/grades' },
-  ];
+  }, [cur, next, user, login]);
+  const rules = useMemo(() => passwordRules(next, cur), [next, cur]);
   return (
     <Screen><ScreenHeader title="Settings" /><KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)} style={{ flex: 1 }}><ScrollView contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.md }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets>
       {/* Appearance — per-device Obsidian / Daylight */}
-      <Group>
-        <GroupLabel>Appearance</GroupLabel>
-        <Text style={{ color: C.muted, fontSize: 12, marginBottom: 10 }}>This device only · saved automatically</Text>
-        <View style={{ flexDirection: 'row', backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 3 }}
-          accessibilityRole="radiogroup" accessibilityLabel="Appearance">
-          {([['obsidian', 'Obsidian', 'Obsidian (dark)'], ['daylight', 'Daylight', 'Daylight (bright areas)']] as const).map(([value, label, a11yLabel]) => {
-            const selected = themeMode === value;
-            return (
-              <Pressable key={value} accessibilityRole="radio" accessibilityLabel={a11yLabel}
-                accessibilityState={{ selected }} onPress={() => setThemeMode(value)} hitSlop={4}
-                style={({ pressed }) => ({
-                  flex: 1, minHeight: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
-                  paddingHorizontal: 6, backgroundColor: selected ? (isDaylight ? '#121412' : C.white) : 'transparent',
-                  opacity: pressed && !selected ? 0.6 : 1,
-                })}>
-                {selected ? <Icon name="check" size={13} color={isDaylight ? '#FFFFFF' : '#121412'} /> : null}
-                <Text numberOfLines={1} style={{ color: selected ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontWeight: selected ? '700' : '600', fontSize: 13.5, textAlign: 'center', includeFontPadding: false }}>{label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        <Text style={{ color: C.muted, fontSize: 12, marginTop: 10, lineHeight: 17 }}>
-          Daylight raises contrast for bright offices and shop-floor glare. Status colours (green OK · red NG · amber review · grey draft) mean the same in both.
-        </Text>
-      </Group>
+      <AppearanceGroup themeMode={themeMode} isDaylight={isDaylight} onSelect={onSelectTheme} />
 
       {/* Language — obsidian-active segmented */}
-      <Group style={{ marginTop: S.md }}>
-        <GroupLabel>{t('language.title')}</GroupLabel>
-        <View style={{ flexDirection: 'row', backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 3 }}
-          accessibilityRole="radiogroup" accessibilityLabel={t('language.title')}>
-          {LOCALE_OPTIONS.map(({ code, labelKey }) => {
-            const selected = lang === code;
-            return (
-              <Pressable key={code} accessibilityRole="radio"
-                accessibilityLabel={translate(code as Locale, labelKey)}
-                accessibilityState={{ selected }}
-                onPress={() => setLang(code as Locale)} hitSlop={4}
-                style={({ pressed }) => ({
-                  flex: 1, minHeight: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
-                  paddingHorizontal: 6, backgroundColor: selected ? (isDaylight ? '#121412' : C.white) : 'transparent',
-                  opacity: pressed && !selected ? 0.6 : 1,
-                })}>
-                {selected ? <Icon name="check" size={13} color={isDaylight ? '#FFFFFF' : '#121412'} /> : null}
-                <Text style={{ color: selected ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontFamily: code === 'en' ? FONT.semibold : FONT.devanagariSemibold, fontWeight: selected ? '700' : '600', fontSize: 14.5, textAlign: 'center', includeFontPadding: false }}>
-                  {LANG_LABEL[code] ?? code}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        <Text style={{ color: C.muted, fontSize: 12, marginTop: 10, lineHeight: 17 }}>
-          {t('language.note')} {t('language.reviewNote')}
-        </Text>
-      </Group>
+      <LanguageGroup title={t('language.title')} note={`${t('language.note')} ${t('language.reviewNote')}`}
+        lang={lang} isDaylight={isDaylight} onSelect={setLang} />
 
       {/* Server API base */}
       <Group style={{ marginTop: S.md }}>
         <GroupLabel>Server API base</GroupLabel>
-        <DarkField label="API base URL" mono hideLabel value={url} onChangeText={setUrl} error={urlError}
+        <DarkField label="API base URL" mono hideLabel isDaylight={isDaylight} value={url} onChangeText={setUrl} error={urlError}
           placeholder={DEFAULT_BASE} returnKeyType="done" onSubmitEditing={saveUrl} />
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: S.md }}>
           <Text style={{ color: C.muted, fontSize: 11.5, flex: 1 }}>HTTPS required in production</Text>
@@ -277,35 +341,21 @@ export default function Settings() {
           {' '}PC's LAN IP, e.g. http://192.168.1.20:8000/api/v1, on the same Wi-Fi.
         </Text>
         ) : null}
-        <LimeCta title="Save Server URL" icon="check" onPress={saveUrl} />
+        <LimeCta title="Save Server URL" icon="check" onPress={saveUrl} isDaylight={isDaylight} />
       </Group>
 
       {/* Grouped navigation rows (signed-in only: both need auth) */}
-      {user ? (
-        <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 24, paddingHorizontal: 18, paddingVertical: 4, marginTop: S.md }}>
-          {rows.map(({ icon, label, href }, i) => (
-            <Pressable key={href} accessibilityRole="button" accessibilityLabel={label} onPress={() => router.push(href as any)}
-              style={({ pressed }) => ({
-                flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 50, paddingVertical: 6,
-                opacity: pressed ? 0.7 : 1, borderTopWidth: i ? 1 : 0, borderTopColor: C.border,
-              })}>
-              <Icon name={icon} size={22} color={C.neutralIcon} />
-              <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 15.5, flex: 1, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{label}</Text>
-              <Icon name="chevronRight" size={20} color={C.muted} />
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
+      {user ? <NavRows isDaylight={isDaylight} onNavigate={onNavigate} /> : null}
 
       {user ? (
         <Group style={{ marginTop: S.md }}>
           <GroupLabel>Change password</GroupLabel>
-          <DarkField label="Current password" secure value={cur} onChangeText={setCur} placeholder="••••••••"
+          <DarkField label="Current password" secure isDaylight={isDaylight} value={cur} onChangeText={setCur} placeholder="••••••••"
             autoComplete="current-password" textContentType="password" returnKeyType="next" />
-          <DarkField label="New password" secure value={next} onChangeText={setNext} placeholder="Min 12 characters"
+          <DarkField label="New password" secure isDaylight={isDaylight} value={next} onChangeText={setNext} placeholder="Min 12 characters"
             autoComplete="new-password" textContentType="newPassword" returnKeyType="go" onSubmitEditing={changePassword}
-            rules={passwordRules(next, cur)} />
-          <LimeCta title="Change password" icon="lock" onPress={changePassword} loading={busy} disabled={!cur || !next} />
+            rules={rules} />
+          <LimeCta title="Change password" icon="lock" onPress={changePassword} loading={busy} disabled={!cur || !next} isDaylight={isDaylight} />
         </Group>
       ) : null}
 

@@ -36,5 +36,10 @@ export function VaultImage(
   if (isRemoteImageUri(uri)) return <AuthImage uri={uri} {...props} />;
   if (failed || !uri) return <ImagePlaceholder style={props.style} label="Photo unavailable" />;
   if (!displayUri) return <ImagePlaceholder style={props.style} label="Loading photo…" loading />;
-  return <Image {...props} source={{ uri: displayUri }} onError={() => setFailed(true)} />;
+  // Same decode defaults as AuthImage: downsample to the laid-out box
+  // on Android (56dp barcode thumbs must not decode a full 1600px
+  // photo) and no 300ms fade over the labelled placeholder. Caller
+  // props still win. RN re-decodes at the new size when the box
+  // changes, so image-preview zoom is unaffected.
+  return <Image resizeMethod="resize" fadeDuration={0} {...props} source={{ uri: displayUri }} onError={() => setFailed(true)} />;
 }

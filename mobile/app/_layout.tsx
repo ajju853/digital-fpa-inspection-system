@@ -19,6 +19,16 @@ import { loadBundledFonts } from '../src/lib/fonts';
 import { goBackOrHome } from '../src/lib/navigation';
 import { Icon } from '../src/components/icons';
 
+// Start the non-blocking bundled-font load at module scope — during
+// entry-bundle evaluation, before the first React commit — instead of
+// in a ThemedShell effect after first paint. Still fire-and-forget:
+// first paint uses the system sans and swaps when ready; a failure
+// never blocks or crashes boot (see src/lib/fonts.ts). In dev/prod
+// builds the same TTFs are also embedded via the expo-font config
+// plugin (app.json), so they are available at first paint there and
+// this call is a no-op; it remains the Expo Go / web fallback.
+loadBundledFonts();
+
 /** Native-header back for stack screens that rely on it (part-info,
  * barcode, camera, summary, submit, ...). The default header back
  * dispatches POP, which is unhandled when the screen was deep-linked /
@@ -80,7 +90,6 @@ function WebShellFrame({ children }: { children: React.ReactNode }) {
 }
 function ThemedShell() {
   const { isDaylight } = useTheme();
-  useEffect(() => { loadBundledFonts(); }, []); // non-blocking font swap
   const headerLeft = useCallback(() => <HeaderBackButton />, []);
   const screenOptions = useMemo(() => ({
     headerStyle: { backgroundColor: C.bg }, headerTintColor: C.text,

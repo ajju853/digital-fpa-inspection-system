@@ -51,7 +51,7 @@ describe('detail checkpoints polish wiring', () => {
   const ui = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'ui.tsx'), 'utf8');
   it('uses parser, NOT_CHECKED pill, filters and progress from API counts', () => {
     expect(detail).toContain('formatCheckpointRow(item.code, item.label)');
-    expect(detail).toContain("status={r?.result_value || 'NOT_CHECKED'}");
+    expect(detail).toContain("status={item.result_value || 'NOT_CHECKED'}");
     expect(detail).toContain('checkedCount} / {enabled.length} checked');
     expect(detail).toContain('Criteria unapproved');
     expect(detail).toContain('Amber tag marks criteria awaiting QE/QM approval.');

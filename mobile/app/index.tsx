@@ -7,14 +7,15 @@ import { useRouter } from 'expo-router';
 import { useApp } from '../src/lib/store';
 import { Icon } from '../src/components/icons';
 import { C, FONT } from '../src/theme';
+import { useTheme } from '../src/lib/themeContext';
 
 
 export default function Splash() {
-  const { ready, user } = useApp(); const router = useRouter();
+  const { ready, user } = useApp(); const router = useRouter(); const { isDaylight } = useTheme();
   useEffect(() => { if (ready) { const t = setTimeout(() => router.replace(user ? '/(tabs)' : '/login'), 500); return () => clearTimeout(t); } }, [ready, user, router]);
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-      <StatusBar style="light" />
+      <StatusBar style={isDaylight ? 'dark' : 'light'} />
       {/* Lime shield squircle */}
       <View accessible accessibilityLabel="Digital FPA Inspection logo"
         style={{
@@ -26,7 +27,7 @@ export default function Splash() {
         <Icon name="shieldCheck" size={54} color={C.onPrimary} />
       </View>
       <Text accessibilityRole="header"
-        style={{ color: C.text, fontSize: 34, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.8, marginTop: 28, textAlign: 'center', lineHeight: 40 }}>
+        style={{ color: C.text, fontSize: 34, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.8, marginTop: 28, textAlign: 'center', lineHeight: 44 }}>
         Digital FPA{'\n'}Inspection
       </Text>
       <Text style={{ color: C.muted, marginTop: 12, fontSize: 15, textAlign: 'center', lineHeight: 21, maxWidth: 280 }}>
