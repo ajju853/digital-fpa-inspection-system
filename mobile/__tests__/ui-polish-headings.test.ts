@@ -101,7 +101,7 @@ describe('summary Review & submit disabled state', () => {
     expect(s).toContain('const submitBlocked = submitBlockers.length > 0');
     expect(s).toContain('title="Review & submit"');
     expect(s).toContain('disabled={submitBlocked}');
-    expect(s).toContain('Complete the missing items above to submit.');
+    expect(s).toContain('Tap any “Fix ›” row above to complete before submit.');
   });
   it('sync-resolvable items do not block (offline-complete can queue)', () => {
     const s = read('app/summary.tsx');

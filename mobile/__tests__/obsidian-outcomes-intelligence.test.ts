@@ -13,7 +13,8 @@ describe('outcomes screens', () => {
   it('summary: lime stats hero + white checklist Done/Check from draft state', () => {
     const s = read('app/summary.tsx');
     expect(s).toContain('backgroundColor: C.primary');
-    expect(s).toContain("item.done ? 'Done' : 'Check'");
+    // Check pill became tappable Fix › (2026-12-28 summary polish).
+    expect(s).toContain("item.done ? 'Done' : 'Fix ›'");
     expect(s).toContain('disabled={submitBlocked}');
     expect(s).toContain('<StatusPill');
   });
