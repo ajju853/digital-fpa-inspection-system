@@ -192,6 +192,13 @@ const ICONS = {
     { r: [3, 11, 18, 11, 2] }, { d: 'M7 11V7a5 5 0 0 1 10 0v4' },
   ],
   circle: [{ c: [12, 12, 10] }],
+  info: [ // Info — compact hint tips
+    { c: [12, 12, 10] }, { d: 'M12 16v-4M12 8h.01' },
+  ],
+  server: [ // Server — backend host / server settings
+    { r: [2, 2, 20, 8, 2] }, { r: [2, 14, 20, 8, 2] },
+    { d: 'M6 6h.01M6 18h.01' },
+  ],
   shieldCheck: SHIELD_CHECK, // brand mark only (splash / login)
 
   // --- Intelligence, reports & sync -----------------------------------
@@ -284,7 +291,7 @@ export function areaIcon(
 const LEGACY_ALIASES: Record<string, IconName> = {
   alert: 'alertTriangle', bell: 'alerts', box: 'part',
   chevronLeft: 'arrowLeft', factory: 'area', gear: 'settings',
-  layers: 'grade', list: 'template', server: 'machine',
+  layers: 'grade', list: 'template',
   shield: 'shieldCheck', star: 'checkCircle', user: 'profile',
 };
 

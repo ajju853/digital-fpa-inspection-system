@@ -1,0 +1,60 @@
+/** Mobile Login Daylight upgrade: StatusBar theme fix, brand header,
+ * single in-field icons, honest trust footer. Auth logic preserved. */
+import * as fs from 'fs';
+import * as path from 'path';
+
+const read = (p: string) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
+const login = read('app/login.tsx');
+const icons = read('src/components/icons.tsx');
+
+describe('login upgrade', () => {
+  it('StatusBar follows theme (dark icons on Daylight, light on Obsidian)', () => {
+    expect(login).toContain("import { useTheme } from '../src/lib/themeContext'");
+    expect(login).toContain("<StatusBar style={isDaylight ? 'dark' : 'light'} />");
+    expect(login).not.toContain('<StatusBar style="light" />');
+  });
+
+  it('brand header wordmark + SERVER pill with server glyph', () => {
+    expect(login).toContain('Digital FPA');
+    expect(login).toContain('QUALITY SYSTEM');
+    expect(login).toContain('<Icon name="server"');
+    expect(icons).toContain('server: [ // Server');
+    expect(icons).toContain('info: [ // Info');
+  });
+
+  it('micro-tweaks: soft radial glows + compact SERVER pill (36 + hitSlop 6 = 48dp)', () => {
+    expect(login).toContain('RadialGradient');
+    expect(login).toContain('peakOpacity={isDaylight ? 0.12 : 0.05}');
+    expect(login).not.toContain("rgba(220,255,0,0.16)");
+    expect(login).toContain('accessibilityLabel="Server settings" hitSlop={6}');
+    expect(login).toContain('minHeight: 36');
+  });
+
+  it('headline lime period + automatic-role subtitle', () => {
+    expect(login).toContain("isDaylight ? '#84CC16' : C.lime");
+    expect(login).toContain('Sign in — role loads automatically from server.');
+  });
+
+  it('single in-field icons, clean labels, compact password tip', () => {
+    expect(login).toContain('<Icon name="profile" size={20}');
+    expect(login).toContain('<Icon name="lock" size={20}');
+    expect(login).toContain('Min ${PASSWORD_MIN_LENGTH} characters · tap eye to view');
+    expect(login).not.toContain('Your account password is at least');
+  });
+
+  it('gradient CTA + honest footer (real server label, no fake dot)', () => {
+    expect(login).toContain('GRAD_HERO');
+    expect(login).toContain('serverDisplayLabel(serverBase)');
+    expect(login).toContain('Offline ready · Encrypted vault · v1.0');
+    expect(login).not.toContain('10.17.175.201');
+  });
+
+  it('auth logic preserved', () => {
+    expect(login).toContain('login(username.trim(), password)');
+    expect(login).toContain('userSwitchWarning');
+    expect(login).toContain("router.push('/settings')");
+    expect(login).toContain("router.push('/forgot-password')");
+    expect(login).toContain('accessibilityLabel="Sign in"');
+    expect(login).toContain('keyboardShouldPersistTaps="handled"');
+  });
+});
