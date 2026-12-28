@@ -24,7 +24,8 @@ describe('login upgrade', () => {
 
   it('micro-tweaks: soft radial glows + compact SERVER pill (36 + hitSlop 6 = 48dp)', () => {
     expect(login).toContain('RadialGradient');
-    expect(login).toContain('peakOpacity={isDaylight ? 0.12 : 0.05}');
+    expect(login).toContain('peakOpacity={isDaylight ? 0.12 : 0.06}');
+    expect(login).toContain('peakOpacity={isDaylight ? 0.09 : 0.065}');
     expect(login).not.toContain("rgba(220,255,0,0.16)");
     expect(login).toContain('accessibilityLabel="Server settings" hitSlop={6}');
     expect(login).toContain('minHeight: 36');
@@ -51,6 +52,33 @@ describe('login upgrade', () => {
 
   it('decorative glows are clipped (no horizontal document overflow on web)', () => {
     expect(login).toContain("[StyleSheet.absoluteFill, { overflow: 'hidden' }]");
+  });
+
+  it('form card polish: hint box always light on white card, sleeker proportions', () => {
+    // C.nested is #FFFFFF in both themes, so no dark-tint branch on the hint.
+    expect(login).toContain("backgroundColor: '#F2F7E4'");
+    expect(login).toContain("borderColor: '#DCE8BC'");
+    expect(login).toContain('<Icon name="info" size={16} color="#3F6212" />');
+    expect(login).toContain('color: ON_WHITE_MUTED, fontSize: 12.5');
+    expect(login).not.toContain('C.primaryTint');
+    expect(login).not.toContain('C.primaryDeep');
+    expect(login).toContain('minHeight: 52,');
+    expect(login).toContain('minHeight: 54, borderRadius: 999');
+    expect(login).toContain('width: 40, height: 40, borderRadius: 20');
+    expect(login).toContain('borderRadius: 26, paddingHorizontal: 20');
+  });
+
+  it('micro-polish: Next jumps to password, tactile focus, footer contrast', () => {
+    expect(login).toContain('const pwRef = useRef<TextInput>(null);');
+    expect(login).toContain('onSubmitEditing={() => pwRef.current?.focus()}');
+    expect(login).toContain('blurOnSubmit={false}');
+    expect(login).toContain('<TextInput ref={pwRef} value={password}');
+    expect(login).toContain("backgroundColor: focused ? '#FFFFFF' : INPUT_FILL");
+    expect(login).toContain("borderColor: focused ? '#121412' : INPUT_BORDER");
+    expect(login).toContain("shadowColor: '#DCFF00', shadowOpacity: 0.34, shadowRadius: 6");
+    expect(login).toContain("color={focus === 'user' ? C.onNested : C.onNestedMuted}");
+    expect(login).toContain("color={focus === 'pw' ? C.onNested : C.onNestedMuted}");
+    expect(login).toContain('color: C.muted, fontSize: 11.5');
   });
 
   it('auth logic preserved', () => {
