@@ -12,6 +12,8 @@ import {
 import { Icon } from '../src/components/icons';
 import { C, FONT, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
+import { useApp } from '../src/lib/store';
+import { canViewIntelligence } from '../src/lib/roles';
 import {
   HEALTH_DISCLAIMER_FALLBACK, MachineHealth, PeriodType, categoryMeta,
   componentLabel, fetchMachineHealth, fetchMachineHealthDetail, formatPeriod,
@@ -47,6 +49,7 @@ function Disclaimer({ text }: { text?: string }) {
 }
 
 export default function MachineHealthScreen() {
+  const { user } = useApp(); const qiView = canViewIntelligence(user);
   const [period, setPeriod] = useState<PeriodType>('WEEKLY');
   const [ranking, setRanking] = useState<MachineHealth[]>([]);
   const [disclaimer, setDisclaimer] = useState('');
@@ -58,6 +61,7 @@ export default function MachineHealthScreen() {
   const [detailError, setDetailError] = useState('');
 
   const load = useCallback(async (p = period, refresh = false) => {
+    if (!qiView) { setLoading(false); return; }
     if (refresh) setRefreshing(true); else setLoading(true);
     setError('');
     try {
@@ -66,7 +70,7 @@ export default function MachineHealthScreen() {
       setDisclaimer(d.disclaimer ?? '');
     } catch (e: any) { setError(safeErrorMessage(e)); }
     finally { setLoading(false); setRefreshing(false); }
-  }, [period]);
+  }, [period, qiView]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const pickPeriod = (p: PeriodType) => { setPeriod(p); setSelected(null); load(p); };
@@ -78,6 +82,7 @@ export default function MachineHealthScreen() {
     finally { setDetailLoading(false); }
   };
 
+  if (!qiView) return <Screen><ScreenHeader title="Machine health" /><EmptyState icon="lock" title="Quality Intelligence is QE / QM / Admin" hint="Repeat-defect alerts, machine health and shift handover are for Quality Engineer, Quality Manager and Administrator (view-only). Inspectors get the repeat-defect warning while starting an inspection." /></Screen>;
   if (selected) {
     const m = categoryMeta(selected.category);
     const insufficient = isInsufficientData(selected);

@@ -5,7 +5,9 @@
 import React, { useCallback, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
-import { Card, ErrorBox, IconTile, Screen, ScreenHeader, Skeleton } from '../src/components/ui';
+import { Card, EmptyState, ErrorBox, IconTile, Screen, ScreenHeader, Skeleton } from '../src/components/ui';
+import { useApp } from '../src/lib/store';
+import { canViewIntelligence } from '../src/lib/roles';
 import { Icon, IconName } from '../src/components/icons';
 import { C, FONT, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
@@ -17,6 +19,7 @@ import {
 const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const;
 
 export default function IntelligenceHub() {
+  const { user } = useApp(); const qiView = canViewIntelligence(user);
   const router = useRouter();
   const [data, setData] = useState<IntelligenceDashboard | null>(null);
   const [loading, setLoading] = useState(true);
@@ -24,12 +27,13 @@ export default function IntelligenceHub() {
   const [error, setError] = useState('');
 
   const load = useCallback(async (refresh = false) => {
+    if (!qiView) { setLoading(false); return; }
     if (refresh) setRefreshing(true); else setLoading(true);
     setError('');
     try { setData(await fetchIntelligenceDashboard(7)); }
     catch (e: any) { setError(safeErrorMessage(e)); }
     finally { setLoading(false); setRefreshing(false); }
-  }, []);
+  }, [qiView]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const nav: { route: string; icon: IconName; title: string; hint: string }[] = [
@@ -42,6 +46,7 @@ export default function IntelligenceHub() {
 
   const maxTrend = Math.max(1, ...(data?.historical_trends ?? []).map((t) => t.inspections_with_ng));
 
+  if (!qiView) return <Screen><ScreenHeader title="Quality intelligence" /><EmptyState icon="lock" title="Quality Intelligence is QE / QM / Admin" hint="Repeat-defect alerts, machine health and shift handover are for Quality Engineer, Quality Manager and Administrator (view-only). Inspectors get the repeat-defect warning while starting an inspection." /></Screen>;
   return (
     <Screen>
       <Stack.Screen options={{ headerShown: false }} />

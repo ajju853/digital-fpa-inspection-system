@@ -16,6 +16,7 @@ import { showAlert } from '../src/lib/alert';
 import { Stack, useFocusEffect } from 'expo-router';
 import { api } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
+import { canRecordProductionChange, canReviewFpaRequirement } from '../src/lib/roles';
 import { Machine, Part } from '../src/lib/types';
 import {
   Card, EmptyState, ErrorBox, Field, GhostButton, PrimaryButton, Screen,
@@ -67,7 +68,8 @@ function WhiteField({ label, error, ...props }: any) {
 
 export default function ProductionChange() {
   const { user } = useApp();
-  const canReview = (user?.permissions ?? []).includes('inspections:review');
+  const canReview = canReviewFpaRequirement(user); // QE/QM confirm/waive; Admin view-only
+  const canRecord = canRecordProductionChange(user);
   const [machines, setMachines] = useState<Machine[]>([]);
   const [parts, setParts] = useState<Part[]>([]);
   const [machine, setMachine] = useState<Machine | null>(null);
@@ -215,7 +217,7 @@ export default function ProductionChange() {
           </Card>
         ) : null}
 
-        <View style={{ backgroundColor: C.card, borderRadius: 28, padding: S.lg }}>
+        {canRecord ? (<View style={{ backgroundColor: C.card, borderRadius: 28, padding: S.lg }}>
         <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.6, marginBottom: S.sm }}>MACHINE *</Text>
         {loading && !machines.length ? <Skeleton height={56} /> : (<>
           <WhiteField label="Search machine" value={machineQuery} onChangeText={setMachineQuery}
@@ -321,7 +323,12 @@ export default function ProductionChange() {
           onChangeText={(t: string) => setValue('notes', t)} multiline />
         <PrimaryButton title="Record change" icon="send"
           onPress={submit} loading={busy} />
-        </View>
+        </View>) : (
+          <Card style={{ marginBottom: S.md }}>
+            <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', lineHeight: 20 }}>Read-only for your role</Text>
+            <Text style={{ color: C.muted, lineHeight: 20, marginTop: 4 }}>Recording production changes is for Inspector / QE / QM. Pending FPA requirements below are view-only; confirm/waive is QE/QM.</Text>
+          </Card>
+        )}
         <Text style={{ color: C.muted, fontSize: 13, lineHeight: 19, marginTop: S.md }}>Waiving a triggered FPA requirement needs mandatory QE/QM remarks.</Text>
 
         <SectionTitle style={{ marginTop: S.lg, marginBottom: S.sm }}>

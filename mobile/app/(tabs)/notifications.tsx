@@ -9,6 +9,7 @@ import { Icon, IconName } from '../../src/components/icons';
 import { C, FONT, S } from '../../src/theme';
 import { useTheme } from '../../src/lib/themeContext';
 import { useApp } from '../../src/lib/store';
+import { canViewIntelligence, canViewReviewQueue } from '../../src/lib/roles';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTabBarInset } from '../../src/lib/layout';
 import { stripDuplicateFpaPrefix } from '../../src/lib/format';
@@ -26,7 +27,8 @@ function notificationVisual(n: AppNotification): { icon: IconName; bg: string; c
 
 export default function Notifications() {
   const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
-  const { isDaylight } = useTheme(); const { isReviewer, canInspect } = useApp(); const router = useRouter();
+  const { isDaylight } = useTheme(); const { isReviewer, canInspect, user } = useApp(); const router = useRouter();
+  const queueView = canViewReviewQueue(user); const qiView = canViewIntelligence(user);
   const [items, setItems] = useState<AppNotification[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [filter, setFilter] = useState<'ALL' | 'UNREAD'>('ALL');
@@ -72,8 +74,8 @@ export default function Notifications() {
     <View style={{ marginTop: S.md }}>
       <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.8, marginBottom: 8 }}>RELATED QUEUES</Text>
       <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 20, overflow: 'hidden' }}>
-        {queueRow('alertTriangle', C.amberBg, C.amberDark, 'Repeat-defect alerts', 'Auto-raised NG checkpoint patterns', () => router.push('/alerts'), !isReviewer && !canInspect)}
-        {isReviewer
+        {qiView ? queueRow('alertTriangle', C.amberBg, C.amberDark, 'Repeat-defect alerts', 'Auto-raised NG checkpoint patterns', () => router.push('/alerts'), !queueView && !canInspect) : null}
+        {queueView
           ? queueRow('review', C.surfaceMuted, C.muted, 'Review queue', 'Rejected & under-review items', () => router.push('/(tabs)/pending'), true)
           : canInspect
             ? queueRow('sync', C.surfaceMuted, C.muted, 'Offline drafts & sync', 'Drafts waiting on this device', () => router.push('/offline-drafts'), true)

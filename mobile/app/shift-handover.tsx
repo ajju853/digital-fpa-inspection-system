@@ -13,6 +13,7 @@ import {
 import { Icon } from '../src/components/icons';
 import { C, FONT, R, S } from '../src/theme';
 import { useApp } from '../src/lib/store';
+import { canManageHandover, canViewIntelligence } from '../src/lib/roles';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
   AckRole, AckSlotState, ShiftHandover, acknowledgeHandover, fetchHandover,
@@ -38,7 +39,7 @@ function Stat({ label, value, color }: { label: string; value: number; color?: s
 }
 
 export default function ShiftHandoverScreen() {
-  const { user } = useApp();
+  const { user } = useApp(); const qiView = canViewIntelligence(user); const manageHandover = canManageHandover(user);
   const [handovers, setHandovers] = useState<ShiftHandover[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -51,12 +52,13 @@ export default function ShiftHandoverScreen() {
   const [ackError, setAckError] = useState('');
 
   const load = useCallback(async (refresh = false) => {
+    if (!qiView) { setLoading(false); return; }
     if (refresh) setRefreshing(true); else setLoading(true);
     setError('');
     try { setHandovers(await fetchHandovers()); }
     catch (e: any) { setError(safeErrorMessage(e)); }
     finally { setLoading(false); setRefreshing(false); }
-  }, []);
+  }, [qiView]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const openDetail = async (h: ShiftHandover) => {
@@ -82,6 +84,7 @@ export default function ShiftHandoverScreen() {
     } finally { setAcking(null); }
   };
 
+  if (!qiView) return <Screen><ScreenHeader title="Shift handover" /><EmptyState icon="lock" title="Quality Intelligence is QE / QM / Admin" hint="Repeat-defect alerts, machine health and shift handover are for Quality Engineer, Quality Manager and Administrator (view-only). Inspectors get the repeat-defect warning while starting an inspection." /></Screen>;
   if (selected) {
     const sum = selected.summary ?? {};
     const ack = handoverAckState(selected, user?.id);
@@ -100,7 +103,7 @@ export default function ShiftHandoverScreen() {
             </Text>
           </View>
         </View>
-        {!slot.done && slot.canAck ? (
+        {!slot.done && slot.canAck && manageHandover ? (
           <Pressable accessibilityRole="button"
             accessibilityLabel={`Acknowledge as ${slot.role === 'OUTGOING' ? 'outgoing' : 'incoming'} shift`}
             accessibilityState={{ disabled: acking !== null }} disabled={acking !== null}
@@ -113,7 +116,9 @@ export default function ShiftHandoverScreen() {
               <Icon name="check" size={17} color={C.bg} /></>}
           </Pressable>
         ) : null}
-        {!slot.done && !slot.canAck && slot.blockedReason ? (
+        {!slot.done && !manageHandover ? (
+          <Text style={{ color: C.muted, fontSize: 13, marginTop: 6 }}>Read-only for your role — acknowledgement is for Quality Engineer / Quality Manager.</Text>
+        ) : !slot.done && !slot.canAck && slot.blockedReason ? (
           <Text style={{ color: C.orangeDark, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 6 }}>{slot.blockedReason}</Text>
         ) : null}
       </View>

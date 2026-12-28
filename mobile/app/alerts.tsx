@@ -1,6 +1,6 @@
 /** Repeat-defect alerts — severity-coloured list, QE/QM acknowledgement.
- * Inspectors can read alerts; acknowledge is hidden without
- * quality_alerts:manage and any 403 is surfaced, never swallowed.
+ * QE/QM acknowledge; Administrator views read-only (no ack button);
+ * Inspector has no QI access. Any 403 is surfaced, never swallowed.
  * Obsidian & Acid-Lime: filter pills, white severity card, black
  * Acknowledge, amber escalation-deadline state (escalation is automatic
  * server-side — there is no manual escalate endpoint to call). */
@@ -14,6 +14,7 @@ import {
 import { Icon } from '../src/components/icons';
 import { C, FONT, R, S } from '../src/theme';
 import { useApp } from '../src/lib/store';
+import { canManageAlerts, canViewIntelligence } from '../src/lib/roles';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
   ACTIVE_ALERT_STATUSES, QualityAlert, acknowledgeAlert, alertStatusLabel,
@@ -31,7 +32,7 @@ const FILTERS: { key: string; label: string; statuses: string[] }[] = [
 
 export default function Alerts() {
   const router = useRouter(); const insets = useSafeAreaInsets();
-  const { user } = useApp();
+  const { user } = useApp(); const qiView = canViewIntelligence(user);
   const [filter, setFilter] = useState(FILTERS[0]);
   const [alerts, setAlerts] = useState<QualityAlert[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,12 +44,13 @@ export default function Alerts() {
   const [ackError, setAckError] = useState('');
 
   const load = useCallback(async (f = filter, refresh = false) => {
+    if (!qiView) { setLoading(false); return; }
     if (refresh) setRefreshing(true); else setLoading(true);
     setError('');
     try { setAlerts(sortAlertsByUrgency(await fetchAlerts(f.statuses))); }
     catch (e: any) { setError(safeErrorMessage(e)); }
     finally { setLoading(false); setRefreshing(false); }
-  }, [filter]);
+  }, [filter, qiView]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const pickFilter = (f: typeof FILTERS[number]) => { setFilter(f); setAckFor(null); load(f); };
@@ -66,6 +68,7 @@ export default function Alerts() {
     } finally { setAcking(false); }
   };
 
+  if (!qiView) return <Screen><ScreenHeader title="Repeat-defect alerts" /><EmptyState icon="lock" title="Quality Intelligence is QE / QM / Admin" hint="Repeat-defect alerts, machine health and shift handover are for Quality Engineer, Quality Manager and Administrator (view-only). Inspectors get the repeat-defect warning while starting an inspection." /></Screen>;
   return (
     <Screen>
       <ScreenHeader title="Repeat-defect alerts" />
@@ -103,7 +106,7 @@ export default function Alerts() {
         renderItem={({ item }) => {
           const sev = severityMeta(item.severity);
           const overdue = isAlertOverdue(item);
-          const canAck = canAcknowledgeAlert(item, user?.permissions);
+          const canAck = canAcknowledgeAlert(item, user?.permissions) && canManageAlerts(user);
           const ackOpen = ackFor === item.id;
           const where = [item.machine_code, item.area_name || item.area_code].filter(Boolean).join(' · ');
           return (

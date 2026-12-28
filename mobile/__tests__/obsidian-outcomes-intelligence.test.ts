@@ -66,7 +66,8 @@ describe('intelligence screens', () => {
     expect(s).toContain('Live Plant Signals');
     expect(s).toContain('data.active_alerts');
     expect(s).toContain('data.escalated_alerts');
-    expect(s.match(/Quality intelligence/g)).toHaveLength(1);
+    // Guard (Inspector lock) + main render are mutually exclusive branches.
+    expect(s.match(/Quality intelligence/g)).toHaveLength(2);
   });
   it('alerts: white card, black ack, amber escalation state, RBAC gate kept', () => {
     const s = read('app/alerts.tsx');
