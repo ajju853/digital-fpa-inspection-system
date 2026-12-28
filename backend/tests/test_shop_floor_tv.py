@@ -251,3 +251,53 @@ def test_seed_heals_canonical_machine_wrong_area(client, tokens):
                            "FIREWALL": 5}
     finally:
         db.close()
+
+
+def test_first_pass_is_dashboard_formula_not_decided_machines(client, tokens):
+    """TV first-pass = approved without APPROVE review / submitted
+    (dashboard formula), plant + per zone. Regression: UI derived it
+    from latest-machine APPROVED/(APPROVED+REJECTED) — 50% on a DB
+    whose true first-pass was 0/6."""
+    def snapshot():
+        payload = client.get(URL, headers=auth(tokens, "qm01")).json()
+        return payload, {a["area_code"]: a["first_pass"]
+                         for a in payload["areas"]}
+
+    before, zones_before = snapshot()
+    db = SessionLocal()
+    try:
+        auto = _seed_inspection(db, "MLD-05", "APPROVED", minutes_ago=1)
+        reviewed = _seed_inspection(db, "ASM-05", "APPROVED", minutes_ago=1)
+        qe = db.query(models.User).filter_by(username="qe01").first()
+        db.add(models.QualityReview(
+            inspection_id=reviewed.id, reviewer_id=qe.id, action="APPROVE",
+            from_status="UNDER_REVIEW", to_status="APPROVED"))
+        _seed_inspection(db, "FWL-05", "REJECTED", minutes_ago=1)
+        _seed_inspection(db, "MLD-06", "DRAFT", minutes_ago=1)
+        db.commit()
+        assert auto.id != reviewed.id
+    finally:
+        db.close()
+    after, zones_after = snapshot()
+    # Plant: +3 submitted (draft excluded), +1 first-pass (review-
+    # approved excluded).
+    assert (after["first_pass"]["submitted_count"]
+            - before["first_pass"]["submitted_count"]) == 3
+    assert (after["first_pass"]["first_pass_approved"]
+            - before["first_pass"]["first_pass_approved"]) == 1
+    # Zones: Moulding +1/+1, Assembly +1 submitted/+0, Firewall +1/+0.
+    for code, d_sub, d_fp in (("MOULDING", 1, 1),
+                              ("ASSEMBLY_ONLINE", 1, 0),
+                              ("FIREWALL", 1, 0)):
+        assert (zones_after[code]["submitted_count"]
+                - zones_before[code]["submitted_count"]) == d_sub, code
+        assert (zones_after[code]["first_pass_approved"]
+                - zones_before[code]["first_pass_approved"]) == d_fp, code
+    # Rate arithmetic + zone sums reconcile with plant.
+    fp = after["first_pass"]
+    assert fp["first_pass_rate"] == round(
+        fp["first_pass_approved"] / fp["submitted_count"], 4)
+    assert sum(z["submitted_count"] for z in zones_after.values()) == \
+        fp["submitted_count"]
+    assert sum(z["first_pass_approved"] for z in zones_after.values()) == \
+        fp["first_pass_approved"]

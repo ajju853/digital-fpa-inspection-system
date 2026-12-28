@@ -24,7 +24,7 @@ docs/SHOP-FLOOR-TV.md for why polling, not WebSocket/SSE).
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func
+from sqlalchemy import and_, case, exists, func, or_
 from sqlalchemy.orm import Session
 
 from . import models
@@ -70,6 +70,45 @@ def _latest_inspection_per_machine(db: Session) -> dict:
             .join(sub, sub.c.iid == models.Inspection.id)
             .filter(sub.c.rn == 1).all())
     return {r.machine_id: r for r in rows}
+
+
+def _first_pass_by_area(db: Session) -> dict:
+    """True first-pass rate per area, same formula as the dashboard
+    (routers_platform.dashboard_summary): APPROVED without an APPROVE
+    review (plus CLOSED-from-APPROVED without one) / submitted.
+    The TV previously derived "first-pass" from latest-machine
+    APPROVED/(APPROVED+REJECTED), which is a decided-machine approval
+    share — on the seeded DB it showed 50% while the dashboard
+    first-pass rate was 0/6 = 0%."""
+    approve_review = exists().where(
+        models.QualityReview.inspection_id == models.Inspection.id,
+        models.QualityReview.action == "APPROVE")
+    closed_from_approved = exists().where(
+        models.QualityReview.inspection_id == models.Inspection.id,
+        models.QualityReview.action == "CLOSE",
+        models.QualityReview.from_status == "APPROVED")
+    first_pass = and_(
+        models.Inspection.submitted_at.isnot(None),
+        or_(models.Inspection.status == "APPROVED",
+            and_(models.Inspection.status == "CLOSED",
+                 closed_from_approved)),
+        ~approve_review)
+    rows = (db.query(
+        models.Inspection.area_id,
+        func.sum(case((models.Inspection.submitted_at.isnot(None), 1),
+                      else_=0)),
+        func.sum(case((first_pass, 1), else_=0)))
+        .group_by(models.Inspection.area_id).all())
+    out = {}
+    for area_id, submitted, approved in rows:
+        submitted, approved = int(submitted or 0), int(approved or 0)
+        out[area_id] = {
+            "first_pass_approved": approved,
+            "submitted_count": submitted,
+            "first_pass_rate": (round(approved / submitted, 4)
+                                if submitted else None),
+        }
+    return out
 
 
 def _repeat_defect_machines(db: Session) -> tuple[list[dict], dict]:
@@ -181,6 +220,19 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
                 .order_by(models.Machine.code).all())
     latest = _latest_inspection_per_machine(db)
     repeat_machines, repeat_by_code = _repeat_defect_machines(db)
+    first_pass_by_area = _first_pass_by_area(db)
+    _fp_approved = sum(v["first_pass_approved"]
+                       for v in first_pass_by_area.values())
+    _fp_submitted = sum(v["submitted_count"]
+                        for v in first_pass_by_area.values())
+    plant_first_pass = {
+        "first_pass_approved": _fp_approved,
+        "submitted_count": _fp_submitted,
+        "first_pass_rate": (round(_fp_approved / _fp_submitted, 4)
+                            if _fp_submitted else None),
+    }
+    _empty_first_pass = {"first_pass_approved": 0, "submitted_count": 0,
+                         "first_pass_rate": None}
 
     inspection_counts = {s: 0 for s in models.INSPECTION_STATUSES}
     for status, count in (db.query(models.Inspection.status, func.count())
@@ -225,6 +277,8 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
             "area_code": area.code, "area_name": area.name,
             "machine_total": len(area_machines),
             "machine_status_counts": area_counts,
+            "first_pass": first_pass_by_area.get(area.id,
+                                                 dict(_empty_first_pass)),
             "machines": machine_rows,
         })
 
@@ -266,6 +320,9 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
         # Inspection-record counts by raw status (all records).
         "inspection_status_counts": inspection_counts,
         "inspection_total": sum(inspection_counts.values()),
+        # Inspection-level first-pass (dashboard formula), plant-wide;
+        # per-area figures ride on each area entry.
+        "first_pass": plant_first_pass,
         "areas": area_payloads,
         "machines_under_inspection": under_inspection,
         "recent_ng_checkpoints": recent_ng,
