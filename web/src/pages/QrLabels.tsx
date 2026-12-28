@@ -11,6 +11,7 @@ import {
   filterQrMachines, sortQrMachines, generateQrPdf, generatedByLabel, qrStatusMeta, selectionState,
   setRowsSelected, toggleSelected, type QrMachine,
 } from '../qrLabels';
+import { cleanMachineDisplayName } from '../displayLabels';
 
 export default function QrLabels() {
   const { user } = useAuth();
@@ -218,7 +219,7 @@ export default function QrLabels() {
                         onChange={() => setSelected(toggleSelected(selected, m.id))} />
                     </td>)}
                     <td className="td-main mono">{m.code}</td>
-                    <td style={{ fontWeight: 600 }}>{m.name}</td>
+                    <td style={{ fontWeight: 600 }}>{(() => { const d = cleanMachineDisplayName(m.name, m.code); return <>{d.name}{d.needsConfirm && <span className="tag" style={{ marginLeft: 8 }}>Name to confirm</span>}</>; })()}</td>
                     <td>{m.area_name ?? '—'}</td>
                     <td><span className={`pill pill-${qr.cls}`}><i className="pill-dot" />{qr.label}</span>
                       {!m.is_active && <span className="pill pill-muted" style={{ marginLeft: 6 }}><i className="pill-dot" />Inactive</span>}</td>
@@ -287,7 +288,7 @@ export default function QrLabels() {
       {previewFor && (
         <Modal title={`QR Label — ${previewFor.code}`} onClose={() => setPreviewFor(null)}>
           <p className="muted small" style={{ marginTop: 0 }}>
-            {previewFor.name} · {previewFor.area_name ?? 'No area'} · {previewFor.is_active ? 'Active' : 'Inactive'} · {qrStatusMeta(previewFor).label}.
+            {cleanMachineDisplayName(previewFor.name, previewFor.code).name} · {previewFor.area_name ?? 'No area'} · {previewFor.is_active ? 'Active' : 'Inactive'} · {qrStatusMeta(previewFor).label}.
             Inspectors scan the printed label to start an FPA on this machine.
           </p>
           {previewFor.qr_payload ? (

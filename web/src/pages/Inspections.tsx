@@ -7,6 +7,7 @@ import { isInspectorOnly } from '../permissions';
 import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, StatusPill, fmtDate, fmtDay, inspectionRefLabel } from '../ui';
 import type { CursorPage, Inspection } from '../types';
 import { INSPECTION_STATUSES, statusFromSearchParams } from '../listFilters';
+import { cleanMachineDisplayName, formatRevisionLabel } from '../displayLabels';
 
 const STATUSES = INSPECTION_STATUSES;
 const PAGE = 25;
@@ -21,8 +22,8 @@ export function InspectionTable({ rows }: { rows: Inspection[] }) {
           {rows.map((r) => (
             <tr key={r.id} className="clickable" onClick={() => navigate(`/inspections/${r.id}`)}>
               <td style={{ minWidth: 220 }}><div className="td-main mono">{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</div><div className="td-sub">Rev {r.revision_number}{r.batch_lot ? ` · Lot ${r.batch_lot}` : ''}</div></td>
-              <td style={{ minWidth: 220 }}><div className="td-main mono">{r.machine?.code ?? '—'}</div><div className="td-sub">{r.machine?.name ?? ''}</div></td>
-              <td style={{ minWidth: 220 }}>{r.part ? <><span className="mono" style={{ fontWeight: 650 }}>{r.part.part_number}</span> <span className="tag">Rev {r.part.revision_code}</span></> : '—'}</td>
+              <td style={{ minWidth: 220 }}><div className="td-main mono">{r.machine?.code ?? '—'}</div><div className="td-sub">{r.machine ? cleanMachineDisplayName(r.machine.name, r.machine.code).name : ''}</div></td>
+              <td style={{ minWidth: 220 }}>{r.part ? <><span className="mono" style={{ fontWeight: 650 }}>{r.part.part_number}</span> <span className="tag">{formatRevisionLabel(r.part.revision_code)}</span></> : '—'}</td>
               <td style={{ minWidth: 150 }}>{r.inspector?.full_name ?? '—'}</td>
               <td><StatusPill status={r.status} /></td>
               {/* Drafts have no submitted_at: never present created_at as a

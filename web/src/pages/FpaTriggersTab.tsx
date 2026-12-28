@@ -20,6 +20,7 @@ import {
   fpaTriggersApi, primaryScope, requirementPill, requirementStatusLabel,
   resolutionLabel, validateProductionChange, warningHeadline,
 } from '../fpaTriggers';
+import { cleanMachineDisplayName, cleanPartDisplayName } from '../displayLabels';
 
 interface MachineRow { id: string; code: string; name: string; is_active: boolean }
 interface PartRow { id: string; part_number: string; name: string; is_active: boolean }
@@ -177,7 +178,7 @@ export default function FpaTriggersTab() {
                 : (machinesQ.data ?? []).length === 0 ? 'No active machines available'
                 : 'Select machine…'}</option>
               {(machinesQ.data ?? []).map((m) => (
-                <option key={m.id} value={m.id}>{m.code} — {m.name}</option>
+                <option key={m.id} value={m.id}>{m.code} — {cleanMachineDisplayName(m.name, m.code).name}</option>
               ))}
             </select>
             <span id="fpa-machine-state">
@@ -201,7 +202,7 @@ export default function FpaTriggersTab() {
                 : (partsQ.data ?? []).length === 0 ? 'No parts available (optional)'
                 : 'No specific part'}</option>
               {(partsQ.data ?? []).map((p) => (
-                <option key={p.id} value={p.id}>{p.part_number} — {p.name}</option>
+                <option key={p.id} value={p.id}>{p.part_number} — {cleanPartDisplayName(p.name, p.part_number).name}</option>
               ))}
             </select>
             <span id="fpa-part-state">

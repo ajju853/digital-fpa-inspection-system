@@ -11,6 +11,9 @@ import {
 import type { CursorPage, Inspection, InspectionPhoto } from '../types';
 import { nextReviewOutcome, shouldAutoNextReview, statusBannerClass, statusExplanation } from '../webUi';
 import { allowedReviewActions, ngRemarkMissing, reviewCommentError } from '../validation';
+import {
+  cleanMachineDisplayName, cleanPartDisplayName, formatCheckpointRow, formatRevisionLabel,
+} from '../displayLabels';
 
 // Long unbroken values (barcode payloads, part numbers, remarks, backend
 // reason codes) must wrap inside their card instead of widening the page.
@@ -162,7 +165,7 @@ export default function InspectionDetail() {
         <div style={wrapAnywhere}>
           <Link to={fromReviews ? '/reviews' : '/inspections'} className="back-link"><Icon name="arrowLeft" size={14} /> {fromReviews ? 'Review Queue' : 'Inspections'}</Link>
           <h1 className="mono" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</h1>
-          <p style={wrapAnywhere}>{r.machine?.code} · {r.part?.part_number} <span className="nowrap">Rev {r.part?.revision_code}</span> · by {r.inspector?.full_name}</p>
+          <p style={wrapAnywhere}>{r.machine?.code} · {r.part?.part_number} <span className="nowrap">{formatRevisionLabel(r.part?.revision_code)}</span> · by {r.inspector?.full_name}</p>
         </div>
         <div className="page-head-actions"><StatusPill status={r.status} /></div>
       </div>
@@ -180,8 +183,8 @@ export default function InspectionDetail() {
 
       <div className="card" style={{ marginBottom: 20 }}>
         <div className="meta-grid">
-          <div><div className="k">Machine</div><div className="v mono">{r.machine?.code ?? '—'}</div><div className="small muted" style={wrapAnywhere}>{r.machine?.name}</div></div>
-          <div><div className="k">Part / Revision</div><div className="v mono">{r.part?.part_number ?? '—'} · <span className="nowrap">Rev {r.part?.revision_code ?? '—'}</span></div><div className="small muted" style={wrapAnywhere}>{r.part?.name}</div></div>
+          <div><div className="k">Machine</div><div className="v mono">{r.machine?.code ?? '—'}</div><div className="small muted" style={wrapAnywhere}>{(() => { const d = cleanMachineDisplayName(r.machine?.name, r.machine?.code ?? '—'); return <>{d.name}{d.needsConfirm && <span className="tag" style={{ marginLeft: 8 }}>Name to confirm</span>}</>; })()}</div></div>
+          <div><div className="k">Part / Revision</div><div className="v mono">{r.part?.part_number ?? '—'} · <span className="nowrap">{formatRevisionLabel(r.part?.revision_code)}</span></div><div className="small muted" style={wrapAnywhere}>{(() => { const d = cleanPartDisplayName(r.part?.name); return <>{d.name}{d.isUnapproved && <span className="tag" style={{ marginLeft: 8 }}>Unapproved</span>}</>; })()}</div></div>
           <div><div className="k">Inspector</div><div className="v">{r.inspector?.full_name ?? '—'}</div><div className="small muted" style={wrapAnywhere}>@{r.inspector?.username}</div></div>
           <div><div className="k">Batch / Lot</div><div className="v mono">{r.batch_lot ?? '—'}</div></div>
           <div><div className="k">Checkpoints</div><div className="v num"><span style={{ color: 'var(--ok)' }}>{okCount} OK</span> · <span style={{ color: 'var(--ng)' }}>{ngCount} NG</span> <span className="muted">/ {enabledCps.length}</span></div></div>
@@ -200,12 +203,13 @@ export default function InspectionDetail() {
           </div>
 
           {tab === 'checkpoints' && (enabledCps.length === 0
-            ? <EmptyState icon="template" title="No checkpoints recorded" hint="Checkpoint results appear once the inspector completes the 20-point checklist." />
-            : enabledCps.map((c, i) => (
+            ? <EmptyState icon="template" title="No checkpoints recorded" hint="Checkpoint results appear once the inspector completes the checklist." />
+            : enabledCps.map((c, i) => { const cp = formatCheckpointRow(c.code, c.label); return (
               <div className="mini-row" key={c.id}>
                 <span className="feed-dot muted" style={{ width: 34, height: 34, fontWeight: 800, fontSize: 12.5 }}>{i + 1}</span>
                 <div style={{ ...wrapAnywhere, flex: 1 }}>
-                  <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{c.label ?? c.code} <span className="tag mono" style={wrapAnywhere}>{c.code}</span>
+                  <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{cp.title} <span className="tag mono" style={wrapAnywhere}>{c.code}</span>
+                    {cp.isUnapproved && <span className="tag">Criteria unapproved</span>}
                     {c.is_required && <span className="tag">Required</span>}
                     {c.photo_required && <span className="tag">Photo</span>}</div>
                   <div className="small muted" style={wrapAnywhere}>
@@ -216,7 +220,7 @@ export default function InspectionDetail() {
                 </div>
                 <span style={{ marginLeft: 'auto', flex: '0 0 auto' }}><VerdictPill verdict={c.verdict} /></span>
               </div>
-            )))}
+            ); }))}
 
           {tab === 'barcodes' && (r.barcodes.length === 0
             ? <EmptyState icon="barcode" title="No barcodes recorded" hint="Internal, external and bin-card barcodes will appear here with validation status." />

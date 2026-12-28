@@ -89,10 +89,10 @@ const TITLES: [string, string, string][] = [
   ['/dashboard', 'Quality Dashboard', 'Monitor · Analyse · Ensure quality'],
   ['/reviews', 'Quality Review', 'Decide with full evidence'],
   ['/inspections', 'Inspections', 'First Piece Approval register'],
-  ['/machines', 'Machines', '41 stations · QR identity'],
+  ['/machines', 'Machines', 'Stations · QR identity'],
   ['/parts', 'Parts', 'Part numbers & revisions'],
   ['/golden-samples', 'Golden Samples', 'Master reference photos · visual aid only'],
-  ['/templates', 'Templates & Checkpoints', '20-checkpoint FPA configuration'],
+  ['/templates', 'Templates & Checkpoints', 'FPA checkpoint configuration'],
   ['/grades', 'Surface Grades', 'Grade A / B / C references'],
   ['/reports', 'Reports', 'R1–R10 · Excel & PDF'],
   ['/intelligence', 'Quality Intelligence', 'Repeat defects · Machine health · Handover'],
@@ -141,6 +141,14 @@ function Shell({ children }: { children: ReactNode }) {
   // and closing returns focus to the hamburger so keyboard users are
   // not dropped at the top of the page.
   useEffect(() => { setNavOpen(false); }, [location.pathname]);
+  // Sign-out confirm: lock background scroll while open (same pattern
+  // as Modal / nav drawer / command search); restored on close.
+  useEffect(() => {
+    if (!confirmSignOut) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prevOverflow; };
+  }, [confirmSignOut]);
   useEffect(() => {
     if (!navOpen) return;
     const prevOverflow = document.body.style.overflow;
@@ -338,7 +346,7 @@ export default function App() {
         <Route path="/bulk-import" element={<Shell><Guard allow={(u) => canBulkImport(u)}><BulkImport /></Guard></Shell>} />
         <Route path="/qr-labels" element={<Shell><Guard allow={(u) => canQrLabels(u)}><QrLabels /></Guard></Shell>} />
         <Route path="/gauges" element={<Shell><Guard allow={(u) => canViewGauges(u)}><Gauges /></Guard></Shell>} />
-        <Route path="/notifications" element={<Shell><Notifications /></Shell>} />
+        <Route path="/notifications" element={<Shell><Guard allow={() => true}><Notifications /></Guard></Shell>} />
         <Route path="*" element={<Navigate to={user ? homePath(user) : '/login'} replace />} />
       </Routes>
     </Suspense>

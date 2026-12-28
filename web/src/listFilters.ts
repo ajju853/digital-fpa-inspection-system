@@ -4,6 +4,7 @@
 
 import type { Area, Inspection, Machine, ReportInspectorOption, User } from './types';
 import { ROLE_LABELS } from './permissions';
+import { cleanMachineDisplayName } from './displayLabels';
 
 export interface SelectOption { value: string; label: string; }
 
@@ -13,7 +14,7 @@ export function machineOptions(machines: Machine[]): SelectOption[] {
     .sort((a, b) => a.code.localeCompare(b.code))
     .map((m) => ({
       value: m.id,
-      label: `${m.code} — ${m.name}${m.is_active ? '' : ' (inactive)'}`,
+      label: `${m.code} — ${cleanMachineDisplayName(m.name, m.code).name}${m.is_active ? '' : ' (inactive)'}`,
     }));
 }
 
@@ -87,7 +88,7 @@ export function filterReviewRows(rows: Inspection[], f: ReviewFilters): Inspecti
 export function queueMachineOptions(rows: Inspection[]): SelectOption[] {
   const byId = new Map<string, string>();
   for (const r of rows) {
-    if (r.machine?.id) byId.set(r.machine.id, `${r.machine.code} — ${r.machine.name}`);
+    if (r.machine?.id) byId.set(r.machine.id, `${r.machine.code} — ${cleanMachineDisplayName(r.machine.name, r.machine.code).name}`);
     else if (r.machine_id && !byId.has(r.machine_id)) byId.set(r.machine_id, r.machine_id);
   }
   return [...byId.entries()]

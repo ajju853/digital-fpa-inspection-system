@@ -8,6 +8,7 @@ import { areaOptions, filterReviewRows, queueMachineOptions } from '../listFilte
 import { useReviewCounts } from '../reviewCount';
 import { useAuth } from '../auth';
 import { canReviewInspections } from '../permissions';
+import { formatRevisionLabel } from '../displayLabels';
 
 export default function ReviewQueue() {
   const { user } = useAuth();
@@ -108,7 +109,7 @@ export default function ReviewQueue() {
                     <tr key={r.id} className="clickable" onClick={() => navigate(`/inspections/${r.id}`, { state: { from: '/reviews' } })}>
                       <td className="td-main mono" style={{ minWidth: 220 }}>{inspectionRefLabel({ inspection_number: r.inspection_number, machine_code: r.machine?.code, part_number: r.part?.part_number, status: r.status })}</td>
                       <td className="mono" style={{ fontWeight: 650 }}>{r.machine?.code ?? '—'}</td>
-                      <td className="mono" style={{ minWidth: 200 }}>{r.part?.part_number ?? '—'}{r.part ? <span className="tag">Rev {r.part.revision_code}</span> : null}</td>
+                      <td className="mono" style={{ minWidth: 200 }}>{r.part?.part_number ?? '—'}{r.part ? <span className="tag">{formatRevisionLabel(r.part.revision_code)}</span> : null}</td>
                       <td style={{ minWidth: 150 }} title={r.inspector?.full_name ?? undefined}>{r.inspector?.full_name ?? '—'}</td>
                       <td><StatusPill status={r.status} /></td>
                       <td><span className={`pill ${ageH !== null && ageH > 8 ? 'pill-warn' : 'pill-muted'}`} title="Waiting time">

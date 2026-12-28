@@ -6,6 +6,7 @@ import { canManageParts } from '../permissions';
 import { EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, useToast } from '../ui';
 import type { Page, Part } from '../types';
 import { menuTop } from '../webUi';
+import { cleanPartDisplayName, formatRevisionLabel } from '../displayLabels';
 
 export default function Parts() {
   const { user } = useAuth();
@@ -115,15 +116,15 @@ export default function Parts() {
                 {rows.map((p) => (
                   <tr key={p.id}>
                     <td className="td-main mono">{p.part_number}</td>
-                    <td><div style={{ fontWeight: 600 }} title={p.name}>{p.name}</div>{p.description && <div className="td-sub" title={p.description}>{p.description}</div>}</td>
+                    <td>{(() => { const d = cleanPartDisplayName(p.name, p.part_number); return <div style={{ fontWeight: 600 }} title={d.name}>{d.name}{d.isUnapproved && <span className="tag" style={{ marginLeft: 8 }}>Unapproved</span>}</div>; })()}{p.description && <div className="td-sub" title={p.description}>{p.description}</div>}</td>
                     <td>{p.revisions.length === 0 ? <span className="muted">—</span> : (() => {
                       const sorted = [...p.revisions].sort((a, b) =>
                         Number(b.is_current) - Number(a.is_current) || a.revision_code.localeCompare(b.revision_code));
                       return <>{sorted.slice(0, 4).map((r) => (
                         <span key={r.id} className="tag" style={{ margin: '0 6px 4px 0', ...(r.is_current ? { background: 'var(--ok-bg)', color: 'var(--ok)' } : {}) }}>
-                          Rev {r.revision_code}{r.is_current ? ' · current' : ''}
+                          {formatRevisionLabel(r.revision_code)}{r.is_current ? ' · current' : ''}
                         </span>))}
-                        {sorted.length > 4 && <span className="tag" title={sorted.slice(4).map((r) => `Rev ${r.revision_code}`).join(', ')}>+{sorted.length - 4} more</span>}</>;
+                        {sorted.length > 4 && <span className="tag" title={sorted.slice(4).map((r) => formatRevisionLabel(r.revision_code)).join(', ')}>+{sorted.length - 4} more</span>}</>;
                     })()}</td>
                     <td><span className={`pill ${p.is_active ? 'pill-ok' : 'pill-muted'}`}><><i className="pill-dot" />{p.is_active ? 'Active' : 'Inactive'}</></span></td>
                     {manage && <td><div className="row-actions">

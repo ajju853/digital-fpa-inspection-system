@@ -5,6 +5,7 @@ import { api, qs } from './api';
 import { navGroupsFor } from './permissions';
 import { Icon } from './ui';
 import type { CursorPage, Inspection, Machine, Page, User } from './types';
+import { cleanMachineDisplayName } from './displayLabels';
 
 /* Command search (⌘K / Ctrl+K): permission-filtered page navigation plus
    live inspection + machine lookup through the existing API helpers.
@@ -120,12 +121,15 @@ export default function CommandSearch({ user }: { user: User }) {
         || m.name.toLowerCase().includes(needle)
         || (m.area?.name ?? '').toLowerCase().includes(needle))
       .slice(0, 6)
-      .map((m) => ({
-        key: `mach:${m.id}`, section: 'Machines' as const, icon: 'machine',
-        title: m.code,
-        sub: [m.name, m.area?.name, m.is_active ? 'Active' : 'Inactive'].filter(Boolean).join(' · '),
-        to: '/machines',
-      }));
+      .map((m) => {
+        const d = cleanMachineDisplayName(m.name, m.code);
+        return {
+          key: `mach:${m.id}`, section: 'Machines' as const, icon: 'machine',
+          title: m.code,
+          sub: [d.name, d.needsConfirm ? 'Name to confirm' : null, m.area?.name, m.is_active ? 'Active' : 'Inactive'].filter(Boolean).join(' · '),
+          to: '/machines',
+        };
+      });
     return [...inspections, ...machines, ...pages.slice(0, 5)];
   }, [groups, query, searching, inspQ.data, machQ.data, debounced]);
 

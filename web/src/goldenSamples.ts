@@ -1,5 +1,6 @@
 import type { PartRevision, User } from './types';
 import { canManageGoldenSamples as canManageGolden } from './permissions';
+import { formatRevisionLabel } from './displayLabels';
 
 /**
  * Golden Sample (master reference photo) management.
@@ -62,7 +63,7 @@ export function groupGoldenHistory(samples: GoldenSample[]): { key: string; labe
   return [...groups.entries()]
     .map(([key, rows]) => ({
       key,
-      label: `Part rev ${rows[0].part_revision_code ?? '—'} · ${rows[0].view_label}`,
+      label: `Part ${formatRevisionLabel(rows[0].part_revision_code)} · ${rows[0].view_label}`,
       rows: [...rows].sort((a, b) => b.revision_number - a.revision_number),
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
