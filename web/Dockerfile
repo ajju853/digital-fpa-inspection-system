@@ -2,7 +2,7 @@
 # FPA-QA-012/SEC-FPA-034: exact version tags. Digest pinning procedure:
 # docs/DEPLOYMENT.md (resolve + record digests on a networked machine,
 # then FROM image@sha256:...). Bump deliberately, with lockfile review.
-FROM node:22.14.0-alpine AS build
+FROM node:26.15.1-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 # Fail loudly on lockfile drift: never fall back to npm install,
