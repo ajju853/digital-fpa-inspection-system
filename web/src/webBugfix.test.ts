@@ -12,8 +12,9 @@ import uiSrc from './ui.tsx?raw';
 
 describe('web bug-fix pass', () => {
   it('dashboard charts render immediately, full window (no animation)', () => {
-    // 9 original + 3 stacked daily-bar series (IMP-06 trends redesign)
-    expect(dashboardSrc.match(/isAnimationActive=\{false\}/g)).toHaveLength(12);
+    // 9 original + 3 stacked daily-bar series (IMP-06) + 3 "Other" stack
+    // segments (QA audit 2026-12-28: stacked height must equal Total)
+    expect(dashboardSrc.match(/isAnimationActive=\{false\}/g)).toHaveLength(15);
   });
   it('drawer nav below 1024 with hamburger + backdrop + Escape', () => {
     expect(appSrc).toContain('nav-toggle');

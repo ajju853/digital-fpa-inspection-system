@@ -98,13 +98,13 @@ describe('role journeys with real backend permission sets', () => {
     expect(v).toHaveLength(NAV.length - 1);
   });
 
-  it('Inspector: own inspections + notifications + QI read, nothing else', () => {
+  it('Inspector: own inspections + notifications, nothing else', () => {
     // quality_alerts/machine_health/shift_handover :read are granted to
-    // Inspector by the backend, so QI is intentionally visible; machines,
-    // parts, gauges and TV are hidden by the inspector-only web rule even
-    // though machines:read/parts:read/gauges:read are granted (mobile use).
+    // Inspector by the backend (mobile repeat-defect warning), but QI is
+    // hidden by the inspector-only web rule (RBAC audit 2026-12-28), like
+    // machines, parts, gauges and TV.
     expect(visible(INSPECTOR)).toEqual(
-      ['/inspections', '/intelligence', '/notifications']);
+      ['/inspections', '/notifications']);
     expect(homePath(INSPECTOR)).toBe('/inspections');
     expect(navGroupsFor(INSPECTOR).map((g) => g.label)).toEqual(['Operations']);
   });

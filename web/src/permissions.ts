@@ -100,10 +100,14 @@ export function canViewGauges(user: User | null): boolean {
 }
 
 /** Quality Intelligence visibility — same rule for nav and route guard.
- * Backend requires quality_alerts:read (all roles have it); dashboard:read
- * is accepted too so QE/QM/Admin nav never disappears if permissions lag. */
+ * Inspector-only accounts are excluded (role matrix: QI is QE/QM/Admin;
+ * inspectors keep quality_alerts:read on the API only for the
+ * repeat-defect warning during inspection creation, like Machines/Parts
+ * read). dashboard:read is accepted too so QE/QM/Admin nav never
+ * disappears if permissions lag. */
 export function canViewIntelligence(user: User | null): boolean {
-  return canAny(user, ['quality_alerts:read', 'machine_health:read', 'shift_handover:read', 'dashboard:read']);
+  return !isInspectorOnly(user)
+    && canAny(user, ['quality_alerts:read', 'machine_health:read', 'shift_handover:read', 'dashboard:read']);
 }
 
 /** Golden Samples visibility — QE/QM manage master photos (backend enforces

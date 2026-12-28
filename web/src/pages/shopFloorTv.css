@@ -143,14 +143,18 @@
 .tv-area-icon{display:inline-flex;align-items:center;justify-content:center;
   width:3.6vh;height:3.6vh;border-radius:1vh;flex:0 0 auto;color:#D8FF00;
   background:rgba(216,255,0,.08);border:1px solid rgba(216,255,0,.28)}
-.tv-area h2{font-size:clamp(15px,2.15vh,28px);font-weight:850;
+/* Width cap too: at narrow-but-tall sizes (e.g. 1024x768) the vh size
+   ellipsised "FIREWALL INSPECTION" to "FIREWALL INSPECTIO…". The vw cap
+   only bites below ~1280px wide; wall-TV sizes are unchanged. */
+.tv-area h2{font-size:min(clamp(15px,2.15vh,28px),1.25vw);font-weight:850;
   letter-spacing:.05em;text-transform:uppercase;white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis}
+  overflow:hidden;text-overflow:ellipsis;min-width:0}
 .tv-area-meta{padding:.3vh .6vw;border-radius:.7vh;flex:0 0 auto;
   background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.09);
   font-size:clamp(10px,1.32vh,17px);font-weight:750;letter-spacing:.09em;
   text-transform:uppercase;color:#9AA39A;white-space:nowrap}
-.tv-area-pills{margin-left:auto;display:flex;gap:.45vw;flex:0 0 auto}
+.tv-area-pills{margin-left:auto;display:flex;gap:.45vw;flex:0 1 auto;
+  flex-wrap:wrap;justify-content:flex-end}
 .tv-pill{display:inline-flex;align-items:center;gap:.4vw;
   padding:.42vh .75vw;border-radius:999px;
   font-size:clamp(10px,1.42vh,18px);font-weight:750;white-space:nowrap;
@@ -316,7 +320,9 @@
   .tv-areas,.tv-areas-row{flex:none;flex-direction:column}
   .tv-area{flex:none;padding:12px}
   .tv-area-head{flex-wrap:wrap}
-  .tv-area-pills{margin-left:0;flex-wrap:wrap}
+  /* Stacked layout: full-width panels, so the vw cap no longer applies. */
+  .tv-area h2{font-size:clamp(15px,2.15vh,28px)}
+  .tv-area-pills{margin-left:0;flex-wrap:wrap;justify-content:flex-start}
   .tv-grid{flex:none;
     grid-template-columns:repeat(auto-fill,minmax(104px,1fr))!important;
     grid-auto-rows:minmax(72px,auto);gap:8px}
