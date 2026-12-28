@@ -1,15 +1,14 @@
 """Gauge Calibration Tracker routes.
 
 RBAC (backend-enforced; UI hiding is only clarity):
-- gauges:read   — list / detail / scan-lookup / calibration history /
-                  certificate download. Granted to every role so an
-                  inspector can select a gauge and see its status.
+- gauges:read   — list / detail / scan-lookup. Granted to every role
+                  so an inspector can select a gauge and see its status
+                  operationally (matrix Gauges No = no management page).
 - gauges:manage — register / edit / deactivate gauges, calibration
-                  renewals, certificate uploads, expiry reminders,
-                  expired + upcoming reports, usage history.
-                  Quality Manager + Administrator only (permissions.py);
-                  inspectors and Quality Engineers cannot create/edit
-                  gauges, and nobody has an expired-gauge bypass.
+                  renewals + history, certificate upload/download,
+                  expiry reminders, expired + upcoming reports, usage
+                  history. QE + QM + Administrator (matrix Gauges
+                  No/Yes/Yes/Yes); nobody has an expired-gauge bypass.
 
 Calibration dates / certificate numbers change ONLY through
 POST /gauges/{id}/calibrations (append-only history); PATCH rejects
@@ -473,7 +472,7 @@ def deactivate_gauge(gauge_id: uuid.UUID,
 @router.get("/gauges/{gauge_id}/calibrations", response_model=list[dict])
 def list_calibrations(gauge_id: uuid.UUID,
                       user: models.User = Depends(
-                          require_permission("gauges:read")),
+                          require_permission("gauges:manage")),
                       db: Session = Depends(get_db)):
     gauge = _get_gauge(db, gauge_id)
     rows = (db.query(GaugeCalibrationRecord).filter_by(gauge_id=gauge.id)
@@ -606,7 +605,7 @@ def upload_certificate(gauge_id: uuid.UUID, record_id: uuid.UUID,
                                             "format": "binary"}}}}})
 def download_certificate(gauge_id: uuid.UUID, record_id: uuid.UUID,
                          user: models.User = Depends(
-                             require_permission("gauges:read")),
+                             require_permission("gauges:manage")),
                          db: Session = Depends(get_db)):
     record = _get_record(db, gauge_id, record_id)
     if not record.certificate_object_key:

@@ -30,7 +30,7 @@ from . import models
 from .config import Settings
 from .permissions import PERMISSIONS, ROLES
 from .security import hash_password
-from .services import is_placeholder_label
+from .services import audit, is_placeholder_label
 
 logger = logging.getLogger(__name__)
 
@@ -99,16 +99,30 @@ def seed(db: Session, demo_users: bool | None = None,
     roles = {}
     for code, (name, perm_codes) in ROLES.items():
         r = db.query(models.Role).filter_by(code=code).first()
-        if not r:
+        created_role = r is None
+        if created_role:
             r = models.Role(code=code, name=name, is_system=True)
             db.add(r)
             db.flush()
-        # Additive only: grant any seeded permission the role is missing
-        # (e.g. gauges:* on an existing DB), never remove one here.
+        # Exact reconciliation for system roles: the seeded matrix is
+        # authoritative, so stale grants left by an older seed (e.g.
+        # Administrator's former all-permissions, Inspector reports:read)
+        # are revoked, not just missing grants added. Custom roles are
+        # never touched. Changes to an existing role are audit-logged.
+        r.is_system = True
         have = {p.code for p in r.permissions}
-        for c in perm_codes:
-            if c not in have:
-                r.permissions.append(perms[c])
+        want = set(perm_codes)
+        if have != want:
+            r.permissions = [perms[c] for c in perm_codes]
+            if not created_role:
+                logger.warning(
+                    "Seed reconcile: role %s permissions %s -> %s",
+                    code, sorted(have), sorted(want))
+                audit(db, None, "ROLE_PERMISSIONS_RECONCILED", "role", r.id,
+                      before={"role": code, "permissions": sorted(have)},
+                      after={"role": code, "permissions": sorted(want),
+                             "granted": sorted(want - have),
+                             "revoked": sorted(have - want)})
         roles[code] = r
 
     areas = {}

@@ -245,9 +245,9 @@ def test_surge_detection_with_configured_thresholds(client, tokens):
                                 "severity_thresholds", "escalation_hours",
                                 "surge_multiplier", "surge_min_count",
                                 "area_detection_enabled", "responsible_role")}
-    # QE cannot configure.
+    # Admin is QI view-only and cannot configure (QE/QM configure).
     r = client.put("/api/v1/intelligence/alert-config",
-                   headers=auth(tokens, "qe01"), json=body)
+                   headers=auth(tokens, "admin"), json=body)
     assert r.status_code == 403, r.text
     body.update({"min_repeat_count": 5, "surge_min_count": 3,
                  "surge_multiplier": 2.0, "note": "test surge config"})
@@ -341,7 +341,7 @@ def test_machine_health_insufficient_data_never_healthy(client, tokens):
     seed_ng("MLD-21", "CP-16", 1, status="APPROVED")
     machine_id = _machine_id(client, tokens, "MLD-21")
     r = client.get(f"/api/v1/intelligence/machine-health/{machine_id}?period_type=DAILY",
-                   headers=auth(tokens, "inspector01"))
+                   headers=auth(tokens, "qe01"))
     assert r.status_code == 200, r.text
     data = r.json()
     assert data["score"] is None
@@ -379,7 +379,7 @@ def test_health_config_versioned_and_validated(client, tokens):
                    headers=auth(tokens, "qm01"), json=bad)
     assert r.status_code == 422, r.text  # weights must sum to 1.0
     r = client.put("/api/v1/intelligence/health-config",
-                   headers=auth(tokens, "qe01"),
+                   headers=auth(tokens, "admin"),
                    json={"weights": cfg["weights"], "bands": cfg["bands"],
                          "min_inspections": 5})
     assert r.status_code == 403, r.text
@@ -507,12 +507,19 @@ def test_intelligence_rbac_and_auth(client, tokens):
     r = client.post("/api/v1/intelligence/alerts/run-detection",
                     headers=auth(tokens, "inspector01"))
     assert r.status_code == 403, r.text
+    # Matrix QI No for Inspector: no hub/alerts/defect-history (the
+    # operational repeat-defect warning is a separate permission).
     r = client.get("/api/v1/intelligence/alerts",
                    headers=auth(tokens, "inspector01"))
-    assert r.status_code == 200, r.text  # inspector read access (mobile)
+    assert r.status_code == 403, r.text
     r = client.get("/api/v1/intelligence/defect-history?checkpoint_code=CP-04",
                    headers=auth(tokens, "inspector01"))
-    assert r.status_code == 200 and len(r.json()) >= 5, r.text
+    assert r.status_code == 403, r.text
+    # Admin QI View: reads allowed, manage/configure denied.
+    assert client.get("/api/v1/intelligence/alerts",
+                      headers=auth(tokens, "admin")).status_code == 200
+    assert client.post("/api/v1/intelligence/alerts/run-detection",
+                       headers=auth(tokens, "admin")).status_code == 403
 
 
 def test_ng_result_with_unset_verdict_still_detected(client, tokens):

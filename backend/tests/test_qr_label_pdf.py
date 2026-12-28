@@ -50,7 +50,7 @@ def test_bulk_labels_pdf_contains_qr_graphic_per_label():
 def test_qr_label_endpoint_pdf_contains_qr_graphic(client, tokens):
     areas = client.get("/api/v1/production-areas",
                        headers=auth(tokens, "qm01")).json()
-    created = client.post("/api/v1/machines", headers=auth(tokens, "qm01"),
+    created = client.post("/api/v1/machines", headers=auth(tokens, "admin"),
                           json={"area_id": areas[0]["id"],
                                 "code": f"QRL-{uuid.uuid4().hex[:8]}",
                                 "name": "QR Label Regression Machine"})
@@ -58,8 +58,11 @@ def test_qr_label_endpoint_pdf_contains_qr_graphic(client, tokens):
     machine = created.json()
     assert machine["qr_payload"]
 
+    # QR matrix No/No/View/Yes: QM may view QR data, not generate labels.
+    assert client.get(f"/api/v1/machines/{machine['id']}/qr-label.pdf",
+                      headers=auth(tokens, "qm01")).status_code == 403
     label = client.get(f"/api/v1/machines/{machine['id']}/qr-label.pdf",
-                       headers=auth(tokens, "qm01"))
+                       headers=auth(tokens, "admin"))
     assert label.status_code == 200, label.text
     assert label.content.startswith(b"%PDF")
     assert machine["qr_payload"].encode() in label.content

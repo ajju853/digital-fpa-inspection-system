@@ -13,7 +13,7 @@ from tests.conftest import auth
 
 def _draft(client, tokens):
     part = client.post(
-        "/api/v1/parts", headers=auth(tokens, "qm01"),
+        "/api/v1/parts", headers=auth(tokens, "admin"),
         json={"part_number": f"PN-{uuid.uuid4().hex[:8]}",
               "name": "Clear Test Bracket", "revision_code": "A"})
     assert part.status_code == 201, part.text

@@ -248,7 +248,7 @@ def test_commit_mismatch_unknown_and_preview_permissions(client, tokens):
     # Unknown job id.
     assert commit(client, tokens, "machines",
                   str(uuid.uuid4())).status_code == 404
-    # Inspector cannot preview any entity; QE cannot preview machines.
+    # Inspector/QE cannot preview any entity (bulk No/No/View/Yes).
     for entity, headers in (("machines", MACHINE_HEADERS),
                             ("parts", PART_HEADERS),
                             ("checkpoints", CHECKPOINT_HEADERS)):
@@ -274,12 +274,21 @@ def test_idempotency_cross_user_and_mode(client, tokens):
     # Same uploader, same file, different mode: still 409.
     assert preview(client, tokens, "machines", content,
                    mode="create_or_update").status_code == 409
-    # Another uploader may preview the same file, but create_only commit
-    # creates nothing (row is existing) -- no duplicate machine.
-    job2 = preview(client, tokens, "machines", content, who="qm01")
+    # Another uploader (bulk is Admin-only, so a second Administrator)
+    # may preview the same file, but create_only commit creates
+    # nothing (row is existing) -- no duplicate machine. QM is
+    # bulk View-only and cannot preview at all.
+    assert preview(client, tokens, "machines", content,
+                   who="qm01").status_code == 403
+    from tests.conftest import login
+    client.post("/api/v1/users", headers=auth(tokens, "admin"), json={
+        "username": "admin2", "full_name": "Second Administrator",
+        "password": "TempPass@123", "roles": ["ADMINISTRATOR"]})
+    tokens["admin2"] = login(client, "admin2", "TempPass@123")
+    job2 = preview(client, tokens, "machines", content, who="admin2")
     assert job2.status_code == 200, job2.text
     assert job2.json()["counts"]["existing"] == 1
-    r = commit(client, tokens, "machines", job2.json()["job_id"], who="qm01")
+    r = commit(client, tokens, "machines", job2.json()["job_id"], who="admin2")
     assert r.status_code == 200, r.text
     assert r.json()["summary"]["created"] == 0
     assert r.json()["summary"]["skipped"] == 1

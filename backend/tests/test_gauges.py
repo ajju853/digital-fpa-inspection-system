@@ -42,21 +42,21 @@ def _make_gauge(client, tokens, *, due_offset=180, cal_offset=-30,
 
 def _gauge_inspection(client, tokens):
     """Inspection whose CP-01 is a NUMERIC, gauge-required checkpoint
-    (approved type Micrometer, required range 0–25 mm) via QE config."""
+    (approved type Micrometer, required range 0–25 mm) via QM config."""
     suffix = _suffix()
-    part = client.post("/api/v1/parts", headers=auth(tokens, "qm01"), json={
+    part = client.post("/api/v1/parts", headers=auth(tokens, "admin"), json={
         "part_number": f"GAUGE-{suffix}", "name": "Gauge Part",
         "revision_code": "A"})
     assert part.status_code == 201, part.text
     part = part.json()
     template = client.post("/api/v1/inspection-templates",
-                           headers=auth(tokens, "qe01"), json={
+                           headers=auth(tokens, "qm01"), json={
                                "code": f"GAUGE-TPL-{suffix}",
                                "name": "Gauge template",
                                "part_id": part["id"]}).json()
     version = client.post(
         f"/api/v1/inspection-templates/{template['id']}/versions",
-        headers=auth(tokens, "qe01")).json()
+        headers=auth(tokens, "qm01")).json()
     checkpoints = client.get("/api/v1/checkpoints",
                              headers=auth(tokens, "qe01")).json()
     items = []
@@ -74,7 +74,7 @@ def _gauge_inspection(client, tokens):
                            "gauge_range": {"min": 0, "max": 25, "unit": "mm"}}})
         items.append(item)
     bulk = client.put(f"/api/v1/template-versions/{version['id']}/checkpoints",
-                      headers=auth(tokens, "qe01"), json={"checkpoints": items})
+                      headers=auth(tokens, "qm01"), json={"checkpoints": items})
     assert bulk.status_code == 200, bulk.text
     published = client.post(f"/api/v1/template-versions/{version['id']}/publish",
                             headers=auth(tokens, "qm01"))
@@ -99,37 +99,44 @@ def _put_cp01(client, tokens, insp, cp01, version, **extra):
 
 
 # ---------------- RBAC ----------------
-def test_gauge_rbac_inspector_and_qe_cannot_manage(client, tokens):
+def test_gauge_rbac_inspector_cannot_manage_qe_can(client, tokens):
+    # Matrix Gauges No/Yes/Yes/Yes: Inspector operational read/select
+    # only; QE/QM/Admin manage.
     gauge = _make_gauge(client, tokens)
     body = {"code": f"G-{_suffix()}", "name": "Nope", "gauge_type": "Micrometer"}
-    for who in ("inspector01", "qe01"):
-        assert client.post("/api/v1/gauges", headers=auth(tokens, who),
-                           json=body).status_code == 403
-        assert client.patch(f"/api/v1/gauges/{gauge['id']}",
-                            headers=auth(tokens, who),
-                            json={"name": "Hacked"}).status_code == 403
-        assert client.post(f"/api/v1/gauges/{gauge['id']}/calibrations",
-                           headers=auth(tokens, who), json={
-                               "certificate_number": "X",
-                               "calibration_date": TODAY.isoformat(),
-                               "due_date": (TODAY + timedelta(days=365)).isoformat(),
-                           }).status_code == 403
-        assert client.delete(f"/api/v1/gauges/{gauge['id']}",
-                             headers=auth(tokens, who)).status_code == 403
-        # QM/Admin reports + usage history are not for inspectors/QE.
-        assert client.get("/api/v1/gauges/expired",
-                          headers=auth(tokens, who)).status_code == 403
-        assert client.get("/api/v1/gauges/upcoming?within_days=30",
-                          headers=auth(tokens, who)).status_code == 403
-        assert client.get(f"/api/v1/gauges/{gauge['id']}/usage",
-                          headers=auth(tokens, who)).status_code == 403
-        # ...but read/select is allowed so they can pick a valid gauge.
-        assert client.get("/api/v1/gauges",
-                          headers=auth(tokens, who)).status_code == 200
-        assert client.get(f"/api/v1/gauges/lookup?code={gauge['code']}",
-                          headers=auth(tokens, who)).status_code == 200
+    who = "inspector01"
+    assert client.post("/api/v1/gauges", headers=auth(tokens, who),
+                       json=body).status_code == 403
+    assert client.patch(f"/api/v1/gauges/{gauge['id']}",
+                        headers=auth(tokens, who),
+                        json={"name": "Hacked"}).status_code == 403
+    assert client.post(f"/api/v1/gauges/{gauge['id']}/calibrations",
+                       headers=auth(tokens, who), json={
+                           "certificate_number": "X",
+                           "calibration_date": TODAY.isoformat(),
+                           "due_date": (TODAY + timedelta(days=365)).isoformat(),
+                       }).status_code == 403
+    assert client.delete(f"/api/v1/gauges/{gauge['id']}",
+                         headers=auth(tokens, who)).status_code == 403
+    assert client.get("/api/v1/gauges/expired",
+                      headers=auth(tokens, who)).status_code == 403
+    assert client.get("/api/v1/gauges/upcoming?within_days=30",
+                      headers=auth(tokens, who)).status_code == 403
+    assert client.get(f"/api/v1/gauges/{gauge['id']}/usage",
+                      headers=auth(tokens, who)).status_code == 403
+    assert client.get(f"/api/v1/gauges/{gauge['id']}/calibrations",
+                      headers=auth(tokens, who)).status_code == 403
+    # ...but read/select is allowed so they can pick a valid gauge.
+    assert client.get("/api/v1/gauges",
+                      headers=auth(tokens, who)).status_code == 200
+    assert client.get(f"/api/v1/gauges/lookup?code={gauge['code']}",
+                      headers=auth(tokens, who)).status_code == 200
     assert client.get("/api/v1/gauges").status_code == 401
-    # Administrator can register gauges too.
+    # QE manages gauges now (matrix Yes), as does Administrator.
+    qe_gauge = _make_gauge(client, tokens, who="qe01")
+    assert qe_gauge["calibration_status"] == "VALID"
+    assert client.get("/api/v1/gauges/expired",
+                      headers=auth(tokens, "qe01")).status_code == 200
     admin_gauge = _make_gauge(client, tokens, who="admin")
     assert admin_gauge["calibration_status"] == "VALID"
     # Lookup also resolves by serial number (scan value); unknown -> 404.
@@ -308,7 +315,7 @@ def test_renewal_restores_validity_and_preserves_history(client, tokens):
     assert r.status_code == 200, r.text
     # History: both records, newest first, old record untouched.
     history = client.get(f"/api/v1/gauges/{gauge['id']}/calibrations",
-                         headers=auth(tokens, "inspector01")).json()
+                         headers=auth(tokens, "qe01")).json()
     assert len(history) == 2
     assert history[0]["certificate_number"] == renewal.json()["certificate_number"]
     assert history[1]["certificate_number"] == gauge["certificate_number"]
@@ -491,7 +498,10 @@ def test_certificate_upload_validation_and_download(client, tokens):
     assert cert["content_type"] == "application/pdf"
     assert cert["size_bytes"] == len(pdf)
     assert cert["sha256"]
-    download = client.get(url, headers=auth(tokens, "inspector01"))
+    # Certificate download is gauges:manage (QE/QM/Admin); the
+    # inspector's operational select does not include certificates.
+    assert client.get(url, headers=auth(tokens, "inspector01")).status_code == 403
+    download = client.get(url, headers=auth(tokens, "qe01"))
     assert download.status_code == 200
     assert download.content == pdf
     assert "attachment" in download.headers["content-disposition"]

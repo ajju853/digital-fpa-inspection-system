@@ -64,6 +64,9 @@ PUBLIC_ROUTES = {
     # Password reset (FPA-QA-016): token-possession / generic response.
     ("POST", "/api/v1/auth/forgot-password"),
     ("POST", "/api/v1/auth/reset-password"),
+    # Factory TV wallboard (Ajju explicit): no-login, allowlist-
+    # sanitized machine/status/counts only — zero PII/identifiers.
+    ("GET", "/api/v1/dashboard/shop-floor/public"),
 }
 HTTP_METHODS = ("get", "post", "put", "patch", "delete")
 DUMMY = "00000000-0000-0000-0000-000000000001"
@@ -490,14 +493,14 @@ def make_area_id(client, tokens):
 
 
 def make_machine(client, tokens):
-    r = client.post("/api/v1/machines", headers=auth(tokens, "qm01"), json={
+    r = client.post("/api/v1/machines", headers=auth(tokens, "admin"), json={
         "area_id": make_area_id(client, tokens), "code": uniq("CTM")[:32],
         "name": "Contract Test Machine"})
     return assert_ok(r, 201).json()
 
 
 def make_part(client, tokens):
-    r = client.post("/api/v1/parts", headers=auth(tokens, "qm01"), json={
+    r = client.post("/api/v1/parts", headers=auth(tokens, "admin"), json={
         "part_number": uniq("PN"), "name": "Contract Test Part",
         "revision_code": "A"})
     return assert_ok(r, 201).json()
@@ -675,22 +678,16 @@ FORBIDDEN_CASES = [
     ("PUT", "/api/v1/template-versions/{version_id}/checkpoints", "inspector01"),
     ("POST", "/api/v1/template-versions/{version_id}/publish", "qe01"),
     ("POST", "/api/v1/template-versions/{version_id}/retire", "qe01"),
-    ("GET", "/api/v1/checkpoints", "inspector01"),
     ("PATCH", "/api/v1/surface-grades/{grade_id}", "inspector01"),
     ("POST", "/api/v1/surface-grades/{grade_id}/reference-photos", "inspector01"),
     ("DELETE", "/api/v1/surface-grades/{grade_id}/reference-photos/{photo_id}",
      "inspector01"),
     ("POST", "/api/v1/inspections/barcode-lookup", "inspector01"),
     ("POST", "/api/v1/inspections/{inspection_id}/reviews", "inspector01"),
-    # Separation of duties: Administrator has every permission EXCEPT review.
+    # Separation of duties: Administrator has NO quality review/create.
     ("POST", "/api/v1/inspections/{inspection_id}/reviews", "admin"),
     ("POST", "/api/v1/inspections/{inspection_id}/close", "admin"),
     ("GET", "/api/v1/reviews/queue", "inspector01"),
-    ("GET", "/api/v1/dashboard/summary", "inspector01"),
-    ("GET", "/api/v1/dashboard/ng-pareto", "inspector01"),
-    ("GET", "/api/v1/dashboard/aging", "inspector01"),
-    ("GET", "/api/v1/audit-logs", "qe01"),
-    ("GET", "/api/v1/audit-logs/verify-chain", "qe01"),
     ("GET", "/api/v1/audit-logs/verify-chain", "inspector01"),
     ("GET", "/api/v1/settings", "qe01"),
     ("PATCH", "/api/v1/settings/{key}", "qm01"),  # QM: settings:read only
@@ -719,21 +716,21 @@ VALIDATION_CASES = [
      {"username": "ab", "full_name": "X", "password": "short"}, None),
     ("PATCH", "/api/v1/users/{user_id}", "admin", {"is_active": "not-a-bool"}, None),
     ("POST", "/api/v1/users/{user_id}/roles", "admin", {"roles": "INSPECTOR"}, None),
-    ("POST", "/api/v1/machines", "qm01", {"code": "X"}, None),
-    ("PATCH", "/api/v1/machines/{machine_id}", "qm01", {"is_active": 1.5}, None),
+    ("POST", "/api/v1/machines", "admin", {"code": "X"}, None),
+    ("PATCH", "/api/v1/machines/{machine_id}", "admin", {"is_active": 1.5}, None),
     ("POST", "/api/v1/machines/qr/validate", "inspector01", {}, None),
     ("POST", "/api/v1/machines/qr/validate", "inspector01",
      {"qr_payload": "not-a-qr"}, None),
-    ("POST", "/api/v1/parts", "qm01", {"part_number": "X"}, None),
-    ("PATCH", "/api/v1/parts/{part_id}", "qm01", {"is_active": "maybe"}, None),
-    ("POST", "/api/v1/parts/{part_id}/revisions", "qm01", {}, None),
-    ("POST", "/api/v1/inspection-templates", "qe01", {"code": "X"}, None),
-    ("PATCH", "/api/v1/template-versions/{version_id}", "qe01",
+    ("POST", "/api/v1/parts", "admin", {"part_number": "X"}, None),
+    ("PATCH", "/api/v1/parts/{part_id}", "admin", {"is_active": "maybe"}, None),
+    ("POST", "/api/v1/parts/{part_id}/revisions", "admin", {}, None),
+    ("POST", "/api/v1/inspection-templates", "qm01", {"code": "X"}, None),
+    ("PATCH", "/api/v1/template-versions/{version_id}", "qm01",
      {"rule_set": "not-a-dict"}, None),
-    ("PUT", "/api/v1/template-versions/{version_id}/checkpoints", "qe01",
+    ("PUT", "/api/v1/template-versions/{version_id}/checkpoints", "qm01",
      {"checkpoints": [{"checkpoint_id": "not-a-uuid", "label": "x",
                        "sort_order": 1}]}, None),
-    ("PATCH", "/api/v1/surface-grades/{grade_id}", "qe01",
+    ("PATCH", "/api/v1/surface-grades/{grade_id}", "qm01",
      {"is_active": "perhaps"}, None),
     ("POST", "/api/v1/inspections", "inspector01",
      {"machine_id": "not-a-uuid", "part_revision_id": DUMMY}, None),
@@ -793,19 +790,19 @@ NOT_FOUND_CASES = [
     ("POST", "/api/v1/users/{user_id}/roles", "admin"),
     ("POST", "/api/v1/users/{user_id}/deactivate", "admin"),
     ("GET", "/api/v1/machines/{machine_id}", "inspector01"),
-    ("PATCH", "/api/v1/machines/{machine_id}", "qm01"),
-    ("DELETE", "/api/v1/machines/{machine_id}", "qm01"),
-    ("POST", "/api/v1/machines/{machine_id}/qr-codes", "qm01"),
-    ("GET", "/api/v1/machines/{machine_id}/qr-label.pdf", "qm01"),
-    ("PATCH", "/api/v1/parts/{part_id}", "qm01"),
-    ("POST", "/api/v1/parts/{part_id}/revisions", "qm01"),
-    ("POST", "/api/v1/inspection-templates/{template_id}/versions", "qe01"),
+    ("PATCH", "/api/v1/machines/{machine_id}", "admin"),
+    ("DELETE", "/api/v1/machines/{machine_id}", "admin"),
+    ("POST", "/api/v1/machines/{machine_id}/qr-codes", "admin"),
+    ("GET", "/api/v1/machines/{machine_id}/qr-label.pdf", "admin"),
+    ("PATCH", "/api/v1/parts/{part_id}", "admin"),
+    ("POST", "/api/v1/parts/{part_id}/revisions", "admin"),
+    ("POST", "/api/v1/inspection-templates/{template_id}/versions", "qm01"),
     ("GET", "/api/v1/template-versions/{version_id}", "qe01"),
-    ("PATCH", "/api/v1/template-versions/{version_id}", "qe01"),
-    ("PUT", "/api/v1/template-versions/{version_id}/checkpoints", "qe01"),
+    ("PATCH", "/api/v1/template-versions/{version_id}", "qm01"),
+    ("PUT", "/api/v1/template-versions/{version_id}/checkpoints", "qm01"),
     ("POST", "/api/v1/template-versions/{version_id}/publish", "qm01"),
     ("POST", "/api/v1/template-versions/{version_id}/retire", "qm01"),
-    ("PATCH", "/api/v1/surface-grades/{grade_id}", "qe01"),
+    ("PATCH", "/api/v1/surface-grades/{grade_id}", "qm01"),
     ("GET", "/api/v1/inspections/{inspection_id}", "qe01"),
     ("PATCH", "/api/v1/inspections/{inspection_id}", "inspector01"),
     ("DELETE", "/api/v1/inspections/{inspection_id}", "inspector01"),
@@ -1101,7 +1098,7 @@ def test_machines_crud_and_qr_label_shape(client, tokens):
     assert fetched["id"] == created["id"]
 
     patched = assert_ok(client.patch(
-        f"/api/v1/machines/{created['id']}", headers=auth(tokens, "qm01"),
+        f"/api/v1/machines/{created['id']}", headers=auth(tokens, "admin"),
         json={"name": "Contract Machine Renamed"})).json()
     assert_machine_out(patched, "PATCH /machines/{id}")
     assert patched["name"] == "Contract Machine Renamed"
@@ -1109,20 +1106,20 @@ def test_machines_crud_and_qr_label_shape(client, tokens):
 
     replaced = assert_ok(client.post(
         f"/api/v1/machines/{created['id']}/qr-codes",
-        headers=auth(tokens, "qm01"))).json()
+        headers=auth(tokens, "admin"))).json()
     assert_machine_out(replaced, "POST /machines/{id}/qr-codes")
     assert replaced["qr_payload"] != created["qr_payload"]
 
     label = assert_ok(client.get(
         f"/api/v1/machines/{created['id']}/qr-label.pdf",
-        headers=auth(tokens, "qm01")))
+        headers=auth(tokens, "admin")))
     assert label.headers["content-type"].startswith("application/pdf")
     assert label.content.startswith(b"%PDF")
     assert "attachment" in label.headers.get("content-disposition", "")
     assert ".pdf" in label.headers["content-disposition"]
 
     deleted = assert_ok(client.delete(f"/api/v1/machines/{created['id']}",
-                                      headers=auth(tokens, "qm01"))).json()
+                                      headers=auth(tokens, "admin"))).json()
     assert_machine_out(deleted, "machine soft-delete")
     assert deleted["message"]
     # Soft-deleted machine no longer readable.
@@ -1169,10 +1166,10 @@ def test_qr_revoke_success_via_public_api(client, tokens):
     assert machine["qr_id"], "machine response must expose qr_id"
     resp = client.post(
         f"/api/v1/machines/{machine['id']}/qr-codes/{machine['qr_id']}/revoke",
-        headers=auth(tokens, "qm01"))
+        headers=auth(tokens, "admin"))
     assert_message(resp)
     after = assert_ok(client.get(f"/api/v1/machines/{machine['id']}",
-                                 headers=auth(tokens, "qm01"))).json()
+                                 headers=auth(tokens, "admin"))).json()
     assert after["qr_payload"] is None and after["qr_id"] is None
     # Revoked label no longer validates.
     assert_error(client.post("/api/v1/machines/qr/validate",
@@ -1183,13 +1180,13 @@ def test_qr_revoke_success_via_public_api(client, tokens):
     public_token = machine2["qr_payload"].split(":")[1]
     resp = client.post(
         f"/api/v1/machines/{machine2['id']}/qr-codes/{public_token}/revoke",
-        headers=auth(tokens, "qm01"))
+        headers=auth(tokens, "admin"))
     assert_message(resp)
     # Cleanup: revoked-QR machines must not leak into sync reference-data
     # (which asserts every synced machine carries a QR payload).
     for m in (machine, machine2):
         deleted = assert_ok(client.delete(f"/api/v1/machines/{m['id']}",
-                                          headers=auth(tokens, "qm01"))).json()
+                                          headers=auth(tokens, "admin"))).json()
         assert_machine_out(deleted, "machine soft-delete")
         assert deleted["message"]
 
@@ -1213,13 +1210,13 @@ def test_parts_crud_shape(client, tokens):
         assert_part_out(p, "parts[]")
 
     patched = assert_ok(client.patch(
-        f"/api/v1/parts/{created['id']}", headers=auth(tokens, "qm01"),
+        f"/api/v1/parts/{created['id']}", headers=auth(tokens, "admin"),
         json={"name": "Contract Part Renamed"})).json()
     assert_part_out(patched, "PATCH /parts/{id}")
     assert patched["name"] == "Contract Part Renamed"
 
     revised = assert_ok(client.post(
-        f"/api/v1/parts/{created['id']}/revisions", headers=auth(tokens, "qm01"),
+        f"/api/v1/parts/{created['id']}/revisions", headers=auth(tokens, "admin"),
         json={"revision_code": "B", "make_current": True}), 201).json()
     assert_part_out(revised, "POST /parts/{id}/revisions")
     current = [r for r in revised["revisions"] if r["is_current"]]
@@ -1238,7 +1235,7 @@ def test_parts_crud_shape(client, tokens):
 @contract_case("GET", "/api/v1/checkpoints")
 def test_templates_checkpoints_shape(client, tokens):
     templates = assert_ok(client.get("/api/v1/inspection-templates",
-                                     headers=auth(tokens, "qe01"))).json()
+                                     headers=auth(tokens, "qm01"))).json()
     assert isinstance(templates, list) and templates
     for t in templates:
         assert_template_out(t, "templates[]")
@@ -1247,7 +1244,7 @@ def test_templates_checkpoints_shape(client, tokens):
     assert len(global_tpl["published_version"]["checkpoints"]) == 20
 
     checkpoints = assert_ok(client.get("/api/v1/checkpoints",
-                                       headers=auth(tokens, "qe01"))).json()
+                                       headers=auth(tokens, "qm01"))).json()
     assert isinstance(checkpoints, list) and len(checkpoints) == 20
     for cp in checkpoints:
         assert_keys(cp, {"id", "code", "is_active"}, "checkpoint")
@@ -1259,7 +1256,7 @@ def test_templates_checkpoints_shape(client, tokens):
     # hijack the global template resolution for other tests.
     part = make_part(client, tokens)
     created = assert_ok(client.post(
-        "/api/v1/inspection-templates", headers=auth(tokens, "qe01"), json={
+        "/api/v1/inspection-templates", headers=auth(tokens, "qm01"), json={
             "code": uniq("TPL"), "name": "Contract Template",
             "part_id": part["id"]}), 201).json()
     assert_template_out(created, "POST /inspection-templates")
@@ -1267,25 +1264,25 @@ def test_templates_checkpoints_shape(client, tokens):
 
     version = assert_ok(client.post(
         f"/api/v1/inspection-templates/{created['id']}/versions",
-        headers=auth(tokens, "qe01")), 201).json()
+        headers=auth(tokens, "qm01")), 201).json()
     assert_template_version_out(version, "POST .../versions")
     assert version["status"] == "DRAFT" and version["version_number"] == 1
 
     versions = assert_ok(client.get(
         f"/api/v1/inspection-templates/{created['id']}/versions",
-        headers=auth(tokens, "qe01"))).json()
+        headers=auth(tokens, "qm01"))).json()
     assert isinstance(versions, list) and len(versions) == 1
     assert_template_version_out(versions[0], "GET .../versions[]")
 
     fetched = assert_ok(client.get(f"/api/v1/template-versions/{version['id']}",
-                                   headers=auth(tokens, "qe01"))).json()
+                                   headers=auth(tokens, "qm01"))).json()
     assert_template_version_out(fetched, "GET /template-versions/{id}")
 
     # Bulk-assign one existing checkpoint definition (label copied from
     # the seeded placeholder — no checkpoint name/limit invented here).
     bulk = assert_ok(client.put(
         f"/api/v1/template-versions/{version['id']}/checkpoints",
-        headers=auth(tokens, "qe01"), json={"checkpoints": [{
+        headers=auth(tokens, "qm01"), json={"checkpoints": [{
             "checkpoint_id": cp["checkpoint_id"],
             "label": cp["label"], "sort_order": cp["sort_order"],
             "result_type": cp["result_type"],
@@ -1297,7 +1294,7 @@ def test_templates_checkpoints_shape(client, tokens):
 
     patched = assert_ok(client.patch(
         f"/api/v1/template-versions/{version['id']}",
-        headers=auth(tokens, "qe01"),
+        headers=auth(tokens, "qm01"),
         json={"change_note": "contract test draft"})).json()
     assert_template_version_out(patched, "PATCH /template-versions/{id}")
     assert patched["change_note"] == "contract test draft"
@@ -1309,7 +1306,7 @@ def test_templates_checkpoints_shape(client, tokens):
     assert published["status"] == "PUBLISHED"
     # Published version is immutable: patch -> 409 envelope.
     assert_error(client.patch(f"/api/v1/template-versions/{version['id']}",
-                              headers=auth(tokens, "qe01"),
+                              headers=auth(tokens, "qm01"),
                               json={"change_note": "too late"}),
                  409, "INVALID_STATE_TRANSITION")
 
@@ -1337,14 +1334,14 @@ def test_surface_grades_shape(client, tokens):
     grade_a = grades[0]
 
     patched = assert_ok(client.patch(
-        f"/api/v1/surface-grades/{grade_a['id']}", headers=auth(tokens, "qe01"),
+        f"/api/v1/surface-grades/{grade_a['id']}", headers=auth(tokens, "qm01"),
         json={"label": grade_a["label"]})).json()  # no-op value, shape only
     assert_grade_out(patched, "PATCH /surface-grades/{id}")
 
     before_ids = {p["id"] for p in patched["reference_photos"]}
     uploaded = assert_ok(client.post(
         f"/api/v1/surface-grades/{grade_a['id']}/reference-photos",
-        headers=auth(tokens, "qe01"),
+        headers=auth(tokens, "qm01"),
         files={"file": ("ref.png", io.BytesIO(PNG_1PX), "image/png")}), 201).json()
     assert_grade_out(uploaded, "POST .../reference-photos")
     new_photos = [p for p in uploaded["reference_photos"]
@@ -1364,7 +1361,7 @@ def test_surface_grades_shape(client, tokens):
     assert_message(client.delete(
         f"/api/v1/surface-grades/{grade_a['id']}"
         f"/reference-photos/{new_photos[0]['id']}",
-        headers=auth(tokens, "qe01")))
+        headers=auth(tokens, "qm01")))
 
 
 # ============================================================ inspections
@@ -1653,8 +1650,10 @@ def test_notifications_and_push_token_shape(client, tokens):
     assert_cursor_page(page, "notifications page")
     assert page["data"], "approval must notify the inspector"
     for n in page["data"]:
-        assert_keys(n, {"id", "type", "title", "body", "entity_type",
-                        "entity_id", "is_read", "created_at"}, "notification")
+        assert_keys(n, {"id", "user_id", "type", "title", "body",
+                        "entity_type", "entity_id", "is_read",
+                        "created_at"}, "notification")
+        assert_uuid(n["user_id"], "notification.user_id")
         assert_uuid(n["id"], "notification")
         assert isinstance(n["type"], str) and n["type"]
         assert isinstance(n["title"], str) and isinstance(n["body"], str)
@@ -2023,13 +2022,13 @@ def test_unknown_request_fields_rejected(client, tokens):
 
 def test_created_responses_carry_location_header(client, tokens):
     """GAP-C4: 201 + Location of the created resource (design §1.3)."""
-    resp = client.post("/api/v1/parts", headers=auth(tokens, "qm01"), json={
+    resp = client.post("/api/v1/parts", headers=auth(tokens, "admin"), json={
         "part_number": uniq("PN"), "name": "Location Probe"})
     assert resp.status_code == 201, resp.text
     assert resp.headers.get("location") == \
         f"/api/v1/parts/{resp.json()['id']}"
 
-    resp = client.post("/api/v1/machines", headers=auth(tokens, "qm01"), json={
+    resp = client.post("/api/v1/machines", headers=auth(tokens, "admin"), json={
         "area_id": make_area_id(client, tokens), "code": uniq("CTM")[:32],
         "name": "Location Machine"})
     assert resp.status_code == 201, resp.text
@@ -2473,7 +2472,7 @@ def test_contract_i18n_checkpoint_translation_upsert(client, tokens):
     cp_id = listing[0]["checkpoint_id"]
     body = assert_ok(client.put(
         f"/api/v1/i18n/checkpoint-translations/{cp_id}/mr",
-        headers=auth(tokens, "qe01"),
+        headers=auth(tokens, "qm01"),  # translation manage QM-only
         json={"label": "तपासणी बिंदू [उदाहरण]", "is_reviewed": False})).json()
     assert body["checkpoint_id"] == cp_id
     assert body["language"] == "mr"
@@ -2617,7 +2616,7 @@ def test_gauge_lifecycle_shape(client, tokens):
 
     history = assert_ok(client.get(
         f"/api/v1/gauges/{created['id']}/calibrations",
-        headers=auth(tokens, "inspector01"))).json()
+        headers=auth(tokens, "qm01"))).json()  # calibration history: manage
     assert isinstance(history, list) and len(history) == 1
     record = history[0]
     assert_keys(record, {"id", "gauge_id", "certificate_number",
@@ -2666,7 +2665,7 @@ def test_gauge_lifecycle_shape(client, tokens):
     assert isinstance(cert["download_url"], str) and cert["download_url"]
 
     download = assert_ok(client.get(cert_url,
-                                    headers=auth(tokens, "inspector01")))
+                                    headers=auth(tokens, "qm01")))
     assert download.headers["content-type"].startswith("application/pdf")
     assert download.content == pdf
     assert "attachment" in download.headers["content-disposition"]
@@ -2777,7 +2776,7 @@ def assert_golden_out(s, ctx="golden sample"):
 
 def _ct_upload_golden(client, tokens, part, view="Front"):
     r = client.post(f"/api/v1/parts/{part['id']}/golden-samples",
-                    headers=auth(tokens, "qe01"),
+                    headers=auth(tokens, "qm01"),  # golden manage QM-only
                     data={"part_revision_id": part["revisions"][0]["id"],
                           "view_label": view,
                           "reference_description": "Contract master reference"},
@@ -2788,8 +2787,9 @@ def _ct_upload_golden(client, tokens, part, view="Front"):
 
 def _ct_approved_golden(client, tokens, part, view="Front"):
     draft = _ct_upload_golden(client, tokens, part, view=view)
+    from tests.test_golden_samples import _qm2
     r = client.post(f"/api/v1/golden-samples/{draft['id']}/approve",
-                    headers=auth(tokens, "qm01"), json={})
+                    headers=_qm2(client, tokens), json={})  # four-eyes QM
     return assert_ok(r).json()
 
 
@@ -2817,7 +2817,7 @@ def test_golden_sample_lifecycle_shape(client, tokens):
     assert draft["size_bytes"] == len(PNG_1PX)
 
     patched = assert_ok(client.patch(
-        f"/api/v1/golden-samples/{draft['id']}", headers=auth(tokens, "qe01"),
+        f"/api/v1/golden-samples/{draft['id']}", headers=auth(tokens, "qm01"),
         json={"reference_description": "Contract master, updated"})).json()
     assert_golden_out(patched, "PATCH golden sample")
     assert patched["reference_description"] == "Contract master, updated"
@@ -2828,9 +2828,11 @@ def test_golden_sample_lifecycle_shape(client, tokens):
     assert_golden_out(fetched, "GET golden sample")
     assert fetched["id"] == draft["id"] and fetched["status"] == "DRAFT"
 
+    from tests.test_golden_samples import _qm2
     approved = assert_ok(client.post(
         f"/api/v1/golden-samples/{draft['id']}/approve",
-        headers=auth(tokens, "qm01"), json={"note": "Contract approval"})).json()
+        headers=_qm2(client, tokens),
+        json={"note": "Contract approval"})).json()
     assert_golden_out(approved, "POST approve golden sample")
     assert approved["status"] == "APPROVED" and approved["is_effective"] is True
     assert approved["approved_by"] and approved["approved_at"]
@@ -2881,7 +2883,7 @@ def test_golden_sample_lifecycle_shape(client, tokens):
 
     throwaway = _ct_upload_golden(client, tokens, part, view="Back")
     assert_message(client.delete(f"/api/v1/golden-samples/{throwaway['id']}",
-                                 headers=auth(tokens, "qe01")))
+                                 headers=auth(tokens, "qm01")))
     assert_error(client.get(f"/api/v1/golden-samples/{throwaway['id']}",
                             headers=auth(tokens, "qe01")), 404, "NOT_FOUND")
 
@@ -3048,8 +3050,8 @@ def test_shop_floor_tv_shape(client, tokens):
                                 headers=auth(tokens, "inspector01"))).json()
     assert_keys(body, {
         "server_timestamp", "machine_total", "machine_status_counts",
-        "inspection_status_counts", "inspection_total", "areas",
-        "machines_under_inspection", "recent_ng_checkpoints",
+        "inspection_status_counts", "inspection_total", "first_pass",
+        "areas", "machines_under_inspection", "recent_ng_checkpoints",
         "repeat_defect_machines", "expired_gauge_alerts",
         "pending_change_triggered_fpa"}, "shop-floor")
     assert_iso(body["server_timestamp"], "shop-floor.server_timestamp")
@@ -3066,7 +3068,8 @@ def test_shop_floor_tv_shape(client, tokens):
     assert sum(a["machine_total"] for a in body["areas"]) == body["machine_total"]
     for area in body["areas"]:
         assert_keys(area, {"area_code", "area_name", "machine_status_counts",
-                           "machine_total", "machines"}, "shop-floor area")
+                           "machine_total", "first_pass", "machines"},
+                    "shop-floor area")
         assert_int(area["machine_total"], "area.machine_total")
         assert area["machine_total"] == len(area["machines"])
         assert sum(area["machine_status_counts"].values()) == area["machine_total"]
@@ -3087,6 +3090,33 @@ def test_shop_floor_tv_shape(client, tokens):
     # TV feed carries no personal fields.
     assert "inspector_id" not in str(body)
     assert "password" not in str(body)
+
+
+@contract_case("GET", "/api/v1/dashboard/shop-floor/public")
+def test_shop_floor_tv_public_shape_no_login(client):
+    """Factory TV bina login: unauthenticated 200, same board shape,
+    but no inspection numbers / personal fields anywhere."""
+    resp = client.get("/api/v1/dashboard/shop-floor/public")
+    body = assert_ok(resp).json()
+    assert "public" in resp.headers.get("cache-control", "")
+    assert_keys(body, {
+        "server_timestamp", "machine_total", "machine_status_counts",
+        "inspection_status_counts", "inspection_total", "first_pass",
+        "areas", "machines_under_inspection", "recent_ng_checkpoints",
+        "repeat_defect_machines", "expired_gauge_alerts",
+        "pending_change_triggered_fpa"}, "shop-floor public")
+    assert_iso(body["server_timestamp"], "public.server_timestamp")
+    assert sum(body["machine_status_counts"].values()) == \
+        body["machine_total"]
+    assert {a["area_code"] for a in body["areas"]} == {
+        "MOULDING", "ASSEMBLY_ONLINE", "FIREWALL"}
+    blob = str(body)
+    for forbidden in ("inspection_number", "inspector_id", "username",
+                      "password", "part_number", "gauge_name"):
+        assert forbidden not in blob, forbidden
+    for section in ("expired_gauge_alerts",
+                    "pending_change_triggered_fpa"):
+        assert body[section]["source_tables"] == []
 
 
 # ============================================================ change-trigger FPA

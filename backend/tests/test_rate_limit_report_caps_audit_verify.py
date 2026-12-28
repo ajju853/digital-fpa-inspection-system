@@ -302,7 +302,7 @@ def _ensure_audit_rows(client, tokens):
 
 def test_audit_verify_chain_passes_and_is_permission_gated(client, tokens):
     _ensure_audit_rows(client, tokens)
-    for who in ("qm01", "admin"):  # audit:read holders only
+    for who in ("qe01", "qm01", "admin"):  # Audit No/View/Yes/Yes
         r = client.get("/api/v1/audit-logs/verify-chain",
                        headers=auth(tokens, who))
         assert r.status_code == 200, r.text
@@ -311,7 +311,7 @@ def test_audit_verify_chain_passes_and_is_permission_gated(client, tokens):
         assert body["checked"] >= 1
         assert body["first_broken"] is None
         assert body["head_hash"]
-    for who in ("qe01", "inspector01"):
+    for who in ("inspector01",):
         r = client.get("/api/v1/audit-logs/verify-chain",
                        headers=auth(tokens, who))
         assert r.status_code == 403, r.text

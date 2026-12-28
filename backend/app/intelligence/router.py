@@ -1,11 +1,12 @@
 """Quality Intelligence API routes (prefix /api/v1/intelligence).
 
-RBAC: reads need the feature :read permission; alert transitions and
-handover generation/ack need :manage; configuration (thresholds, weights,
-shift timings) needs intelligence:configure (QM/Admin). Inspectors can
-read alerts/health/handover and acknowledge handovers (pending-issue
-acknowledgement on mobile) via shift_handover:read + authenticated ack —
-ack validity (order, different user) is enforced in the service.
+RBAC matrix QI No/Yes/Yes/View (Inspector/QE/QM/Admin): reads need the
+feature :read permission (QE/QM/Admin); alert transitions, handover
+generation/ack need :manage and configuration (thresholds, weights,
+shift timings) needs intelligence:configure (QE/QM only — Admin is
+view-only, Inspector has no QI hub access; the operational
+repeat-defect warning is a separate permission). Ack validity (order,
+different user) is enforced in the service.
 """
 import uuid
 from datetime import datetime, timezone
@@ -480,8 +481,8 @@ def get_handover(handover_id: uuid.UUID,
 def acknowledge_route(handover_id: uuid.UUID, body: isch.HandoverAckRequest,
                       user: models.User = Depends(get_current_user),
                       db: Session = Depends(get_db)):
-    if "shift_handover:read" not in user_permissions(user):
-        raise ApiError(403, "FORBIDDEN", "Missing permission: shift_handover:read")
+    if "shift_handover:manage" not in user_permissions(user):
+        raise ApiError(403, "FORBIDDEN", "Missing permission: shift_handover:manage")
     record = _get_handover(db, handover_id)
     acknowledge_handover(db, record, user, body.ack_role, remarks=body.remarks)
     db.commit()

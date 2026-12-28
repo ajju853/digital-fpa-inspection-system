@@ -94,7 +94,7 @@ def test_permission_denied_is_audited(client, tokens):
     assert after[0]["after"]["permission"] == "users:read"
 
 
-# 021 QR payload only for machines:manage
+# 021 QR payload only for qr_labels:read/manage (QM/Admin)
 def test_qr_payload_hidden_from_read_roles(client, tokens):
     for who in ("inspector01", "qe01"):
         machines = client.get("/api/v1/machines?page_size=5",
@@ -179,7 +179,7 @@ def test_signed_download_url(client, tokens):
 
 # 028 reference photo: no object_key, delete removes bytes
 def test_reference_photo_object_key_hidden_and_bytes_deleted(client, tokens):
-    qe = auth(tokens, "qe01")
+    qe = auth(tokens, "qm01")  # grades:manage is QM-only (matrix)
     grades = client.get("/api/v1/surface-grades", headers=qe).json()
     grade = next(g for g in grades if g["code"] == "A")
     # unique-ish image bytes: append nothing (PNG parser strict) — use

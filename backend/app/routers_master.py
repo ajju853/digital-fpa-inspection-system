@@ -150,7 +150,7 @@ def delete_machine(machine_id: uuid.UUID,
 
 @router.post("/machines/{machine_id}/qr-codes", response_model=schemas.MachineOut)
 def replace_qr(machine_id: uuid.UUID,
-               user: models.User = Depends(require_permission("machines:manage")),
+               user: models.User = Depends(require_permission("qr_labels:manage")),
                db: Session = Depends(get_db)):
     m = db.query(models.Machine).filter(models.Machine.id == machine_id).first()
     if not m or m.deleted_at:
@@ -168,7 +168,7 @@ def replace_qr(machine_id: uuid.UUID,
 
 @router.post("/machines/{machine_id}/qr-codes/{qr_id}/revoke", response_model=schemas.MessageOut)
 def revoke_qr(machine_id: uuid.UUID, qr_id: uuid.UUID,
-              user: models.User = Depends(require_permission("machines:manage")),
+              user: models.User = Depends(require_permission("qr_labels:manage")),
               db: Session = Depends(get_db)):
     # GAP-C2: qr_id is the MachineQrCode row id exposed as MachineOut.qr_id.
     # The payload token (the UUID inside qr_payload, the only identifier
@@ -220,7 +220,7 @@ def validate_qr(body: schemas.QrValidateRequest,
 
 @router.get("/machines/{machine_id}/qr-label.pdf")
 def qr_label_pdf(machine_id: uuid.UUID,
-                 user: models.User = Depends(require_permission("machines:manage")),
+                 user: models.User = Depends(require_permission("qr_labels:manage")),
                  db: Session = Depends(get_db)):
     m = (db.query(models.Machine).options(joinedload(models.Machine.area))
          .filter(models.Machine.id == machine_id).first())
@@ -574,7 +574,7 @@ def retire_template_version(version_id: uuid.UUID,
 
 
 @router.get("/checkpoints", response_model=list[dict])
-def list_checkpoints(user: models.User = Depends(require_permission("templates:read")),
+def list_checkpoints(user: models.User = Depends(require_permission("checkpoints:read")),
                      db: Session = Depends(get_db)):
     return [{"id": str(cp.id), "code": cp.code, "is_active": cp.is_active}
             for cp in db.query(models.Checkpoint).order_by(models.Checkpoint.code).all()]
@@ -582,7 +582,7 @@ def list_checkpoints(user: models.User = Depends(require_permission("templates:r
 
 # ---------------- Surface grades & reference photos ----------------
 @router.get("/surface-grades", response_model=list[schemas.GradeOut])
-def list_grades(user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+def list_grades(user: models.User = Depends(require_permission("grades:read")), db: Session = Depends(get_db)):
     return [grade_out(db, g) for g in db.query(models.SurfaceGrade)
             .order_by(models.SurfaceGrade.sort_order).all()]
 
@@ -663,7 +663,7 @@ def upload_reference_photo(grade_id: uuid.UUID, response: Response,
             responses={200: {"content": {"image/png": {
                 "schema": {"type": "string", "format": "binary"}}}}})
 def download_reference_photo(grade_id: uuid.UUID, photo_id: uuid.UUID,
-                             user: models.User = Depends(get_current_user),
+                             user: models.User = Depends(require_permission("grades:read")),
                              db: Session = Depends(get_db)):
     # The upload Location header has always pointed here, but no GET
     # route existed (405) and grade_out only exposed a raw object_key,

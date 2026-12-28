@@ -37,7 +37,7 @@ def test_nested_area_machine_count_matches_production_areas(client, tokens):
 
 
 def test_put_checkpoints_without_ng_values_preserves_or_defaults(client, tokens):
-    admin = auth(tokens, "admin")
+    admin = auth(tokens, "qm01")  # templates:manage is QM-only
     templates = client.get("/api/v1/inspection-templates", headers=admin).json()
     global_t = next(t for t in templates if t["code"] == "GLOBAL-FPA")
     r = client.post(f"/api/v1/inspection-templates/{global_t['id']}/versions",

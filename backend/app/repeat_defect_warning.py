@@ -161,7 +161,7 @@ def _resolution_state(alert, latest_inspection_status: str | None,
 
 def _can_see_photos(user, inspection: models.Inspection) -> bool:
     perms = user_permissions(user)
-    return ("inspections:review" in perms or "dashboard:read" in perms
+    return ("inspections:review" in perms or "review_queue:read" in perms
             or inspection.inspector_id == user.id)
 
 

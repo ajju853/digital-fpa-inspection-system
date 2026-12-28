@@ -18,12 +18,24 @@ counts and timestamps only — no user names, employee ids, emails,
 remarks, barcodes or inspection photos. Any authenticated active user
 may read it (all roles); unauthenticated requests get 401.
 
+Factory TV (Ajju, explicit): the wallboard runs WITHOUT login via
+GET /dashboard/shop-floor/public. That variant is rebuilt field-by-field
+from an allowlist (public_shop_floor_payload) — inspection numbers,
+gauge names and internal source-table names are stripped on top of the
+already PII-free authenticated payload, so nothing personal, no
+inspection/batch/part identifier and no secret can reach an
+unauthenticated client even if the authenticated payload grows fields.
+The global per-IP rate-limit middleware covers it like every /api/v1
+route; a short public Cache-Control lets a plant proxy absorb extra
+TVs without making the 15s poll stale.
+
 Live updates: the client polls this endpoint (see
 docs/SHOP-FLOOR-TV.md for why polling, not WebSocket/SSE).
 """
+import re
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import and_, case, exists, func, or_
 from sqlalchemy.orm import Session
 
@@ -336,5 +348,132 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
 def shop_floor(recent_ng_limit: int = Query(10, ge=1, le=50),
                user: models.User = Depends(get_current_user),
                db: Session = Depends(get_db)):
-    """Read-only TV feed. Authenticated roles only; no personal data."""
+    """Read-only TV feed. Authenticated roles only; no personal data.
+    Unchanged for mobile/home; the no-login wallboard uses /public."""
     return shop_floor_payload(db, recent_ng_limit=recent_ng_limit)
+
+
+# Change-trigger reasons are enum codes (MOULD_CHANGE, ...). Anything
+# else in that JSON column is dropped from the public variant so free
+# text can never leak to an unauthenticated client.
+_PUBLIC_REASON = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+
+def public_shop_floor_payload(db: Session,
+                              recent_ng_limit: int = 10) -> dict:
+    """No-login wallboard payload, rebuilt from an explicit allowlist.
+
+    Only machine/area/checkpoint/gauge codes+names, statuses, aggregate
+    counts/rates and timestamps survive. Stripped vs the authenticated
+    payload: every inspection_number (latest/under-inspection/recent-NG),
+    gauge_name, and source_tables (internal table names). No usernames,
+    inspector/reviewer identity, remarks, barcodes, batch/lot, part
+    numbers, photos or secrets exist in either payload; the allowlist
+    keeps it that way if the authenticated payload grows."""
+    full = shop_floor_payload(db, recent_ng_limit=recent_ng_limit)
+
+    def first_pass(fp: dict) -> dict:
+        return {"first_pass_approved": fp["first_pass_approved"],
+                "submitted_count": fp["submitted_count"],
+                "first_pass_rate": fp["first_pass_rate"]}
+
+    areas = []
+    for area in full["areas"]:
+        machines = []
+        for m in area["machines"]:
+            latest = m["latest_inspection"]
+            machines.append({
+                "machine_code": m["machine_code"],
+                "machine_name": m["machine_name"],
+                "area_code": m["area_code"],
+                "is_active": m["is_active"],
+                "display_status": m["display_status"],
+                "latest_inspection": None if latest is None else {
+                    "status": latest["status"],
+                    "submitted_at": latest["submitted_at"],
+                    "created_at": latest["created_at"],
+                    "updated_at": latest["updated_at"],
+                },
+                "open_repeat_defect_alerts":
+                    m["open_repeat_defect_alerts"],
+            })
+        areas.append({
+            "area_code": area["area_code"],
+            "area_name": area["area_name"],
+            "machine_total": area["machine_total"],
+            "machine_status_counts": dict(area["machine_status_counts"]),
+            "first_pass": first_pass(area["first_pass"]),
+            "machines": machines,
+        })
+
+    gauges = full["expired_gauge_alerts"]
+    pending = full["pending_change_triggered_fpa"]
+    return {
+        "server_timestamp": full["server_timestamp"],
+        "machine_total": full["machine_total"],
+        "machine_status_counts": dict(full["machine_status_counts"]),
+        "inspection_status_counts": dict(full["inspection_status_counts"]),
+        "inspection_total": full["inspection_total"],
+        "first_pass": first_pass(full["first_pass"]),
+        "areas": areas,
+        "machines_under_inspection": [{
+            "machine_code": r["machine_code"],
+            "area_code": r["area_code"],
+            "started_at": r["started_at"],
+        } for r in full["machines_under_inspection"]],
+        "recent_ng_checkpoints": [{
+            "checkpoint_code": r["checkpoint_code"],
+            "machine_code": r["machine_code"],
+            "area_code": r["area_code"],
+            "inspection_status": r["inspection_status"],
+            "submitted_at": r["submitted_at"],
+            "recorded_at": r["recorded_at"],
+        } for r in full["recent_ng_checkpoints"]],
+        "repeat_defect_machines": [{
+            "machine_code": r["machine_code"],
+            "area_code": r["area_code"],
+            "open_alerts": r["open_alerts"],
+            "repeat_ng_count": r["repeat_ng_count"],
+            "last_alert_at": r["last_alert_at"],
+        } for r in full["repeat_defect_machines"]],
+        "expired_gauge_alerts": {
+            "available": gauges["available"],
+            "count": gauges["count"],
+            "items": [{
+                "gauge_code": g["gauge_code"],
+                "gauge_type": g["gauge_type"],
+                "calibration_due_date": g["calibration_due_date"],
+                "days_overdue": g["days_overdue"],
+            } for g in gauges["items"]],
+            "source_tables": [],
+        },
+        "pending_change_triggered_fpa": {
+            "available": pending["available"],
+            "count": pending["count"],
+            "items": [{
+                "machine_code": r["machine_code"],
+                "area_code": r["area_code"],
+                "status": r["status"],
+                "reasons": [x for x in r["reasons"]
+                            if _PUBLIC_REASON.match(x)],
+                "created_at": r["created_at"],
+            } for r in pending["items"]],
+            "source_tables": [],
+        },
+    }
+
+
+@router.get("/dashboard/shop-floor/public", response_model=dict)
+def shop_floor_public(response: Response,
+                      recent_ng_limit: int = Query(10, ge=1, le=50),
+                      db: Session = Depends(get_db)):
+    """Factory TV wallboard feed — NO login (Ajju explicit).
+
+    Read-only, allowlist-sanitized (see public_shop_floor_payload):
+    machine/area/status/counts/rates/timestamps only, zero PII and no
+    inspection numbers. Covered by the global per-IP rate limiter;
+    short public cache so several TVs behind one proxy share a fetch
+    while the 15s client poll still sees fresh data."""
+    response.headers["Cache-Control"] = (
+        "public, max-age=5, stale-while-revalidate=10")
+    return public_shop_floor_payload(db, recent_ng_limit=recent_ng_limit)

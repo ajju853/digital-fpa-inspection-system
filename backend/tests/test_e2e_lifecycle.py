@@ -24,7 +24,7 @@ def _machine(client, tokens, code, user="inspector01"):
 
 
 def _part(client, tokens):
-    r = client.post("/api/v1/parts", headers=auth(tokens, "qm01"), json={
+    r = client.post("/api/v1/parts", headers=auth(tokens, "admin"), json={
         "part_number": f"LC-{uuid.uuid4().hex[:8]}", "name": "Lifecycle Part",
         "revision_code": "A"})
     assert r.status_code == 201, r.text

@@ -220,7 +220,7 @@ def _list_load_options():
 
 def _visible(user: models.User, insp: models.Inspection) -> bool:
     perms = user_permissions(user)
-    if "inspections:review" in perms or "dashboard:read" in perms:
+    if "inspections:review" in perms or "review_queue:read" in perms:
         return True
     return insp.inspector_id == user.id
 
@@ -569,7 +569,7 @@ def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=
                      user: models.User = Depends(require_permission("inspections:read")),
                      db: Session = Depends(get_db)):
     query = db.query(models.Inspection).options(*_list_load_options())
-    if not ({"inspections:review", "dashboard:read"} & user_permissions(user)):
+    if not ({"inspections:review", "review_queue:read"} & user_permissions(user)):
         query = query.filter(models.Inspection.inspector_id == user.id)
     if status:
         statuses = [s.strip() for s in status.split(",")]
@@ -1278,7 +1278,7 @@ def list_revisions(inspection_id: uuid.UUID,
 def barcode_lookup(value: str = Query(...),
                    limit: int = Query(50, ge=1, le=100),
                    cursor: str | None = None,
-                   user: models.User = Depends(require_permission("inspections:review")),
+                   user: models.User = Depends(require_permission("review_queue:read")),
                    db: Session = Depends(get_db)):
     # Real keyset cursor (GAP-C6), newest first like GET /inspections.
     # Same barcode value on several inspections (DUPLICATE_WARNING
@@ -1583,7 +1583,7 @@ def delete_photo(photo_id: uuid.UUID,
 def review_queue(status: str = "REJECTED,UNDER_REVIEW",
                  limit: int = Query(25, ge=1, le=100),
                  cursor: str | None = None,
-                 user: models.User = Depends(require_permission("inspections:review")),
+                 user: models.User = Depends(require_permission("review_queue:read")),
                  db: Session = Depends(get_db)):
     # Real keyset cursor (GAP-C6). FIFO order is preserved:
     # (submitted_at, created_at, id) ascending, NULL submitted_at
@@ -1682,7 +1682,11 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
         raise ApiError(409, "CONFLICT", "Version conflict; reload latest",
                        {"current_version": insp.version})
     four_eyes = get_setting(db, "review.four_eyes", True)
-    if four_eyes and insp.inspector_id == user.id and action != "COMMENT":
+    # No self-approve for any role, unconditionally: even if the
+    # four_eyes setting were flipped in the DB, APPROVE by the
+    # submitter is always blocked (and audit-logged).
+    if insp.inspector_id == user.id and (
+            action == "APPROVE" or (four_eyes and action != "COMMENT")):
         _reject_attempt("four_eyes")
         raise ApiError(403, "FORBIDDEN",
                        "Four-eyes rule: reviewer cannot be the inspector who submitted")
@@ -1697,6 +1701,19 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
         "COMMENT": (set(models.INSPECTION_STATUSES), None),
     }
     allowed_from, to_status = transitions[action]
+    if action == "APPROVE" and from_status == "REJECTED":
+        latest = (db.query(models.QualityReview)
+                  .filter_by(inspection_id=insp.id)
+                  .filter(models.QualityReview.action.notin_(
+                      ("COMMENT", "REQUEST_REVISION")))
+                  .order_by(models.QualityReview.created_at.desc())
+                  .first())
+        if latest is not None and latest.action == "REJECT_CONFIRM":
+            _reject_attempt("rejected_approve_without_rereview")
+            raise ApiError(
+                409, "INVALID_STATE_TRANSITION",
+                "A confirmed rejection cannot be approved directly; "
+                "escalate it to UNDER_REVIEW for re-review first")
     if from_status not in allowed_from:
         _reject_attempt("invalid_state_transition")
         raise ApiError(409, "INVALID_STATE_TRANSITION",

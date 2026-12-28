@@ -234,7 +234,7 @@ def test_reference_photo_magic_bytes(client, tokens):
                         headers=auth(tokens, "qe01")).json()
     gid = grades[0]["id"]
     r = client.post(f"/api/v1/surface-grades/{gid}/reference-photos",
-                    headers=auth(tokens, "qe01"),
+                    headers=auth(tokens, "qm01"),
                     files={"file": ("x.png", io.BytesIO(b"<html>evil</html>"),
                                     "image/png")})
     assert r.status_code == 422, r.text
@@ -282,12 +282,12 @@ def test_create_same_id_different_payload_conflict(client, tokens, qa_env):
 def test_bulk_checkpoint_validation(client, tokens):
     suffix = uuid.uuid4().hex[:8]
     tpl = client.post("/api/v1/inspection-templates",
-                      headers=auth(tokens, "qe01"),
+                      headers=auth(tokens, "qm01"),
                       json={"code": f"BH-TPL-{suffix}", "name": "BH tpl"})
     assert tpl.status_code == 201, tpl.text
     ver = client.post(
         f"/api/v1/inspection-templates/{tpl.json()['id']}/versions",
-        headers=auth(tokens, "qe01")).json()
+        headers=auth(tokens, "qm01")).json()
     cps = client.get("/api/v1/checkpoints", headers=auth(tokens, "qe01")).json()
     items = [{"checkpoint_id": cps[0]["id"], "label": "QA DEMO a",
               "sort_order": 1, "result_type": "NUMERIC",
@@ -295,7 +295,7 @@ def test_bulk_checkpoint_validation(client, tokens):
              {"checkpoint_id": cps[1]["id"], "label": "QA DEMO b",
               "sort_order": 1, "result_type": "BOGUS"}]
     r = client.put(f"/api/v1/template-versions/{ver['id']}/checkpoints",
-                   headers=auth(tokens, "qe01"), json={"checkpoints": items})
+                   headers=auth(tokens, "qm01"), json={"checkpoints": items})
     assert r.status_code == 422, r.text
     # publishing a version with zero enabled checkpoints -> 422
     pub = client.post(f"/api/v1/template-versions/{ver['id']}/publish",

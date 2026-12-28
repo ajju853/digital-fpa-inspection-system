@@ -11,10 +11,18 @@ from app.intelligence import models as im
 from tests.conftest import auth
 
 URL = "/api/v1/dashboard/shop-floor"
+PUBLIC_URL = "/api/v1/dashboard/shop-floor/public"
 FORBIDDEN_KEYS = {"inspector", "inspector_id", "full_name", "username",
                   "email", "employee_id", "photo", "photos", "object_key",
                   "thumbnail_key", "remark", "barcode", "password",
                   "responsible_user_id", "acknowledged_by"}
+# Public (no-login) variant additionally strips every identifier that
+# could tie the board to a record/person/part, plus internal names.
+PUBLIC_FORBIDDEN_KEYS = FORBIDDEN_KEYS | {
+    "inspection_number", "inspection_id", "id", "gauge_name",
+    "part_number", "part_id", "batch", "batch_lot", "lot", "lot_number",
+    "reviewer", "reviewer_id", "created_by", "updated_by", "token",
+    "secret", "audit", "remarks"}
 
 
 def _walk_keys(obj):
@@ -301,3 +309,73 @@ def test_first_pass_is_dashboard_formula_not_decided_machines(client, tokens):
         fp["submitted_count"]
     assert sum(z["first_pass_approved"] for z in zones_after.values()) == \
         fp["first_pass_approved"]
+
+
+# ============================================================ public TV
+# Ajju explicit: Factory TV wallboard bina login. Public variant must
+# be provably PII/identifier-free while the authenticated feed and
+# every other dashboard endpoint stay exactly as locked as before.
+
+def test_public_tv_no_login_200_and_41_machines_29_7_5(client):
+    r = client.get(PUBLIC_URL)  # no Authorization header at all
+    assert r.status_code == 200, r.text
+    assert "public" in r.headers.get("cache-control", "")
+    payload = r.json()
+    assert payload["machine_total"] == 41
+    by_area = {a["area_code"]: a["machine_total"]
+               for a in payload["areas"]}
+    assert by_area == {"MOULDING": 29, "ASSEMBLY_ONLINE": 7,
+                       "FIREWALL": 5}
+    assert sum(payload["machine_status_counts"].values()) == 41
+    for area in payload["areas"]:
+        assert len(area["machines"]) == area["machine_total"]
+        assert (sum(area["machine_status_counts"].values())
+                == area["machine_total"])
+        for m in area["machines"]:
+            assert m["machine_code"] and m["display_status"]
+    assert payload["server_timestamp"]
+    assert payload["first_pass"]["submitted_count"] >= 0
+    # A junk/expired token on a shared TV must not break the board:
+    # the public route ignores Authorization entirely (never 401).
+    r2 = client.get(PUBLIC_URL,
+                    headers={"Authorization": "Bearer junk"})
+    assert r2.status_code == 200, r2.text
+
+
+def test_public_tv_no_pii_or_identifiers_recursively(client, tokens):
+    db = SessionLocal()
+    try:
+        # Ensure identifier-bearing rows exist in every section the
+        # public variant strips (latest, under-inspection, recent NG).
+        _seed_inspection(db, "MLD-04", "DRAFT", minutes_ago=1)
+        ng = _seed_inspection(db, "ASM-02", "REJECTED",
+                              ng_checkpoint="CP-05", minutes_ago=1)
+        ng_number = ng.inspection_number
+    finally:
+        db.close()
+
+    payload = client.get(PUBLIC_URL).json()
+    keys = set(_walk_keys(payload))
+    assert not (keys & PUBLIC_FORBIDDEN_KEYS), keys & PUBLIC_FORBIDDEN_KEYS
+    blob = str(payload)
+    assert ng_number not in blob
+    assert "must never appear on TV" not in blob
+    for name in ("Demo Inspector", "inspector01", "qe01", "qm01",
+                 "SF-TV-TEST"):  # people + part number never leak
+        assert name not in blob, name
+    # Internal table names stripped; shape kept for the web client.
+    assert payload["expired_gauge_alerts"]["source_tables"] == []
+    assert payload["pending_change_triggered_fpa"]["source_tables"] == []
+    # Stripping is real: authenticated payload DOES carry the number.
+    auth_payload = client.get(URL, headers=auth(tokens, "qe01")).json()
+    assert "inspection_number" in set(_walk_keys(auth_payload))
+
+
+def test_public_tv_does_not_unlock_other_dashboard_endpoints(client):
+    for path in (URL, "/api/v1/dashboard/summary",
+                 "/api/v1/dashboard/ng-pareto",
+                 "/api/v1/dashboard/aging"):
+        assert client.get(path).status_code == 401, path
+        assert client.get(
+            path, headers={"Authorization": "Bearer junk"}
+        ).status_code == 401, path

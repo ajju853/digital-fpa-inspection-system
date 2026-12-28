@@ -213,17 +213,17 @@ def test_production_approval_blocked_demo_approval_works(
 def test_production_publish_of_placeholder_version_blocked(
         client, tokens, monkeypatch):
     import uuid
-    part = client.post("/api/v1/parts", headers=auth(tokens, "qm01"), json={
+    part = client.post("/api/v1/parts", headers=auth(tokens, "admin"), json={
         "part_number": f"PH-{uuid.uuid4().hex[:8]}", "name": "PH Part",
         "revision_code": "A"}).json()
     template = client.post("/api/v1/inspection-templates",
-                           headers=auth(tokens, "qe01"), json={
+                           headers=auth(tokens, "qm01"), json={
                                "code": f"PH-TPL-{uuid.uuid4().hex[:6]}",
                                "name": "Placeholder template",
                                "part_id": part["id"]}).json()
     version = client.post(
         f"/api/v1/inspection-templates/{template['id']}/versions",
-        headers=auth(tokens, "qe01")).json()
+        headers=auth(tokens, "qm01")).json()
     checkpoints = client.get("/api/v1/checkpoints",
                              headers=auth(tokens, "qe01")).json()
     items = [{"checkpoint_id": cp["id"],
@@ -235,7 +235,7 @@ def test_production_publish_of_placeholder_version_blocked(
                  sorted(checkpoints, key=lambda c: c["code"]))]
     assert client.put(
         f"/api/v1/template-versions/{version['id']}/checkpoints",
-        headers=auth(tokens, "qe01"),
+        headers=auth(tokens, "qm01"),
         json={"checkpoints": items}).status_code == 200
 
     monkeypatch.setenv("APP_ENV", "production")

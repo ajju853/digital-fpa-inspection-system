@@ -42,7 +42,7 @@ def _refs(client, tokens):
         db.close()
     if refs["revision_id"] is None:
         part = client.post(
-            "/api/v1/parts", headers=auth(tokens, "qm01"),
+            "/api/v1/parts", headers=auth(tokens, "admin"),
             json={"part_number": f"PN-S1011-{uuid.uuid4().hex[:6]}",
                   "name": "Scope1011 Bracket", "revision_code": "A"})
         assert part.status_code == 201, part.text

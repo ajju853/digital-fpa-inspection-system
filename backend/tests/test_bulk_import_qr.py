@@ -88,11 +88,14 @@ def test_template_download(client, tokens, entity, headers):
 def test_template_permissions_and_unknown_entity(client, tokens):
     assert client.get("/api/v1/imports/templates/machines",
                       headers=auth(tokens, "inspector01")).status_code == 403
-    # QE manages parts/templates but not machines.
+    # Matrix Bulk No/No/View/Yes: QE has no bulk access at all; QM
+    # views (template download + history) but cannot import.
     assert client.get("/api/v1/imports/templates/parts",
-                      headers=auth(tokens, "qe01")).status_code == 200
+                      headers=auth(tokens, "qe01")).status_code == 403
     assert client.get("/api/v1/imports/templates/machines",
                       headers=auth(tokens, "qe01")).status_code == 403
+    assert client.get("/api/v1/imports/templates/machines",
+                      headers=auth(tokens, "qm01")).status_code == 200
     assert client.get("/api/v1/imports/templates/widgets",
                       headers=auth(tokens, "admin")).status_code == 404
     assert client.get("/api/v1/imports/templates/machines").status_code == 401
@@ -257,18 +260,18 @@ def test_part_import_and_update_never_overwrites_name(client, tokens):
     number = f"BP-{s}-001"
     content = make_xlsx(PART_HEADERS, [[
         number, "Original Part Name", "A", "Housing", "CUST-REF-1", "ACTIVE"]])
-    job = preview(client, tokens, "parts", content, who="qe01").json()
+    job = preview(client, tokens, "parts", content, who="admin").json()
     assert job["counts"]["valid"] == 1
-    r = commit(client, tokens, "parts", job["job_id"], who="qe01")
+    r = commit(client, tokens, "parts", job["job_id"], who="admin")
     assert r.json()["summary"]["created"] == 1
 
     update = make_xlsx(PART_HEADERS, [[
         number, "Changed Description", "B", "Housing v2", "CUST-REF-2",
         "ACTIVE"]])
     job = preview(client, tokens, "parts", update,
-                  mode="create_or_update", who="qe01").json()
+                  mode="create_or_update", who="admin").json()
     assert job["counts"]["existing"] == 1
-    r = commit(client, tokens, "parts", job["job_id"], who="qe01")
+    r = commit(client, tokens, "parts", job["job_id"], who="admin")
     assert r.json()["summary"]["updated"] == 1
 
     db = db_session()
@@ -309,9 +312,9 @@ def test_checkpoint_import_creates_in_draft(client, tokens):
     content = make_xlsx(CHECKPOINT_HEADERS, [[
         code, "Bulk checkpoint", "Check the thing", "Visual", seq,
         "NO", "YES", "ACTIVE"]])
-    job = preview(client, tokens, "checkpoints", content, who="qe01").json()
+    job = preview(client, tokens, "checkpoints", content, who="admin").json()
     assert job["counts"]["valid"] == 1, job
-    r = commit(client, tokens, "checkpoints", job["job_id"], who="qe01")
+    r = commit(client, tokens, "checkpoints", job["job_id"], who="admin")
     assert r.status_code == 200, r.text
     assert r.json()["summary"]["created"] == 1
     assert r.json()["summary"]["template_status"] == "DRAFT"
@@ -447,7 +450,7 @@ def test_import_history_and_error_report(client, tokens):
     # Inspector has no manage permission at all.
     assert client.get("/api/v1/imports/history",
                       headers=auth(tokens, "inspector01")).status_code == 403
-    # QE cannot see machine import history.
+    # QE has no bulk access (matrix Bulk No for QE).
     assert client.get("/api/v1/imports/history",
                       headers=auth(tokens, "qe01"),
                       params={"entity": "machines"}).status_code == 403

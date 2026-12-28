@@ -80,9 +80,8 @@ def test_malformed_and_refresh_tokens_are_401(client, tokens, path):
 
 
 # ------------------------------------------------------------ 403 paths
-# Inspector lacks quality_alerts:manage / intelligence:configure /
-# shift_handover:manage / templates:manage / reports:generate.
-# QE lacks intelligence:configure. Admin lacks inspections:review.
+# Matrix QI No/Yes/Yes/View: Inspector lacks QI entirely, Admin is
+# view-only (no manage/configure/review). QE/QM configure.
 FORBIDDEN = [
     ("POST", "/api/v1/intelligence/alerts/run-detection", "inspector01", {}),
     ("POST", "/api/v1/intelligence/alerts/escalate-overdue", "inspector01", {}),
@@ -91,10 +90,10 @@ FORBIDDEN = [
     ("POST", f"/api/v1/intelligence/alerts/{DUMMY}/resolve", "inspector01", {}),
     ("POST", f"/api/v1/intelligence/alerts/{DUMMY}/close", "inspector01", {}),
     ("POST", f"/api/v1/intelligence/alerts/{DUMMY}/assign", "inspector01", {}),
-    ("PUT", "/api/v1/intelligence/alert-config", "qe01", {}),
-    ("PUT", "/api/v1/intelligence/health-config", "qe01", {}),
-    ("POST", "/api/v1/intelligence/shifts", "qe01", {}),
-    ("PATCH", f"/api/v1/intelligence/shifts/{DUMMY}", "qe01", {}),
+    ("PUT", "/api/v1/intelligence/alert-config", "admin", {}),
+    ("PUT", "/api/v1/intelligence/health-config", "admin", {}),
+    ("POST", "/api/v1/intelligence/shifts", "admin", {}),
+    ("PATCH", f"/api/v1/intelligence/shifts/{DUMMY}", "admin", {}),
     ("POST", "/api/v1/intelligence/handovers/generate", "inspector01", {}),
     ("POST", "/api/v1/intelligence/handovers/generate-due", "inspector01", {}),
     ("PUT", f"/api/v1/i18n/checkpoint-translations/{DUMMY}/hi",
@@ -106,7 +105,7 @@ FORBIDDEN = [
      {"action": "CONFIRM"}),
     ("GET", f"/api/v1/gauges/{DUMMY}/usage", "inspector01", None),
     ("POST", f"/api/v1/gauges/{DUMMY}/calibrations/{DUMMY}/certificate",
-     "qe01", None),
+     "inspector01", None),
 ]
 
 
@@ -119,7 +118,7 @@ def test_wrong_role_403_intelligence_i18n_reports(
     _err(resp, 403, "FORBIDDEN")
 
 
-def test_inspector_r6_other_inspector_403_own_ok(client, tokens):
+def test_inspector_r6_no_reports_access(client, tokens):
     qm_id = tokens["qm01"]["user"]["id"]
     resp = client.post("/api/v1/reports/exports",
                        headers=auth(tokens, "inspector01"),
@@ -130,7 +129,7 @@ def test_inspector_r6_other_inspector_403_own_ok(client, tokens):
                       headers=auth(tokens, "inspector01"),
                       json={"report_code": "R6", "format": "EXCEL",
                             "parameters": {}})
-    assert own.status_code == 201, own.text
+    _err(own, 403, "FORBIDDEN")  # matrix Reports No for Inspector
 
 
 # ------------------------------------------------------------ 404 paths
@@ -150,10 +149,10 @@ NOT_FOUND = [
      {"ack_role": "OUTGOING"}),
     ("GET", f"/api/v1/intelligence/handovers/{DUMMY}/pdf", "qe01", None),
     ("GET", f"/api/v1/gauges/{DUMMY}", "inspector01", None),
-    ("GET", f"/api/v1/gauges/{DUMMY}/calibrations", "inspector01", None),
+    ("GET", f"/api/v1/gauges/{DUMMY}/calibrations", "qe01", None),
     ("GET", f"/api/v1/gauges/{DUMMY}/usage", "qm01", None),
     ("GET", f"/api/v1/gauges/{DUMMY}/calibrations/{DUMMY}/certificate",
-     "inspector01", None),
+     "qe01", None),
     ("GET", "/api/v1/gauges/lookup?code=NO-SUCH-GAUGE", "inspector01", None),
     ("GET", f"/api/v1/parts/{DUMMY}/golden-samples", "inspector01", None),
     ("GET", f"/api/v1/golden-samples/{DUMMY}", "qe01", None),
@@ -163,7 +162,7 @@ NOT_FOUND = [
      "inspector01", None),
     ("GET", f"/api/v1/inspections/{DUMMY}/golden-comparison-evidence",
      "inspector01", None),
-    ("PUT", f"/api/v1/i18n/checkpoint-translations/{DUMMY}/hi", "qe01",
+    ("PUT", f"/api/v1/i18n/checkpoint-translations/{DUMMY}/hi", "qm01",
      {"label": "परीक्षण"}),
     ("GET", f"/api/v1/machines/{DUMMY}/repeat-defects", "inspector01", None),
     ("GET", f"/api/v1/inspections/{DUMMY}/previous-defects",
@@ -175,7 +174,7 @@ NOT_FOUND = [
     ("POST", f"/api/v1/fpa-requirements/{DUMMY}/link-inspection", "qe01",
      {"inspection_id": DUMMY}),
     ("GET", f"/api/v1/imports/{DUMMY}/errors.xlsx", "admin", None),
-    ("GET", f"/api/v1/qr-labels/machines/{DUMMY}/label.pdf", "qm01", None),
+    ("GET", f"/api/v1/qr-labels/machines/{DUMMY}/label.pdf", "admin", None),
     ("GET", "/api/v1/imports/templates/bogus-entity", "admin", None),
 ]
 
@@ -208,7 +207,7 @@ VALIDATION = [
      "inspector01", None),
     ("GET", "/api/v1/i18n/checkpoint-translations?language=xx",
      "inspector01", None),
-    ("PUT", f"/api/v1/i18n/checkpoint-translations/{DUMMY}/en", "qe01",
+    ("PUT", f"/api/v1/i18n/checkpoint-translations/{DUMMY}/en", "qm01",
      {"label": "x"}),
     ("POST", f"/api/v1/inspections/{DUMMY}/voice-remarks", "inspector01",
      {"checkpoint_id": DUMMY, "transcript": "   ", "language_code": "hi"}),
@@ -448,7 +447,7 @@ def test_report_formula_injection_all_dangerous_prefixes(client, tokens):
                 "\t=2+2"]
     part_ids = []
     for i, payload in enumerate(payloads):
-        part = client.post("/api/v1/parts", headers=auth(tokens, "qm01"),
+        part = client.post("/api/v1/parts", headers=auth(tokens, "admin"),
                            json={"part_number": payload,
                                  "name": f"A10 formula {i}",
                                  "revision_code": "A"})

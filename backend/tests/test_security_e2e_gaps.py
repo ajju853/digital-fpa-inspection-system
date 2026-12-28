@@ -103,18 +103,21 @@ def test_new_routes_rbac_spot_matrix(client, tokens):
     # (method, path, wrong-role user) — 401 without token, 403 wrong role.
     cases = [
         ("GET", "/api/v1/gauges/expired", "inspector01"),
-        ("POST", "/api/v1/gauges", "qe01"),
+        ("POST", "/api/v1/gauges", "inspector01"),
         ("GET", "/api/v1/qr-labels/machines", "qe01"),
         ("GET", "/api/v1/imports/templates/machines", "qe01"),
         ("GET", "/api/v1/imports/history", "inspector01"),
         ("PUT", "/api/v1/change-trigger-config", "inspector01"),
-        ("GET", "/api/v1/reviews/queue", "admin"),  # SoD: admin no review
+        ("GET", "/api/v1/reviews/queue", "inspector01"),  # Review No for inspector
     ]
     for method, path, who in cases:
         assert client.request(method, path).status_code == 401, path
         r = client.request(method, path, headers=auth(tokens, who),
                            json={"rules": {}} if method == "PUT" else None)
         assert r.status_code == 403, (path, who, r.status_code)
+    # Admin review queue is View-only (200); deciding stays 403.
+    assert client.get("/api/v1/reviews/queue",
+                      headers=auth(tokens, "admin")).status_code == 200
     # Shop-floor TV feed: any authenticated role, never anonymous.
     assert client.get("/api/v1/dashboard/shop-floor").status_code == 401
     for who in ("admin", "inspector01", "qe01", "qm01"):

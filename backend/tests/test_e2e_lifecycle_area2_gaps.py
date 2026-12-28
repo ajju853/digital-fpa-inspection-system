@@ -43,20 +43,20 @@ FIXTURE_RULES = {"ng_policy": "REJECT",
 
 def _configured_part(client, tokens):
     suffix = uuid.uuid4().hex[:8]
-    part = client.post("/api/v1/parts", headers=auth(tokens, "qm01"), json={
+    part = client.post("/api/v1/parts", headers=auth(tokens, "admin"), json={
         "part_number": f"A2-{suffix}", "name": "Area2 Fixture Part",
         "revision_code": "A"})
     assert part.status_code == 201, part.text
     part = part.json()
     template = client.post("/api/v1/inspection-templates",
-                           headers=auth(tokens, "qe01"), json={
+                           headers=auth(tokens, "qm01"), json={
                                "code": f"A2-TPL-{suffix}",
                                "name": "Area2 fixture template",
                                "part_id": part["id"]})
     assert template.status_code == 201, template.text
     version = client.post(
         f"/api/v1/inspection-templates/{template.json()['id']}/versions",
-        headers=auth(tokens, "qe01"))
+        headers=auth(tokens, "qm01"))
     assert version.status_code == 201, version.text
     version = version.json()
     checkpoints = client.get("/api/v1/checkpoints",
@@ -69,11 +69,11 @@ def _configured_part(client, tokens):
              for i, cp in enumerate(
                  sorted(checkpoints, key=lambda c: c["code"]))]
     bulk = client.put(f"/api/v1/template-versions/{version['id']}/checkpoints",
-                      headers=auth(tokens, "qe01"),
+                      headers=auth(tokens, "qm01"),
                       json={"checkpoints": items})
     assert bulk.status_code == 200, bulk.text
     patched = client.patch(f"/api/v1/template-versions/{version['id']}",
-                           headers=auth(tokens, "qe01"),
+                           headers=auth(tokens, "qm01"),
                            json={"rule_set": FIXTURE_RULES})
     assert patched.status_code == 200, patched.text
     published = client.post(f"/api/v1/template-versions/{version['id']}/publish",

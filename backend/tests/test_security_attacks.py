@@ -88,11 +88,16 @@ def test_idor_photo_report_notification(client, tokens):
                       headers=other_h).status_code == 404
     assert client.get(f"/api/v1/photos/{photo['id']}/download-url",
                       headers=other_h).status_code == 404
-    export = client.post("/api/v1/reports/exports", headers=auth(tokens, "inspector01"),
+    # Inspector has no reports access at all (matrix Reports No).
+    assert client.post("/api/v1/reports/exports",
+                       headers=auth(tokens, "inspector01"),
+                       json={"report_code": "R6", "format": "EXCEL",
+                             "parameters": {}}).status_code == 403
+    export = client.post("/api/v1/reports/exports", headers=auth(tokens, "qe01"),
                          json={"report_code": "R6", "format": "EXCEL",
                                "parameters": {}}).json()
     assert client.get(f"/api/v1/reports/exports/{export['id']}/download",
-                      headers=other_h).status_code == 404
+                      headers=other_h).status_code == 401
     notifs = client.get("/api/v1/notifications",
                         headers=auth(tokens, "inspector01")).json()["data"]
     if notifs:
@@ -132,7 +137,7 @@ def test_qr_forgery_and_revoked(client, tokens):
                     headers=auth(tokens, "inspector01"), json={"qr_payload": forged})
     assert r.status_code == 422
     # Replace QR -> old payload revoked
-    client.post(f"/api/v1/machines/{machine['id']}/qr-codes", headers=auth(tokens, "qm01"))
+    client.post(f"/api/v1/machines/{machine['id']}/qr-codes", headers=auth(tokens, "admin"))
     r = client.post("/api/v1/machines/qr/validate",
                     headers=auth(tokens, "inspector01"), json={"qr_payload": payload})
     assert r.status_code == 404
