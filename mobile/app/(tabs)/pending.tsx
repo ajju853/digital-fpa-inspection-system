@@ -25,7 +25,7 @@ import { draftLabel } from '../../src/lib/draftLabel';
 import { mergeCursorPage } from '../../src/lib/pagination';
 import { goBackOrHome } from '../../src/lib/navigation';
 import { keyboardBehavior } from '../../src/lib/layout';
-import { isAdminOnly } from '../../src/lib/roles';
+import { canViewReviewQueue, isAdminOnly } from '../../src/lib/roles';
 
 /* Approve is white on #15803D (AA 5.1:1). Revision/rejection text
    uses darker AA variants on their tints; borders carry amber/red. */
@@ -55,7 +55,8 @@ function DecisionButton({ title, accessibilityLabel, icon, bg, border, color, bu
 }
 
 export default function Pending() {
-  const { isReviewer, canInspect, drafts, user } = useApp(); const { isDaylight } = useTheme(); const router = useRouter(); const navigation = useNavigation(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
+  const { isReviewer, canInspect, drafts, user } = useApp(); const queueView = canViewReviewQueue(user); // QE/QM decide; Admin read-only
+  const { isDaylight } = useTheme(); const router = useRouter(); const navigation = useNavigation(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
   const [items, setItems] = useState<Inspection[]>([]); const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(false); const [total, setTotal] = useState<number | null>(null); const [base, setBase] = useState('');
   const [error, setError] = useState(''); const [comment, setComment] = useState<Record<string, string>>({});
@@ -68,10 +69,10 @@ export default function Pending() {
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'REJECTED' | 'REVIEW'>('ALL');
   const pageUrl = useCallback((cursor: string | null) => {
     const c = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
-    return isReviewer ? `/reviews/queue?limit=25${c}` : `/inspections?status=DRAFT&limit=25${c}`;
-  }, [isReviewer]);
+    return queueView ? `/reviews/queue?limit=25${c}` : `/inspections?status=DRAFT&limit=25${c}`;
+  }, [queueView]);
   const load = useCallback(async () => {
-    if (!isReviewer && !canInspect) { setItems([]); setHasMore(false); setNextCursor(null); setTotal(null); setLoading(false); return; }
+    if (!queueView && !canInspect) { setItems([]); setHasMore(false); setNextCursor(null); setTotal(null); setLoading(false); return; }
     setLoading(true); setError(''); setMoreError('');
     try {
       const [d, b, grades] = await Promise.all([
@@ -88,7 +89,7 @@ export default function Pending() {
       const list = Array.isArray(grades) ? grades : grades?.data ?? [];
       setGradeCodes(Object.fromEntries(list.filter((g: any) => g?.id && g?.code).map((g: any) => [g.id, g.code])));
     } catch (e: any) { setError(safeErrorMessage(e)); } finally { setLoading(false); }
-  }, [isReviewer, canInspect, pageUrl]);
+  }, [queueView, canInspect, pageUrl]);
   const loadMore = useCallback(async () => {
     if (!hasMore || !nextCursor || loadingMore || loading) return;
     setLoadingMore(true); setMoreError('');
@@ -100,8 +101,8 @@ export default function Pending() {
   }, [hasMore, nextCursor, loadingMore, loading, pageUrl]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   useFocusEffect(useCallback(() => {
-    navigation.setOptions({ title: isReviewer ? 'Review queue' : 'Pending drafts' });
-  }, [navigation, isReviewer]));
+    navigation.setOptions({ title: queueView ? 'Review queue' : 'Pending drafts' });
+  }, [navigation, queueView]));
   // Duplicate-decision guard: synchronous ref (state updates are async,
   // so a double-tap in one frame could pass a busyId check), a decided
   // set that survives until reload, expected_version for the backend
@@ -131,10 +132,10 @@ export default function Pending() {
       showAlert('Review failed', safeErrorMessage(e));
     } finally { inFlightRef.current.delete(id); setBusyId(null); }
   };
-  const title = isReviewer ? 'Review queue' : 'Pending drafts';
+  const title = queueView ? 'Review queue' : 'Pending drafts';
   const openCount = total != null ? `${total} open` : hasMore ? `${items.length}+ open` : `${items.length}`;
   const hasOpen = total != null ? total > 0 : items.length > 0 || hasMore;
-  const visibleItems = !isReviewer || statusFilter === 'ALL' ? items
+  const visibleItems = !queueView || statusFilter === 'ALL' ? items
     : items.filter((i) => statusFilter === 'REJECTED' ? i.status === 'REJECTED'
       : ['UNDER_REVIEW', 'PENDING', 'SUBMITTED'].includes(i.status));
   return (
@@ -160,10 +161,12 @@ export default function Pending() {
               <Icon name="review" size={18} color={C.neutralIcon} />
               <Text style={{ color: C.muted, fontSize: 13, flex: 1, lineHeight: 18 }}><Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600' }}>Four-eyes active:</Text> you cannot review your own inspections.</Text>
             </View>
+          ) : queueView ? (
+            <Text style={{ color: C.muted, marginTop: 6, lineHeight: 20 }}>Read-only queue view — decisions are for Quality Engineer / Quality Manager.</Text>
           ) : (
             <Text style={{ color: C.muted, marginTop: 6, lineHeight: 20 }}>{canInspect ? `${drafts.length} local draft(s) on this device.` : isAdminOnly(user) ? 'Administrator accounts do not create or review inspections. User & system management is on the web portal.' : 'Your account cannot create or review inspections. Ask Admin/QM if you need access.'}</Text>
           )}
-          {(canInspect || isReviewer) ? (
+          {(canInspect || queueView) ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: S.sm, marginBottom: S.md, flexWrap: 'nowrap' }}>
               {canInspect ? (
                 <Pressable accessibilityRole="button" accessibilityLabel={drafts.length ? `My drafts & sync queue (${drafts.length})` : 'Offline drafts & sync queue'}
@@ -173,7 +176,7 @@ export default function Pending() {
                   <Text numberOfLines={1} style={{ color: C.text, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600' }}>Drafts & sync{drafts.length ? ` (${drafts.length})` : ''}</Text>
                 </Pressable>
               ) : null}
-              {isReviewer ? ([
+              {queueView ? ([
                 { key: 'ALL', label: 'All' }, { key: 'REJECTED', label: 'Rejected' }, { key: 'REVIEW', label: 'Review' },
               ] as const).map((f) => {
                 const active = statusFilter === f.key;
@@ -192,13 +195,13 @@ export default function Pending() {
         // Error != empty: on error the header ErrorBox (with Retry) is
         // the only state shown — never "Queue clear" over a failure.
         ListEmptyComponent={loading ? <><Skeleton /><Skeleton /></> : error ? null
-          : items.length && isReviewer && statusFilter !== 'ALL'
+          : items.length && queueView && statusFilter !== 'ALL'
             ? <EmptyState icon="review" title={`No ${statusFilter === 'REJECTED' ? 'rejected' : 'under-review'} items loaded`} hint={hasMore ? 'Load more below — the filter applies to loaded items.' : 'Try the All filter.'} />
-            : <EmptyState icon="checkCircle" title={isReviewer ? 'Queue clear' : 'No pending drafts'} hint={isReviewer ? 'Nothing waiting for review.' : canInspect ? 'Start a new inspection from Home.' : isAdminOnly(user) ? 'Administrator accounts do not create or review inspections.' : 'Your account cannot create or review inspections.'} />}
+            : <EmptyState icon="checkCircle" title={queueView ? 'Queue clear' : 'No pending drafts'} hint={queueView ? 'Nothing waiting for review.' : canInspect ? 'Start a new inspection from Home.' : isAdminOnly(user) ? 'Administrator accounts do not create or review inspections.' : 'Your account cannot create or review inspections.'} />}
         ListFooterComponent={items.length ? (
           <View style={{ marginTop: S.sm, gap: S.sm }}>
             {moreError ? <ErrorBox message={moreError} onRetry={loadMore} /> : null}
-            {isReviewer && statusFilter !== 'ALL' && hasMore ? <Text style={{ color: C.muted, textAlign: 'center', fontSize: 12.5 }}>Filter applies to loaded items — load more to see older matches.</Text> : null}
+            {queueView && statusFilter !== 'ALL' && hasMore ? <Text style={{ color: C.muted, textAlign: 'center', fontSize: 12.5 }}>Filter applies to loaded items — load more to see older matches.</Text> : null}
             {hasMore ? (
               <Pressable accessibilityRole="button" accessibilityLabel="Load more" accessibilityState={{ disabled: loadingMore, busy: loadingMore }}
                 disabled={loadingMore} onPress={loadMore}

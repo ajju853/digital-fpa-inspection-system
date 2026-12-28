@@ -151,7 +151,8 @@ describe('duplicate headings / home / history clean-up', () => {
   });
   it('"Quality intelligence" appears once (header), not repeated in-page', () => {
     const s = read('app/intelligence.tsx');
-    expect(s.match(/Quality intelligence/g)).toHaveLength(1);
+    // Guard (Inspector lock) + main render are mutually exclusive branches.
+    expect(s.match(/Quality intelligence/g)).toHaveLength(2);
   });
   it('home has area cards and no redundant Browse areas button', () => {
     const s = read('app/(tabs)/index.tsx');

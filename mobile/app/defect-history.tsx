@@ -10,12 +10,15 @@ import {
 } from '../src/components/ui';
 import { C, FONT, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
+import { useApp } from '../src/lib/store';
+import { canViewIntelligence } from '../src/lib/roles';
 import { validCodeParam, validUuidParam } from '../src/lib/deeplink';
 import {
   DefectHistoryRow, fetchDefectHistory, formatDateTime,
 } from '../src/lib/intelligence';
 
 export default function DefectHistory() {
+  const { user } = useApp(); const qiView = canViewIntelligence(user);
   const params = useLocalSearchParams<{ machine_id?: string; machine_code?: string; checkpoint_code?: string }>();
   // SEC-FPA-030: deep-link filters are UUID / bounded-code only.
   const [machineId, setMachineId] = useState(validUuidParam(params.machine_id) ?? '');
@@ -29,6 +32,7 @@ export default function DefectHistory() {
   const load = useCallback(async (
     opts: { machineId?: string; checkpointCode?: string } = {}, refresh = false,
   ) => {
+    if (!qiView) { setLoading(false); return; }
     if (refresh) setRefreshing(true); else setLoading(true);
     setError('');
     try {
@@ -38,7 +42,7 @@ export default function DefectHistory() {
       }));
     } catch (e: any) { setError(safeErrorMessage(e)); }
     finally { setLoading(false); setRefreshing(false); }
-  }, [machineId, appliedCheckpoint]);
+  }, [machineId, appliedCheckpoint, qiView]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const applyFilter = () => { setAppliedCheckpoint(checkpoint.trim()); load({ checkpointCode: checkpoint.trim() }); };
@@ -53,6 +57,7 @@ export default function DefectHistory() {
   }, {})).sort((a, b) => b[1] - a[1]).slice(0, 5);
   const paretoMax = Math.max(1, ...pareto.map(([, n]) => n));
 
+  if (!qiView) return <Screen><ScreenHeader title="Defect history" /><EmptyState icon="lock" title="Quality Intelligence is QE / QM / Admin" hint="Repeat-defect alerts, machine health and shift handover are for Quality Engineer, Quality Manager and Administrator (view-only). Inspectors get the repeat-defect warning while starting an inspection." /></Screen>;
   return (
     <Screen>
       <Stack.Screen options={{ headerShown: false }} />

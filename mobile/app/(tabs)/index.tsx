@@ -18,7 +18,7 @@ import { pendingCount } from '../../src/lib/outbox';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateIST, formatDateShortIST } from '../../src/lib/dates';
 import { formatDateWithYearIST, formatRoles, greetingDisplayName, greetingIST } from '../../src/lib/format';
-import { isAdminOnly } from '../../src/lib/roles';
+import { canViewReviewQueue, isAdminOnly } from '../../src/lib/roles';
 import { KEYS, getJSON, setJSON } from '../../src/lib/storage';
 import { cleanMachineName, compactDraftLabel, draftLabel } from '../../src/lib/draftLabel';
 
@@ -38,7 +38,7 @@ const ORBS: { value: string; label: string; icon: IconName }[] = [
 ];
 
 export default function Home() {
-  const { user, outbox, drafts, isReviewer, canInspect, online, setOnline } = useApp(); const router = useRouter(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
+  const { user, outbox, drafts, isReviewer, canInspect, online, setOnline } = useApp(); const queueView = canViewReviewQueue(user); const router = useRouter(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
   const [items, setItems] = useState<Inspection[]>([]); const [areas, setAreas] = useState<Area[]>([]);
   const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [offline, setOffline] = useState(false);
   const [filter, setFilter] = useState('ALL');
@@ -50,7 +50,7 @@ export default function Home() {
     setLoading(true); setError('');
     // Secondary, best-effort feeds: failures omit their UI, never block
     // or error the Home screen itself.
-    if (isReviewer) {
+    if (queueView) {
       api<any>('/reviews/queue')
         .then((d) => {
           const n = Array.isArray(d?.data) ? d.data.length : Array.isArray(d) ? d.length : null;
@@ -71,7 +71,7 @@ export default function Home() {
       if (isNetworkError(e)) { setOffline(true); setOnline(false); const cache = await getJSON<any>(KEYS.refCache, {}); setAreas(cache.areas ?? []); }
       else setError(safeErrorMessage(e));
     } finally { setLoading(false); }
-  }, [isReviewer, setOnline]);
+  }, [queueView, setOnline]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const today = items.filter((i) => i.created_at && formatDateIST(i.created_at) === formatDateIST(Date.now())); // IST calendar day
   const doneToday = today.filter((i) => ['APPROVED', 'REJECTED', 'UNDER_REVIEW'].includes(i.status)).length;
@@ -235,14 +235,14 @@ export default function Home() {
               <Icon name="arrowRight" size={19} color={C.white} />
             </View>
           </Pressable> : <Card style={{ marginTop: S.md, backgroundColor: C.card, borderColor: C.border }}><Text style={{ color: C.muted, lineHeight: 20 }}>{isAdminOnly(user) ? 'Administrator account: user & system management is on the web portal. Inspection creation is for Inspector / QE / QM, and review is QE / QM only.' : 'Inspection creation is not enabled for your account. Creation is for Inspector / QE / QM with create permission; review is QE / QM only.'}</Text></Card>}
-          {isReviewer ? (
-            <Card accessibilityLabel={reviewCount != null ? `Review queue, ${reviewCount} awaiting your decision` : 'Review queue'}
+          {queueView ? (
+            <Card accessibilityLabel={reviewCount != null ? `Review queue, ${reviewCount} ${isReviewer ? 'awaiting your decision' : 'awaiting QE/QM decision (read-only)'}` : 'Review queue'}
               onPress={() => router.push('/(tabs)/pending')}
               style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
               <IconTile name="review" size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2 }}>Review queue</Text>
-                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18 }}>Rejected + under review awaiting your decision</Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18 }}>{isReviewer ? 'Rejected + under review awaiting your decision' : 'Read-only — awaiting QE/QM decision'}</Text>
               </View>
               {reviewCount != null ? (
                 <View style={{ flexShrink: 0, backgroundColor: reviewCount ? C.amberBg : C.surfaceMuted, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
