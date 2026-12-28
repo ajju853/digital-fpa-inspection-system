@@ -106,7 +106,7 @@ def synthetic(client, tokens):
         db.close()
     if revision_id is None:
         part = client.post(
-            "/api/v1/parts", headers=auth(tokens, "qm01"),
+            "/api/v1/parts", headers=auth(tokens, "admin"),
             json={"part_number": f"PN-FLOW3-{uuid.uuid4().hex[:6]}",
                   "name": "Flow3 Bracket", "revision_code": "A"})
         assert part.status_code == 201, part.text
@@ -184,7 +184,7 @@ def synthetic(client, tokens):
 # ============================================================ offline sync
 def _part_and_machines(client, tokens):
     part = client.post(
-        "/api/v1/parts", headers=auth(tokens, "qm01"),
+        "/api/v1/parts", headers=auth(tokens, "admin"),
         json={"part_number": f"PN-{uuid.uuid4().hex[:8]}",
               "name": "Flow3 Offline Bracket", "revision_code": "A"})
     assert part.status_code == 201, part.text

@@ -36,14 +36,15 @@ def test_auth_failures_and_rbac(client, tokens):
     assert bad.status_code == 401
     assert bad.json()["error"]["code"] == "UNAUTHENTICATED"
     assert client.get("/api/v1/machines").status_code == 401
-    # Inspector cannot manage users / review / dashboard
+    # Inspector cannot manage users / review; dashboard is View.
     assert client.get("/api/v1/users", headers=auth(tokens, "inspector01")).status_code == 403
     assert client.get("/api/v1/reviews/queue",
                       headers=auth(tokens, "inspector01")).status_code == 403
     assert client.get("/api/v1/dashboard/summary",
-                      headers=auth(tokens, "inspector01")).status_code == 403
-    # QE cannot publish templates (QM only), QM can read audit, QE cannot
-    assert client.get("/api/v1/audit-logs", headers=auth(tokens, "qe01")).status_code == 403
+                      headers=auth(tokens, "inspector01")).status_code == 200
+    # Audit View for QE/QM/Admin (matrix), No for Inspector.
+    assert client.get("/api/v1/audit-logs", headers=auth(tokens, "qe01")).status_code == 200
+    assert client.get("/api/v1/audit-logs", headers=auth(tokens, "inspector01")).status_code == 403
     assert client.get("/api/v1/audit-logs", headers=auth(tokens, "qm01")).status_code == 200
 
 
@@ -63,7 +64,7 @@ def test_refresh_rotation_and_reuse_detection(client):
 
 
 def _setup_part(client, tokens):
-    r = client.post("/api/v1/parts", headers=auth(tokens, "qm01"),
+    r = client.post("/api/v1/parts", headers=auth(tokens, "admin"),
                     json={"part_number": f"PN-{uuid.uuid4().hex[:8]}",
                           "name": "Test Bracket", "revision_code": "A"})
     assert r.status_code == 201, r.text
@@ -71,7 +72,7 @@ def _setup_part(client, tokens):
 
 
 def _machine(client, tokens, code="MLD-01"):
-    # admin (machines:manage) so qr_payload is present (SEC-FPA-021)
+    # admin (qr_labels:manage) so qr_payload is present (SEC-FPA-021)
     machines = client.get("/api/v1/machines?page_size=200",
                           headers=auth(tokens, "admin")).json()["data"]
     return next(m for m in machines if m["code"] == code)
@@ -278,13 +279,13 @@ def test_template_configuration_enables_auto_decision(client, tokens):
     templates = client.get("/api/v1/inspection-templates",
                            headers=auth(tokens, "qe01")).json()
     global_template = next(t for t in templates if t["code"] == "GLOBAL-FPA")
-    # QE creates draft version, configures all 20 checkpoints with real
+    # QM creates draft version, configures all 20 checkpoints with real
     # (non-placeholder) labels, QM publishes. Configuring only some would
     # leave unapproved placeholders enabled, which must never auto-approve
     # (audit finding 3; see test_placeholder_checkpoints.py).
     draft = client.post(
         f"/api/v1/inspection-templates/{global_template['id']}/versions",
-        headers=auth(tokens, "qe01"))
+        headers=auth(tokens, "qm01"))
     assert draft.status_code == 201, draft.text
     draft = draft.json()
     checkpoints = draft["checkpoints"]
@@ -297,7 +298,7 @@ def test_template_configuration_enables_auto_decision(client, tokens):
             cp.update({"label": "Surface finish visual",
                        "acceptance_criteria": "No visible scratches"})
     bulk = client.put(f"/api/v1/template-versions/{draft['id']}/checkpoints",
-                      headers=auth(tokens, "qe01"),
+                      headers=auth(tokens, "qm01"),
                       json={"checkpoints": [{k: cp[k] for k in (
                           "checkpoint_id", "label", "instruction", "acceptance_criteria",
                           "result_type", "is_required", "is_enabled", "sort_order",
@@ -309,7 +310,7 @@ def test_template_configuration_enables_auto_decision(client, tokens):
              "barcode_policy": {"invalid_format": "BLOCK", "duplicate": "WARN"},
              "required_photo_policy": "BLOCK", "rules_configured": True}
     patched = client.patch(f"/api/v1/template-versions/{draft['id']}",
-                           headers=auth(tokens, "qe01"), json={"rule_set": rules})
+                           headers=auth(tokens, "qm01"), json={"rule_set": rules})
     assert patched.status_code == 200
     # QE cannot publish; QM can
     assert client.post(f"/api/v1/template-versions/{draft['id']}/publish",
@@ -366,13 +367,12 @@ def test_reports_dashboard_audit_sync(client, tokens):
                               headers=auth(tokens, "qm01"))
         assert download.status_code == 200
         assert len(download.content) > 500
-    # inspector cannot generate R7, can generate own R6
-    assert client.post("/api/v1/reports/exports", headers=auth(tokens, "inspector01"),
-                       json={"report_code": "R7", "format": "EXCEL",
-                             "parameters": {}}).status_code == 403
-    own = client.post("/api/v1/reports/exports", headers=auth(tokens, "inspector01"),
-                      json={"report_code": "R6", "format": "EXCEL", "parameters": {}})
-    assert own.status_code == 201 and own.json()["status"] == "COMPLETED"
+    # Matrix Reports No for Inspector: neither R7 nor own-activity R6.
+    for code in ("R7", "R6"):
+        assert client.post("/api/v1/reports/exports",
+                           headers=auth(tokens, "inspector01"),
+                           json={"report_code": code, "format": "EXCEL",
+                                 "parameters": {}}).status_code == 403
 
     audit = client.get("/api/v1/audit-logs?limit=50", headers=auth(tokens, "qm01")).json()
     actions = {a["action"] for a in audit["data"]}

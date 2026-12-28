@@ -71,10 +71,14 @@ def _check_zip_caps(content: bytes) -> None:
             MAX_ZIP_COMPRESSION_RATIO:
         reject("suspicious overall compression ratio (possible zip bomb)")
 
+# Bulk import is Admin-only for every entity (matrix Bulk
+# No/No/View/Yes); QM holds bulk_import:read for history/templates.
+# Checkpoint imports land in a DRAFT template version — publishing a
+# standard stays QM-only, so this never lets Admin publish.
 ENTITY_PERMISSION = {
-    "machines": "machines:manage",
-    "parts": "parts:manage",
-    "checkpoints": "templates:manage",
+    "machines": "bulk_import:manage",
+    "parts": "bulk_import:manage",
+    "checkpoints": "bulk_import:manage",
 }
 
 # columns: (header, required, max_length or None)

@@ -13,8 +13,8 @@ seed/role migration is needed):
   - read translations / voice remarks: any authenticated user for
     translations (display data); voice remarks additionally require
     inspections:read + object-level visibility (owner, or reviewer /
-    dashboard roles — same rule as routers_inspections._visible).
-  - manage translations: templates:manage (QE / QM / Administrator).
+    review-queue roles — same rule as routers_inspections._visible).
+  - manage translations: templates:manage (QM only; QE/Admin view).
   - create/edit voice remarks: inspections:update + inspection owner
     only + inspection still DRAFT (submitted records are immutable,
     same rule as checkpoint edits).
@@ -238,9 +238,9 @@ def _get_inspection(db: Session, inspection_id: uuid.UUID) -> models.Inspection:
 
 
 def _visible(user: models.User, insp: models.Inspection) -> bool:
-    # Mirrors routers_inspections._visible (owner, or review/dashboard).
+    # Mirrors routers_inspections._visible (owner, or review queue).
     perms = user_permissions(user)
-    if "inspections:review" in perms or "dashboard:read" in perms:
+    if "inspections:review" in perms or "review_queue:read" in perms:
         return True
     return insp.inspector_id == user.id
 

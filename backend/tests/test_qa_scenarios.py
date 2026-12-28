@@ -2,8 +2,8 @@
 negative cases, dashboard=DB cross-check, Excel/PDF report validation.
 
 Scenario fixture design (honest, no invented quality rules):
-- A part-scoped QA template is created through the real API by QE (manage)
-  + QM (publish), exactly like Quality would configure it. It enables
+- A part-scoped QA template is created through the real API by QM
+  (manage + publish; part master by Admin), per the RBAC matrix. It enables
   CP-01 (required, photo required), CP-02 (required), CP-03 (optional);
   CP-04..CP-20 stay disabled placeholders. Labels say "QA DEMO" — these
   are test-fixture definitions, NOT company checkpoint names/limits.
@@ -46,14 +46,14 @@ def qa_env(client, tokens):
     """Part + published part-scoped QA template (CP-01/02 required,
     CP-03 optional, CP-01 photo required)."""
     suffix = uuid.uuid4().hex[:8]
-    part = client.post("/api/v1/parts", headers=auth(tokens, "qm01"), json={
+    part = client.post("/api/v1/parts", headers=auth(tokens, "admin"), json={
         "part_number": f"QA-PN-{suffix}", "name": "QA Scenario Part (DEMO)",
         "revision_code": "A"})
     assert part.status_code == 201, part.text
     part = part.json()
 
     template = client.post("/api/v1/inspection-templates",
-                           headers=auth(tokens, "qe01"), json={
+                           headers=auth(tokens, "qm01"), json={
                                "code": f"QA-TPL-{suffix}",
                                "name": "QA scenario template (DEMO)",
                                "part_id": part["id"]})
@@ -62,7 +62,7 @@ def qa_env(client, tokens):
 
     version = client.post(
         f"/api/v1/inspection-templates/{template['id']}/versions",
-        headers=auth(tokens, "qe01"))
+        headers=auth(tokens, "qm01"))
     assert version.status_code == 201, version.text
     version = version.json()
 
@@ -83,10 +83,10 @@ def qa_env(client, tokens):
             "select_options": None, "ng_values": ["NG"],
             "photo_required": cp["code"] == "CP-01", "config": {}})
     bulk = client.put(f"/api/v1/template-versions/{version['id']}/checkpoints",
-                      headers=auth(tokens, "qe01"), json={"checkpoints": items})
+                      headers=auth(tokens, "qm01"), json={"checkpoints": items})
     assert bulk.status_code == 200, bulk.text
     patched = client.patch(f"/api/v1/template-versions/{version['id']}",
-                           headers=auth(tokens, "qe01"),
+                           headers=auth(tokens, "qm01"),
                            json={"rule_set": QA_RULES})
     assert patched.status_code == 200, patched.text
     published = client.post(f"/api/v1/template-versions/{version['id']}/publish",
@@ -421,14 +421,14 @@ def test_negative_inactive_machine_create_and_qr(client, tokens, qa_env):
     areas = client.get("/api/v1/production-areas",
                        headers=auth(tokens, "qm01")).json()
     code = f"QA-{uuid.uuid4().hex[:6].upper()}"
-    created = client.post("/api/v1/machines", headers=auth(tokens, "qm01"),
+    created = client.post("/api/v1/machines", headers=auth(tokens, "admin"),
                           json={"code": code, "name": "QA Inactive Machine",
                                 "area_id": areas[0]["id"]})
     assert created.status_code == 201, created.text
     machine = created.json()
     try:
         qr = client.post(f"/api/v1/machines/{machine['id']}/qr-codes",
-                         headers=auth(tokens, "qm01"), json={})
+                         headers=auth(tokens, "admin"), json={})
         assert qr.status_code == 200, qr.text
         payload = qr.json()["qr_payload"]
         ok = client.post("/api/v1/machines/qr/validate",
@@ -436,7 +436,7 @@ def test_negative_inactive_machine_create_and_qr(client, tokens, qa_env):
                          json={"qr_payload": payload})
         assert ok.status_code == 200, ok.text
         patched = client.patch(f"/api/v1/machines/{machine['id']}",
-                               headers=auth(tokens, "qm01"),
+                               headers=auth(tokens, "admin"),
                                json={"is_active": False})
         assert patched.status_code == 200
         r = client.post("/api/v1/inspections",
@@ -450,7 +450,7 @@ def test_negative_inactive_machine_create_and_qr(client, tokens, qa_env):
         assert r.status_code == 404  # QR of inactive machine not recognized
     finally:
         client.delete(f"/api/v1/machines/{machine['id']}",
-                      headers=auth(tokens, "qm01"))
+                      headers=auth(tokens, "admin"))
 
 
 def test_negative_invalid_qr_variants(client, tokens):
@@ -469,13 +469,13 @@ def test_negative_invalid_qr_variants(client, tokens):
 def test_negative_unauthorized_role_actions(client, tokens, qa_env):
     insp, _ = _submitted(client, tokens, qa_env, grade="B",
                          machine_code="MLD-08")
-    # Inspector cannot review/approve, publish templates, or read dashboard
+    # Inspector cannot review/approve or publish; dashboard is View
     r = client.post(f"/api/v1/inspections/{insp['id']}/reviews",
                     headers=auth(tokens, "inspector01"),
                     json={"action": "APPROVE", "comment": "self approve"})
     assert r.status_code == 403
     assert client.get("/api/v1/dashboard/summary",
-                      headers=auth(tokens, "inspector01")).status_code == 403
+                      headers=auth(tokens, "inspector01")).status_code == 200
     assert client.get("/api/v1/users",
                       headers=auth(tokens, "inspector01")).status_code == 403
     # No token at all
@@ -864,7 +864,7 @@ def test_report_r1_pdf_content(client, tokens, qa_env):
 
 def test_report_formula_injection_escaped(client, tokens, qa_env):
     # Hostile part number + barcode values must not become live formulas.
-    evil_part = client.post("/api/v1/parts", headers=auth(tokens, "qm01"),
+    evil_part = client.post("/api/v1/parts", headers=auth(tokens, "admin"),
                             json={"part_number": "=2+5+cmd|' /C calc'!A0",
                                   "name": "QA formula part",
                                   "revision_code": "A"})

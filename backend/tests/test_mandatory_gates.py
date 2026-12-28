@@ -61,7 +61,7 @@ def _submit(client, tokens, insp, version, key=None):
 
 def test_seed_global_template_20_required_enabled(client, tokens):
     templates = client.get("/api/v1/inspection-templates",
-                           headers=auth(tokens, "qe01")).json()
+                           headers=auth(tokens, "qm01")).json()
     global_tpl = next(t for t in templates if t["code"] == "GLOBAL-FPA")
     cps = global_tpl["published_version"]["checkpoints"]
     assert len(cps) == 20
@@ -69,17 +69,17 @@ def test_seed_global_template_20_required_enabled(client, tokens):
 
 
 def test_publish_blocked_until_all_20_required_enabled(client, tokens):
-    part = client.post("/api/v1/parts", headers=auth(tokens, "qm01"), json={
+    part = client.post("/api/v1/parts", headers=auth(tokens, "admin"), json={
         "part_number": f"GATE-{uuid.uuid4().hex[:8]}", "name": "Gate Part",
         "revision_code": "A"}).json()
     template = client.post("/api/v1/inspection-templates",
-                           headers=auth(tokens, "qe01"), json={
+                           headers=auth(tokens, "qm01"), json={
                                "code": f"GATE-TPL-{uuid.uuid4().hex[:6]}",
                                "name": "Gate template",
                                "part_id": part["id"]}).json()
     version = client.post(
         f"/api/v1/inspection-templates/{template['id']}/versions",
-        headers=auth(tokens, "qe01")).json()
+        headers=auth(tokens, "qm01")).json()
     checkpoints = client.get("/api/v1/checkpoints",
                              headers=auth(tokens, "qe01")).json()
     items = [{"checkpoint_id": cp["id"],
@@ -89,7 +89,7 @@ def test_publish_blocked_until_all_20_required_enabled(client, tokens):
               "sort_order": i + 1, "ng_values": ["NG"], "config": {}}
              for i, cp in enumerate(sorted(checkpoints, key=lambda c: c["code"]))]
     bulk = client.put(f"/api/v1/template-versions/{version['id']}/checkpoints",
-                      headers=auth(tokens, "qe01"),
+                      headers=auth(tokens, "qm01"),
                       json={"checkpoints": items})
     assert bulk.status_code == 200, bulk.text
     blocked = client.post(f"/api/v1/template-versions/{version['id']}/publish",
@@ -101,7 +101,7 @@ def test_publish_blocked_until_all_20_required_enabled(client, tokens):
     for item in items:
         item["is_enabled"] = True
     assert client.put(f"/api/v1/template-versions/{version['id']}/checkpoints",
-                      headers=auth(tokens, "qe01"),
+                      headers=auth(tokens, "qm01"),
                       json={"checkpoints": items}).status_code == 200
     published = client.post(f"/api/v1/template-versions/{version['id']}/publish",
                             headers=auth(tokens, "qm01"))

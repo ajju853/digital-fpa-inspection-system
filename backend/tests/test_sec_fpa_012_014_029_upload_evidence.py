@@ -235,7 +235,10 @@ def test_certificate_versioned_replacement_audit_hashes(client, tokens):
     cert2 = r2.json()["certificate"]
     assert cert2["version"] == 2
     assert cert2["sha256"] == hashlib.sha256(pdf2).hexdigest()
-    download = client.get(url, headers=auth(tokens, INSPECTOR))
+    # Gauges No/Yes/Yes/Yes: Inspector operational select only --
+    # calibration certificates are manage-side documents.
+    assert client.get(url, headers=auth(tokens, INSPECTOR)).status_code == 403
+    download = client.get(url, headers=auth(tokens, "qm01"))
     assert download.content == pdf2
 
     # Audit carries before/after sha256 + version; prior file retained.
@@ -271,7 +274,7 @@ def test_certificate_image_exif_stripped_and_tamper_detected(client, tokens):
                  "image/jpeg")})
     assert r.status_code == 200, r.text
     assert r.json()["certificate"]["version"] == 1
-    download = client.get(url, headers=auth(tokens, INSPECTOR))
+    download = client.get(url, headers=auth(tokens, "qm01"))
     assert dict(Image.open(io.BytesIO(download.content)).getexif()) == {}
 
     # Tamper with the stored file: download must fail closed.
@@ -287,6 +290,6 @@ def test_certificate_image_exif_stripped_and_tamper_detected(client, tokens):
         db.close()
     with open(path, "ab") as fh:
         fh.write(b"tampered")
-    r = client.get(url, headers=auth(tokens, INSPECTOR))
+    r = client.get(url, headers=auth(tokens, "qm01"))
     assert r.status_code == 500, r.text
     assert r.json()["error"]["code"] == "CERTIFICATE_INTEGRITY_ERROR"

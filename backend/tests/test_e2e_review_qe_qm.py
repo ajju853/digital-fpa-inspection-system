@@ -89,9 +89,13 @@ def test_queue_excludes_decided_and_closed(client, tokens):
 def test_role_gating_403s_queue_review_close(client, tokens):
     insp, body = _submitted(client, tokens, "MLD-14", grade="B")
     assert body["status"] == "UNDER_REVIEW"
-    for user in ("inspector01", "admin"):  # admin: separation of duties
-        assert client.get("/api/v1/reviews/queue",
-                          headers=auth(tokens, user)).status_code == 403
+    # Inspector: no review area. Admin: queue View only (matrix
+    # Review View) — deciding/closing stays 403 (separation of duties).
+    assert client.get("/api/v1/reviews/queue",
+                      headers=auth(tokens, "inspector01")).status_code == 403
+    assert client.get("/api/v1/reviews/queue",
+                      headers=auth(tokens, "admin")).status_code == 200
+    for user in ("inspector01", "admin"):
         assert _review(client, tokens, insp["id"], "APPROVE",
                        user=user).status_code == 403
         assert client.post(f"/api/v1/inspections/{insp['id']}/close",

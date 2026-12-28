@@ -182,7 +182,7 @@ def test_mobile_checkpoint_photo_sends_checkpoint_id():
 
 def test_audit_logs_cursor_pagination(client, tokens):
     # Guarantee at least 2 audit rows exist.
-    client.post("/api/v1/parts", headers=auth(tokens, "qm01"), json={
+    client.post("/api/v1/parts", headers=auth(tokens, "admin"), json={
         "part_number": f"QA-AUDIT-{uuid.uuid4().hex[:8]}",
         "name": "QA audit pagination part", "revision_code": "A"})
     page = client.get("/api/v1/audit-logs?limit=1",

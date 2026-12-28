@@ -373,11 +373,8 @@ def test_dashboard_ng_pareto_reconciles_with_sql(client, tokens, demo):
 
 
 def test_dashboard_permissions(client, tokens, demo):
-    assert client.get("/api/v1/dashboard/summary",
-                      headers=auth(tokens, "inspector01")).status_code == 403
-    assert client.get("/api/v1/dashboard/ng-pareto",
-                      headers=auth(tokens, "inspector01")).status_code == 403
-    for who in ("qe01", "qm01", "admin"):
+    # Matrix Dashboard: Inspector View, QE/QM/Admin Yes.
+    for who in ("inspector01", "qe01", "qm01", "admin"):
         assert client.get("/api/v1/dashboard/summary",
                           headers=auth(tokens, who)).status_code == 200
     assert client.get("/api/v1/dashboard/summary").status_code == 401
@@ -617,28 +614,20 @@ def test_recent_exports_list_accuracy(client, tokens, demo):
 
 # ============================================================ permissions
 def test_reports_permissions_wrong_role_403(client, tokens, demo):
-    # catalog: every seeded role has reports:read
-    for who in ("inspector01", "qe01", "qm01", "admin"):
+    # catalog: Reports No/Yes/Yes/Yes -- Inspector has none at all.
+    assert client.get("/api/v1/reports/catalog",
+                      headers=auth(tokens, "inspector01")).status_code == 403
+    for who in ("qe01", "qm01", "admin"):
         r = client.get("/api/v1/reports/catalog", headers=auth(tokens, who))
         assert r.status_code == 200 and len(r.json()) == 10
     assert client.get("/api/v1/reports/catalog").status_code == 401
-    # inspector: only own R6; every other report 403
-    for code in ("R1", "R2", "R3", "R4", "R5", "R7", "R8", "R9", "R10"):
+    # inspector: every report incl. own R6 is 403
+    for code in ("R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"):
         r = client.post("/api/v1/reports/exports",
                         headers=auth(tokens, "inspector01"),
                         json={"report_code": code, "format": "EXCEL",
                               "parameters": {}})
         assert r.status_code == 403, (code, r.text)
-    own = client.post("/api/v1/reports/exports",
-                      headers=auth(tokens, "inspector01"),
-                      json={"report_code": "R6", "format": "EXCEL",
-                            "parameters": {}})
-    assert own.status_code == 201, own.text
-    inspector_id = sql_one(
-        "SELECT id FROM users WHERE username='inspector01'")["id"]
-    assert own.json()["row_count"] == sql_count(
-        "SELECT COUNT(*) n FROM inspections WHERE inspector_id=:u",
-        u=inspector_id)
     # inspector asking for someone else's R6 -> 403
     other = sql_one("SELECT inspector_id FROM inspections LIMIT 1")
     r = client.post("/api/v1/reports/exports",
@@ -938,12 +927,12 @@ def test_audit_completeness_create_submit_review_import_qr_settings(
                      json={"value": before.strip('"') if isinstance(before, str)
                            else before})
     assert r.status_code == 200, r.text
-    # QM can read settings/audit but cannot change settings; QE neither
+    # QM reads settings/audit, cannot change settings; QE audit View
     assert client.patch("/api/v1/settings/company.name",
                         headers=auth(tokens, "qm01"),
                         json={"value": "Nope"}).status_code == 403
     assert client.get("/api/v1/audit-logs",
-                      headers=auth(tokens, "qe01")).status_code == 403
+                      headers=auth(tokens, "qe01")).status_code == 200
     assert client.get("/api/v1/audit-logs",
                       headers=auth(tokens, "inspector01")).status_code == 403
     assert client.get("/api/v1/audit-logs").status_code == 401

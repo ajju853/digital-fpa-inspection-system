@@ -239,10 +239,10 @@ _RBAC_MATRIX = [
      {ADMIN: 200, QM: 200, QE: 403, INSPECTOR: 403}),
     ("GET", "/api/v1/settings",
      {ADMIN: 200, QM: 200, QE: 403, INSPECTOR: 403}),
-    ("GET", "/api/v1/audit-logs",
-     {ADMIN: 200, QM: 200, QE: 403, INSPECTOR: 403}),
-    ("GET", "/api/v1/dashboard/summary",
+    ("GET", "/api/v1/audit-logs",  # Audit No/View/Yes/Yes
      {ADMIN: 200, QM: 200, QE: 200, INSPECTOR: 403}),
+    ("GET", "/api/v1/dashboard/summary",  # Dashboard View/Yes/Yes/Yes
+     {ADMIN: 200, QM: 200, QE: 200, INSPECTOR: 200}),
     ("GET", "/api/v1/inspection-templates",
      {ADMIN: 200, QM: 200, QE: 200, INSPECTOR: 403}),
     ("GET", "/api/v1/machines",
@@ -251,14 +251,14 @@ _RBAC_MATRIX = [
      {ADMIN: 200, QM: 200, QE: 200, INSPECTOR: 200}),
     ("GET", "/api/v1/gauges",
      {ADMIN: 200, QM: 200, QE: 200, INSPECTOR: 200}),
-    ("GET", "/api/v1/reports/catalog",
-     {ADMIN: 200, QM: 200, QE: 200, INSPECTOR: 200}),
+    ("GET", "/api/v1/reports/catalog",  # Reports No/Yes/Yes/Yes
+     {ADMIN: 200, QM: 200, QE: 200, INSPECTOR: 403}),
     ("POST", "/api/v1/users",  # users:manage: Administrator only
      {ADMIN: 422, QM: 403, QE: 403, INSPECTOR: 403}),
-    ("POST", "/api/v1/machines",  # machines:manage: QM + Administrator
-     {ADMIN: 422, QM: 422, QE: 403, INSPECTOR: 403}),
-    ("POST", "/api/v1/parts",  # parts:manage: QE + QM + Administrator
-     {ADMIN: 422, QM: 422, QE: 422, INSPECTOR: 403}),
+    ("POST", "/api/v1/machines",  # Machines No/View/View/Yes
+     {ADMIN: 422, QM: 403, QE: 403, INSPECTOR: 403}),
+    ("POST", "/api/v1/parts",  # Parts No/View/View/Yes
+     {ADMIN: 422, QM: 403, QE: 403, INSPECTOR: 403}),
     # inspections:review: QE + QM only — Administrator is excluded by
     # separation of duties, so admin gets 403 while QE/QM reach the
     # handler and 404 on the nonexistent inspection.

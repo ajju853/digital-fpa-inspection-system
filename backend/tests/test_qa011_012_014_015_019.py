@@ -120,7 +120,7 @@ def test_reference_photo_png_declared_jpeg_rejected(client, tokens):
                         headers=auth(tokens, "qe01")).json()
     r = client.post(
         f"/api/v1/surface-grades/{grades[0]['id']}/reference-photos",
-        headers=auth(tokens, "qe01"),
+        headers=auth(tokens, "qm01"),  # grades:manage QM-only
         files={"file": ("ref.jpg", io.BytesIO(PNG_1PX), "image/jpeg")})
     assert r.status_code == 422, r.text
 

@@ -206,7 +206,7 @@ def test_gauge_code_and_serial_unique_case_insensitively(client, tokens):
 # ---------------- golden sample view identity / approve -----------------
 def test_golden_view_label_case_variant_supersedes_not_duplicates(
         client, tokens):
-    part = client.post("/api/v1/parts", headers=auth(tokens, "qm01"),
+    part = client.post("/api/v1/parts", headers=auth(tokens, "admin"),
                        json={"part_number": f"ADV-GS-{_suffix()}",
                              "name": "Golden ADV Part",
                              "revision_code": "A"})
@@ -217,13 +217,14 @@ def test_golden_view_label_case_variant_supersedes_not_duplicates(
     def upload_approve(view):
         r = client.post(
             f"/api/v1/parts/{part['id']}/golden-samples",
-            headers=auth(tokens, "qe01"),
+            headers=auth(tokens, "qm01"),
             data={"part_revision_id": revision_id, "view_label": view},
             files={"file": ("master.png", io.BytesIO(PNG_1PX),
                             "image/png")})
         assert r.status_code == 201, r.text
+        from tests.test_golden_samples import _qm2
         a = client.post(f"/api/v1/golden-samples/{r.json()['id']}/approve",
-                        headers=auth(tokens, "qm01"), json={})
+                        headers=_qm2(client, tokens), json={})
         assert a.status_code == 200, a.text
         return r.json(), a.json()
 
@@ -363,12 +364,12 @@ def test_i18n_hi_mr_and_voice_remark_journey(client, tokens):
     cp = next(r for r in en["data"] if r["checkpoint_code"] == "CP-01")
     assert cp["english_label"]
 
-    # QE manages hi + mr wording; inspector cannot.
+    # QM manages hi + mr wording; QE/inspector cannot.
     for code, label in (("hi", "हिंदी जाँच बिंदु"),
                         ("mr", "मराठी तपासणी बिंदू")):
         put = client.put(
             f"/api/v1/i18n/checkpoint-translations/{cp['checkpoint_id']}"
-            f"/{code}", headers=auth(tokens, "qe01"),
+            f"/{code}", headers=auth(tokens, "qm01"),
             json={"label": label, "is_reviewed": True})
         assert put.status_code == 200, put.text
         assert put.json()["label"] == label
@@ -383,7 +384,7 @@ def test_i18n_hi_mr_and_voice_remark_journey(client, tokens):
         headers=auth(tokens, "inspector01")).status_code == 422
     assert client.put(
         f"/api/v1/i18n/checkpoint-translations/{cp['checkpoint_id']}/en",
-        headers=auth(tokens, "qe01"),
+        headers=auth(tokens, "qm01"),
         json={"label": "x"}).status_code == 422
 
     for code, label in (("hi", "हिंदी जाँच बिंदु"),
@@ -400,7 +401,7 @@ def test_i18n_hi_mr_and_voice_remark_journey(client, tokens):
     machines = client.get("/api/v1/machines?page_size=200",
                           headers=auth(tokens, "inspector01")).json()["data"]
     machine = next(m for m in machines if m["code"] == "MLD-02")
-    part = client.post("/api/v1/parts", headers=auth(tokens, "qm01"),
+    part = client.post("/api/v1/parts", headers=auth(tokens, "admin"),
                        json={"part_number": f"ADV-VOICE-{_suffix()}",
                              "name": "Voice ADV Part",
                              "revision_code": "A"}).json()

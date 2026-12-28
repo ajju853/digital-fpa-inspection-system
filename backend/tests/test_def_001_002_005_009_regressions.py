@@ -22,7 +22,7 @@ from app.deps import ApiError
 from tests.conftest import auth
 from tests.test_e2e_flow2_ng_incomplete_review import _attach_checkpoint_photo
 from tests.test_e2e_lifecycle import _complete, _detail, _draft, _submit
-from tests.test_golden_samples import _part, _upload
+from tests.test_golden_samples import _part, _qm2, _upload
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -148,9 +148,11 @@ def test_def002_approve_gate_mirrors_ng_photo_rule(client, tokens):
 
 def test_def005_uploader_cannot_self_approve_golden_sample(client, tokens):
     part = _part(client, tokens)
-    draft = _upload(client, tokens, "qe01", part).json()
+    # Golden manage is QM-only: QE cannot even upload.
+    assert _upload(client, tokens, "qe01", part).status_code == 403
+    draft = _upload(client, tokens, "qm01", part).json()
     resp = client.post(f"/api/v1/golden-samples/{draft['id']}/approve",
-                       headers=auth(tokens, "qe01"), json={})
+                       headers=auth(tokens, "qm01"), json={})
     assert resp.status_code == 403, resp.text
     assert "Four-eyes" in resp.json()["error"]["message"]
     # Still a draft, not approved/superseded as a side effect.
@@ -158,9 +160,9 @@ def test_def005_uploader_cannot_self_approve_golden_sample(client, tokens):
                          headers=auth(tokens, "qe01")).json()
     assert fetched["status"] == "DRAFT"
     assert fetched["approved_by"] is None
-    # A different Quality user can approve.
+    # A different Quality Manager can approve.
     resp = client.post(f"/api/v1/golden-samples/{draft['id']}/approve",
-                       headers=auth(tokens, "qm01"), json={})
+                       headers=_qm2(client, tokens), json={})
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"] == "APPROVED"
     assert resp.json()["approved_by"] != resp.json()["created_by"]
@@ -173,7 +175,7 @@ def test_def005_qm_uploader_also_cannot_self_approve(client, tokens):
                        headers=auth(tokens, "qm01"), json={})
     assert resp.status_code == 403, resp.text
     resp = client.post(f"/api/v1/golden-samples/{draft['id']}/approve",
-                       headers=auth(tokens, "qe01"), json={})
+                       headers=_qm2(client, tokens), json={})
     assert resp.status_code == 200, resp.text
     assert resp.json()["approved_by"] != resp.json()["created_by"]
 

@@ -43,7 +43,7 @@ def _machine(client, tokens, code="MLD-22", user=INSPECTOR):
 
 
 def _draft(client, tokens, user=INSPECTOR):
-    part = client.post("/api/v1/parts", headers=auth(tokens, "qm01"), json={
+    part = client.post("/api/v1/parts", headers=auth(tokens, "admin"), json={
         "part_number": f"BQ-{uuid.uuid4().hex[:8]}", "name": "Barcode Part",
         "revision_code": "A"})
     assert part.status_code == 201, part.text
@@ -710,7 +710,7 @@ def _grade(client, tokens, code="A", user="qe01"):
 
 
 def _upload_ref(client, tokens, grade_id, content=PNG_1PX,
-                content_type="image/png", name="ref.png", user="qe01"):
+                content_type="image/png", name="ref.png", user="qm01"):
     return client.post(f"/api/v1/surface-grades/{grade_id}/reference-photos",
                        headers=auth(tokens, user),
                        files={"file": (name, io.BytesIO(content), content_type)})
@@ -742,16 +742,19 @@ def test_grade_reference_photo_lifecycle(client, tokens):
     r = _upload_ref(client, tokens, grade["id"], content)
     assert r.status_code == 201, r.text
     assert len(r.json()["reference_photos"]) == before + 1
-    # Inspector cannot manage references; QE can deactivate, then the
+    # Inspector/QE cannot manage references; QM can deactivate, then the
     # photo disappears from the grade and stops downloading.
     assert _upload_ref(client, tokens, grade["id"], _img("PNG", (9, 9, 9)),
                        user=INSPECTOR).status_code == 403
     assert client.delete(
         f"/api/v1/surface-grades/{grade['id']}/reference-photos/{ref['id']}",
         headers=auth(tokens, INSPECTOR)).status_code == 403
+    assert client.delete(
+        f"/api/v1/surface-grades/{grade['id']}/reference-photos/{ref['id']}",
+        headers=auth(tokens, "qe01")).status_code == 403
     r = client.delete(
         f"/api/v1/surface-grades/{grade['id']}/reference-photos/{ref['id']}",
-        headers=auth(tokens, "qe01"))
+        headers=auth(tokens, "qm01"))
     assert r.status_code == 200, r.text
     assert len(_grade(client, tokens, "B")["reference_photos"]) == before
     assert client.get(location,
@@ -760,7 +763,7 @@ def test_grade_reference_photo_lifecycle(client, tokens):
     assert client.delete(
         f"/api/v1/surface-grades/{_grade(client, tokens, 'A')['id']}"
         f"/reference-photos/{ref['id']}",
-        headers=auth(tokens, "qe01")).status_code == 404
+        headers=auth(tokens, "qm01")).status_code == 404
 
 
 def test_grade_reference_photo_validation(client, tokens):

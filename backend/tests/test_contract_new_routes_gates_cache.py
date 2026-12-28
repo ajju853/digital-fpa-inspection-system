@@ -51,15 +51,14 @@ def _err(resp, status):
 
 
 # ============================================================ 1. negatives
-# Wrong role -> 403 envelope, per new route group. Inspector lacks
-# gauges:manage / parts:manage / machines:manage / quality_alerts:manage;
-# QE lacks gauges:manage; admin lacks inspections:review (separation).
+# Wrong role -> 403 envelope, per new route group (matrix: Inspector
+# lacks every manage grant; QE lacks QR/bulk; Admin lacks review).
 FORBIDDEN_NEW = [
     ("POST", "/api/v1/gauges", "inspector01"),
-    ("PATCH", f"/api/v1/gauges/{DUMMY}", "qe01"),
+    ("PATCH", f"/api/v1/gauges/{DUMMY}", "inspector01"),
     ("DELETE", f"/api/v1/gauges/{DUMMY}", "inspector01"),
     ("GET", "/api/v1/gauges/expired", "inspector01"),
-    ("GET", "/api/v1/gauges/upcoming", "qe01"),
+    ("GET", "/api/v1/gauges/upcoming", "inspector01"),
     ("POST", "/api/v1/gauges/reminders/run", "inspector01"),
     ("POST", f"/api/v1/gauges/{DUMMY}/calibrations", "inspector01"),
     ("POST", f"/api/v1/parts/{DUMMY}/golden-samples", "inspector01"),
@@ -136,10 +135,12 @@ def test_imports_wrong_role_403_with_valid_payload(client, tokens):
                        files={"file": ("i.xlsx", io.BytesIO(b"x"), xlsx)},
                        data={"mode": "create_only"})
     assert _err(prev, 403)["code"] == "FORBIDDEN"
+    # Commit is owner-scoped first: unknown/other job -> 404 (no
+    # existence leak), even for a role without bulk_import:manage.
     commit = client.post("/api/v1/imports/machines/commit",
                          headers=auth(tokens, "inspector01"),
                          json={"job_id": DUMMY})
-    assert _err(commit, 403)["code"] == "FORBIDDEN"
+    assert _err(commit, 404)["code"] == "NOT_FOUND"
     errors = client.get(f"/api/v1/imports/{DUMMY}/errors.xlsx",
                         headers=auth(tokens, "inspector01"))
     _err(errors, 404)
@@ -149,23 +150,24 @@ def test_new_routes_conflict_409(client, tokens):
     """409 cases: re-approve an approved golden sample; re-preview /
     re-commit an already-committed import job."""
     # Golden sample: approve twice -> second is 409.
-    part = client.post("/api/v1/parts", headers=auth(tokens, "qm01"), json={
+    part = client.post("/api/v1/parts", headers=auth(tokens, "admin"), json={
         "part_number": f"CT409-{uuid.uuid4().hex[:8]}", "name": "CT Part",
         "revision_code": "A"}).json()
     up = client.post(
         f"/api/v1/parts/{part['id']}/golden-samples",
-        headers=auth(tokens, "qe01"),
+        headers=auth(tokens, "qm01"),
         data={"part_revision_id": part["revisions"][0]["id"],
               "view_label": "Front",
               "reference_description": "contract 409 probe"},
         files={"file": ("m.png", io.BytesIO(PNG_1PX), "image/png")})
     assert up.status_code == 201, up.text
     sample = up.json()
+    from tests.test_golden_samples import _qm2
     ok = client.post(f"/api/v1/golden-samples/{sample['id']}/approve",
-                     headers=auth(tokens, "qm01"), json={})
+                     headers=_qm2(client, tokens), json={})
     assert ok.status_code == 200, ok.text
     again = client.post(f"/api/v1/golden-samples/{sample['id']}/approve",
-                        headers=auth(tokens, "qm01"), json={})
+                        headers=_qm2(client, tokens), json={})
     _err(again, 409)
 
     # Import: commit same job twice -> 409.

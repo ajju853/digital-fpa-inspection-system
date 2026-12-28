@@ -9,13 +9,15 @@ Grades No/View/Yes/View; Golden View/View/Yes/View;
 Gauges No/Yes/Yes/Yes; Users No/No/View/Yes; Audit No/View/Yes/Yes;
 Notifications Own/Own/Own/Yes; Settings No/No/View/Yes.
 
-This file pins the *actual* backend behaviour verified against a temp DB
-so drift is loud, and regression-tests the clear bugs fixed in this audit:
-inspector-vs-inspector IDOR (inspection + notification) and the
-FPA-requirement detail leaking another user's production-change event.
-Deviations from the recommended matrix that are documented product
-decisions (PRD/UI-ROLE-MATRIX) are pinned as-is and reported, not
-silently changed here.
+The backend now enforces that matrix (operational mobile reads for
+Inspector are dedicated permissions, not management-page access).
+This file enumerates the seeded ROLES grants exactly, probes one
+read/write endpoint per matrix area live, spot-checks the separation
+of duties (Admin/QE/QM/Inspector denials, self-approve, confirmed-
+rejection re-review), verifies seed reconciliation revokes stale
+grants on an existing DB, and regression-tests inspector-vs-inspector
+IDOR (inspection + notification) and the FPA-requirement detail
+leaking another user's production-change event.
 """
 import uuid
 
@@ -179,47 +181,49 @@ _R = uuid.uuid4()
 MATRIX_PROBES = [
     # area, method, path, {role: status}
     ("Dashboard", "GET", "/api/v1/dashboard/summary",
-     {INSPECTOR: 403, QE: 200, QM: 200, ADMIN: 200}),
+     {INSPECTOR: 200, QE: 200, QM: 200, ADMIN: 200}),
     ("Review queue", "GET", "/api/v1/reviews/queue",
-     {INSPECTOR: 403, QE: 200, QM: 200, ADMIN: 403}),
+     {INSPECTOR: 403, QE: 200, QM: 200, ADMIN: 200}),
     ("Inspections list", "GET", "/api/v1/inspections",
      {INSPECTOR: 200, QE: 200, QM: 200, ADMIN: 200}),
     ("Reports catalog", "GET", "/api/v1/reports/catalog",
-     {INSPECTOR: 200, QE: 200, QM: 200, ADMIN: 200}),
+     {INSPECTOR: 403, QE: 200, QM: 200, ADMIN: 200}),
     ("Reports generate (R2)", "POST", "/api/v1/reports/exports",
      {INSPECTOR: 403, QE: 201, QM: 201, ADMIN: 201}),
     ("QI alerts", "GET", "/api/v1/intelligence/alerts",
-     {INSPECTOR: 200, QE: 200, QM: 200, ADMIN: 200}),
+     {INSPECTOR: 403, QE: 200, QM: 200, ADMIN: 200}),
     ("Machines read", "GET", "/api/v1/machines",
      {INSPECTOR: 200, QE: 200, QM: 200, ADMIN: 200}),
     ("Machines manage", "POST", "/api/v1/machines",
-     {INSPECTOR: 403, QE: 403, QM: 422, ADMIN: 422}),
+     {INSPECTOR: 403, QE: 403, QM: 403, ADMIN: 422}),
     ("Parts read", "GET", "/api/v1/parts",
      {INSPECTOR: 200, QE: 200, QM: 200, ADMIN: 200}),
     ("Parts manage", "POST", "/api/v1/parts",
-     {INSPECTOR: 403, QE: 422, QM: 422, ADMIN: 422}),
+     {INSPECTOR: 403, QE: 403, QM: 403, ADMIN: 422}),
     ("QR labels", "GET", "/api/v1/qr-labels/machines",
      {INSPECTOR: 403, QE: 403, QM: 200, ADMIN: 200}),
     ("Bulk history", "GET", "/api/v1/imports/history",
-     {INSPECTOR: 403, QE: 200, QM: 200, ADMIN: 200}),
+     {INSPECTOR: 403, QE: 403, QM: 200, ADMIN: 200}),
     ("Templates read", "GET", "/api/v1/inspection-templates",
      {INSPECTOR: 403, QE: 200, QM: 200, ADMIN: 200}),
     ("Templates manage", "POST", "/api/v1/inspection-templates",
-     {INSPECTOR: 403, QE: 422, QM: 422, ADMIN: 422}),
+     {INSPECTOR: 403, QE: 403, QM: 422, ADMIN: 403}),
     ("Grades read", "GET", "/api/v1/surface-grades",
      {INSPECTOR: 200, QE: 200, QM: 200, ADMIN: 200}),
     ("Grades manage", "PATCH", f"/api/v1/surface-grades/{_R}",
-     {INSPECTOR: 403, QE: 404, QM: 404, ADMIN: 404}),
+     {INSPECTOR: 403, QE: 403, QM: 404, ADMIN: 403}),
+    ("Golden manage", "PATCH", f"/api/v1/golden-samples/{_R}",
+     {INSPECTOR: 403, QE: 403, QM: 404, ADMIN: 403}),
     ("Gauges read", "GET", "/api/v1/gauges",
      {INSPECTOR: 200, QE: 200, QM: 200, ADMIN: 200}),
     ("Gauges manage", "POST", "/api/v1/gauges",
-     {INSPECTOR: 403, QE: 403, QM: 422, ADMIN: 422}),
+     {INSPECTOR: 403, QE: 422, QM: 422, ADMIN: 422}),
     ("Users read", "GET", "/api/v1/users",
      {INSPECTOR: 403, QE: 403, QM: 200, ADMIN: 200}),
     ("Users manage", "POST", "/api/v1/users",
      {INSPECTOR: 403, QE: 403, QM: 403, ADMIN: 422}),
     ("Audit", "GET", "/api/v1/audit-logs",
-     {INSPECTOR: 403, QE: 403, QM: 200, ADMIN: 200}),
+     {INSPECTOR: 403, QE: 200, QM: 200, ADMIN: 200}),
     ("Notifications own", "GET", "/api/v1/notifications",
      {INSPECTOR: 200, QE: 200, QM: 200, ADMIN: 200}),
     ("Settings read", "GET", "/api/v1/settings",
@@ -245,3 +249,274 @@ def test_rbac_matrix_actual_backend_behaviour(client, tokens):
                     f"{area}: {role} {method} {path} -> {r.status_code} "
                     f"(pinned {expected[role]}) {r.text[:200]}")
     assert not failures, "\n".join(failures)
+
+
+# ---------------- exact seeded grants (enumeration) ----------------
+EXPECTED_GRANTS = {
+    "INSPECTOR": {
+        "machines:read", "parts:read", "checkpoints:read", "grades:read",
+        "golden_samples:read", "gauges:read", "dashboard:read",
+        "inspections:create", "inspections:read", "inspections:update",
+        "inspections:submit", "inspections:delete", "photos:upload",
+        "repeat_defect_warning:read"},
+    "QUALITY_ENGINEER": {
+        "machines:read", "parts:read", "templates:read", "checkpoints:read",
+        "grades:read", "golden_samples:read",
+        "inspections:create", "inspections:read", "inspections:update",
+        "inspections:submit", "inspections:delete", "photos:upload",
+        "inspections:review", "review_queue:read",
+        "reports:read", "reports:generate", "dashboard:read", "audit:read",
+        "quality_alerts:read", "machine_health:read", "shift_handover:read",
+        "quality_alerts:manage", "machine_health:manage",
+        "shift_handover:manage", "intelligence:configure",
+        "repeat_defect_warning:read", "gauges:read", "gauges:manage"},
+    "QUALITY_MANAGER": {
+        "users:read", "machines:read", "parts:read",
+        "templates:read", "templates:manage", "templates:publish",
+        "checkpoints:read", "grades:read", "grades:manage",
+        "golden_samples:read", "golden_samples:manage",
+        "qr_labels:read", "bulk_import:read",
+        "inspections:create", "inspections:read", "inspections:update",
+        "inspections:submit", "inspections:delete", "photos:upload",
+        "inspections:review", "review_queue:read",
+        "reports:read", "reports:generate", "dashboard:read",
+        "audit:read", "settings:read",
+        "quality_alerts:read", "machine_health:read", "shift_handover:read",
+        "quality_alerts:manage", "machine_health:manage",
+        "shift_handover:manage", "intelligence:configure",
+        "repeat_defect_warning:read", "gauges:read", "gauges:manage"},
+    "ADMINISTRATOR": {
+        "users:read", "users:manage", "machines:read", "machines:manage",
+        "parts:read", "parts:manage", "templates:read", "checkpoints:read",
+        "grades:read", "golden_samples:read",
+        "qr_labels:read", "qr_labels:manage",
+        "bulk_import:read", "bulk_import:manage",
+        "inspections:read", "review_queue:read",
+        "reports:read", "reports:generate", "dashboard:read", "audit:read",
+        "settings:read", "settings:manage", "notifications:read_all",
+        "quality_alerts:read", "machine_health:read", "shift_handover:read",
+        "repeat_defect_warning:read", "gauges:read", "gauges:manage"},
+}
+
+
+def test_seeded_roles_enumerate_exact_matrix(client, tokens):
+    from app.permissions import PERMISSIONS, ROLES
+    assert set(ROLES) == set(EXPECTED_GRANTS)
+    for code, (_name, grants) in ROLES.items():
+        assert set(grants) == EXPECTED_GRANTS[code], code
+        assert len(grants) == len(set(grants)), f"dup grants {code}"
+    assert set(PERMISSIONS) == set().union(*EXPECTED_GRANTS.values())
+    # Live DB roles (seeded) match, and each demo user's /auth/me agrees.
+    r = client.get("/api/v1/roles", headers=auth(tokens, ADMIN))
+    assert r.status_code == 200, r.text
+    live = {row["code"]: set(row["permissions"]) for row in r.json()}
+    assert live == EXPECTED_GRANTS
+    for username, code in ((INSPECTOR, "INSPECTOR"), (QE, "QUALITY_ENGINEER"),
+                           (QM, "QUALITY_MANAGER"), (ADMIN, "ADMINISTRATOR")):
+        me = client.get("/api/v1/auth/me", headers=auth(tokens, username))
+        assert set(me.json()["permissions"]) == EXPECTED_GRANTS[code], username
+
+
+def test_seed_reconcile_revokes_stale_grants_on_existing_db(client, tokens):
+    from app import models
+    from app.database import SessionLocal
+    from app.seed import seed
+    db = SessionLocal()
+    try:
+        # Simulate a pre-matrix DB: Admin all-permissions era + Inspector
+        # reports + QE parts:manage stale grants.
+        stale = {p.code: p for p in db.query(models.Permission).filter(
+            models.Permission.code.in_(
+                ["inspections:review", "reports:read", "parts:manage",
+                 "templates:publish"])).all()}
+        for role_code, perm in (("ADMINISTRATOR", "inspections:review"),
+                                ("ADMINISTRATOR", "templates:publish"),
+                                ("INSPECTOR", "reports:read"),
+                                ("QUALITY_ENGINEER", "parts:manage")):
+            role = db.query(models.Role).filter_by(code=role_code).one()
+            if perm not in {p.code for p in role.permissions}:
+                role.permissions.append(stale[perm])
+        db.commit()
+        seed(db)
+        db.expire_all()
+        live = {r.code: {p.code for p in r.permissions}
+                for r in db.query(models.Role).all()}
+        assert live == EXPECTED_GRANTS
+        audits = (db.query(models.AuditLog)
+                  .filter_by(action="ROLE_PERMISSIONS_RECONCILED").all())
+        assert audits, "reconciliation must be audit-logged"
+        revoked = set()
+        for row in audits:
+            revoked |= set((row.after or {}).get("revoked") or [])
+        assert {"inspections:review", "reports:read", "parts:manage",
+                "templates:publish"} <= revoked
+    finally:
+        db.close()
+
+
+def test_matrix_spot_checks_live_api(client, tokens):
+    insp_headers = auth(tokens, INSPECTOR)
+    machines = client.get("/api/v1/machines", headers=insp_headers).json()["data"]
+    parts = client.get("/api/v1/parts", headers=insp_headers).json()["data"]
+    machine_id, revision_id = machines[0]["id"], parts[0]["revisions"][0]["id"]
+    dummy = str(uuid.uuid4())
+
+    # Admin: view-only quality — no create/submit/review/publish.
+    r = client.post("/api/v1/inspections", headers=auth(tokens, ADMIN), json={
+        "machine_id": machine_id, "part_revision_id": revision_id})
+    assert r.status_code == 403, r.text
+    assert client.get("/api/v1/reviews/queue",
+                      headers=auth(tokens, ADMIN)).status_code == 200
+    r = client.post(f"/api/v1/inspections/{dummy}/reviews",
+                    headers=auth(tokens, ADMIN),
+                    json={"action": "APPROVE", "comment": "admin approve"})
+    assert r.status_code == 403, r.text
+    assert client.post(f"/api/v1/template-versions/{dummy}/publish",
+                       headers=auth(tokens, ADMIN),
+                       json={}).status_code == 403
+    # Admin QI view-only: read ok, manage/configure denied.
+    assert client.get("/api/v1/intelligence/alerts",
+                      headers=auth(tokens, ADMIN)).status_code == 200
+    assert client.post(f"/api/v1/intelligence/alerts/{dummy}/acknowledge",
+                       headers=auth(tokens, ADMIN),
+                       json={}).status_code == 403
+    assert client.put("/api/v1/intelligence/alert-config",
+                      headers=auth(tokens, ADMIN), json={}).status_code == 403
+
+    # QE: view standards only; no publish/parts/grades/bulk/QR manage.
+    assert client.post(f"/api/v1/template-versions/{dummy}/publish",
+                       headers=auth(tokens, QE), json={}).status_code == 403
+    assert client.post("/api/v1/parts", headers=auth(tokens, QE),
+                       json={}).status_code == 403
+    assert client.patch(f"/api/v1/surface-grades/{dummy}",
+                        headers=auth(tokens, QE), json={}).status_code == 403
+    assert client.get("/api/v1/imports/history",
+                      headers=auth(tokens, QE)).status_code == 403
+    assert client.get("/api/v1/qr-labels/machines",
+                      headers=auth(tokens, QE)).status_code == 403
+
+    # QM: no machines/parts/bulk/QR manage, but QR + bulk view works.
+    assert client.post("/api/v1/machines", headers=auth(tokens, QM),
+                       json={}).status_code == 403
+    assert client.post("/api/v1/parts", headers=auth(tokens, QM),
+                       json={}).status_code == 403
+    assert client.get("/api/v1/imports/history",
+                      headers=auth(tokens, QM)).status_code == 200
+    assert client.get("/api/v1/qr-labels/machines",
+                      headers=auth(tokens, QM)).status_code == 200
+    assert client.get("/api/v1/qr-labels/history",
+                      headers=auth(tokens, QM)).status_code == 200
+    assert client.post("/api/v1/qr-labels/pdf", headers=auth(tokens, QM),
+                       json={"machine_ids": [machine_id]}).status_code == 403
+    for who in (QE, QM):
+        r = client.post("/api/v1/imports/machines/preview",
+                        headers=auth(tokens, who),
+                        files={"file": ("x.xlsx", b"not-a-workbook",
+                                        "application/octet-stream")})
+        assert r.status_code == 403, (who, r.text)
+
+    # Inspector: no reports (incl. R6 self-report), no QI hub/ack;
+    # operational reads + dashboard view + warning still work.
+    assert client.get("/api/v1/reports/catalog",
+                      headers=insp_headers).status_code == 403
+    r = client.post("/api/v1/reports/exports", headers=insp_headers, json={
+        "report_code": "R6", "format": "EXCEL", "parameters": {}})
+    assert r.status_code == 403, r.text
+    for path in ("/api/v1/intelligence/alerts",
+                 "/api/v1/intelligence/dashboard",
+                 "/api/v1/intelligence/machine-health",
+                 "/api/v1/intelligence/handovers"):
+        assert client.get(path, headers=insp_headers).status_code == 403, path
+    assert client.post(
+        f"/api/v1/intelligence/handovers/{dummy}/acknowledge",
+        headers=insp_headers, json={"ack_role": "INCOMING"}).status_code == 403
+    assert client.get("/api/v1/dashboard/summary",
+                      headers=insp_headers).status_code == 200
+    assert client.get("/api/v1/dashboard/shop-floor",
+                      headers=insp_headers).status_code == 200
+    assert client.get(f"/api/v1/machines/{machine_id}/repeat-defects",
+                      headers=insp_headers).status_code == 200
+    assert client.get("/api/v1/checkpoints",
+                      headers=insp_headers).status_code == 200
+    assert client.get("/api/v1/surface-grades",
+                      headers=insp_headers).status_code == 200
+    assert client.get("/api/v1/gauges",
+                      headers=insp_headers).status_code == 200
+    part_id = parts[0]["id"]
+    r = client.get(
+        f"/api/v1/parts/{part_id}/golden-samples/effective"
+        f"?part_revision_id={revision_id}", headers=insp_headers)
+    assert r.status_code == 200, r.text
+    # Inspector dashboard:read must not widen inspection visibility.
+    other = _make_inspection(client, auth(tokens, QE))
+    assert client.get(f"/api/v1/inspections/{other['id']}",
+                      headers=insp_headers).status_code == 404
+
+
+def test_no_self_approve_and_confirmed_rejection_needs_rereview(client, tokens):
+    from app import models
+    from app.database import SessionLocal
+    # QE's own submitted record: self-approve 403 (any role).
+    own = _make_inspection(client, auth(tokens, QE))
+    db = SessionLocal()
+    try:
+        row = db.query(models.Inspection).filter_by(id=uuid.UUID(own["id"])).one()
+        row.status = "UNDER_REVIEW"
+        db.commit()
+    finally:
+        db.close()
+    r = client.post(f"/api/v1/inspections/{own['id']}/reviews",
+                    headers=auth(tokens, QE),
+                    json={"action": "APPROVE", "comment": "mine"})
+    assert r.status_code == 403, r.text
+
+    # Confirmed rejection: direct APPROVE 409 until ESCALATE re-review.
+    insp = _make_inspection(client, auth(tokens, INSPECTOR))
+    db = SessionLocal()
+    try:
+        row = db.query(models.Inspection).filter_by(id=uuid.UUID(insp["id"])).one()
+        row.status = "REJECTED"
+        qe = db.query(models.User).filter_by(username=QE).one()
+        db.add(models.QualityReview(
+            inspection_id=row.id, reviewer_id=qe.id,
+            action="REJECT_CONFIRM", from_status="REJECTED",
+            to_status="REJECTED", comment="confirmed NG"))
+        db.commit()
+    finally:
+        db.close()
+    r = client.post(f"/api/v1/inspections/{insp['id']}/reviews",
+                    headers=auth(tokens, QM),
+                    json={"action": "APPROVE", "comment": "override"})
+    assert r.status_code == 409, r.text
+    r = client.post(f"/api/v1/inspections/{insp['id']}/reviews",
+                    headers=auth(tokens, QM),
+                    json={"action": "ESCALATE", "comment": "re-review"})
+    assert r.status_code == 200, r.text
+    assert r.json()["to_status"] == "UNDER_REVIEW"
+
+
+def test_admin_notifications_all_others_own(client, tokens):
+    from app import models
+    from app.database import SessionLocal
+    from app.services import utcnow
+    db = SessionLocal()
+    try:
+        victim = db.query(models.User).filter_by(username=INSPECTOR).one()
+        note = models.Notification(
+            user_id=victim.id, type="TEST", title="admin-visible",
+            body="for inspector", created_at=utcnow())
+        db.add(note)
+        db.commit()
+        note_id = str(note.id)
+    finally:
+        db.close()
+    listed_admin = client.get("/api/v1/notifications?limit=100",
+                              headers=auth(tokens, ADMIN)).json()["data"]
+    assert any(n["id"] == note_id for n in listed_admin)
+    listed_qe = client.get("/api/v1/notifications?limit=100",
+                           headers=auth(tokens, QE)).json()["data"]
+    assert all(n["id"] != note_id for n in listed_qe)
+    assert client.post(f"/api/v1/notifications/{note_id}/read",
+                       headers=auth(tokens, QE)).status_code == 404
+    assert client.post(f"/api/v1/notifications/{note_id}/read",
+                       headers=auth(tokens, ADMIN)).status_code == 200

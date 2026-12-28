@@ -38,13 +38,14 @@ def _area_machine_count(db: Session, area_id) -> int:
 def machine_out(db: Session, m: models.Machine, include_qr: bool = False,
                 viewer: models.User | None = None) -> dict:
     # SEC-FPA-021: the QR payload is a scan credential (anyone holding
-    # it can validate/start against that machine). Only machines:manage
-    # holders (label printing/revoke) receive it; read-only roles get
+    # it can validate/start against that machine). Only qr_labels:read
+    # holders (QM view / Admin label printing) receive it; others get
     # qr_payload/qr_id = None. Mobile offline does not need it: scans
     # send the scanned payload to /machines/qr/validate, and cached
     # reference data is used by machine id/code, never by payload.
     if include_qr and viewer is not None and \
-            "machines:manage" not in user_permissions(viewer):
+            not ({"qr_labels:read", "qr_labels:manage"}
+                 & user_permissions(viewer)):
         include_qr = False
     out = {"id": m.id, "code": m.code, "name": m.name, "description": m.description,
            "is_active": m.is_active, "version": m.version,

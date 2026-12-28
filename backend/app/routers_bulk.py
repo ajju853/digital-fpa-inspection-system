@@ -1,10 +1,14 @@
 """Bulk import + QR label endpoints.
 
-Permissions (backend-enforced per entity):
-  machines -> machines:manage, parts -> parts:manage,
-  checkpoints -> templates:manage, QR labels -> machines:manage.
-Import history is limited to entities the caller can manage; a job can
-only be committed / error-downloaded by its uploader.
+RBAC matrix: Bulk No/No/View/Yes and QR No/No/View/Yes
+(Inspector/QE/QM/Administrator). Bulk history + import-template
+download need bulk_import:read (QM view, Admin); preview/commit need
+bulk_import:manage (Admin only, every entity — checkpoint imports land
+in a DRAFT template version that only QM can publish, so Admin bulk
+import never publishes a standard). QR list/history need
+qr_labels:read (QM view, Admin); generating/regenerating labels needs
+qr_labels:manage (Admin only). A job can only be committed /
+error-downloaded by its uploader.
 """
 import uuid
 
@@ -23,9 +27,9 @@ router = APIRouter(tags=["bulk-import-qr"])
 XLSX_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
-def _require_entity_permission(entity: str, user) -> None:
-    permission = bulk_import.ENTITY_PERMISSION.get(entity)
-    if permission is None:
+def _require_entity_permission(entity: str, user,
+                               permission: str = "bulk_import:manage") -> None:
+    if entity not in bulk_import.ENTITY_PERMISSION:
         raise ApiError(404, "NOT_FOUND", f"Unknown import entity '{entity}'")
     if permission not in user_permissions(user):
         raise ApiError(403, "FORBIDDEN", f"Missing permission: {permission}")
@@ -125,7 +129,7 @@ def _binary_response(media_type: str, description: str) -> dict:
 def download_template(entity: str,
                       user: models.User = Depends(get_current_user),
                       db: Session = Depends(get_db)):
-    _require_entity_permission(entity, user)
+    _require_entity_permission(entity, user, "bulk_import:read")
     content = bulk_import.build_template(db, entity)
     return Response(
         content=content, media_type=XLSX_MEDIA,
@@ -158,7 +162,8 @@ class CommitRequest(BaseModel):
 def commit(entity: str, body: CommitRequest,
            user: models.User = Depends(get_current_user),
            db: Session = Depends(get_db)):
-    _require_entity_permission(entity, user)
+    # Owner-scoped lookup first (404 for another user's job, no
+    # existence leak); _get_own_job then enforces bulk_import:manage.
     job = _get_own_job(db, body.job_id, user)
     if job.entity_type != entity:
         raise ApiError(422, "VALIDATION_ERROR",
@@ -178,16 +183,13 @@ def import_history(entity: str | None = None,
                    limit: int = Query(50, ge=1, le=200),
                    user: models.User = Depends(get_current_user),
                    db: Session = Depends(get_db)):
-    perms = user_permissions(user)
-    allowed = [e for e, p in bulk_import.ENTITY_PERMISSION.items()
-               if p in perms]
-    if entity is not None:
-        _require_entity_permission(entity, user)
-        allowed = [entity]
-    if not allowed:
+    if "bulk_import:read" not in user_permissions(user):
         raise ApiError(403, "FORBIDDEN",
-                       "Missing permission: machines:manage, parts:manage "
-                       "or templates:manage")
+                       "Missing permission: bulk_import:read")
+    allowed = list(bulk_import.ENTITY_PERMISSION)
+    if entity is not None:
+        _require_entity_permission(entity, user, "bulk_import:read")
+        allowed = [entity]
     # True total before the limit truncates the page (same contract as
     # every other list endpoint: total is the full matching count,
     # not len(data)).
@@ -231,7 +233,7 @@ def download_errors(job_id: uuid.UUID,
 # ---------------- QR labels ----------------
 @router.get("/qr-labels/machines", response_model=QrMachinesOut)
 def qr_label_machines(
-        user: models.User = Depends(require_permission("machines:manage")),
+        user: models.User = Depends(require_permission("qr_labels:read")),
         db: Session = Depends(get_db)):
     data = qr_labels.list_machines_for_labels(db)
     return {"data": data, "total": len(data)}
@@ -247,7 +249,7 @@ class QrPdfRequest(BaseModel):
              responses=_binary_response("application/pdf", "QR label PDF"))
 def qr_labels_pdf(body: QrPdfRequest | None = None,
                   user: models.User = Depends(
-                      require_permission("machines:manage")),
+                      require_permission("qr_labels:manage")),
                   db: Session = Depends(get_db)):
     body = body or QrPdfRequest()
     pdf, machines = qr_labels.generate_labels_pdf(
@@ -265,7 +267,7 @@ def qr_labels_pdf(body: QrPdfRequest | None = None,
 def qr_label_single(machine_id: uuid.UUID,
                     regenerate: bool = False,
                     user: models.User = Depends(
-                        require_permission("machines:manage")),
+                        require_permission("qr_labels:manage")),
                     db: Session = Depends(get_db)):
     machine = (db.query(models.Machine)
                .filter(models.Machine.id == machine_id,
@@ -285,7 +287,7 @@ def qr_label_single(machine_id: uuid.UUID,
 @router.get("/qr-labels/history", response_model=QrHistoryOut)
 def qr_label_history(limit: int = Query(50, ge=1, le=200),
                      user: models.User = Depends(
-                         require_permission("machines:manage")),
+                         require_permission("qr_labels:read")),
                      db: Session = Depends(get_db)):
     total = db.query(QrLabelDownload.id).count()
     rows = (db.query(QrLabelDownload)

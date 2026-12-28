@@ -34,13 +34,22 @@ IST = ZoneInfo("Asia/Kolkata")
 
 
 # ---------------- Notifications ----------------
+# Matrix Notifications Own/Own/Own/Yes: Inspector/QE/QM see and mark
+# only their own; Administrator (notifications:read_all) sees/manages
+# everyone's. Acting on another user's notification is audit-logged.
+def _notifications_all(user) -> bool:
+    return "notifications:read_all" in user_permissions(user)
+
+
 @router.get("/notifications", response_model=schemas.CursorPageOut)
 def list_notifications(limit: int = Query(25, ge=1, le=100), unread_only: bool = False,
                        cursor: str | None = None,
                        user: models.User = Depends(get_current_user),
                        db: Session = Depends(get_db)):
     # Real keyset cursor (GAP-C6), newest first, id breaks ties.
-    query = db.query(models.Notification).filter_by(user_id=user.id)
+    query = db.query(models.Notification)
+    if not _notifications_all(user):
+        query = query.filter_by(user_id=user.id)
     if unread_only:
         query = query.filter(models.Notification.is_read.is_(False))
     if cursor:
@@ -53,7 +62,8 @@ def list_notifications(limit: int = Query(25, ge=1, le=100), unread_only: bool =
             .limit(limit + 1).all())
     page = cursor_page(rows, limit,
                        lambda n: created_id_cursor(n.created_at, n.id))
-    page["data"] = [{"id": n.id, "type": n.type, "title": n.title, "body": n.body,
+    page["data"] = [{"id": n.id, "user_id": n.user_id, "type": n.type,
+                     "title": n.title, "body": n.body,
                      "entity_type": n.entity_type, "entity_id": n.entity_id,
                      "is_read": n.is_read, "created_at": utc_iso(n.created_at)}
                     for n in page["data"]]
@@ -62,27 +72,41 @@ def list_notifications(limit: int = Query(25, ge=1, le=100), unread_only: bool =
 
 @router.get("/notifications/unread-count", response_model=schemas.UnreadCountOut)
 def unread_count(user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
-    count = (db.query(func.count(models.Notification.id))
-             .filter_by(user_id=user.id, is_read=False).scalar() or 0)
+    q = db.query(func.count(models.Notification.id)).filter_by(is_read=False)
+    if not _notifications_all(user):
+        q = q.filter_by(user_id=user.id)
+    count = q.scalar() or 0
     return {"unread_count": count}
 
 
 @router.post("/notifications/{notification_id}/read", response_model=schemas.MessageOut)
 def mark_read(notification_id: uuid.UUID,
               user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
-    n = db.query(models.Notification).filter_by(id=notification_id, user_id=user.id).first()
+    q = db.query(models.Notification).filter_by(id=notification_id)
+    if not _notifications_all(user):
+        q = q.filter_by(user_id=user.id)
+    n = q.first()
     if not n:
         raise ApiError(404, "NOT_FOUND", "Notification not found")
     n.is_read = True
     n.read_at = utcnow()
+    if n.user_id != user.id:
+        audit(db, user, "NOTIFICATION_MARKED_READ", "notification", n.id,
+              after={"owner_id": str(n.user_id)})
     db.commit()
     return {"message": "Marked read"}
 
 
 @router.post("/notifications/read-all", response_model=schemas.MessageOut)
 def mark_all_read(user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
-    db.query(models.Notification).filter_by(user_id=user.id, is_read=False).update(
-        {"is_read": True, "read_at": utcnow()})
+    q = db.query(models.Notification).filter_by(is_read=False)
+    if not _notifications_all(user):
+        q = q.filter_by(user_id=user.id)
+    updated = q.update({"is_read": True, "read_at": utcnow()},
+                       synchronize_session=False)
+    if _notifications_all(user):
+        audit(db, user, "NOTIFICATIONS_READ_ALL", "notification", None,
+              after={"updated": updated, "scope": "all_users"})
     db.commit()
     return {"message": "All notifications marked read"}
 
@@ -730,7 +754,9 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
     if body.format not in ("EXCEL", "PDF"):
         raise ApiError(422, "VALIDATION_ERROR", "Format must be EXCEL or PDF",
                        {"fields": {"format": ["EXCEL or PDF"]}})
-    if "reports:generate" not in perms and body.report_code != "R6":
+    if "reports:generate" not in perms:
+        # Matrix Reports No/Yes/Yes/Yes: no inspector self-report (R6)
+        # exception — Inspector holds neither reports:read nor generate.
         raise ApiError(403, "FORBIDDEN", "Missing permission: reports:generate")
     title = next(r["name"] for r in reports.REPORT_CATALOG if r["code"] == body.report_code)
     export = models.ReportExport(report_code=body.report_code, format=body.format,

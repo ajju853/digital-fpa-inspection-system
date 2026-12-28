@@ -1,23 +1,24 @@
 """API routes for (1) repeat-defect warning at inspection start and
 (2) change-trigger FPA (production changes + FPA requirements).
 
-RBAC reuses existing permissions so already-seeded databases keep working
-without a permission migration:
-- warning read: quality_alerts:read (Inspector/QE/QM/Admin)
-- warning/trigger config update: quality_alerts:manage (QE/QM/Admin) —
-  thresholds and trigger rules are QE-configurable
+RBAC (matrix QI No/Yes/Yes/View):
+- operational repeat-defect warning read: repeat_defect_warning:read
+  (every role; Inspector keeps the inspection-start warning without
+  QI hub/alert access)
+- warning/trigger config read: quality_alerts:read (QE/QM/Admin);
+  config update: quality_alerts:manage (QE/QM only, Admin view-only)
 - record production change / link inspection: inspections:create
+  (Inspector/QE/QM; Admin view-only)
 - read changes/requirements: inspections:read (+ object-level rules below)
 - QE review of a requirement: inspections:review (QE/QM only; Admin is
-  excluded by the existing separation-of-duties role design)
+  excluded by separation of duties)
 
 Object-level rules: a non-reviewer sees only production changes they
 recorded (detail of another user's change is 404, like inspections);
 pending FPA requirements are an operational work queue visible to anyone
 who can read inspections, but the embedded full change event follows the
 same owner/reviewer rule (redacted otherwise). Linking requires owning
-the inspection unless
-the user is a reviewer/dashboard reader.
+the inspection unless the user is a reviewer/review-queue reader.
 """
 import uuid
 from datetime import datetime
@@ -136,7 +137,7 @@ class TriggerConfigUpdate(RequestModel):
 
 # ---------------- helpers ----------------
 def _is_reviewer(user) -> bool:
-    return bool({"inspections:review", "dashboard:read"} & user_permissions(user))
+    return bool({"inspections:review", "review_queue:read"} & user_permissions(user))
 
 
 def _get_machine_or_404(db: Session, machine_id: uuid.UUID) -> models.Machine:
@@ -205,7 +206,7 @@ def machine_repeat_defects(machine_id: uuid.UUID,
                            window_hours: int | None = Query(default=None, ge=1, le=24 * 90),
                            lookback: int | None = Query(default=None, ge=1, le=50),
                            user: models.User = Depends(
-                               require_permission("quality_alerts:read")),
+                               require_permission("repeat_defect_warning:read")),
                            db: Session = Depends(get_db)):
     """Previous-NG warning for starting an inspection on this machine.
     Read-only and non-blocking; empty history returns empty scopes."""
@@ -220,10 +221,10 @@ def inspection_previous_defects(inspection_id: uuid.UUID,
                                 window_hours: int | None = Query(default=None, ge=1, le=24 * 90),
                                 lookback: int | None = Query(default=None, ge=1, le=50),
                                 user: models.User = Depends(
-                                    require_permission("quality_alerts:read")),
+                                    require_permission("repeat_defect_warning:read")),
                                 db: Session = Depends(get_db)):
     """Previous-NG warning in the context of an existing (draft) inspection.
-    Object-level: owner or reviewer/dashboard only, else 404. The
+    Object-level: owner or reviewer/review-queue only, else 404. The
     inspection itself is excluded and is never modified by this call."""
     insp = (db.query(models.Inspection)
             .options(joinedload(models.Inspection.machine),
@@ -358,7 +359,7 @@ def get_fpa_requirement(requirement_id: uuid.UUID,
     event = ct.get_event(db, requirement.change_event_id)
     # Object-level rule must match GET /production-changes/{id}: the full
     # change event (operator, mould/material, reason, notes) is visible
-    # only to its recorder or a reviewer/dashboard reader. Other
+    # only to its recorder or a reviewer/review-queue reader. Other
     # inspectors see the work-queue requirement fields, not the event —
     # embedding it here was an IDOR bypass of that 404.
     if event and (_is_reviewer(user) or event.changed_by == user.id):

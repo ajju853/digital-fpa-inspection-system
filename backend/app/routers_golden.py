@@ -1,6 +1,6 @@
 """Golden Sample photo comparison API.
 
-QE-managed master (reference) photos per part + part revision + view/angle,
+QM-managed master (reference) photos per part + part revision + view/angle,
 with a draft -> approve -> supersede workflow and a four-eyes rule: the
 uploader cannot approve their own sample (DEF-005). Only an APPROVED sample whose
 effective_date has arrived is served for comparison. Inspectors may view the
@@ -10,10 +10,11 @@ edit, approve or supersede a golden sample (enforced here, not just in UI).
 This is a visual aid only: no automated defect detection, no dimensional
 measurement and no pass/fail judgement is derived from the overlay anywhere.
 
-RBAC reuses existing permissions (parts:read / parts:manage / photos:upload)
-plus an explicit Quality Engineer / Quality Manager role gate for master
-data changes, mirroring the separation-of-duties rule that the Administrator
-does not approve quality records.
+RBAC matrix Golden View/View/Yes/View (Inspector/QE/QM/Admin):
+golden_samples:read for every role (Inspector sees only the approved +
+effective reference operationally), golden_samples:manage for QM only
+— QE and Administrator view, never create/edit/approve/supersede.
+An explicit QM role gate backs the permission for master-data changes.
 """
 import hashlib
 import json
@@ -41,7 +42,9 @@ from .upload_validation import InvalidImageError, sanitize_image_bytes
 router = APIRouter(tags=["golden-samples"])
 settings = get_settings()
 
-QUALITY_ROLES = ("QUALITY_ENGINEER", "QUALITY_MANAGER")
+# Draft/history visibility (QE/QM/Admin View); Inspector is
+# operational effective-only. Manage is QM-only (see below).
+QUALITY_ROLES = ("QUALITY_ENGINEER", "QUALITY_MANAGER", "ADMINISTRATOR")
 _ALLOWED_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 
 
@@ -119,10 +122,19 @@ def _is_quality(user: models.User) -> bool:
 
 
 def _require_quality(user: models.User) -> None:
+    """History/draft visibility gate: QE/QM/Admin View, not Inspector."""
     if not _is_quality(user):
         raise ApiError(403, "FORBIDDEN",
-                       "Golden samples are managed by Quality Engineer / "
-                       "Quality Manager only")
+                       "Golden sample history is Quality / Administrator "
+                       "view only")
+
+
+def _require_golden_manager(user: models.User) -> None:
+    """Manage gate: QM only publishes quality standards (matrix)."""
+    if not any(r.code == "QUALITY_MANAGER" for r in user.roles):
+        raise ApiError(403, "FORBIDDEN",
+                       "Golden samples are managed by the Quality "
+                       "Manager only")
 
 
 def _validate_image(file: UploadFile) -> tuple[bytes, str]:
@@ -239,9 +251,9 @@ def create_golden_sample(
         view_label: str = Form(..., min_length=1, max_length=128),
         reference_description: str | None = Form(None, max_length=2000),
         effective_date: date | None = Form(None),
-        user: models.User = Depends(require_permission("parts:manage")),
+        user: models.User = Depends(require_permission("golden_samples:manage")),
         db: Session = Depends(get_db)):
-    _require_quality(user)
+    _require_golden_manager(user)
     part = _get_part(db, part_id)
     revision = (db.query(models.PartRevision)
                 .filter_by(id=part_revision_id, part_id=part.id).first())
@@ -288,7 +300,7 @@ def list_golden_samples(
         part_id: uuid.UUID,
         part_revision_id: uuid.UUID | None = None,
         status: str | None = Query(None),
-        user: models.User = Depends(require_permission("parts:read")),
+        user: models.User = Depends(require_permission("golden_samples:read")),
         db: Session = Depends(get_db)):
     part = _get_part(db, part_id)
     query = db.query(GoldenSample).filter_by(part_id=part.id)
@@ -311,7 +323,7 @@ def list_golden_samples(
 def effective_golden_samples(
         part_id: uuid.UUID,
         part_revision_id: uuid.UUID = Query(...),
-        user: models.User = Depends(require_permission("parts:read")),
+        user: models.User = Depends(require_permission("golden_samples:read")),
         db: Session = Depends(get_db)):
     """The comparison set: approved + effective samples (all views) for one
     part revision. Drafts and superseded revisions are never returned."""
@@ -328,7 +340,7 @@ def effective_golden_samples(
 @router.get("/golden-samples/{sample_id}", response_model=GoldenSampleOut)
 def get_golden_sample(
         sample_id: uuid.UUID,
-        user: models.User = Depends(require_permission("parts:read")),
+        user: models.User = Depends(require_permission("golden_samples:read")),
         db: Session = Depends(get_db)):
     return _out(db, _visible_sample(db, user, sample_id))
 
@@ -337,7 +349,7 @@ def get_golden_sample(
             response_model=GoldenSampleListOut)
 def golden_sample_history(
         sample_id: uuid.UUID,
-        user: models.User = Depends(require_permission("parts:read")),
+        user: models.User = Depends(require_permission("golden_samples:read")),
         db: Session = Depends(get_db)):
     _require_quality(user)
     s = _get_sample(db, sample_id)
@@ -354,7 +366,7 @@ def golden_sample_history(
                 "schema": {"type": "string", "format": "binary"}}}}})
 def golden_sample_content(
         sample_id: uuid.UUID,
-        user: models.User = Depends(require_permission("parts:read")),
+        user: models.User = Depends(require_permission("golden_samples:read")),
         db: Session = Depends(get_db)):
     s = _visible_sample(db, user, sample_id)
     path = os.path.join(settings.storage_dir, s.object_key)
@@ -378,9 +390,9 @@ class GoldenPatch(BaseModel):
 @router.patch("/golden-samples/{sample_id}", response_model=GoldenSampleOut)
 def patch_golden_sample(
         sample_id: uuid.UUID, body: GoldenPatch,
-        user: models.User = Depends(require_permission("parts:manage")),
+        user: models.User = Depends(require_permission("golden_samples:manage")),
         db: Session = Depends(get_db)):
-    _require_quality(user)
+    _require_golden_manager(user)
     s = _get_sample(db, sample_id)
     if s.status != "DRAFT":
         raise ApiError(409, "INVALID_STATE_TRANSITION",
@@ -421,9 +433,9 @@ def patch_golden_sample(
 @router.delete("/golden-samples/{sample_id}", response_model=GoldenMessageOut)
 def delete_golden_sample(
         sample_id: uuid.UUID,
-        user: models.User = Depends(require_permission("parts:manage")),
+        user: models.User = Depends(require_permission("golden_samples:manage")),
         db: Session = Depends(get_db)):
-    _require_quality(user)
+    _require_golden_manager(user)
     s = _get_sample(db, sample_id)
     if s.status != "DRAFT":
         raise ApiError(409, "INVALID_STATE_TRANSITION",
@@ -450,9 +462,9 @@ class ApproveBody(BaseModel):
              response_model=GoldenSampleOut)
 def approve_golden_sample(
         sample_id: uuid.UUID, body: ApproveBody | None = None,
-        user: models.User = Depends(require_permission("parts:manage")),
+        user: models.User = Depends(require_permission("golden_samples:manage")),
         db: Session = Depends(get_db)):
-    _require_quality(user)
+    _require_golden_manager(user)
     s = _get_sample(db, sample_id)
     if s.status != "DRAFT":
         raise ApiError(409, "INVALID_STATE_TRANSITION",
@@ -465,8 +477,8 @@ def approve_golden_sample(
     if s.created_by == user.id:
         raise ApiError(403, "FORBIDDEN",
                        "Four-eyes rule: the uploader cannot approve their "
-                       "own golden sample; a different Quality Engineer / "
-                       "Quality Manager must approve it")
+                       "own golden sample; a different Quality Manager "
+                       "must approve it")
     effective = (body.effective_date if body and body.effective_date
                  else s.effective_date) or date.today()
     if effective > date.today():
@@ -521,11 +533,11 @@ class SupersedeBody(BaseModel):
              response_model=GoldenSampleOut)
 def supersede_golden_sample(
         sample_id: uuid.UUID, body: SupersedeBody | None = None,
-        user: models.User = Depends(require_permission("parts:manage")),
+        user: models.User = Depends(require_permission("golden_samples:manage")),
         db: Session = Depends(get_db)):
     """Retire an approved sample without a replacement (no reference is then
     served for that view until a new revision is approved)."""
-    _require_quality(user)
+    _require_golden_manager(user)
     s = _get_sample(db, sample_id)
     if s.status != "APPROVED":
         raise ApiError(409, "INVALID_STATE_TRANSITION",
@@ -575,7 +587,7 @@ def _visible_inspection(db: Session, user: models.User,
     perms = user_permissions(user)
     visible = insp and (insp.inspector_id == user.id
                         or "inspections:review" in perms
-                        or "dashboard:read" in perms)
+                        or "review_queue:read" in perms)
     if not visible:
         raise ApiError(404, "NOT_FOUND", "Inspection not found")
     return insp

@@ -1,7 +1,7 @@
 """Multi-language checkpoint translations + voice remarks.
 
 Covers: language list, translation fallback (missing -> english_label,
-label None), QE manage vs inspector forbidden, canonical-English guard,
+label None), QM manage vs QE/inspector forbidden, canonical-English guard,
 unsupported language, voice remark create/list/patch, object-level authz
 (other inspector 404, reviewer read-only), checkpoint-not-in-inspection,
 submitted-inspection immutability, verbatim no-translate preservation,
@@ -14,7 +14,7 @@ from tests.conftest import attach_barcode_photos, auth, fill_unset_checkpoints, 
 
 
 def _part(client, tokens):
-    r = client.post("/api/v1/parts", headers=auth(tokens, "qm01"),
+    r = client.post("/api/v1/parts", headers=auth(tokens, "admin"),
                     json={"part_number": f"PN-I18N-{uuid.uuid4().hex[:8]}",
                           "name": "I18N Test Part", "revision_code": "A"})
     assert r.status_code == 201, r.text
@@ -55,7 +55,7 @@ def test_languages_list_and_transcript_only_default(client, tokens):
     assert client.get("/api/v1/i18n/languages").status_code == 401
 
 
-def test_translation_fallback_and_qe_manage(client, tokens):
+def test_translation_fallback_and_qm_manage(client, tokens):
     cp_id = _checkpoint_id(client, tokens, "CP-02")
     # Missing translation: label None, canonical English provided.
     r = client.get("/api/v1/i18n/checkpoint-translations?language=mr",
@@ -66,15 +66,18 @@ def test_translation_fallback_and_qe_manage(client, tokens):
         assert row["english_label"]  # fallback text exists
         assert row["is_reviewed"] is False
 
-    # Inspector cannot manage translations; QE can.
+    # Inspector/QE cannot manage translations (templates QM-only); QM can.
     payload = {"label": "तपासणी बिंदू CP-02 [उदाहरण]",
                "instruction": "उदाहरण सूचना", "is_reviewed": False}
     denied = client.put(
         f"/api/v1/i18n/checkpoint-translations/{cp_id}/mr",
         headers=auth(tokens, "inspector01"), json=payload)
     assert denied.status_code == 403, denied.text
+    assert client.put(f"/api/v1/i18n/checkpoint-translations/{cp_id}/mr",
+                      headers=auth(tokens, "qe01"),
+                      json=payload).status_code == 403
     ok = client.put(f"/api/v1/i18n/checkpoint-translations/{cp_id}/mr",
-                    headers=auth(tokens, "qe01"), json=payload)
+                    headers=auth(tokens, "qm01"), json=payload)
     assert ok.status_code == 200, ok.text
     assert ok.json()["label"] == payload["label"]
     assert ok.json()["checkpoint_code"] == "CP-02"
@@ -102,16 +105,16 @@ def test_translation_language_guards(client, tokens):
     assert r.status_code == 422, r.text
     # English is canonical: not editable via translations.
     r = client.put(f"/api/v1/i18n/checkpoint-translations/{cp_id}/en",
-                   headers=auth(tokens, "qe01"), json={"label": "Nope"})
+                   headers=auth(tokens, "qm01"), json={"label": "Nope"})
     assert r.status_code == 422, r.text
     # Unknown checkpoint.
     r = client.put(
         f"/api/v1/i18n/checkpoint-translations/{uuid.uuid4()}/hi",
-        headers=auth(tokens, "qe01"), json={"label": "उदाहरण"})
+        headers=auth(tokens, "qm01"), json={"label": "उदाहरण"})
     assert r.status_code == 404, r.text
     # Blank label rejected.
     r = client.put(f"/api/v1/i18n/checkpoint-translations/{cp_id}/hi",
-                   headers=auth(tokens, "qe01"), json={"label": "   "})
+                   headers=auth(tokens, "qm01"), json={"label": "   "})
     assert r.status_code == 422, r.text
 
 
@@ -120,7 +123,7 @@ def test_translation_never_written_into_inspection(client, tokens):
     records: checkpoint snapshot label stays canonical English."""
     cp_id = _checkpoint_id(client, tokens, "CP-04")
     client.put(f"/api/v1/i18n/checkpoint-translations/{cp_id}/hi",
-               headers=auth(tokens, "qe01"),
+               headers=auth(tokens, "qm01"),
                json={"label": "केवल प्रदर्शन अनुवाद CP-04"})
     insp = _inspection(client, tokens)
     detail = client.get(f"/api/v1/inspections/{insp['id']}",
