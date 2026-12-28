@@ -17,8 +17,9 @@ describe('grade save blocker + summary capture', () => {
   it('summary lists surface grade and offers select/capture actions', () => {
     const s = read('app/summary.tsx');
     expect(s).toContain("label: 'Surface grade'");
-    expect(s).toContain('title="Select surface grade"');
-    expect(s).toContain('title="Capture missing barcode photos"');
+    // Stacked fallback buttons replaced by tappable Fix › rows (2026-12-28).
+    expect(s).toContain("href: '/grades'");
+    expect(s).toContain("href: '/barcode-photos'");
   });
 });
 
