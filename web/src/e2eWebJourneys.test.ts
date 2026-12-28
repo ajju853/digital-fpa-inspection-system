@@ -76,12 +76,14 @@ describe('every page is routed and guarded', () => {
     }
   });
 
-  it('every non-login route except notifications and /tv is Guard-wrapped', () => {
+  it('every non-login route except /tv is Guard-wrapped', () => {
     for (const line of appSrc.split('\n').filter((l) => l.includes('<Route path="/'))) {
       // /tv is intentionally unguarded: factory wallboard runs without
       // login (Ajju explicit) on the public sanitized feed.
+      // /notifications IS Guard-wrapped (login + must_change_password)
+      // with allow-all, so every role keeps its inbox.
       if (line.includes('path="/login"') || line.includes('path="/"')
-        || line.includes('path="*"') || line.includes('path="/notifications"')
+        || line.includes('path="*"')
         || line.includes('path="/tv"')) continue;
       expect(line).toContain('<Guard');
     }

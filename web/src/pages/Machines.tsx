@@ -8,6 +8,7 @@ import {
 } from '../ui';
 import type { Area, Machine, Page } from '../types';
 import { menuTop } from '../webUi';
+import { cleanMachineDisplayName } from '../displayLabels';
 
 /** Plant order everywhere: Moulding, then Assembly, then Firewall. */
 export function areaRank(area: { code?: string; name?: string } | null | undefined): number {
@@ -174,7 +175,7 @@ export default function Machines() {
               {rows.map((m) => (
                 <tr key={m.id}>
                   <td className="td-main mono">{m.code}</td>
-                  <td><div style={{ fontWeight: 600 }} title={m.name}>{m.name}</div>{m.description && <div className="td-sub" title={m.description}>{m.description}</div>}</td>
+                  <td>{(() => { const d = cleanMachineDisplayName(m.name, m.code); return <><div style={{ fontWeight: 600 }} title={d.name}>{d.name}{d.needsConfirm && <span className="tag" style={{ marginLeft: 8 }}>Name to confirm</span>}</div>{m.description && <div className="td-sub" title={m.description}>{m.description}</div>}</>; })()}</td>
                   <td>{m.area?.name ?? '—'}</td>
                   <td><span className={`pill ${m.is_active ? 'pill-ok' : 'pill-muted'}`}><><i className="pill-dot" />{m.is_active ? 'Active' : 'Inactive'}</></span></td>
                   <td>
@@ -246,7 +247,7 @@ export default function Machines() {
 
       {qrFor && (
         <Modal title={`QR Identity — ${qrFor.code}`} onClose={() => openQr(null)}>
-          <p className="muted small" style={{ marginTop: 0 }}>{qrFor.name} · {qrFor.area?.name}. Inspectors scan this label to start an FPA. Replacing the QR invalidates every previously printed label.</p>
+          <p className="muted small" style={{ marginTop: 0 }}>{cleanMachineDisplayName(qrFor.name, qrFor.code).name} · {qrFor.area?.name}. Inspectors scan this label to start an FPA. Replacing the QR invalidates every previously printed label.</p>
           <div className="qr-payload" aria-label={qrFor.qr_payload && !qrRevealed ? 'QR payload hidden' : undefined}>
             {!qrFor.qr_payload ? 'No active QR — issue one below.'
               : qrRevealed && manage ? qrFor.qr_payload : 'FPA1:••••••••-••••-••••-••••-••••••••••••:••••'}

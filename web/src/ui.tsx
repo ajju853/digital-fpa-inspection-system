@@ -261,6 +261,10 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   const closeRef = useRef(onClose); closeRef.current = onClose;
   useEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null;
+    // Lock background scroll while open (same pattern as the nav
+    // drawer and command search); restored on close/unmount.
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const node = ref.current;
     const focusables = () => Array.from(node?.querySelectorAll<HTMLElement>(
       'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])') ?? []);
@@ -275,7 +279,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     }
     document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('keydown', onKey); previouslyFocused?.focus?.(); };
+    return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prevOverflow; previouslyFocused?.focus?.(); };
   }, []);
   return (
     <div className="modal-backdrop" onClick={onClose} role="presentation">

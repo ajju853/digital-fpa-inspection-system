@@ -38,7 +38,7 @@
 .login-shell .hero-zone strong{display:block;font-size:13.5px;font-weight:650;white-space:nowrap}
 .login-shell .hero-zone>span{display:block;margin-top:3px;font-size:11.5px;color:#8A8F8A;white-space:nowrap}
 .login-shell .login-hero-foot{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;
-  font-size:11px;color:#6E746E;position:relative;z-index:1}
+  font-size:11px;color:#8A8F8A;position:relative;z-index:1}
 .login-shell .login-hero h1 .lime-text{color:var(--lime)}
 .login-shell .login-hero p{color:#A6ABA6;font-size:15px;line-height:1.65;max-width:540px;margin:20px 0 0}
 .login-shell .hero-points{display:flex;gap:26px;flex-wrap:wrap}
@@ -136,7 +136,7 @@
 .login-shell .demo-user-text strong{display:block;font-size:11px;letter-spacing:-.03em;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .login-shell .demo-user-text small{display:block;margin-top:2px;font-size:10.5px;color:#6E746E;
   font-family:'JetBrainsMono_600SemiBold',ui-monospace,monospace;white-space:nowrap}
-.login-shell .demo-foot{margin:12px 0 0;font-size:11px;color:#6E746E;text-align:center}
+.login-shell .demo-foot{margin:12px 0 0;font-size:11px;color:#5B605B;text-align:center}
 
 /* ---------- responsive: stack on mobile ---------- */
 @media(max-width:1023px){

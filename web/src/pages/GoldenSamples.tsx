@@ -9,6 +9,7 @@ import {
 } from '../goldenSamples';
 import { EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, fmtDay, useToast } from '../ui';
 import type { Page, Part } from '../types';
+import { cleanPartDisplayName, formatRevisionLabel } from '../displayLabels';
 
 function SampleImage({ sample }: { sample: GoldenSample }) {
   const [url, setUrl] = useState<string | null>(null);
@@ -154,7 +155,7 @@ export default function GoldenSamples() {
             }}>
             {parts.length === 0 && <option value="">{partsQ.isLoading ? 'Loading parts…' : 'No parts'}</option>}
             {parts.map((p) => (
-              <option key={p.id} value={p.id}>{p.part_number} — {p.name}</option>
+              <option key={p.id} value={p.id}>{p.part_number} — {cleanPartDisplayName(p.name, p.part_number).name}</option>
             ))}
           </select>
         </div>
@@ -243,7 +244,7 @@ export default function GoldenSamples() {
                 value={resolveRevisionId(part.revisions, form.part_revision_id)}
                 onChange={(e) => setForm({ ...form, part_revision_id: e.target.value })}>
                 {part.revisions.map((r) => (
-                  <option key={r.id} value={r.id}>Rev {r.revision_code}{r.is_current ? ' · current' : ''}</option>
+                  <option key={r.id} value={r.id}>{formatRevisionLabel(r.revision_code)}{r.is_current ? ' · current' : ''}</option>
                 ))}
               </select></div>
             <div className="field"><label htmlFor="gs-view">View / angle label</label>
