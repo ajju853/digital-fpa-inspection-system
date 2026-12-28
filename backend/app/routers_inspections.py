@@ -23,7 +23,8 @@ from .security import (DOWNLOAD_URL_TTL_SECONDS, sign_download_url,
 from .routers_master import storage_path
 from .upload_validation import InvalidImageError, sanitize_image_bytes
 from .schemas import as_utc, utc_iso
-from .serializers import (get_setting, inspection_out, resolve_template_version)
+from .serializers import (get_setting, inspection_out,
+                          prefetch_inspection_counts, resolve_template_version)
 from .gauge_models import Gauge, GaugeUsage
 from .gauge_service import (gauge_required, record_usage,
                             validate_gauge_for_checkpoint)
@@ -208,14 +209,17 @@ def _load_inspection(db: Session, inspection_id: uuid.UUID) -> models.Inspection
 def _list_load_options():
     """Eager loads for detail=False payloads (list / barcode-lookup /
     review queue). inspection_out(detail=False) only reads machine, area,
-    part_revision.part and inspector; the barcodes / checkpoint_results /
-    photos collections were joinedloaded and discarded, multiplying rows
-    (~60x per page — docs/PERFORMANCE.md Finding 2)."""
+    part_revision.part, inspector and surface_grade (all many-to-one, so
+    no row multiplication); the barcodes / checkpoint_results / photos
+    collections were joinedloaded and discarded, multiplying rows
+    (~60x per page — docs/PERFORMANCE.md Finding 2). Nested counts come
+    from prefetch_inspection_counts (grouped queries), not collections."""
     return (joinedload(models.Inspection.machine),
             joinedload(models.Inspection.area),
             joinedload(models.Inspection.part_revision)
             .joinedload(models.PartRevision.part),
-            joinedload(models.Inspection.inspector))
+            joinedload(models.Inspection.inspector),
+            joinedload(models.Inspection.surface_grade))
 
 
 def _visible(user: models.User, insp: models.Inspection) -> bool:
@@ -643,6 +647,7 @@ def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=
         rows = (query.order_by(models.Inspection.created_at.desc(),
                                models.Inspection.id.desc())
                 .offset((page - 1) * size).limit(size).all())
+        prefetch_inspection_counts(db, [r.id for r in rows])
         return {"data": [inspection_out(db, r, detail=False) for r in rows],
                 "next_cursor": None, "has_more": page * size < total,
                 "total": total, "page": page, "page_size": size}
@@ -657,6 +662,7 @@ def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=
             .limit(limit + 1).all())
     result = cursor_page(rows, limit,
                          lambda r: created_id_cursor(r.created_at, r.id))
+    prefetch_inspection_counts(db, [r.id for r in result["data"]])
     result["data"] = [inspection_out(db, r, detail=False) for r in result["data"]]
     return result
 
@@ -1147,13 +1153,13 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
         for role_code in ("QUALITY_ENGINEER", "QUALITY_MANAGER"):
             notify_role(db, role_code,
                         "INSPECTION_REJECTED" if insp.status == "REJECTED" else "REVIEW_REQUESTED",
-                        f"FPA {insp.inspection_number} {insp.status.replace('_', ' ').lower()}",
+                        f"{insp.inspection_number} {insp.status.replace('_', ' ').lower()}",
                         f"Machine {insp.machine.code if insp.machine else ''} inspection "
                         f"{insp.inspection_number} needs Quality review.",
                         entity_type="inspection", entity_id=insp.id,
                         dedupe_prefix=f"submit:{insp.id}:{insp.version}",
                         exclude_user_id=user.id)
-    notify(db, user.id, "INSPECTION_SUBMITTED", f"FPA {insp.inspection_number} submitted",
+    notify(db, user.id, "INSPECTION_SUBMITTED", f"{insp.inspection_number} submitted",
            f"Status calculated by system: {insp.status}",
            entity_type="inspection", entity_id=insp.id,
            dedupe_key=f"submitted:{insp.id}:{insp.version}")
@@ -1354,7 +1360,13 @@ def create_photo(inspection_id: uuid.UUID, body: schemas.PhotoCreateRequest,
                            "Photo id already exists with different "
                            "photo_type/content_type/checkpoint_id")
         response.headers["Location"] = f"/api/v1/photos/{existing.id}"
-        return _photo_out(existing)
+        out = _photo_out(existing)
+        if existing.upload_status != "READY":
+            # Idempotent replay of a not-yet-uploaded photo must hand
+            # back the same upload_url the fresh create did, or a
+            # retrying offline client has nowhere to upload the bytes.
+            out["upload_url"] = f"/api/v1/photos/{existing.id}/upload"
+        return out
     _claim_evidence_change(db, user, insp)  # SEC-FPA-002 atomic claim
     ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[body.content_type]
     photo = models.InspectionPhoto(
@@ -1638,6 +1650,7 @@ def review_queue(status: str = "REJECTED,UNDER_REVIEW",
         lambda r: encode_cursor(
             r.submitted_at.isoformat() if r.submitted_at else "",
             r.created_at.isoformat(), str(r.id)))
+    prefetch_inspection_counts(db, [r.id for r in page["data"]])
     page["data"] = [inspection_out(db, r, detail=False) for r in page["data"]]
     return page
 
@@ -1924,19 +1937,34 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
                else "INSPECTION_REJECTED" if to_status == "REJECTED"
                else "INSPECTION_CLOSED" if to_status == "CLOSED"
                else "REVIEW_UPDATED",
-               f"FPA {insp.inspection_number}: {to_status.replace('_', ' ').lower()}",
+               f"{insp.inspection_number}: {to_status.replace('_', ' ').lower()}",
                body.comment or f"Quality review action: {action}",
                entity_type="inspection", entity_id=insp.id,
                dedupe_key=f"review:{insp.id}:{insp.version}:{action}")
         if action == "ESCALATE":
             # Escalation is QE -> QM: the QM pool must hear about it,
-            # not only the inspector (LLD §7.5).
-            notify_role(db, "QUALITY_MANAGER", "ESCALATION",
-                        f"FPA {insp.inspection_number} escalated for QM review",
-                        body.comment,
-                        entity_type="inspection", entity_id=insp.id,
-                        dedupe_prefix=f"escalate:{insp.id}:{insp.version}",
-                        exclude_user_id=user.id)
+            # not only the inspector (LLD §7.5). Exclude BOTH the actor
+            # and the submitter: a submitter who also holds the QM role
+            # must not be notified as their own reviewer (the submit
+            # path excludes the submitter the same way). notify_role
+            # takes a single exclude, so fan out here with the same
+            # dedupe-key shape.
+            excluded = {user.id, insp.inspector_id}
+            qm_users = (db.query(models.User)
+                        .join(models.UserRole,
+                              models.UserRole.user_id == models.User.id)
+                        .join(models.Role,
+                              models.Role.id == models.UserRole.role_id)
+                        .filter(models.Role.code == "QUALITY_MANAGER",
+                                models.User.is_active.is_(True)).all())
+            for qm in qm_users:
+                if qm.id in excluded:
+                    continue
+                notify(db, qm.id, "ESCALATION",
+                       f"{insp.inspection_number} escalated for QM review",
+                       body.comment,
+                       entity_type="inspection", entity_id=insp.id,
+                       dedupe_key=f"escalate:{insp.id}:{insp.version}:{qm.id}")
 
     review = models.QualityReview(
         inspection_id=insp.id, reviewer_id=user.id, action=action,

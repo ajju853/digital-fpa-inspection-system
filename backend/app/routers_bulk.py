@@ -10,6 +10,7 @@ qr_labels:read (QM view, Admin); generating/regenerating labels needs
 qr_labels:manage (Admin only). A job can only be committed /
 error-downloaded by its uploader.
 """
+import re
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
@@ -20,7 +21,7 @@ from . import bulk_import, models, qr_labels
 from .bulk_import_models import ImportJob, QrLabelDownload
 from .database import get_db
 from .deps import ApiError, get_current_user, require_permission, user_permissions
-from .schemas import utc_iso
+from .schemas import RequestModel, utc_iso
 
 router = APIRouter(tags=["bulk-import-qr"])
 
@@ -239,7 +240,7 @@ def qr_label_machines(
     return {"data": data, "total": len(data)}
 
 
-class QrPdfRequest(BaseModel):
+class QrPdfRequest(RequestModel):  # extra=forbid, like every request body
     machine_ids: list[uuid.UUID] | None = None
     include_inactive: bool = False
     regenerate: bool = False
@@ -280,7 +281,10 @@ def qr_label_single(machine_id: uuid.UUID,
     return Response(
         content=pdf, media_type="application/pdf",
         headers={"Content-Disposition":
-                 f'attachment; filename="qr-label-{machine.code}.pdf"',
+                 'attachment; filename="qr-label-'
+                 + re.sub(r"[^A-Za-z0-9._-]", "_", machine.code)
+                 + '.pdf"',
+                 "Cache-Control": "private, no-store",
                  "X-Label-Count": "1"})
 
 

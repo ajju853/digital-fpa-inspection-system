@@ -107,7 +107,9 @@ def get_machine(machine_id: uuid.UUID,
 def patch_machine(machine_id: uuid.UUID, body: schemas.MachinePatch,
                   user: models.User = Depends(require_permission("machines:manage")),
                   db: Session = Depends(get_db)):
-    m = db.query(models.Machine).filter(models.Machine.id == machine_id).first()
+    m = (db.query(models.Machine)
+         .filter(models.Machine.id == machine_id,
+                 models.Machine.deleted_at.is_(None)).first())
     if not m:
         raise ApiError(404, "NOT_FOUND", "Machine not found")
     updates = body.model_dump(exclude_unset=True)
@@ -226,7 +228,13 @@ def qr_label_pdf(machine_id: uuid.UUID,
          .filter(models.Machine.id == machine_id).first())
     if not m or m.deleted_at:
         raise ApiError(404, "NOT_FOUND", "Machine not found")
-    qr = db.query(models.MachineQrCode).filter_by(machine_id=m.id, status="ACTIVE").first()
+    # Newest ACTIVE wins on duplicate rows — same ordering as
+    # serializers.machine_out and qr_labels, so all surfaces agree.
+    qr = (db.query(models.MachineQrCode)
+          .filter_by(machine_id=m.id, status="ACTIVE")
+          .order_by(models.MachineQrCode.issued_at.desc(),
+                    models.MachineQrCode.created_at.desc(),
+                    models.MachineQrCode.id.desc()).first())
     if not qr:
         raise ApiError(404, "NOT_FOUND", "No active QR for machine")
     # Shared renderer draws the actual scannable QR graphic; this
@@ -283,7 +291,9 @@ def create_part(body: schemas.PartCreate, response: Response,
 def patch_part(part_id: uuid.UUID, body: schemas.PartPatch,
                user: models.User = Depends(require_permission("parts:manage")),
                db: Session = Depends(get_db)):
-    p = db.query(models.Part).filter(models.Part.id == part_id).first()
+    p = (db.query(models.Part)
+         .filter(models.Part.id == part_id,
+                 models.Part.deleted_at.is_(None)).first())
     if not p:
         raise ApiError(404, "NOT_FOUND", "Part not found")
     for field in ("name", "is_active"):
@@ -304,7 +314,9 @@ def create_revision(part_id: uuid.UUID, body: schemas.RevisionCreate,
                     response: Response,
                     user: models.User = Depends(require_permission("parts:manage")),
                     db: Session = Depends(get_db)):
-    p = db.query(models.Part).filter(models.Part.id == part_id).first()
+    p = (db.query(models.Part)
+         .filter(models.Part.id == part_id,
+                 models.Part.deleted_at.is_(None)).first())
     if not p:
         raise ApiError(404, "NOT_FOUND", "Part not found")
     if db.query(models.PartRevision).filter_by(part_id=p.id, revision_code=body.revision_code).first():
@@ -313,7 +325,8 @@ def create_revision(part_id: uuid.UUID, body: schemas.RevisionCreate,
     if body.make_current:
         db.query(models.PartRevision).filter_by(part_id=p.id).update({"is_current": False})
     revision = models.PartRevision(part_id=p.id, revision_code=body.revision_code,
-                                   is_current=body.make_current, notes=body.notes)
+                                   is_current=body.make_current, notes=body.notes,
+                                   effective_from=body.effective_from)
     db.add(revision)
     db.flush()
     audit(db, user, "PART_REVISION_CREATED", "part", p.id,
@@ -349,7 +362,9 @@ def create_template(body: schemas.TemplateCreate, response: Response,
     if body.part_id and not db.query(models.Part).filter_by(id=body.part_id).first():
         raise ApiError(422, "VALIDATION_ERROR", "Unknown part",
                        {"fields": {"part_id": ["not found"]}})
-    if db.query(models.InspectionTemplate).filter_by(code=body.code).first():
+    if (db.query(models.InspectionTemplate)
+            .filter(func.lower(models.InspectionTemplate.code)
+                    == body.code.lower()).first()):
         raise ApiError(422, "VALIDATION_ERROR", "Template code already exists",
                        {"fields": {"code": ["duplicate"]}})
     t = models.InspectionTemplate(**body.model_dump())
@@ -369,6 +384,8 @@ def create_template(body: schemas.TemplateCreate, response: Response,
 def list_template_versions(template_id: uuid.UUID,
                            user: models.User = Depends(require_permission("templates:read")),
                            db: Session = Depends(get_db)):
+    if not db.query(models.InspectionTemplate).filter_by(id=template_id).first():
+        raise ApiError(404, "NOT_FOUND", "Template not found")
     rows = (db.query(models.InspectionTemplateVersion)
             .filter_by(template_id=template_id)
             .order_by(models.InspectionTemplateVersion.version_number).all())
@@ -433,6 +450,19 @@ def patch_template_version(version_id: uuid.UUID, body: schemas.TemplateVersionP
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        "Only DRAFT template versions can be edited; create a new version")
     if body.rule_set is not None:
+        # Unknown policy keys (typos like "ng_polciy") were stored and
+        # silently ignored by services.calculate_status, so the QM
+        # believed a policy was in force that never applied. Reject
+        # them; underscore-prefixed keys stay allowed as inert
+        # metadata annotations (e.g. test-fixture markers).
+        unknown = sorted(k for k in body.rule_set
+                         if k not in models.DEFAULT_RULE_SET
+                         and not str(k).startswith("_"))
+        if unknown:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           f"Unknown rule_set keys: {', '.join(unknown)}",
+                           {"fields": {"rule_set": [
+                               f"unknown keys: {', '.join(unknown)}"]}})
         tv.rule_set = body.rule_set
         tv.rule_set_version += 1
     if body.change_note is not None:
@@ -467,31 +497,51 @@ def bulk_checkpoints(version_id: uuid.UUID, body: schemas.CheckpointBulkRequest,
         raise ApiError(422, "VALIDATION_ERROR", "Duplicate sort_order",
                        {"fields": {"sort_order": ["duplicate"]}})
     for item in body.checkpoints:
-        if item.result_type not in ("PASS_FAIL", "NUMERIC", "TEXT", "SELECT", "GRADE"):
+        # exclude_unset: a partial payload ({checkpoint_id, label,
+        # sort_order}) must only touch the fields it sent. Previously
+        # every omitted field overwrote the stored row with its schema
+        # default — instruction/criteria/min/max/unit nulled,
+        # photo_required/is_enabled forced false, config wiped.
+        # Explicitly sent values (including explicit null for nullable
+        # fields) still apply, so full-payload saves are unchanged.
+        sent = item.model_dump(exclude_unset=True)
+        cv = existing.get(item.checkpoint_id)
+        effective_type = sent.get(
+            "result_type", cv.result_type if cv is not None else item.result_type)
+        if effective_type not in ("PASS_FAIL", "NUMERIC", "TEXT", "SELECT", "GRADE"):
             raise ApiError(422, "VALIDATION_ERROR", "Unknown result_type",
                            {"fields": {"result_type": ["unknown"]}})
-        if (item.numeric_min is not None and item.numeric_max is not None
-                and item.numeric_min > item.numeric_max):
+        effective_min = sent.get(
+            "numeric_min", cv.numeric_min if cv is not None else None)
+        effective_max = sent.get(
+            "numeric_max", cv.numeric_max if cv is not None else None)
+        if (effective_min is not None and effective_max is not None
+                and float(effective_min) > float(effective_max)):
             raise ApiError(422, "VALIDATION_ERROR", "numeric_min exceeds numeric_max",
                            {"fields": {"numeric_min": ["greater than numeric_max"]}})
         if not db.query(models.Checkpoint).filter_by(id=item.checkpoint_id).first():
             raise ApiError(422, "VALIDATION_ERROR", "Unknown checkpoint",
                            {"fields": {"checkpoint_id": [str(item.checkpoint_id)]}})
-        cv = existing.get(item.checkpoint_id)
         if cv is None:
             cv = models.CheckpointVersion(checkpoint_id=item.checkpoint_id,
                                           template_version_id=tv.id, label=item.label,
                                           sort_order=item.sort_order)
             db.add(cv)
-        for field, value in item.model_dump().items():
+            # New row: schema defaults fill the fields not sent.
+            values = item.model_dump()
+        else:
+            values = sent
+        for field, value in values.items():
             if field == "checkpoint_id":
                 continue
             if field == "ng_values" and value is None:
                 # Review finding: omitting ng_values wiped it to null,
                 # silently disabling NG detection for the version.
                 # Preserve the existing value; for a new PASS_FAIL row
-                # default to ["NG"] (the seeded convention).
-                if cv.ng_values is None and item.result_type == "PASS_FAIL":
+                # default to ["NG"] (the seeded convention). An
+                # explicit null in a full-payload round-trip (web
+                # client) keeps this same preserve behaviour.
+                if cv.ng_values is None and effective_type == "PASS_FAIL":
                     cv.ng_values = ["NG"]
                 continue
             setattr(cv, field, value)

@@ -140,6 +140,15 @@ def _is_reviewer(user) -> bool:
     return bool({"inspections:review", "review_queue:read"} & user_permissions(user))
 
 
+def _can_see_change_reason(user, requirement) -> bool:
+    """Owner/reviewer rule for the change event's reason (see
+    ct.requirement_out): the recorder or a reviewer/review-queue
+    reader; other inspectors get change_reason=null in the queue."""
+    event = requirement.change_event if requirement else None
+    return bool(event and (_is_reviewer(user)
+                           or event.changed_by == user.id))
+
+
 def _get_machine_or_404(db: Session, machine_id: uuid.UUID) -> models.Machine:
     machine = (db.query(models.Machine).options(joinedload(models.Machine.area))
                .filter(models.Machine.id == machine_id,
@@ -280,7 +289,10 @@ def create_production_change(body: ProductionChangeCreate, response: Response,
     out["duplicate"] = not created
     requirement = ct.get_requirement(db, event.requirement.id) \
         if event.requirement else None
-    out["requirement"] = ct.requirement_out(requirement) if requirement else None
+    # The recorder (a replay by anyone else conflicts in record_change)
+    # may see their own change_reason.
+    out["requirement"] = (ct.requirement_out(
+        requirement, can_see_change_reason=True) if requirement else None)
     if not created:
         response.status_code = 200
     response.headers["Location"] = f"/api/v1/production-changes/{event.id}"
@@ -315,8 +327,10 @@ def get_production_change(event_id: uuid.UUID,
     if not event or not (_is_reviewer(user) or event.changed_by == user.id):
         raise ApiError(404, "NOT_FOUND", "Production change not found")
     out = ct.change_event_out(event)
-    out["requirement"] = (ct.requirement_out(ct.get_requirement(
-        db, event.requirement.id)) if event.requirement else None)
+    # Already gated to recorder/reviewer above.
+    out["requirement"] = (ct.requirement_out(
+        ct.get_requirement(db, event.requirement.id),
+        can_see_change_reason=True) if event.requirement else None)
     return out
 
 
@@ -344,7 +358,9 @@ def list_fpa_requirements(status: str | None = None,
     if part_id:
         q = q.filter(tm.FpaRequirement.part_id == part_id)
     rows = q.order_by(tm.FpaRequirement.created_at.desc()).limit(limit).all()
-    return {"data": [ct.requirement_out(r) for r in rows]}
+    return {"data": [ct.requirement_out(
+        r, can_see_change_reason=_can_see_change_reason(user, r))
+        for r in rows]}
 
 
 @router.get("/fpa-requirements/{requirement_id}", response_model=dict)
@@ -355,7 +371,9 @@ def get_fpa_requirement(requirement_id: uuid.UUID,
     requirement = ct.get_requirement(db, requirement_id)
     if not requirement:
         raise ApiError(404, "NOT_FOUND", "FPA requirement not found")
-    out = ct.requirement_out(requirement)
+    out = ct.requirement_out(
+        requirement,
+        can_see_change_reason=_can_see_change_reason(user, requirement))
     event = ct.get_event(db, requirement.change_event_id)
     # Object-level rule must match GET /production-changes/{id}: the full
     # change event (operator, mould/material, reason, notes) is visible
@@ -381,7 +399,9 @@ def review_fpa_requirement(requirement_id: uuid.UUID, body: RequirementReview,
         raise ApiError(404, "NOT_FOUND", "FPA requirement not found")
     ct.review_requirement(db, user, requirement, body.action, body.remarks)
     db.commit()
-    return ct.requirement_out(ct.get_requirement(db, requirement_id))
+    # Reviewer (inspections:review) may see the change_reason.
+    return ct.requirement_out(ct.get_requirement(db, requirement_id),
+                              can_see_change_reason=True)
 
 
 @router.post("/fpa-requirements/{requirement_id}/link-inspection",
@@ -402,4 +422,6 @@ def link_fpa_requirement(requirement_id: uuid.UUID, body: RequirementLink,
         raise ApiError(404, "NOT_FOUND", "Inspection not found")
     ct.link_inspection(db, user, requirement, inspection)
     db.commit()
-    return ct.requirement_out(ct.get_requirement(db, requirement_id))
+    linked = ct.get_requirement(db, requirement_id)
+    return ct.requirement_out(
+        linked, can_see_change_reason=_can_see_change_reason(user, linked))

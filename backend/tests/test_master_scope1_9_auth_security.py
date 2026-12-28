@@ -197,8 +197,14 @@ def test_xss_machine_name_inert_and_qr_filename_sanitized(client, tokens):
     admin = auth(tokens, "admin")
     areas = client.get("/api/v1/production-areas", headers=admin).json()
     suffix = uuid.uuid4().hex[:6]
-    r = client.post("/api/v1/machines", headers=admin, json={
+    # Machine codes are charset-validated (header-injection defense):
+    # a code carrying quote/angle brackets is rejected outright.
+    evil = client.post("/api/v1/machines", headers=admin, json={
         "area_id": areas[0]["id"], "code": f'X{suffix}"><svg',
+        "name": "<script>alert(1)</script>"})
+    assert evil.status_code == 422, evil.text
+    r = client.post("/api/v1/machines", headers=admin, json={
+        "area_id": areas[0]["id"], "code": f"X{suffix}",
         "name": "<script>alert(1)</script>"})
     assert r.status_code == 201, r.text
     machine = r.json()

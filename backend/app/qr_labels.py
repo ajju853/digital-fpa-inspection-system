@@ -38,7 +38,8 @@ def _active_qrs(db: Session, machine_id):
     return (db.query(models.MachineQrCode)
             .filter_by(machine_id=machine_id, status="ACTIVE")
             .order_by(models.MachineQrCode.issued_at.desc(),
-                      models.MachineQrCode.created_at.desc()).all())
+                      models.MachineQrCode.created_at.desc(),
+                      models.MachineQrCode.id.desc()).all())
 
 
 def _active_qr(db: Session, machine_id):
@@ -50,7 +51,8 @@ def _latest_qr_status(db: Session, machine_id):
     qr = (db.query(models.MachineQrCode)
           .filter_by(machine_id=machine_id)
           .order_by(models.MachineQrCode.issued_at.desc(),
-                    models.MachineQrCode.created_at.desc()).first())
+                    models.MachineQrCode.created_at.desc(),
+                    models.MachineQrCode.id.desc()).first())
     return qr.status if qr else "NONE"
 
 

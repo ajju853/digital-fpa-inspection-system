@@ -27,7 +27,8 @@ from .common import (HEALTH_DISCLAIMER, active_alert_config,
                      ensure_defaults, handover_out, health_config_is_demo,
                      health_out, latest_completed_shift_period, shift_is_demo,
                      shift_out, shift_period)
-from .defect_detection import NG_CONDITION, run_detection
+from .defect_detection import (NG_CONDITION, _superseded_inspection_ids,
+                               run_detection)
 from .machine_health import compute_all_health, compute_machine_health
 from .quality_alerts import escalate_overdue, transition_alert
 from .shift_handover import (acknowledge_handover, generate_due_handovers,
@@ -91,7 +92,11 @@ def defect_history(machine_id: uuid.UUID | None = None,
                   joinedload(models.Inspection.area))
          .filter(NG_CONDITION,
                  models.Inspection.submitted_at.isnot(None),
-                 models.Inspection.status != "DRAFT"))
+                 models.Inspection.status != "DRAFT",
+                 # Same rule as every other QI query (analytics,
+                 # detection, health, handover): an inspection superseded
+                 # by a completed revision must not double-count its NGs.
+                 ~models.Inspection.id.in_(_superseded_inspection_ids(db))))
     if machine_id:
         q = q.filter(models.Inspection.machine_id == machine_id)
     if checkpoint_code:

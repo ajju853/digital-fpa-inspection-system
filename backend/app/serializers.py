@@ -55,8 +55,14 @@ def machine_out(db: Session, m: models.Machine, include_qr: bool = False,
            "qr_payload": None,
            "qr_id": None}
     if include_qr:
+        # Duplicate ACTIVE rows (concurrent regeneration): pick the
+        # newest, same ordering as qr_labels/master label PDF, so every
+        # surface agrees on which payload is current.
         qr = (db.query(models.MachineQrCode)
-              .filter_by(machine_id=m.id, status="ACTIVE").first())
+              .filter_by(machine_id=m.id, status="ACTIVE")
+              .order_by(models.MachineQrCode.issued_at.desc(),
+                        models.MachineQrCode.created_at.desc(),
+                        models.MachineQrCode.id.desc()).first())
         if qr:
             out["qr_payload"] = qr_payload(qr.payload_token)
             # GAP-C2: expose the QR row id so admins can actually call
@@ -66,10 +72,21 @@ def machine_out(db: Session, m: models.Machine, include_qr: bool = False,
 
 
 def part_out(p: models.Part) -> dict:
+    # Deterministic revision order (relationship order is unspecified):
+    # effective_from, then created_at, then id as tiebreak.
+    revisions = sorted(
+        p.revisions,
+        key=lambda r: (r.effective_from is not None,
+                       r.effective_from.isoformat() if r.effective_from else "",
+                       r.created_at.isoformat() if r.created_at else "",
+                       str(r.id)))
     return {"id": p.id, "part_number": p.part_number, "name": p.name,
             "description": p.description, "is_active": p.is_active, "version": p.version,
             "revisions": [{"id": str(r.id), "revision_code": r.revision_code,
-                           "is_current": r.is_current} for r in p.revisions]}
+                           "is_current": r.is_current, "notes": r.notes,
+                           "effective_from": (r.effective_from.isoformat()
+                                              if r.effective_from else None)}
+                          for r in revisions]}
 
 
 def checkpoint_version_out(cv: models.CheckpointVersion) -> dict:
@@ -91,6 +108,8 @@ def template_version_out(tv: models.InspectionTemplateVersion) -> dict:
             "version_number": tv.version_number, "status": tv.status,
             "rule_set": tv.rule_set, "rule_set_version": tv.rule_set_version,
             "change_note": tv.change_note,
+            "published_by": tv.published_by,
+            "published_at": utc_iso(tv.published_at),
             "checkpoints": [checkpoint_version_out(cv) for cv in tv.checkpoint_versions]}
 
 
@@ -109,6 +128,36 @@ def grade_out(db: Session, g: models.SurfaceGrade) -> dict:
                                   "part_id": str(p.part_id) if p.part_id else None,
                                   "area_id": str(p.area_id) if p.area_id else None}
                                  for p in photos]}
+
+
+_COUNT_MODELS = (("checkpoint_count", models.InspectionCheckpoint),
+                 ("barcode_count", models.InspectionBarcode),
+                 ("photo_count", models.InspectionPhoto),
+                 ("review_count", models.QualityReview))
+
+
+def prefetch_inspection_counts(db: Session, inspection_ids) -> None:
+    """Batch-load nested-array counts for a page of inspections into the
+    session cache inspection_out(detail=False) reads: 4 grouped queries
+    for the whole page instead of joinedloading the collections (which
+    multiplies rows) or 4 count queries per row (N+1). List/queue
+    callers prefetch their page; a cache miss falls back to the same
+    grouped queries for that single inspection."""
+    ids = [i for i in dict.fromkeys(inspection_ids) if i is not None]
+    if not ids:
+        return
+    cache = db.info.setdefault("_inspection_counts", {})
+    missing = [i for i in ids if i not in cache]
+    if not missing:
+        return
+    for i in missing:
+        cache[i] = {key: 0 for key, _ in _COUNT_MODELS}
+    for key, model in _COUNT_MODELS:
+        rows = (db.query(model.inspection_id, func.count(model.id))
+                .filter(model.inspection_id.in_(missing))
+                .group_by(model.inspection_id).all())
+        for inspection_id, n in rows:
+            cache[inspection_id][key] = int(n)
 
 
 def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) -> dict:
@@ -130,8 +179,20 @@ def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) ->
            "machine_name": insp.machine.name if insp.machine else None,
            "inspector_name": insp.inspector.full_name if insp.inspector else None,
            "area_name": insp.area.name if insp.area else None,
+           # Additive: grade code/label so list/queue clients need not
+           # resolve surface_grade_id against the grade master, and real
+           # nested counts (the arrays themselves stay [] in list mode).
+           "surface_grade": None, "grade_code": None, "grade_label": None,
+           "checkpoint_count": 0, "barcode_count": 0,
+           "photo_count": 0, "review_count": 0,
            "checkpoints": [], "barcodes": [], "photos": [], "reviews": [],
            "gauge_usages": []}
+    if insp.surface_grade_id and insp.surface_grade:
+        out["surface_grade"] = {"id": str(insp.surface_grade.id),
+                                "code": insp.surface_grade.code,
+                                "label": insp.surface_grade.label}
+        out["grade_code"] = insp.surface_grade.code
+        out["grade_label"] = insp.surface_grade.label
     if insp.part_revision and insp.part_revision.part:
         out["part"] = {"id": str(insp.part_revision.part.id),
                        "part_number": insp.part_revision.part.part_number,
@@ -191,6 +252,16 @@ def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) ->
             "reason_code": r.reason_code, "comment": r.comment,
             "created_at": utc_iso(r.created_at),
         } for r in reviews]
+        out["checkpoint_count"] = len(out["checkpoints"])
+        out["barcode_count"] = len(out["barcodes"])
+        out["photo_count"] = len(out["photos"])
+        out["review_count"] = len(out["reviews"])
+    else:
+        # List/queue mode: arrays stay [] (payload size), counts are
+        # real. Callers prefetch the page (4 grouped queries total);
+        # this also covers a lone detail=False call.
+        prefetch_inspection_counts(db, [insp.id])
+        out.update(db.info["_inspection_counts"][insp.id])
     return out
 
 

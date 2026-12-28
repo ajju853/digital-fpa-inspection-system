@@ -1,11 +1,14 @@
 import copy
+import hashlib
+import json
+import logging
 import os
 import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Header, Query, Response
 from sqlalchemy import and_, case, exists, func, or_
 from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 
@@ -26,6 +29,7 @@ from .services import audit, normalize_barcode, notify, utcnow
 
 router = APIRouter(tags=["platform"])
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 # Plant calendar timezone: dashboard trend buckets, report date-only
 # bounds and the monthly report are IST calendar days/months (the web
@@ -34,21 +38,33 @@ IST = ZoneInfo("Asia/Kolkata")
 
 
 # ---------------- Notifications ----------------
-# Matrix Notifications Own/Own/Own/Yes: Inspector/QE/QM see and mark
-# only their own; Administrator (notifications:read_all) sees/manages
-# everyone's. Acting on another user's notification is audit-logged.
-def _notifications_all(user) -> bool:
-    return "notifications:read_all" in user_permissions(user)
+# Own rows by default for EVERY role, Administrator included: the
+# admin's bell/badge must reflect their own notifications, not the
+# whole plant's. Global visibility (notifications:read_all) is opt-in
+# via explicit ?scope=all on the list/count reads only; marking read
+# (single or all) is always own-only, so an admin can never silently
+# clear another user's notifications.
+def _notifications_global(user, scope: str | None) -> bool:
+    if scope is None or scope == "own":
+        return False
+    if scope != "all":
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "scope must be 'own' or 'all'",
+                       {"fields": {"scope": ["must be own or all"]}})
+    if "notifications:read_all" not in user_permissions(user):
+        raise ApiError(403, "FORBIDDEN",
+                       "Missing permission: notifications:read_all")
+    return True
 
 
 @router.get("/notifications", response_model=schemas.CursorPageOut)
 def list_notifications(limit: int = Query(25, ge=1, le=100), unread_only: bool = False,
-                       cursor: str | None = None,
+                       cursor: str | None = None, scope: str | None = None,
                        user: models.User = Depends(get_current_user),
                        db: Session = Depends(get_db)):
     # Real keyset cursor (GAP-C6), newest first, id breaks ties.
     query = db.query(models.Notification)
-    if not _notifications_all(user):
+    if not _notifications_global(user, scope):
         query = query.filter_by(user_id=user.id)
     if unread_only:
         query = query.filter(models.Notification.is_read.is_(False))
@@ -71,9 +87,10 @@ def list_notifications(limit: int = Query(25, ge=1, le=100), unread_only: bool =
 
 
 @router.get("/notifications/unread-count", response_model=schemas.UnreadCountOut)
-def unread_count(user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+def unread_count(scope: str | None = None,
+                 user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
     q = db.query(func.count(models.Notification.id)).filter_by(is_read=False)
-    if not _notifications_all(user):
+    if not _notifications_global(user, scope):
         q = q.filter_by(user_id=user.id)
     count = q.scalar() or 0
     return {"unread_count": count}
@@ -82,31 +99,24 @@ def unread_count(user: models.User = Depends(get_current_user), db: Session = De
 @router.post("/notifications/{notification_id}/read", response_model=schemas.MessageOut)
 def mark_read(notification_id: uuid.UUID,
               user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
-    q = db.query(models.Notification).filter_by(id=notification_id)
-    if not _notifications_all(user):
-        q = q.filter_by(user_id=user.id)
-    n = q.first()
+    # Own-only even for administrators (see header comment): another
+    # user's notification is indistinguishable from a missing one.
+    n = (db.query(models.Notification)
+         .filter_by(id=notification_id, user_id=user.id).first())
     if not n:
         raise ApiError(404, "NOT_FOUND", "Notification not found")
     n.is_read = True
     n.read_at = utcnow()
-    if n.user_id != user.id:
-        audit(db, user, "NOTIFICATION_MARKED_READ", "notification", n.id,
-              after={"owner_id": str(n.user_id)})
     db.commit()
     return {"message": "Marked read"}
 
 
 @router.post("/notifications/read-all", response_model=schemas.MessageOut)
 def mark_all_read(user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
-    q = db.query(models.Notification).filter_by(is_read=False)
-    if not _notifications_all(user):
-        q = q.filter_by(user_id=user.id)
-    updated = q.update({"is_read": True, "read_at": utcnow()},
-                       synchronize_session=False)
-    if _notifications_all(user):
-        audit(db, user, "NOTIFICATIONS_READ_ALL", "notification", None,
-              after={"updated": updated, "scope": "all_users"})
+    (db.query(models.Notification)
+     .filter_by(is_read=False, user_id=user.id)
+     .update({"is_read": True, "read_at": utcnow()},
+             synchronize_session=False))
     db.commit()
     return {"message": "All notifications marked read"}
 
@@ -193,12 +203,37 @@ def _dashboard_cache_put(key, fingerprint, payload):
         oldest = min(_DASHBOARD_CACHE, key=lambda k: _DASHBOARD_CACHE[k][0])
         del _DASHBOARD_CACHE[oldest]
 
+def _dashboard_date_bound(value: str | None, *, end: bool, field: str):
+    """(UTC bound, exclusive?) for a dashboard date param.
+
+    Raw strings, not datetime: FastAPI would parse a date-only value
+    to naive midnight, indistinguishable from an explicit midnight
+    instant. Date-only means the IST calendar day (same rule as
+    reports, _report_date_bound); datetimes with an offset keep
+    instant semantics unchanged.
+    """
+    if value is None:
+        return None, False
+    try:
+        return _report_date_bound(value, end=end)
+    except (ValueError, OverflowError):
+        raise ApiError(422, "VALIDATION_ERROR", "Invalid date value",
+                       {"fields": {field: ["invalid date/datetime"]}})
+
+
+def _zero_by_status() -> dict:
+    return {s: 0 for s in models.INSPECTION_STATUSES}
+
+
 @router.get("/dashboard/summary", response_model=schemas.DashboardSummaryOut)
-def dashboard_summary(date_from: datetime | None = None, date_to: datetime | None = None,
+def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
                       user: models.User = Depends(require_permission("dashboard:read")),
                       db: Session = Depends(get_db)):
-    date_from, date_to = as_utc(date_from), as_utc(date_to)
-    cache_key = (str(date_from), str(date_to))
+    date_from, _ = _dashboard_date_bound(date_from, end=False,
+                                         field="query.date_from")
+    date_to, date_to_exclusive = _dashboard_date_bound(
+        date_to, end=True, field="query.date_to")
+    cache_key = (str(date_from), str(date_to), date_to_exclusive)
     fingerprint = _dashboard_fingerprint(db)
     cached = _DASHBOARD_CACHE.get(cache_key)
     if cached and cached[0] > time.monotonic() and cached[1] == fingerprint:
@@ -209,7 +244,10 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
         if date_from:
             q = q.filter(models.Inspection.created_at >= date_from)
         if date_to:
-            q = q.filter(models.Inspection.created_at <= date_to)
+            # Date-only date_to bound is next IST midnight, exclusive.
+            q = q.filter(models.Inspection.created_at < date_to
+                         if date_to_exclusive else
+                         models.Inspection.created_at <= date_to)
         return q
 
     # Perf (docs/PERFORMANCE.md Finding 4): one grouped scan over
@@ -232,24 +270,26 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
     areas = (db.query(models.ProductionArea)
              .order_by(models.ProductionArea.sort_order).all())
 
-    by_status = {s: 0 for s in models.INSPECTION_STATUSES}
-    area_rows: dict = {a.id: {} for a in areas}
+    by_status = _zero_by_status()
+    area_rows: dict = {a.id: _zero_by_status() for a in areas}
     machine_map: dict[str, dict] = {}
     insp_map: dict[str, dict] = {}
     for area_id, machine_id, inspector_id, status, count in grouped:
         by_status[status] = by_status.get(status, 0) + count
-        rows = area_rows.setdefault(area_id, {})
+        rows = area_rows.setdefault(area_id, _zero_by_status())
         rows[status] = rows.get(status, 0) + count
         code = machine_codes.get(machine_id)
         if code is not None:  # old inner JOIN dropped orphan FKs (none via FK)
             entry = machine_map.setdefault(
-                code, {"machine_code": code, "total": 0, "by_status": {}})
+                code, {"machine_code": code, "total": 0,
+                       "by_status": _zero_by_status()})
             entry["total"] += count
             entry["by_status"][status] = entry["by_status"].get(status, 0) + count
         name = inspector_names.get(inspector_id)
         if name is not None:
             entry = insp_map.setdefault(
-                name, {"inspector": name, "total": 0, "by_status": {}})
+                name, {"inspector": name, "total": 0,
+                       "by_status": _zero_by_status()})
             entry["total"] += count
             entry["by_status"][status] = entry["by_status"].get(status, 0) + count
     total = sum(by_status.values())
@@ -303,7 +343,8 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
 
     by_area = [{"area_id": str(area.id), "code": area.code, "name": area.name,
                 "total": sum(area_rows.get(area.id, {}).values()),
-                "by_status": area_rows.get(area.id, {})} for area in areas]
+                "by_status": area_rows.get(area.id, _zero_by_status())}
+               for area in areas]
     # Tie-breaks added for determinism; totals/figures unchanged (tie
     # order was previously unspecified).
     # No cap: capping at the 41 seeded machines silently dropped every
@@ -317,7 +358,10 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
     trend = []
     # Default window is the last 30 days; an explicit date range replaces
     # it (QA-03) so trend reconciles with the other filtered figures.
-    window_end = date_to or utcnow()
+    # Exclusive date-only bound is next IST midnight; the trend window
+    # ends on the selected day, not the following one.
+    window_end = (date_to - timedelta(microseconds=1)
+                  if date_to and date_to_exclusive else date_to) or utcnow()
     window_start = date_from or (window_end - timedelta(days=30))
     # Trend buckets are IST calendar dates: the UI renders the bucket
     # date as DD/MM/YYYY in Asia/Kolkata, so an inspection at 20:00 UTC
@@ -339,7 +383,9 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
     day_rows = trend_query.group_by(ist_day, models.Inspection.status).all()
     trend_map: dict[str, dict] = {}
     for day, status, count in day_rows:
-        entry = trend_map.setdefault(str(day), {"date": str(day), "total": 0, "by_status": {}})
+        entry = trend_map.setdefault(
+            str(day), {"date": str(day), "total": 0,
+                       "by_status": _zero_by_status()})
         entry["total"] += count
         entry["by_status"][status] = count
     # Zero-fill every day in the window (bounded) so the chart axis always
@@ -351,7 +397,8 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
     if 0 <= span_days <= 370:
         for offset in range(span_days + 1):
             day = (start_day + timedelta(days=offset)).isoformat()
-            trend_map.setdefault(day, {"date": day, "total": 0, "by_status": {}})
+            trend_map.setdefault(day, {"date": day, "total": 0,
+                                       "by_status": _zero_by_status()})
     trend = [trend_map[k] for k in sorted(trend_map)]
 
     recent_rows = (in_range(db.query(models.Inspection))
@@ -384,14 +431,17 @@ def dashboard_summary(date_from: datetime | None = None, date_to: datetime | Non
 
 
 @router.get("/dashboard/ng-pareto", response_model=list[dict])
-def ng_pareto(date_from: datetime | None = None, date_to: datetime | None = None,
+def ng_pareto(date_from: str | None = None, date_to: str | None = None,
               user: models.User = Depends(require_permission("dashboard:read")),
               db: Session = Depends(get_db)):
     # Group by checkpoint_id so (verdict, checkpoint_id) index covers the
     # count; codes mapped afterwards (20 checkpoints). The inspections
     # join is only needed for an explicit date range. Figures identical;
     # count ties now break by checkpoint_code (was unspecified).
-    date_from, date_to = as_utc(date_from), as_utc(date_to)
+    date_from, _ = _dashboard_date_bound(date_from, end=False,
+                                         field="query.date_from")
+    date_to, date_to_exclusive = _dashboard_date_bound(
+        date_to, end=True, field="query.date_to")
     query = (db.query(models.InspectionCheckpoint.checkpoint_id, func.count())
              .filter(models.InspectionCheckpoint.verdict == "NG"))
     if date_from or date_to:
@@ -401,7 +451,9 @@ def ng_pareto(date_from: datetime | None = None, date_to: datetime | None = None
         if date_from:
             query = query.filter(models.Inspection.created_at >= date_from)
         if date_to:
-            query = query.filter(models.Inspection.created_at <= date_to)
+            query = query.filter(models.Inspection.created_at < date_to
+                                 if date_to_exclusive else
+                                 models.Inspection.created_at <= date_to)
     grouped = query.group_by(models.InspectionCheckpoint.checkpoint_id).all()
     codes = dict(db.query(models.Checkpoint.id, models.Checkpoint.code).all())
     rows = sorted(((codes[cp_id], count) for cp_id, count in grouped
@@ -581,7 +633,8 @@ def _report_query(db, code, params, user, query):
                            {"fields": {"part_number": ["must be a string"]}})
         query = (query.join(models.PartRevision)
                  .join(models.Part)
-                 .filter(models.Part.part_number == params["part_number"]))
+                 .filter(func.upper(models.Part.part_number) ==
+                         params["part_number"].upper()))
     elif code == "R5":
         if not params.get("barcode"):
             raise ApiError(422, "VALIDATION_ERROR", "R5 requires barcode",
@@ -612,11 +665,13 @@ def _report_query(db, code, params, user, query):
                              models.Inspection.created_at < end)
         month_window = (start, end)
     parsed_dates = {}
+    parsed_exclusive = {}
     for key in ("date_from", "date_to"):
         if params.get(key):
             dt, exclusive = _report_date_bound(params[key],
                                                end=key == "date_to")
             parsed_dates[key] = dt
+            parsed_exclusive[key] = exclusive
             if key == "date_from":
                 query = query.filter(models.Inspection.created_at >= dt)
             elif exclusive:
@@ -630,15 +685,28 @@ def _report_query(db, code, params, user, query):
     # the row cap was only discovered by fetching cap+1 ORM rows.
     max_range_days = settings.report_max_date_range_days
     if max_range_days > 0 and code not in ("R1", "R5"):
-        starts = [d for d in (month_window[0] if month_window else None,
-                              parsed_dates.get("date_from")) if d]
-        ends = [d for d in (month_window[1] if month_window else None,
-                            parsed_dates.get("date_to")) if d]
+        # (bound, exclusive?) pairs: a date-only date_to bound is the
+        # NEXT IST midnight exclusive, so date_from=22nd/date_to=21st
+        # gives range_end == range_start with an exclusive end — an
+        # empty, inverted range the plain < comparison missed. A
+        # same-day range (from == to) has end a full day later and
+        # stays valid; an instant from == to stays valid (inclusive).
+        starts = [(d, False) for d in
+                  (month_window[0] if month_window else None,
+                   parsed_dates.get("date_from")) if d]
+        ends = [e for e in ((month_window[1], True) if month_window
+                            else None,
+                            (parsed_dates["date_to"],
+                             parsed_exclusive["date_to"])
+                            if parsed_dates.get("date_to") else None) if e]
         if parsed_dates.get("date_from") and not ends:
-            ends = [utcnow()]  # open-ended date_from runs to now
-        range_start = max(starts) if starts else None
-        range_end = min(ends) if ends else None
-        if range_start and range_end and range_end < range_start:
+            ends = [(utcnow(), False)]  # open-ended date_from runs to now
+        range_start = max((d for d, _ in starts), default=None)
+        range_end, range_end_exclusive = (min(ends, key=lambda e: e[0])
+                                          if ends else (None, False))
+        if range_start and range_end and (
+                range_end < range_start or
+                (range_end == range_start and range_end_exclusive)):
             raise ApiError(422, "VALIDATION_ERROR",
                            "date_to must not be before date_from",
                            {"fields": {"date_to": ["before date_from"]}})
@@ -850,9 +918,13 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
     except ApiError:
         db.rollback()
         raise
-    except Exception as exc:  # recorded, not hidden
+    except Exception:
+        # Detail logged server-side only; never return raw exception
+        # text (SQL/paths) to clients.
+        logger.exception("Report export %s (%s/%s) failed",
+                         export.id, body.report_code, body.format)
         export.status = "FAILED"
-        export.error_message = str(exc)[:500]
+        export.error_message = _EXPORT_FAILED_MESSAGE
     audit(db, user, "REPORT_EXPORT_CREATED", "report_export", export.id,
           after={"report_code": body.report_code, "format": body.format,
                  "status": export.status})
@@ -862,7 +934,18 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
     return {"id": export.id, "report_code": export.report_code, "format": export.format,
             "parameters": export.parameters, "status": export.status,
             "size_bytes": export.size_bytes, "row_count": export.row_count,
-            "error_message": export.error_message, "created_at": export.created_at}
+            "error_message": _export_error_message(export), "created_at": export.created_at}
+
+
+_EXPORT_FAILED_MESSAGE = "Report generation failed. Please retry."
+
+
+def _export_error_message(e) -> str | None:
+    # Legacy FAILED rows may still hold a raw internal exception
+    # string; never return it to the client.
+    if e.status == "FAILED":
+        return _EXPORT_FAILED_MESSAGE
+    return e.error_message
 
 
 def _export_expired(e) -> bool:
@@ -880,7 +963,7 @@ def list_exports(user: models.User = Depends(require_permission("reports:read"))
     return [{"id": e.id, "report_code": e.report_code, "format": e.format,
              "parameters": e.parameters, "status": e.status,
              "size_bytes": e.size_bytes, "row_count": e.row_count,
-             "error_message": e.error_message, "created_at": e.created_at} for e in rows]
+             "error_message": _export_error_message(e), "created_at": e.created_at} for e in rows]
 
 
 @router.get("/reports/exports/{export_id}", response_model=schemas.ReportExportOut)
@@ -893,7 +976,7 @@ def get_export(export_id: uuid.UUID,
     return {"id": e.id, "report_code": e.report_code, "format": e.format,
             "parameters": e.parameters, "status": e.status,
             "size_bytes": e.size_bytes, "row_count": e.row_count,
-            "error_message": e.error_message, "created_at": e.created_at}
+            "error_message": _export_error_message(e), "created_at": e.created_at}
 
 
 @router.get("/reports/exports/{export_id}/download-url", response_model=schemas.DownloadUrlOut)
@@ -920,11 +1003,16 @@ def export_download(export_id: uuid.UUID,
     # valid unexpired signed URL for exactly this export.
     signed = verify_download_signature(f"report-export:{export_id}",
                                        exp, sig)
-    if not signed and (user is None or
-                       "reports:read" not in user_permissions(user)):
-        raise ApiError(401, "UNAUTHENTICATED",
-                       "Authentication or a valid signed download URL "
-                       "is required")
+    if not signed:
+        if user is None:
+            raise ApiError(401, "UNAUTHENTICATED",
+                           "Authentication or a valid signed download "
+                           "URL is required")
+        if "reports:read" not in user_permissions(user):
+            # Authenticated but unauthorized: 403, matching the
+            # detail/download-url routes (401 is unauthenticated only).
+            raise ApiError(403, "FORBIDDEN",
+                           "Missing permission: reports:read")
     query = db.query(models.ReportExport).filter_by(id=export_id)
     if not signed:
         query = query.filter_by(requested_by=user.id)
@@ -1038,15 +1126,29 @@ def patch_setting(key: str, body: schemas.SettingPatch,
     if not row:
         raise ApiError(404, "NOT_FOUND", "Setting not found")
     v = body.value
-    type_ok = {"INT": isinstance(v, int) and not isinstance(v, bool),
-               "BOOL": isinstance(v, bool),
-               "STRING": isinstance(v, str),
-               "JSON": isinstance(v, (dict, list))}.get(row.value_type, True)
+    if key == "gauges.reminder_window_days":
+        # Seeded as JSON null (unconfigured) but semantically an
+        # optional day count; the JSON type check would reject every
+        # value the consumer accepts, making it unconfigurable.
+        # Special-cased regardless of the stored value_type so
+        # existing DB rows (JSON type) work without a migration.
+        if v is not None and (not isinstance(v, int)
+                              or isinstance(v, bool) or v < 0):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "gauges.reminder_window_days must be an "
+                           "integer >= 0 or null",
+                           {"fields": {"value": ["integer >= 0 or null"]}})
+        type_ok = True
+    else:
+        type_ok = {"INT": isinstance(v, int) and not isinstance(v, bool),
+                   "BOOL": isinstance(v, bool),
+                   "STRING": isinstance(v, str),
+                   "JSON": isinstance(v, (dict, list))}.get(row.value_type, True)
     if not type_ok:
         raise ApiError(422, "VALIDATION_ERROR",
                        f"Setting {key} expects {row.value_type}",
                        {"fields": {"value": [f"must be {row.value_type}"]}})
-    if row.value_type == "INT" and v < 0:
+    if row.value_type == "INT" and isinstance(v, int) and v < 0:
         raise ApiError(422, "VALIDATION_ERROR", "Setting value cannot be negative",
                        {"fields": {"value": ["must be >= 0"]}})
     if key == "barcode.patterns" and isinstance(v, dict):
@@ -1125,18 +1227,61 @@ def reference_data(user: models.User = Depends(get_current_user),
 
 @router.post("/sync/sessions", response_model=schemas.MessageOut)
 def sync_session(body: schemas.SyncSessionRequest,
+                 idempotency_key: str | None = Header(default=None),
                  user: models.User = Depends(get_current_user),
                  db: Session = Depends(get_db)):
-    db.add(models.DeviceSyncRecord(
+    # Replay protection via the existing Idempotency-Key pattern
+    # (routers_inspections): device_id identifies the device, not a
+    # session, so it cannot dedupe — the same device legitimately
+    # syncs many times. A client retrying with the same key+payload
+    # gets the stored response and no second DeviceSyncRecord (which
+    # would double-count operations). No key = recorded as before.
+    key = idempotency_key.strip() if idempotency_key else None
+    if key and (len(key) > 128 or any(ord(ch) < 32 or ord(ch) == 127
+                                      for ch in key)):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Idempotency-Key must be at most 128 characters",
+                       {"fields": {"Idempotency-Key": ["max 128 characters"]}})
+    request_hash = None
+    if key:
+        request_hash = hashlib.sha256(json.dumps(
+            body.model_dump(mode="json"), sort_keys=True,
+            default=str).encode()).hexdigest()
+        row = (db.query(models.IdempotencyKey)
+               .filter_by(user_id=user.id, key=key).first())
+        if row is not None and as_utc(row.expires_at) <= utcnow():
+            db.delete(row)  # expired key is free again (7-day expiry)
+            db.commit()
+            row = None
+        if row is not None:
+            if row.endpoint != "POST /sync/sessions":
+                raise ApiError(422, "IDEMPOTENCY_KEY_REUSE",
+                               "Idempotency-Key already used for a "
+                               "different operation")
+            if row.request_hash != request_hash:
+                raise ApiError(422, "IDEMPOTENCY_KEY_REUSE",
+                               "Idempotency-Key already used with a "
+                               "different payload")
+            return row.response_body
+    record = models.DeviceSyncRecord(
         user_id=user.id, device_id=body.device_id, app_version=body.app_version,
         platform=body.platform, finished_at=utcnow(),
         operations_applied=body.operations_applied,
-        operations_failed=body.operations_failed, conflicts=body.conflicts))
+        operations_failed=body.operations_failed, conflicts=body.conflicts)
+    db.add(record)
+    db.flush()
+    response_body = {"message": "Sync session recorded"}
+    if key:
+        db.add(models.IdempotencyKey(
+            key=key, user_id=user.id, endpoint="POST /sync/sessions",
+            request_hash=request_hash, response_status=200,
+            response_body=response_body, resource_id=record.id,
+            expires_at=utcnow() + timedelta(days=7)))
     audit(db, user, "SYNC_SESSION", "device", None,
           after={"device_id": body.device_id, "applied": body.operations_applied,
                  "failed": body.operations_failed, "conflicts": body.conflicts})
     db.commit()
-    return {"message": "Sync session recorded"}
+    return response_body
 
 
 @router.get("/health", response_model=schemas.HealthOut)

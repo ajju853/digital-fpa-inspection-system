@@ -130,9 +130,15 @@ def test_production_reseed_disables_legacy_enabled_placeholders(monkeypatch):
         seed(db)  # legacy/demo DB: placeholders enabled+required
         assert all(cv.is_enabled for cv in _global_checkpoints(db))
         # Same DB now started in production: safety ratchet disables them.
-        # (Demo-user signal off, as production startup requires.)
+        # (Demo-user signal off, as production startup requires; the
+        # operator must also deactivate the known-password demo
+        # accounts — production seed fails closed while any is active
+        # with must_change_password still pending.)
         monkeypatch.setenv("APP_ENV", "production")
         monkeypatch.delenv("SEED_DEMO_USERS", raising=False)
+        for u in db.query(models.User).all():
+            u.is_active = False
+        db.commit()
         seed(db)
         cvs = _global_checkpoints(db)
         assert all(not cv.is_enabled and not cv.is_required for cv in cvs)

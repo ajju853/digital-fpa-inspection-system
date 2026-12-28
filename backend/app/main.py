@@ -246,7 +246,10 @@ def startup():
 # 201 responses document the Location header (GAP-C4, design §1.3).
 _PUBLIC_OPERATIONS = {("GET", "/api/v1/health"), ("GET", "/api/v1/ready"),
                       ("POST", "/api/v1/auth/login"),
-                      ("POST", "/api/v1/auth/refresh")}
+                      ("POST", "/api/v1/auth/refresh"),
+                      # Unauthenticated TV feed (sanitized payload);
+                      # documenting 401/403 for it was wrong.
+                      ("GET", "/api/v1/dashboard/shop-floor/public")}
 _ERROR_DESCRIPTIONS = {
     "401": "Unauthenticated (missing/invalid/expired token, bad credentials)",
     "403": "Forbidden (authenticated but missing permission)",
