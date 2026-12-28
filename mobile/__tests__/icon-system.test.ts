@@ -41,9 +41,10 @@ describe('unified icon registry', () => {
     expect(icons).toContain('CUSTOM press: platens, dual tie-bars, center mold cavity');
   });
 
-  it('dead/legacy keys are gone (factory, alert, gear, bell, layers, box, list, shield, chevronLeft, server, star)', () => {
+  it('dead/legacy keys are gone (factory, alert, gear, bell, layers, box, list, shield, chevronLeft, star)', () => {
+    // `server` is now a canonical glyph (login SERVER pill), not a legacy alias.
     const registry = icons.split('LEGACY_ALIASES')[0];
-    for (const dead of ['factory', 'alert', 'gear', 'bell', 'layers', 'box', 'list', 'shield', 'chevronLeft', 'server', 'star']) {
+    for (const dead of ['factory', 'alert', 'gear', 'bell', 'layers', 'box', 'list', 'shield', 'chevronLeft', 'star']) {
       expect(registry).not.toMatch(new RegExp(`^  ${dead}:`, 'm'));
       expect(uiSource).not.toMatch(new RegExp(`["']${dead}["']`));
     }

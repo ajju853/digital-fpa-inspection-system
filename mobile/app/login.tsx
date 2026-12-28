@@ -1,14 +1,17 @@
 /** Screen 2 — Login (Obsidian Lime). Role is assigned by backend
  * (no self-select privilege). Auth logic unchanged. */
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
 import { useApp } from '../src/lib/store';
 import { getBase } from '../src/lib/api';
 import { ErrorBox } from '../src/components/ui';
 import { PASSWORD_MIN_LENGTH } from '../src/lib/password';
-import { C, FONT, S } from '../src/theme';
+import { C, FONT, GRAD_HERO, S } from '../src/theme';
+import { useTheme } from '../src/lib/themeContext';
 import { Icon } from '../src/components/icons';
 import { safeErrorMessage, serverDisplayLabel } from '../src/lib/validate';
 import { StatusBar } from 'expo-status-bar';
@@ -21,7 +24,7 @@ const INPUT_BORDER = '#E3E5E0';
 
 const inputWrap = (focused: boolean) => ({
   flexDirection: 'row' as const, alignItems: 'center' as const, minHeight: 56,
-  backgroundColor: INPUT_FILL, borderRadius: 14, paddingLeft: 18, paddingRight: 6,
+  backgroundColor: INPUT_FILL, borderRadius: 14, paddingLeft: 14, paddingRight: 6, gap: 10,
   borderWidth: focused ? 2 : 1, borderColor: focused ? C.onNested : INPUT_BORDER,
 });
 const labelStyle = {
@@ -30,8 +33,42 @@ const labelStyle = {
 };
 const inputStyle = { flex: 1, minWidth: 0, color: C.onNested, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' as const };
 
+/** Soft radial lime glow — fades to transparent, no sharp circle edge. */
+function SoftGlow({ id, size, peakOpacity, style }: {
+  id: string; size: number; peakOpacity: number; style: object;
+}) {
+  return (
+    <Svg width={size} height={size} style={[{ position: 'absolute' }, style]}>
+      <Defs>
+        <RadialGradient id={id} cx="50%" cy="50%" r="50%">
+          <Stop offset="0%" stopColor="#DCFF00" stopOpacity={peakOpacity} />
+          <Stop offset="55%" stopColor="#DCFF00" stopOpacity={peakOpacity * 0.45} />
+          <Stop offset="100%" stopColor="#DCFF00" stopOpacity={0} />
+        </RadialGradient>
+      </Defs>
+      <Circle cx={size / 2} cy={size / 2} r={size / 2} fill={`url(#${id})`} />
+    </Svg>
+  );
+}
+
+/** Faint dot matrix for the top-right architectural depth (pure SVG). */
+function DotGrid({ color }: { color: string }) {
+  const dots = [];
+  for (let row = 0; row < 6; row++) {
+    for (let col = 0; col < 8; col++) {
+      dots.push(<Circle key={`${row}-${col}`} cx={8 + col * 18} cy={8 + row * 18} r={1.6} fill={color} />);
+    }
+  }
+  return (
+    <Svg width={150} height={110} style={{ position: 'absolute', top: 0, right: 0 }}>
+      {dots}
+    </Svg>
+  );
+}
+
 export default function Login() {
   const { login } = useApp(); const router = useRouter(); const insets = useSafeAreaInsets();
+  const { isDaylight } = useTheme();
   const [username, setUsername] = useState(''); const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -61,31 +98,54 @@ export default function Login() {
   };
   return (
     <KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)} style={{ flex: 1, backgroundColor: C.bg }}>
-      <StatusBar style="light" />
+      <StatusBar style={isDaylight ? 'dark' : 'light'} />
+      {/* Architectural depth: ambient lime glows + orbital ring + dot grid */}
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <SoftGlow id="loginGlowTop" size={340} peakOpacity={isDaylight ? 0.12 : 0.05}
+          style={{ top: -140, right: -120 }} />
+        <SoftGlow id="loginGlowBottom" size={320} peakOpacity={isDaylight ? 0.09 : 0.035}
+          style={{ bottom: -160, left: -140 }} />
+        <View style={{
+          position: 'absolute', top: -70, right: -60, width: 230, height: 230, borderRadius: 115,
+          borderWidth: 1.5, borderColor: isDaylight ? 'rgba(163,200,0,0.16)' : 'rgba(220,255,0,0.06)',
+        }} />
+        <DotGrid color={isDaylight ? 'rgba(18,20,18,0.10)' : 'rgba(255,255,255,0.08)'} />
+      </View>
       <ScrollView keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + 20, paddingHorizontal: 20, paddingBottom: S.lg }}>
-        {/* Top row: lime shield squircle + SERVER pill */}
+        {/* Brand header: lime squircle + wordmark, elevated SERVER pill */}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <View accessible accessibilityLabel="Digital FPA Inspection logo"
-            style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="shieldCheck" size={30} color={C.onPrimary} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11, flexShrink: 1 }}>
+            <View accessible accessibilityLabel="Digital FPA Inspection logo"
+              style={{
+                width: 46, height: 46, borderRadius: 14, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center',
+                shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 6, shadowOffset: { width: 0, height: 3 }, elevation: 3,
+              }}>
+              <Icon name="shieldCheck" size={27} color={C.onPrimary} />
+            </View>
+            <View>
+              <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 13, fontFamily: FONT.heading, fontWeight: '700', lineHeight: 16 }}>Digital FPA</Text>
+              <Text maxFontSizeMultiplier={1.3} style={{ color: C.muted, fontSize: 9, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.8, lineHeight: 12 }}>QUALITY SYSTEM</Text>
+            </View>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Server settings" onPress={() => router.push('/settings')}
+          <Pressable accessibilityRole="button" accessibilityLabel="Server settings" hitSlop={6} onPress={() => router.push('/settings')}
             style={({ pressed }) => ({
-              flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48,
-              borderWidth: 1, borderColor: C.border, borderRadius: 999,
-              paddingHorizontal: 14, opacity: pressed ? 0.65 : 1,
+              flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, flexShrink: 0,
+              backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999,
+              paddingHorizontal: 12, opacity: pressed ? 0.65 : 1,
+              shadowColor: '#000', shadowOpacity: 0.10, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
             })}>
-            <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 11.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2 }}>SERVER</Text>
+            <Icon name="server" size={15} color={C.muted} />
+            <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 1.2 }}>SERVER</Text>
             <Icon name="chevronRight" size={15} color={C.muted} />
           </Pressable>
         </View>
 
-        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 38, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -1, marginTop: 28, lineHeight: 42 }}>
-          Welcome{'\n'}back.
+        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 38, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -1.2, marginTop: 28, lineHeight: 42 }}>
+          Welcome{'\n'}back<Text style={{ color: isDaylight ? '#84CC16' : C.lime }}>.</Text>
         </Text>
         <Text style={{ color: C.muted, fontSize: 14.5, marginTop: 10, lineHeight: 20 }}>
-          Sign in — role loads from server.
+          Sign in — role loads automatically from server.
         </Text>
 
         {/* White form card */}
@@ -96,6 +156,7 @@ export default function Login() {
           {error ? <ErrorBox message={error} /> : null}
           <Text style={labelStyle}>USERNAME</Text>
           <View style={inputWrap(focus === 'user')}>
+            <Icon name="profile" size={20} color={C.onNestedMuted} />
             <TextInput value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false}
               autoComplete="username" textContentType="username" placeholder="e.g. inspector01" placeholderTextColor={C.onNestedMuted}
               accessibilityLabel="Username" returnKeyType="next"
@@ -104,6 +165,7 @@ export default function Login() {
 
           <Text style={[labelStyle, { marginTop: 20 }]}>PASSWORD</Text>
           <View style={inputWrap(focus === 'pw')}>
+            <Icon name="lock" size={20} color={C.onNestedMuted} />
             <TextInput value={password} onChangeText={setPassword} secureTextEntry={!showPw}
               autoCapitalize="none" autoCorrect={false} autoComplete="password" textContentType="password"
               placeholder="••••••••" placeholderTextColor={C.onNestedMuted} accessibilityLabel="Password"
@@ -115,43 +177,65 @@ export default function Login() {
               <Icon name={showPw ? 'eyeOff' : 'eye'} size={22} color={showPw ? C.onNested : C.onNestedMuted} />
             </Pressable>
           </View>
-          <Text style={{ color: ON_WHITE_MUTED, fontSize: 12.5, lineHeight: 18, marginTop: 10 }}>
-            {`Your account password is at least ${PASSWORD_MIN_LENGTH} characters. Tap the eye to show or hide it.`}
-          </Text>
+          <View style={{
+            flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12,
+            backgroundColor: isDaylight ? '#F2F7E4' : C.primaryTint, borderWidth: 1,
+            borderColor: isDaylight ? '#DCE8BC' : C.border, borderRadius: 12,
+            paddingHorizontal: 12, paddingVertical: 9,
+          }}>
+            <Icon name="info" size={16} color={isDaylight ? '#3F6212' : C.primaryDeep} />
+            <Text style={{ color: isDaylight ? ON_WHITE_MUTED : C.muted, fontSize: 12.5, lineHeight: 17, flexShrink: 1 }}>
+              {`Min ${PASSWORD_MIN_LENGTH} characters · tap eye to view`}
+            </Text>
+          </View>
 
-          {/* Lime Sign in with black arrow orb */}
+          {/* Lime Sign in gradient with black arrow orb */}
           <Pressable accessibilityRole="button" accessibilityLabel="Sign in" accessibilityState={{ disabled: busy }}
             disabled={busy} onPress={submit}
             style={({ pressed }) => ({
-              marginTop: 22, minHeight: 60, borderRadius: 999, backgroundColor: C.primary,
-              flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-              paddingLeft: 22, paddingRight: 8, opacity: busy ? 0.6 : pressed ? 0.9 : 1,
+              marginTop: 22, borderRadius: 999, overflow: 'hidden',
+              opacity: busy ? 0.6 : pressed ? 0.9 : 1,
               transform: [{ scale: pressed ? 0.988 : 1 }],
             })}>
-            {busy ? <ActivityIndicator color={C.onPrimary} style={{ flex: 1 }} /> : (
-              <>
-                <Text style={{ color: C.onPrimary, fontSize: 17, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.2 }}>Sign in</Text>
-                <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name="arrowRight" size={21} color={C.lime} />
-                </View>
-              </>
-            )}
+            <LinearGradient colors={[...GRAD_HERO]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+              style={{
+                minHeight: 60, borderRadius: 999, flexDirection: 'row', alignItems: 'center',
+                justifyContent: 'space-between', paddingLeft: 22, paddingRight: 8,
+              }}>
+              {busy ? <ActivityIndicator color={C.onPrimary} style={{ flex: 1 }} /> : (
+                <>
+                  <Text style={{ color: C.onPrimary, fontSize: 17, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.2 }}>Sign in</Text>
+                  <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon name="arrowRight" size={21} color={C.white} />
+                  </View>
+                </>
+              )}
+            </LinearGradient>
           </Pressable>
 
+          <View style={{ height: 1, backgroundColor: INPUT_BORDER, marginTop: 16 }} />
           <Pressable accessibilityRole="button" accessibilityLabel="Forgot password" onPress={() => router.push('/forgot-password')}
-            style={({ pressed }) => ({ alignItems: 'center', justifyContent: 'center', minHeight: 48, marginTop: 4, paddingHorizontal: S.md, alignSelf: 'center', opacity: pressed ? 0.65 : 1 })}>
+            style={({ pressed }) => ({ alignItems: 'center', justifyContent: 'center', minHeight: 48, paddingHorizontal: S.md, alignSelf: 'center', opacity: pressed ? 0.65 : 1 })}>
             <Text style={{ color: C.onNested, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600' }}>Forgot password?</Text>
           </Pressable>
         </View>
 
-        {/* Server settings — real configured base URL */}
+        {/* Honest trust footer: real configured server, no fake status dot */}
         <Pressable accessibilityRole="button" accessibilityLabel="Server settings" onPress={() => router.push('/settings')}
-          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, marginTop: 18, paddingHorizontal: 4, alignSelf: 'flex-start', maxWidth: '100%', opacity: pressed ? 0.65 : 1 })}>
-          <Icon name="settings" size={18} color={C.neutralIcon} />
-          <Text numberOfLines={1} ellipsizeMode="middle" style={{ color: C.muted, fontSize: 13.5, flexShrink: 1 }}>
-            Server settings{serverBase ? ` · ${serverDisplayLabel(serverBase)}` : ''}
+          style={({ pressed }) => ({
+            flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, marginTop: 18,
+            alignSelf: 'center', maxWidth: '100%', backgroundColor: C.card,
+            borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 16,
+            opacity: pressed ? 0.65 : 1,
+          })}>
+          <Icon name="settings" size={16} color={C.neutralIcon} />
+          <Text numberOfLines={1} ellipsizeMode="middle" style={{ color: C.muted, fontSize: 13, fontFamily: FONT.mono, flexShrink: 1 }}>
+            {serverBase ? serverDisplayLabel(serverBase) : 'Server settings'}
           </Text>
         </Pressable>
+        <Text style={{ color: C.faint, fontSize: 11.5, textAlign: 'center', marginTop: 10 }}>
+          Offline ready · Encrypted vault · v1.0
+        </Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );
