@@ -72,7 +72,7 @@ describe('summary Fix rows + sticky footer', () => {
   });
   it('preserve: missingItems, submitBlockers, barcodePhotoStatus, queued banner, server lookup', () => {
     expect(s).toContain('missingItems(draft)');
-    expect(s).toContain('const submitBlockers = missing.filter');
+    expect(s).toContain('const submitBlockers = hardMissingItems(draft)');
     expect(s).toContain('barcodePhotoStatus(draft.photoUris)');
     expect(s).toContain('Queued for sync — NOT approved until server confirms.');
     expect(s).toContain('api<Inspection>(`/inspections/${draft.serverId}`)');

@@ -56,7 +56,11 @@ export default function Iqc() {
 
   const load = useCallback(async () => {
     try {
-      const flushed = await flushIqcQueue();
+      // Explicit screen flush: own items + legacy unstamped ones;
+      // another user's stamped items stay quarantined (global
+      // auto-sync in the store flushes own items from anywhere).
+      const flushed = await flushIqcQueue(
+        { ownerId: user?.id, includeLegacy: true });
       if (flushed.done.length > 0) {
         showAlert('Queued IQC submitted',
           flushed.done.map((i) =>
@@ -67,16 +71,22 @@ export default function Iqc() {
         showAlert('Queued IQC refused',
           `${d.lot}: ${d.reason}`);
       }
-      setQueued(flushed.remaining);
+      // Count only this user's (or legacy) queued items — another
+      // user's quarantined items stay in storage but are not ours.
+      setQueued((await loadIqcQueue().catch(() => []))
+        .filter((q) => !q.owner_id || q.owner_id === user?.id)
+        .length);
     } catch { /* queue stays; load below surfaces connectivity */ }
     try {
       setPending(await fetchPendingBatches());
       setLoadError(null);
     } catch (e: any) {
       setLoadError(safeErrorMessage(e));
-      setQueued((await loadIqcQueue().catch(() => [])).length);
+      setQueued((await loadIqcQueue().catch(() => []))
+        .filter((q) => !q.owner_id || q.owner_id === user?.id)
+        .length);
     }
-  }, []);
+  }, [user?.id]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const pickBatch = (b: MaterialBatch) => {
@@ -164,7 +174,8 @@ export default function Iqc() {
       if (isNetworkError(e)) {
         try {
           const count = await queueIqcOffline(
-            { ...payload, queued_at: Date.now() });
+            { ...payload, owner_id: user?.id ?? null,
+              queued_at: Date.now() });
           setQueued(count);
           setDone(`Offline — IQC for ${batch.internal_lot_code} `
             + 'queued on this device. It will submit automatically '

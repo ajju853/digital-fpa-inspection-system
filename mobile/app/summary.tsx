@@ -11,7 +11,7 @@ import { Inspection } from '../src/lib/types';
 import { Card, EmptyState, PrimaryButton, Screen, StatusPill, StickyFooter } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, FONT, R, S } from '../src/theme';
-import { missingItems } from '../src/lib/completeness';
+import { hardMissingItems, missingItems } from '../src/lib/completeness';
 import { barcodePhotoStatus } from '../src/lib/barcodePhotos';
 import { cleanMachineDisplayName } from '../src/lib/machines';
 import { formatRevisionLabel } from '../src/lib/parts';
@@ -51,9 +51,10 @@ export default function Summary() {
     // resolves server creation / photo uploads (same filter as submit.tsx),
     // so a complete-but-offline draft can still reach Review & submit and
     // queue. Everything else missing => button greyed/disabled.
-    const submitBlockers = missing.filter((m) =>
-      !m.includes('Not created on server') && !m.includes('not uploaded yet')
-      && !m.includes('(capture + upload)'));
+    // Shared hard-gate classification (completeness.ts): a
+    // never-captured photo_required photo blocks here; a captured
+    // but not-yet-uploaded one is sync-resolvable and does not.
+    const submitBlockers = hardMissingItems(draft);
     const bcPhotos = barcodePhotoStatus(draft.photoUris);
     const cleanMachine = cleanMachineDisplayName(draft.machine?.name);
     const machineLabel = draft.machine

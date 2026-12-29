@@ -71,7 +71,7 @@ describe('detail / grades / areas / summary', () => {
   it('summary memoises derived state and keeps submit blockers', () => {
     const src = read('app/summary.tsx');
     expect(src).toContain('const derived = useMemo(');
-    expect(src).toContain("!m.includes('Not created on server')");
+    expect(src).toContain('hardMissingItems(draft)');
     expect(src).toContain('disabled={submitBlocked}');
   });
 });

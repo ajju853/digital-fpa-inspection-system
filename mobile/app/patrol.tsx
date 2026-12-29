@@ -19,7 +19,7 @@ import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
   MyDue, PatrolSlot, SLOT_LABELS, countdownLabel, fetchMyDue,
-  skipPatrol, sortMyDue, startPatrol,
+  fetchPatrolDraft, skipPatrol, sortMyDue, startPatrol,
 } from '../src/lib/patrol';
 
 const text = (fontSize: number, lineHeight: number) => ({
@@ -34,7 +34,7 @@ function statusColor(status: PatrolSlot['status']): string {
 }
 
 export default function Patrol() {
-  const { user } = useApp();
+  const { user, drafts, setDraft } = useApp();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [data, setData] = useState<MyDue | null>(null);
@@ -53,22 +53,45 @@ export default function Patrol() {
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  // Start/Open both hydrate the server patrol inspection into the
+  // draft store and land in the checklist flow. (Routing to the
+  // read-only /detail/[id] was a dead end: no way to mark
+  // checkpoints.) An existing local draft for the same inspection
+  // is merged in, never clobbered.
+  const openChecklist = async (inspectionId: string) => {
+    const existing = drafts.find(
+      (d) => d.serverId === inspectionId) ?? null;
+    const draft = await fetchPatrolDraft(inspectionId, existing);
+    setDraft(draft);
+    router.push('/checklist' as any);
+  };
+
   const start = async (slot: PatrolSlot) => {
+    if (busyId) return;
     setBusyId(slot.id);
     try {
       const started = await startPatrol(slot.id);
       if (started.inspection_id) {
-        router.push({
-          pathname: '/detail/[id]',
-          params: { id: started.inspection_id },
-        } as any);
+        await openChecklist(started.inspection_id);
       } else {
         showAlert('Patrol started',
-          'Open the patrol from your drafts to run the checklist.');
+          'Refresh the patrol list, then open the patrol checklist.');
         load();
       }
     } catch (e: any) {
       showAlert('Could not start patrol', safeErrorMessage(e));
+      load();
+    } finally { setBusyId(null); }
+  };
+
+  const open = async (slot: PatrolSlot) => {
+    if (!slot.inspection_id || busyId) return;
+    setBusyId(slot.id);
+    try {
+      await openChecklist(slot.inspection_id);
+    } catch (e: any) {
+      showAlert('Could not open patrol', safeErrorMessage(e));
+      load();
     } finally { setBusyId(null); }
   };
 
@@ -180,11 +203,10 @@ export default function Patrol() {
             ) : null}
             {slot.status === 'IN_PROGRESS' && slot.inspection_id ? (
               <View style={{ marginTop: S.sm }}>
-                <GhostButton title="Open patrol checklist"
-                  onPress={() => router.push({
-                    pathname: '/detail/[id]',
-                    params: { id: slot.inspection_id },
-                  } as any)} />
+                <GhostButton
+                  title={busyId === slot.id
+                    ? 'Opening patrol…' : 'Open patrol checklist'}
+                  onPress={() => open(slot)} />
               </View>
             ) : null}
           </Card>

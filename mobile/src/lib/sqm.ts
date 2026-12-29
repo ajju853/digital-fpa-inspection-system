@@ -244,6 +244,10 @@ export async function uploadIqcPhoto(
  * screen next opens online. Server idempotency (client_event_id +
  * decided-IQC replay) makes a double flush safe. */
 export interface QueuedIqc {
+  /** Owner at queue time (quarantine): global auto-sync only ever
+   * flushes the signed-in user's own items. Legacy items queued
+   * before owner stamping have no owner_id. */
+  owner_id?: string | null;
   client_event_id: string; internal_lot_code: string;
   results: IqcResultRow[]; sample_qty: number;
   inspected_qty: number; rejected_qty: number;
@@ -264,51 +268,106 @@ export const loadIqcQueue = () =>
   getJSON<QueuedIqc[]>(KEYS.iqcQueue, []);
 
 export async function queueIqcOffline(item: QueuedIqc): Promise<number> {
-  const queue = enqueueIqc(await loadIqcQueue(), item);
+  // Stamp the owner for quarantine-scoped auto-sync; fall back to
+  // the cached signed-in user when the caller did not pass one.
+  const owner = item.owner_id
+    ?? (await getJSON<{ id?: string } | null>(
+      KEYS.userCache, null).catch(() => null))?.id ?? null;
+  const queue = enqueueIqc(await loadIqcQueue(),
+    { ...item, owner_id: owner });
   await setJSON(KEYS.iqcQueue, queue);
   return queue.length;
 }
 
-/** Replay queued IQC submissions. Returns how many were decided;
- * network failures keep the item queued, server refusals (403/409/
- * 422) drop it with the reason reported — never silently retried
- * forever. */
-export async function flushIqcQueue(): Promise<{
+/** Replay queued IQC submissions. Called on screen focus AND
+ * globally by the store auto-sync (foreground / online / 30s
+ * timer), so a queued IQC syncs without revisiting the IQC screen.
+ * Returns how many were decided; network failures keep the item
+ * queued, server refusals (403/409/422) drop it with the reason
+ * reported — never silently retried forever.
+ *
+ * Quarantine: when ownerId is given, only that user's stamped
+ * items flush — another user's queued IQC never submits under this
+ * session (receiver/inspector identity would be wrong). Legacy
+ * unstamped items flush only on the explicit screen-focus path
+ * (includeLegacy), never from background auto-sync. isCurrent is
+ * checked before each item so a logout/user-switch mid-flush
+ * stops it. Concurrent flushes dedupe onto one in-flight run.
+ * `remaining` counts items still queued after the flush
+ * (including other users' quarantined items, which stay put). */
+export interface FlushIqcOptions {
+  ownerId?: string | null;
+  includeLegacy?: boolean;
+  isCurrent?: () => boolean;
+}
+
+let flushIqcInFlight: Promise<{
+  done: IqcRecord[]; dropped: { lot: string; reason: string }[];
+  remaining: number;
+}> | null = null;
+
+export function flushIqcQueue(
+  opts: FlushIqcOptions = {},
+): Promise<{
   done: IqcRecord[]; dropped: { lot: string; reason: string }[];
   remaining: number;
 }> {
-  const queue = await loadIqcQueue();
-  const done: IqcRecord[] = [];
-  const dropped: { lot: string; reason: string }[] = [];
-  const keep: QueuedIqc[] = [];
-  for (const item of queue) {
-    try {
-      const iqc = await createIqc({
-        internal_lot_code: item.internal_lot_code,
-        client_event_id: item.client_event_id,
-        sample_qty: item.sample_qty,
-      });
-      if (iqc.verdict === 'DRAFT') {
-        await putIqcResults(iqc.id, {
-          results: item.results, sample_qty: item.sample_qty,
-          inspected_qty: item.inspected_qty,
-          rejected_qty: item.rejected_qty,
-        });
-        for (const photo of item.photos) {
-          await uploadIqcPhoto(iqc.id, photo.kind, photo.uri);
-        }
+  if (flushIqcInFlight) return flushIqcInFlight;
+  const run = (async () => {
+    const queue = await loadIqcQueue();
+    const done: IqcRecord[] = [];
+    const dropped: { lot: string; reason: string }[] = [];
+    const keep: QueuedIqc[] = [];
+    const eligible = (item: QueuedIqc) => {
+      if (!opts.ownerId) return true;
+      if (item.owner_id) return item.owner_id === opts.ownerId;
+      return !!opts.includeLegacy;
+    };
+    for (const item of queue) {
+      if (!eligible(item)
+        || (opts.isCurrent && !opts.isCurrent())) {
+        keep.push(item);
+        continue;
       }
-      done.push(await submitIqc(iqc.id));
-    } catch (e: any) {
-      if (e instanceof ApiError && e.status === 0) keep.push(item);
-      else dropped.push({
-        lot: item.internal_lot_code,
-        reason: e?.message ?? 'Server refused queued IQC',
-      });
+      try {
+        const iqc = await createIqc({
+          internal_lot_code: item.internal_lot_code,
+          client_event_id: item.client_event_id,
+          sample_qty: item.sample_qty,
+        });
+        if (iqc.verdict === 'DRAFT') {
+          await putIqcResults(iqc.id, {
+            results: item.results, sample_qty: item.sample_qty,
+            inspected_qty: item.inspected_qty,
+            rejected_qty: item.rejected_qty,
+          });
+          for (const photo of item.photos) {
+            await uploadIqcPhoto(iqc.id, photo.kind, photo.uri);
+          }
+        }
+        done.push(await submitIqc(iqc.id));
+      } catch (e: any) {
+        if (e instanceof ApiError && e.status === 0) keep.push(item);
+        else dropped.push({
+          lot: item.internal_lot_code,
+          reason: e?.message ?? 'Server refused queued IQC',
+        });
+      }
     }
-  }
-  await setJSON(KEYS.iqcQueue, keep);
-  return { done, dropped, remaining: keep.length };
+    // Merge with anything queued while this flush was in flight
+    // instead of overwriting it with the stale snapshot.
+    const fresh = await loadIqcQueue().catch(() => queue);
+    const seen = new Set(queue.map((q) => q.client_event_id));
+    const merged = [...keep,
+      ...fresh.filter((q) => !seen.has(q.client_event_id))];
+    await setJSON(KEYS.iqcQueue, merged);
+    return { done, dropped, remaining: merged.length };
+  })();
+  flushIqcInFlight = run;
+  run.finally(() => {
+    if (flushIqcInFlight === run) flushIqcInFlight = null;
+  }).catch(() => {});
+  return run;
 }
 
 /* ---------------- SQM Phase 3: scorecard / SCAR (view) ---------------- */

@@ -315,6 +315,6 @@ async function wipeLocalDataInner() {
   await attempt(() => tokens.clear());
   // Deleting the key crypto-shreds any leftover ciphertext.
   await attempt(() => secureSet(OFFLINE_KEY, null));
-  await attempt(() => AsyncStorage.multiRemove([KEYS.drafts, KEYS.outbox, KEYS.refCache, KEYS.userCache, KEYS.voiceQueue, KEYS.cpTranslations, KEYS.partsCache, KEYS.gradesCache, KEYS.quarantine, KEYS.ncrQueue]));
+  await attempt(() => AsyncStorage.multiRemove([KEYS.drafts, KEYS.outbox, KEYS.refCache, KEYS.userCache, KEYS.voiceQueue, KEYS.cpTranslations, KEYS.partsCache, KEYS.gradesCache, KEYS.quarantine, KEYS.ncrQueue, KEYS.iqcQueue]));
   if (firstError) throw firstError;
 }
