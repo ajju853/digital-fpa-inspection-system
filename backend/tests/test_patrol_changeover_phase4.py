@@ -134,12 +134,21 @@ def test_patrol_no_slots_outside_active_shift(client, tokens):
                  .filter_by(machine_id=machine_id)
                  .order_by(pm.PatrolSchedule.window_start).all())
         assert len(slots) == 4  # 06-08, 08-10, 10-12, 12-14 IST
-        labels = [s.window_start.astimezone(IST).strftime("%H:%M")
+        # SQLite returns naive UTC; attach UTC before IST conversion
+        # (Windows local-tz assumption otherwise shifts labels).
+        labels = [(s.window_start.replace(tzinfo=timezone.utc)
+                   if s.window_start.tzinfo is None
+                   else s.window_start).astimezone(IST).strftime("%H:%M")
                   for s in slots]
         assert labels == ["06:00", "08:00", "10:00", "12:00"]
-        config.shifts_json = original
-        db.commit()
     finally:
+        # Always restore shift config, even on assertion failure,
+        # so later tests don't cascade-fail without Shift B.
+        try:
+            config.shifts_json = original
+            db.commit()
+        except Exception:
+            db.rollback()
         db.close()
 
 

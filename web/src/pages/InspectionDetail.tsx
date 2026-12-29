@@ -139,6 +139,26 @@ export default function InspectionDetail() {
     onError: (e) => { toast('error', errText(e)); setPendingAction(null); },
   });
 
+  const hold = useMutation({
+    mutationFn: () => createHold({
+      client_event_id: globalThis.crypto?.randomUUID?.()
+        ?? `evt-${Date.now()}`,
+      inspection_id: id!,
+      qty_initial: Number(holdForm.qty_initial),
+      qty_unit: holdForm.qty_unit,
+      current_location: holdForm.current_location.trim(),
+      reason: holdForm.reason.trim(),
+    }),
+    onSuccess: (created) => {
+      toast('success',
+        `Quarantine hold ${created.hold_tag_no} created for batch/lot ${created.batch_lot}`);
+      setHoldOpen(false);
+      qc.invalidateQueries({ queryKey: ['containment'] });
+      navigate('/containment');
+    },
+    onError: (e) => toast('error', errText(e)),
+  });
+
   if (q.isLoading) return <SkeletonRows rows={8} />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   const r = q.data!;
@@ -157,25 +177,7 @@ export default function InspectionDetail() {
     .map((x: string) => x.trim())
     .filter(Boolean))];
 
-  const hold = useMutation({
-    mutationFn: () => createHold({
-      client_event_id: globalThis.crypto?.randomUUID?.()
-        ?? `evt-${Date.now()}`,
-      inspection_id: r.id,
-      qty_initial: Number(holdForm.qty_initial),
-      qty_unit: holdForm.qty_unit,
-      current_location: holdForm.current_location.trim(),
-      reason: holdForm.reason.trim(),
-    }),
-    onSuccess: (created) => {
-      toast('success',
-        `Quarantine hold ${created.hold_tag_no} created for batch/lot ${created.batch_lot}`);
-      setHoldOpen(false);
-      qc.invalidateQueries({ queryKey: ['containment'] });
-      navigate('/containment');
-    },
-    onError: (e) => toast('error', errText(e)),
-  });
+
 
   function act(action: string) {
     const commentError = reviewCommentError(action, comment);

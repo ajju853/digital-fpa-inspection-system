@@ -44,3 +44,12 @@ describe('inspection detail: checkpoints and barcodes', () => {
     expect(detailSrc).toContain("r.barcodes.length <= 3 ? ' / 3' : ''");
   });
 });
+
+describe('inspection detail: hooks order', () => {
+  it('declares hold mutation before loading/error early returns', () => {
+    const holdIdx = detailSrc.indexOf('const hold = useMutation');
+    const loadingIdx = detailSrc.indexOf('if (q.isLoading)');
+    expect(holdIdx).toBeGreaterThan(-1);
+    expect(loadingIdx).toBeGreaterThan(holdIdx);
+  });
+});
