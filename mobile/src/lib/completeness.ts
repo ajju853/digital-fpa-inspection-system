@@ -4,6 +4,25 @@ import { checkpointNeedsGauge } from './gauges';
 import { barcodePhotoStatus } from './barcodePhotos';
 import { hasVerdict } from './checklistGate';
 
+/**
+ * Sync-resolvable items are the ONLY missing entries the sync sequence
+ * itself fixes before submit (server creation, uploading an already
+ * captured photo). Everything else is a HARD gate: the server 422s an
+ * incomplete submit, so no screen may filter it out or offer a
+ * "submit anyway" bypass for it (NG defect photo included).
+ * Classification lives here, next to the messages, so summary/submit
+ * cannot drift apart with their own substring filters.
+ */
+export function isSyncResolvableMissing(m: string): boolean {
+  return m.includes('Not created on server')
+    || m.includes('not uploaded yet');
+}
+
+/** Hard submit blockers: missing items sync cannot resolve itself. */
+export function hardMissingItems(draft: any): string[] {
+  return missingItems(draft).filter((m) => !isSyncResolvableMissing(m));
+}
+
 export function missingItems(draft: any): string[] {
   if (!draft) return ['No active inspection'];
   const m: string[] = [];
@@ -34,11 +53,19 @@ export function missingItems(draft: any): string[] {
   const ngNoRemark = cps.filter((c: any) => results[c.checkpoint_id]?.result_value === 'NG' && !results[c.checkpoint_id]?.remark?.trim?.());
   if (ngNoRemark.length) m.push(`${ngNoRemark.length} NG checkpoint(s) need remarks`);
   // Server submit gate: photo_required checkpoints need an UPLOADED (READY)
-  // photo linked to that checkpoint — a general/local-only photo is not enough.
+  // photo linked to that checkpoint — a general/local-only photo is not
+  // enough. Never-captured is a HARD missing item (sync has nothing to
+  // upload, so it must never be filtered out as sync-resolvable);
+  // captured-but-not-uploaded IS sync-resolvable (the sync sequence
+  // uploads it before submit, online or from the offline queue).
   const photoUris = Array.isArray(draft.photoUris) ? draft.photoUris : [];
-  const photoMissing = cps.filter((c: any) => c.photo_required &&
-    !photoUris.some((p: any) => p?.checkpoint_id === c.checkpoint_id && p.serverPhotoId));
-  if (photoMissing.length) m.push(`Photo required for checkpoint(s): ${photoMissing.map((c: any) => c.code).join(', ')} (capture + upload)`);
+  const photoNeverCaptured = cps.filter((c: any) => c.photo_required &&
+    !photoUris.some((p: any) => p?.checkpoint_id === c.checkpoint_id));
+  if (photoNeverCaptured.length) m.push(`Photo required for checkpoint(s): ${photoNeverCaptured.map((c: any) => c.code).join(', ')} (capture in checkpoint detail)`);
+  const photoNotUploaded = cps.filter((c: any) => c.photo_required &&
+    photoUris.some((p: any) => p?.checkpoint_id === c.checkpoint_id)
+    && !photoUris.some((p: any) => p?.checkpoint_id === c.checkpoint_id && p.serverPhotoId));
+  if (photoNotUploaded.length) m.push(`Photo required for checkpoint(s): ${photoNotUploaded.map((c: any) => c.code).join(', ')} photo not uploaded yet (reconnect to upload)`);
   // DEF-002: EVERY NG checkpoint needs a defect photo linked to that
   // checkpoint, whether or not photo_required is set — the server
   // rejects the submit without a READY one. A captured-but-not-yet-

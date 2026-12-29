@@ -10,7 +10,7 @@ import { useApp } from '../src/lib/store';
 import { Card, EmptyState, GhostButton, IconTile, PrimaryButton, Screen, StickyFooter } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
-import { missingItems } from '../src/lib/completeness';
+import { hardMissingItems } from '../src/lib/completeness';
 import { safeErrorMessage } from '../src/lib/validate';
 import { barcodePhotoStatus } from '../src/lib/barcodePhotos';
 import { blockerAction } from '../src/lib/submitBlocker';
@@ -20,11 +20,14 @@ export default function Submit() {
   const { draft, queueSubmit, submitDraft } = useApp(); const router = useRouter(); const [busy, setBusy] = useState(false);
   const submittingRef = useRef(false); // synchronous double-tap guard (busy state lags a tick)
   if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="inspections" title="No active inspection" actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
-  // Items sync itself resolves (server creation, photo uploads) are not
-  // "missing" — the complete sync sequence handles them before submit.
-  const missing = missingItems(draft).filter((m) =>
-    !m.includes('Not created on server') && !m.includes('not uploaded yet')
-    && !m.includes('(capture + upload)'));
+  // Items sync itself resolves (server creation, uploading an already
+  // captured photo) are not blockers — the complete sync sequence
+  // handles them before submit. Everything else is a HARD gate
+  // (hardMissingItems): never-captured photo_required / NG defect
+  // photos included. There is no "submit anyway" bypass for hard
+  // items — the server 422s them, and queueing a doomed submit would
+  // only surface later as a sync conflict.
+  const missing = hardMissingItems(draft);
   const ng = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'NG');
   const okCount = draft.checkpoints.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'OK').length;
   // Unmarked checkpoints are pending — never claim "All OK" while any
@@ -39,9 +42,10 @@ export default function Submit() {
     // Captured-but-not-uploaded barcode photos no longer block: the sync
     // sequence uploads them before submitting (online now, or queued
     // offline). Only never-captured photos block above.
-    if (missing.length) showAlert('Still missing', `${missing.join('\n')}\n\nServer will reject an incomplete submit (422). Submit anyway?`,
-      [{ text: 'Go back & complete', style: 'cancel' }, { text: 'Submit anyway', onPress: doSubmit }]);
-    else doSubmit();
+    if (missing.length) return showAlert('Complete missing items',
+      `${missing.join('\n')}\n\nThese must be completed before submit — the server rejects an incomplete inspection (422).`,
+      [{ text: 'Go back & complete', style: 'cancel' }]);
+    doSubmit();
   };
   const doSubmit = async () => {
     if (submittingRef.current) return;
@@ -85,7 +89,7 @@ export default function Submit() {
   const photoMissing = barcodePhotoStatus(draft.photoUris).filter((s) => !s.present);
   const blockedReason = photoMissing.length
     ? `Blocked: capture ${photoMissing.map((s) => s.title.toLowerCase()).join(', ')} photo(s) first.`
-    : missing.length ? `Still missing: ${missing.join(' · ')} — server may reject (422).` : '';
+    : missing.length ? `Still missing: ${missing.join(' · ')} — complete before submit.` : '';
   // Never a dead end: the footer leads with the direct fix for the
   // first blocker instead of only a disabled Submit.
   const fix = blockerAction(photoMissing.map((s) => s.title), missing);

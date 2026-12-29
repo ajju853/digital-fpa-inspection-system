@@ -236,6 +236,62 @@ export default function PartInfo() {
     // duplicating it. Distinct create key — submit uses its own.
     const prepared = ensureClientIds({ ...draft, batchLot: lot.value || internalLotCode || draft.batchLot, materialBatchId, internalLotCode, updatedAt: Date.now() });
     setDraft(prepared);
+    // Already created on the server (patrol start, or a resumed
+    // draft): NEVER POST /inspections again — that would create a
+    // duplicate FPA and orphan the original (patrol linkage lost).
+    // Machine/part/revision are fixed at create; only batch/material
+    // lot can change here, via PATCH. A part change is refused
+    // loudly instead of being silently ignored.
+    if (prepared.serverId) {
+      // No lot code re-entered: keep any existing material-lot link
+      // (prepared above nulls it) and omit material_batch_id from
+      // the PATCH so the server link is untouched, matching sync.
+      if (!lotCode.trim()) {
+        prepared.materialBatchId = draft.materialBatchId ?? null;
+        prepared.internalLotCode = draft.internalLotCode ?? null;
+        setDraft(prepared);
+      }
+      try {
+        const server = await api<Inspection>(
+          `/inspections/${prepared.serverId}`);
+        if (server.part_revision_id
+          && server.part_revision_id !== prepared.revision!.id) {
+          showAlert('Part cannot be changed',
+            'This inspection already exists on the server for a '
+            + 'different part/revision. Re-select the original part, '
+            + 'or discard this draft and start a new inspection.');
+          setBusy(false);
+          return;
+        }
+        const patched = await api<Inspection>(
+          `/inspections/${prepared.serverId}`, {
+            method: 'PATCH',
+            body: {
+              batch_lot: lot.value || internalLotCode || null,
+              ...(lotCode.trim()
+                ? { material_batch_id: materialBatchId } : {}),
+              surface_grade_id: prepared.gradeId
+                ?? server.surface_grade_id ?? null,
+              expected_version: server.version,
+            },
+          });
+        setDraft({ ...prepared, version: patched.version,
+          updatedAt: Date.now() });
+        router.push({ pathname: '/barcode/[step]',
+          params: { step: '1' } });
+      } catch (e: any) {
+        if (isNetworkError(e)) {
+          showAlert('Offline — draft saved on this device',
+            'Batch/lot is saved locally and will sync to the '
+            + 'existing server inspection when connection returns. '
+            + 'It is NOT approved offline.',
+            [{ text: 'Continue offline', onPress: () => router.push({ pathname: '/barcode/[step]', params: { step: '1' } }) },
+             { text: 'Stay here', style: 'cancel' }]);
+        } else showAlert('Could not update inspection',
+          safeErrorMessage(e));
+      } finally { setBusy(false); }
+      return;
+    }
     try {
       const insp = await api<Inspection>('/inspections', {
         method: 'POST', idempotencyKey: createIdempotencyKey(prepared),

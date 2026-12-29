@@ -27,6 +27,8 @@ import {
 } from '../voice/queue';
 import { VoiceSource } from '../voice/transcript';
 import { applyLocaleFonts } from '../theme';
+import { flushQueue as flushNcrQueue } from './ncr';
+import { flushIqcQueue } from './sqm';
 
 export interface SaveVoiceRemarkArgs {
   inspectionLocalId: string; inspectionServerId?: string | null;
@@ -670,12 +672,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // quarantined work (refs hold only this session's active queues).
   useEffect(() => {
     if (!ready || !user) return;
+    const ownerId = user.id;
     const attempt = () => {
       if (logoutInProgressRef.current) return;
       if (shouldAutoSync({
         drafts: draftsRef.current, outbox: outboxRef.current,
         voiceQueue: voiceQueueRef.current,
       })) void syncNow().catch(() => { /* stays queued; timer retries */ });
+      // NCR CAPA completions + IQC submissions queued offline sync
+      // globally too — not only when their screens regain focus.
+      // Owner-scoped (quarantine): only this user's stamped items
+      // flush, never another user's or legacy unstamped items, and
+      // the flush stops if the session changes mid-run. Failed
+      // (deterministic 4xx) NCR items are not retried on the timer;
+      // the NCR screen's explicit flush retries those.
+      const isCurrent = () => !logoutInProgressRef.current
+        && userRef.current?.id === ownerId;
+      void flushNcrQueue({ ownerId, skipFailed: true, isCurrent })
+        .catch(() => { /* stays queued; timer retries */ });
+      void flushIqcQueue({ ownerId, isCurrent })
+        .catch(() => { /* stays queued; timer retries */ });
     };
     attempt();
     const sub = AppState.addEventListener('change', (s) => {

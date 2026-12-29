@@ -12,12 +12,13 @@ export interface CheckpointResult { checkpoint_id: string; result_value: ResultV
 export interface BarcodeEntry { barcode_type: string; value: string; scan_source: 'SCAN' | 'MANUAL'; manual_reason?: string; validation_status?: string; }
 export interface Inspection {
   id: string; inspection_number?: string; status: string; version: number;
+  inspection_kind?: string;
   machine_id?: string; machine_name?: string; part_revision_id?: string; batch_lot?: string;
   machine?: { id: string; code?: string; name?: string } | null;
   inspector?: { id: string; full_name?: string; username?: string } | null;
   area_name?: string;
   surface_grade_id?: string; grade_note?: string; checkpoints?: Checkpoint[]; results?: CheckpointResult[];
-  part?: { id?: string; part_number?: string; name?: string; revision_code?: string } | null;
+  part?: { id?: string; part_number?: string; name?: string; revision_code?: string; part_revision_id?: string } | null;
   barcodes?: BarcodeEntry[]; photos?: { id: string; photo_type: string; url?: string; checkpoint_id?: string | null; upload_status?: string }[];
   status_reasons?: StatusReason[]; created_at?: string; submitted_at?: string; closed_at?: string; updated_at?: string; inspector_name?: string;
   reviews?: { id: string; action: string; comment?: string; reviewer_name?: string; created_at?: string }[];
@@ -26,6 +27,9 @@ export interface DraftPhoto { uri: string; photo_type: string; checkpoint_id?: s
 /** Local draft — minimum data, no secrets, wiped on logout. */
 export interface Draft {
   localId: string; ownerId?: string; serverId?: string; version?: number; machine?: Machine;
+  /** Server inspection_kind ('FPA' | 'PATROL') when hydrated from a
+   * server-created record (patrol start); undefined for local FPA. */
+  inspectionKind?: string;
   part?: Part; revision?: PartRevision; batchLot: string;
   /** SQM-2 active material lot linked at FPA start (genealogy). */
   materialBatchId?: string | null; internalLotCode?: string | null;

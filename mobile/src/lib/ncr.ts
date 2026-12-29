@@ -64,6 +64,10 @@ export const fetchOpenNcrs = (machineId?: string) =>
  * encrypted vault (photoUri is a vault URI); the queue record
  * itself is encrypted at rest (KEYS.ncrQueue is sensitive). */
 export interface QueuedCompletion {
+  /** Owner at queue time (quarantine): global auto-sync only ever
+   * flushes the signed-in user's own items. Legacy items queued
+   * before owner stamping have no owner_id. */
+  owner_id?: string | null;
   client_event_id: string;
   action_id: string;
   ncr_number: string | null;
@@ -181,6 +185,7 @@ export async function completeActionOfflineSafe(
   action: Pick<CapaAction, 'id' | 'ncr_number' | 'action_type'
     | 'completion_note' | 'evidence_photo_key'>,
   note: string, pickedPhotoUri?: string | null,
+  ownerId?: string | null,
 ): Promise<{ queued: boolean; action?: CapaAction }> {
   const proofError = completionProofError(
     action, note, pickedPhotoUri);
@@ -203,7 +208,12 @@ export async function completeActionOfflineSafe(
       throw e;
     }
     const queue = await loadQueue();
+    // Stamp the owner for quarantine-scoped auto-sync; fall back to
+    // the cached signed-in user when the caller did not pass one.
+    const owner = ownerId ?? (await getJSON<{ id?: string } | null>(
+      KEYS.userCache, null).catch(() => null))?.id ?? null;
     await saveQueue(enqueueCompletion(queue, {
+      owner_id: owner,
       client_event_id: clientEventId,
       action_id: action.id,
       ncr_number: action.ncr_number,
@@ -215,31 +225,74 @@ export async function completeActionOfflineSafe(
   }
 }
 
-/** Replay queued completions (call on focus / reconnect). Network
- * failure stops the flush keeping order; a deterministic 4xx is
- * recorded on the op and kept for the user to see, never silently
- * dropped and never auto-retried in a hot loop. */
-export async function flushQueue(): Promise<{
-  sent: number; remaining: number;
-}> {
-  let queue = await loadQueue();
-  let sent = 0;
-  for (const op of [...queue]) {
-    try {
-      await completeActionOnline(op.action_id, op.completion_note,
-        op.client_event_id, op.photo_uri);
-      if (op.photo_uri) {
-        await deleteVaultPhoto(op.photo_uri).catch(() => {});
+/** Replay queued completions. Called on screen focus AND globally
+ * by the store auto-sync (foreground / online / 30s timer), so a
+ * queued completion syncs without revisiting the NCR screen.
+ *
+ * Quarantine: when ownerId is given, only that user's stamped items
+ * flush — another user's queued work never syncs under this
+ * session. Legacy unstamped items flush only on the explicit
+ * screen-focus path (includeLegacy), never from background
+ * auto-sync under whoever happens to be signed in.
+ * skipFailed (auto-sync) leaves deterministic-4xx items with a
+ * recorded last_error alone instead of retrying every timer tick;
+ * the explicit screen flush retries them. isCurrent is checked
+ * before each send so a logout/user-switch mid-flush stops it.
+ * Concurrent flushes dedupe onto one in-flight run.
+ * Network failure stops the flush keeping order; a deterministic
+ * 4xx is recorded on the op and kept for the user to see, never
+ * silently dropped. */
+export interface FlushQueueOptions {
+  ownerId?: string | null;
+  includeLegacy?: boolean;
+  skipFailed?: boolean;
+  isCurrent?: () => boolean;
+}
+
+let flushInFlight: Promise<{ sent: number; remaining: number }> | null =
+  null;
+
+export function flushQueue(
+  opts: FlushQueueOptions = {},
+): Promise<{ sent: number; remaining: number }> {
+  if (flushInFlight) return flushInFlight;
+  const run = (async () => {
+    let queue = await loadQueue();
+    let sent = 0;
+    const eligible = (op: QueuedCompletion) => {
+      if (opts.skipFailed && op.last_error) return false;
+      if (!opts.ownerId) return true;
+      if (op.owner_id) return op.owner_id === opts.ownerId;
+      return !!opts.includeLegacy;
+    };
+    for (const op of [...queue]) {
+      if (!eligible(op)) continue;
+      if (opts.isCurrent && !opts.isCurrent()) break;
+      try {
+        await completeActionOnline(op.action_id, op.completion_note,
+          op.client_event_id, op.photo_uri);
+        if (op.photo_uri) {
+          await deleteVaultPhoto(op.photo_uri).catch(() => {});
+        }
+        // Re-read before saving so an item queued while this flush
+        // was in flight is not overwritten by the stale snapshot.
+        const fresh = await loadQueue().catch(() => queue);
+        queue = removeCompletion(fresh, op.client_event_id);
+        sent += 1;
+        await saveQueue(queue);
+      } catch (e: any) {
+        if (e instanceof ApiError && e.status === 0) break;
+        const fresh = await loadQueue().catch(() => queue);
+        queue = fresh.map((q) => (q.client_event_id === op.client_event_id
+          ? { ...q, last_error: e?.message || 'Sync failed' } : q));
+        await saveQueue(queue);
       }
-      queue = removeCompletion(queue, op.client_event_id);
-      sent += 1;
-      await saveQueue(queue);
-    } catch (e: any) {
-      if (e instanceof ApiError && e.status === 0) break;
-      queue = queue.map((q) => (q.client_event_id === op.client_event_id
-        ? { ...q, last_error: e?.message || 'Sync failed' } : q));
-      await saveQueue(queue);
     }
-  }
-  return { sent, remaining: queue.length };
+    return { sent, remaining: queue.length };
+  })();
+  flushInFlight = run;
+  run.finally(() => {
+    if (flushInFlight === run) flushInFlight = null;
+  }).catch(() => {});
+  return run;
 }
