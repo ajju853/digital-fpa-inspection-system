@@ -1,0 +1,245 @@
+/**
+ * NCR + 8D/CAPA (Phase 3) — mobile floor flow: my assigned CAPA
+ * actions, mark done with photo proof, offline-safe queue.
+ * Severity discipline: MINOR = correction/containment only;
+ * MAJOR/CRITICAL = full 8D on web (desktop-first), mobile only
+ * executes assigned actions. Backend RBAC/four-eyes authoritative.
+ */
+import { ApiError, api, clearApiCache, getBase } from './api';
+import { KEYS, getJSON, setJSON, tokens } from './storage';
+import {
+  deleteVaultPhoto, persistCapturedPhoto, resolvePhotoForUse,
+} from './photoVault';
+
+export type Severity = 'MINOR' | 'MAJOR' | 'CRITICAL';
+
+export interface CapaAction {
+  id: string; ncr_id: string; ncr_number: string | null;
+  action_type: string; description: string;
+  owner_id: string; owner_name: string | null;
+  due_date: string | null; status: string; is_overdue: boolean;
+  completion_note: string | null;
+  evidence_photo_key: string | null;
+  verified_by_name: string | null;
+  created_at: string; duplicate?: boolean;
+}
+
+export interface NcrRecord {
+  id: string; ncr_number: string; severity: Severity;
+  requires_full_8d: boolean; status: string; current_stage: string;
+  stage_label: string | null; machine_code: string | null;
+  part_number: string | null; problem_statement: string;
+  owner_name: string | null; effectiveness_status: string;
+  is_overdue: boolean; created_at: string;
+}
+
+export function severityLabel(s?: string | null): string {
+  switch ((s || '').toUpperCase()) {
+    case 'MINOR': return 'Minor — correction only';
+    case 'MAJOR': return 'Major — full 8D';
+    case 'CRITICAL': return 'Critical — full 8D';
+    default: return s || 'Unknown';
+  }
+}
+
+export function actionTypeLabel(t?: string | null): string {
+  switch ((t || '').toUpperCase()) {
+    case 'CONTAINMENT': return 'Containment';
+    case 'CORRECTION': return 'Correction';
+    case 'CORRECTIVE': return 'Corrective';
+    case 'PREVENTIVE': return 'Preventive';
+    default: return t || 'Action';
+  }
+}
+
+export const fetchMyActions = () =>
+  api<{ data: CapaAction[]; total: number }>('/ncr/my-actions');
+
+export const fetchOpenNcrs = (machineId?: string) =>
+  api<{ data: NcrRecord[]; summary: { open_ncrs: number } }>(
+    `/ncr?status=OPEN&page_size=50${machineId
+      ? `&machine_id=${encodeURIComponent(machineId)}` : ''}`);
+
+/** One queued offline completion. Photo proof lives in the
+ * encrypted vault (photoUri is a vault URI); the queue record
+ * itself is encrypted at rest (KEYS.ncrQueue is sensitive). */
+export interface QueuedCompletion {
+  client_event_id: string;
+  action_id: string;
+  ncr_number: string | null;
+  completion_note: string;
+  photo_uri: string | null;
+  queued_at: number;
+  last_error?: string;
+}
+
+/** Pure queue helpers (unit-tested): dedupe by client_event_id so
+ * a double-tap/retry never completes twice — the backend also
+ * replays the same client_event_id idempotently. */
+export function enqueueCompletion(
+  queue: QueuedCompletion[], op: QueuedCompletion,
+): QueuedCompletion[] {
+  if (queue.some((q) => q.client_event_id === op.client_event_id)) {
+    return queue;
+  }
+  return [...queue, op];
+}
+
+export function removeCompletion(
+  queue: QueuedCompletion[], clientEventId: string,
+): QueuedCompletion[] {
+  return queue.filter((q) => q.client_event_id !== clientEventId);
+}
+
+export async function loadQueue(): Promise<QueuedCompletion[]> {
+  return getJSON<QueuedCompletion[]>(KEYS.ncrQueue, []);
+}
+
+async function saveQueue(queue: QueuedCompletion[]): Promise<void> {
+  await setJSON(KEYS.ncrQueue, queue);
+}
+
+export function newClientEventId(): string {
+  return `ncr-${Date.now().toString(36)}-`
+    + Math.random().toString(36).slice(2, 12);
+}
+
+/** Complete an action online. Multipart when a photo is attached
+ * (backend validates via upload_validation); JSON otherwise. */
+export async function completeActionOnline(
+  actionId: string, note: string, clientEventId: string,
+  photoUri?: string | null,
+): Promise<CapaAction> {
+  if (!photoUri) {
+    return api<CapaAction>(`/ncr/actions/${actionId}/complete`, {
+      method: 'POST',
+      body: { completion_note: note.trim() || null,
+        client_event_id: clientEventId },
+    });
+  }
+  const base = await getBase();
+  const token = await tokens.getAccess();
+  const resolved = await resolvePhotoForUse(photoUri);
+  try {
+    const form = new FormData();
+    form.append('file', {
+      uri: resolved.uri, name: `capa-proof-${actionId}.jpg`,
+      type: 'image/jpeg',
+    } as any);
+    form.append('completion_note', note.trim());
+    form.append('client_event_id', clientEventId);
+    let res: Response;
+    try {
+      res = await fetch(`${base}/ncr/actions/${actionId}/complete`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: form,
+      });
+    } catch {
+      throw new ApiError(0, 'NETWORK',
+        'Cannot reach server. Check connection / server URL.');
+    }
+    const data: any = await res.json().catch(() => null);
+    if (!res.ok) {
+      const err = data?.error ?? {};
+      throw new ApiError(res.status, err.code || 'ERROR',
+        err.message || 'Could not mark action done.', err.details);
+    }
+    return data as CapaAction;
+  } finally {
+    clearApiCache();
+    await resolved.cleanup();
+  }
+}
+
+/** Backend proof rule (ncr_service.complete_action): a CORRECTIVE
+ * action needs BOTH a completion note and a photo proof — the
+ * server 422s without them, so block here instead of queueing a
+ * completion that can never sync. Existing note/evidence already
+ * on the action also satisfy it. Null = may send. */
+export function completionProofError(
+  action: Pick<CapaAction, 'action_type' | 'completion_note'
+    | 'evidence_photo_key'>,
+  note: string,
+  photoUri?: string | null,
+): string | null {
+  if (action.action_type !== 'CORRECTIVE') return null;
+  if (!note.trim() && !(action.completion_note ?? '').trim()) {
+    return 'Corrective action requires a completion note.';
+  }
+  if (!photoUri && !action.evidence_photo_key) {
+    return 'Corrective action requires a photo proof — '
+      + 'attach a photo before marking it done.';
+  }
+  return null;
+}
+
+/** Mark done, queueing offline on network failure. The photo is
+ * sealed into the encrypted vault BEFORE queueing, so proof
+ * survives app kill and never sits as plaintext cache. */
+export async function completeActionOfflineSafe(
+  action: Pick<CapaAction, 'id' | 'ncr_number' | 'action_type'
+    | 'completion_note' | 'evidence_photo_key'>,
+  note: string, pickedPhotoUri?: string | null,
+): Promise<{ queued: boolean; action?: CapaAction }> {
+  const proofError = completionProofError(
+    action, note, pickedPhotoUri);
+  if (proofError) {
+    throw new ApiError(422, 'VALIDATION_ERROR', proofError);
+  }
+  const clientEventId = newClientEventId();
+  let vaultUri: string | null = null;
+  if (pickedPhotoUri) {
+    vaultUri = await persistCapturedPhoto(pickedPhotoUri, clientEventId);
+  }
+  try {
+    const done = await completeActionOnline(
+      action.id, note, clientEventId, vaultUri);
+    if (vaultUri) await deleteVaultPhoto(vaultUri).catch(() => {});
+    return { queued: false, action: done };
+  } catch (e: any) {
+    if (!(e instanceof ApiError) || e.status !== 0) {
+      if (vaultUri) await deleteVaultPhoto(vaultUri).catch(() => {});
+      throw e;
+    }
+    const queue = await loadQueue();
+    await saveQueue(enqueueCompletion(queue, {
+      client_event_id: clientEventId,
+      action_id: action.id,
+      ncr_number: action.ncr_number,
+      completion_note: note.trim(),
+      photo_uri: vaultUri,
+      queued_at: Date.now(),
+    }));
+    return { queued: true };
+  }
+}
+
+/** Replay queued completions (call on focus / reconnect). Network
+ * failure stops the flush keeping order; a deterministic 4xx is
+ * recorded on the op and kept for the user to see, never silently
+ * dropped and never auto-retried in a hot loop. */
+export async function flushQueue(): Promise<{
+  sent: number; remaining: number;
+}> {
+  let queue = await loadQueue();
+  let sent = 0;
+  for (const op of [...queue]) {
+    try {
+      await completeActionOnline(op.action_id, op.completion_note,
+        op.client_event_id, op.photo_uri);
+      if (op.photo_uri) {
+        await deleteVaultPhoto(op.photo_uri).catch(() => {});
+      }
+      queue = removeCompletion(queue, op.client_event_id);
+      sent += 1;
+      await saveQueue(queue);
+    } catch (e: any) {
+      if (e instanceof ApiError && e.status === 0) break;
+      queue = queue.map((q) => (q.client_event_id === op.client_event_id
+        ? { ...q, last_error: e?.message || 'Sync failed' } : q));
+      await saveQueue(queue);
+    }
+  }
+  return { sent, remaining: queue.length };
+}

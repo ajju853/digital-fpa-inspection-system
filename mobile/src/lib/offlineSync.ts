@@ -360,6 +360,7 @@ export async function syncDraftInspection(
           machine_id: draft.machine.id,
           part_revision_id: draft.revision.id,
           batch_lot: draft.batchLot || null,
+          material_batch_id: draft.materialBatchId || null,
         },
       });
     } catch (e: any) {

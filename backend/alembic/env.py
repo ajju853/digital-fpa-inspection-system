@@ -12,6 +12,11 @@ from app import fpa_trigger_models  # noqa: F401  (change-trigger FPA tables)
 from app import i18n_models  # noqa: F401  (checkpoint translations + voice remarks)
 from app import golden_sample_models  # noqa: F401  (golden sample tables)
 from app import gauge_models  # noqa: F401  (gauge calibration tracker tables)
+from app import containment_models  # noqa: F401  (quarantine tables)
+from app import ncr_models  # noqa: F401  (NCR/8D/CAPA tables)
+from app import patrol_models  # noqa: F401  (patrol tables)
+from app import changeover_models  # noqa: F401  (changeover tables)
+from app import sqm_models  # noqa: F401  (SQM supplier/GRN/lot tables)
 
 config = context.config
 if config.config_file_name is not None:

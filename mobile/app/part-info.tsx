@@ -18,6 +18,9 @@ import { cleanMachineDisplayName } from '../src/lib/machines';
 import { cleanPartDisplayName, formatRevisionLabel } from '../src/lib/parts';
 import { keyboardBehavior } from '../src/lib/layout';
 import { useTheme } from '../src/lib/themeContext';
+import { ReleaseGate, fetchReleaseGate } from '../src/lib/fpaTriggers';
+import { fetchBatchByLotCode, parseLotCode } from '../src/lib/sqm';
+import { ReleaseGateBadge } from '../src/components/release-gate-badge';
 
 const keyExtractor = (p: Part) => p.id;
 
@@ -103,6 +106,8 @@ export default function PartInfo() {
   const [parts, setParts] = useState<Part[]>([]); const [loading, setLoading] = useState(true);
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [lotError, setLotError] = useState('');
   const [q, setQ] = useState('');
+  const [gate, setGate] = useState<ReleaseGate | null>(null);
+  const [lotCode, setLotCode] = useState('');
   const loadParts = () => {
     setLoading(true); setError('');
     // Server returns inactive parts too — never offer them for a new FPA.
@@ -123,6 +128,18 @@ export default function PartInfo() {
     }).finally(() => setLoading(false));
   };
   useEffect(loadParts, []);
+  // FPA validity / release-gate badge for the selected machine (+ part
+  // once chosen). Server-evaluated; failure hides the badge only.
+  const gateMachineId = draft?.machine?.id;
+  const gatePartId = draft?.part?.id ?? null;
+  useEffect(() => {
+    let cancelled = false;
+    if (!gateMachineId) { setGate(null); return; }
+    fetchReleaseGate(gateMachineId, gatePartId, { partRevisionId: draft?.revision?.id ?? null })
+      .then((g) => { if (!cancelled) setGate(g); })
+      .catch(() => { if (!cancelled) setGate(null); });
+    return () => { cancelled = true; };
+  }, [gateMachineId, gatePartId, draft?.revision?.id]);
   // Client-side search over the loaded (or cached) parts — 100 rows is
   // too many to scroll; zero API change, works offline too. The index
   // (cleaned name + lowercase haystack) is built once per parts load,
@@ -173,15 +190,56 @@ export default function PartInfo() {
     const lot = validateBatchLot(draft.batchLot);
     if (!lot.ok) return setLotError(lot.error!);
     setLotError(''); setBusy(true);
+    // SQM-2: optional active material lot link. The lot must be IQC
+    // ACCEPTED/RELEASED for this part — server 409s unapproved or
+    // expired lots (RAW_MATERIAL_*), this pre-check only explains.
+    let materialBatchId: string | null = null;
+    let internalLotCode: string | null = null;
+    if (lotCode.trim()) {
+      const parsed = parseLotCode(lotCode);
+      if (!parsed) {
+        setBusy(false);
+        return setLotError('Material lot must be a MAT-YYYY-XXXX lot code.');
+      }
+      try {
+        const batch = await fetchBatchByLotCode(parsed);
+        if (!batch) {
+          setBusy(false);
+          return setLotError(`Lot ${parsed} not found.`);
+        }
+        if (batch.part_id !== draft.part.id) {
+          setBusy(false);
+          return setLotError(`Lot ${parsed} belongs to a different part.`);
+        }
+        if (batch.expired) {
+          setBusy(false);
+          return setLotError(`Lot ${parsed} is expired — production blocked.`);
+        }
+        if (!['ACCEPTED', 'RELEASED'].includes(batch.iqc_status)) {
+          setBusy(false);
+          return setLotError(`Lot ${parsed} is ${batch.iqc_status} — only IQC ACCEPTED lots can go to production.`);
+        }
+        materialBatchId = batch.id;
+        internalLotCode = batch.internal_lot_code;
+      } catch (e: any) {
+        if (!isNetworkError(e)) {
+          setBusy(false);
+          return setLotError(safeErrorMessage(e));
+        }
+        // Offline: keep the typed lot code; sync resolves/blocks
+        // server-side — never silently approved offline.
+        internalLotCode = parsed;
+      }
+    }
     // Stable client UUID persisted before the call: an offline create
     // retried at sync time returns the same server inspection instead of
     // duplicating it. Distinct create key — submit uses its own.
-    const prepared = ensureClientIds({ ...draft, batchLot: lot.value, updatedAt: Date.now() });
+    const prepared = ensureClientIds({ ...draft, batchLot: lot.value || internalLotCode || draft.batchLot, materialBatchId, internalLotCode, updatedAt: Date.now() });
     setDraft(prepared);
     try {
       const insp = await api<Inspection>('/inspections', {
         method: 'POST', idempotencyKey: createIdempotencyKey(prepared),
-        body: { id: prepared.clientInspectionId, machine_id: prepared.machine!.id, part_revision_id: prepared.revision!.id, batch_lot: lot.value },
+        body: { id: prepared.clientInspectionId, machine_id: prepared.machine!.id, part_revision_id: prepared.revision!.id, batch_lot: lot.value || internalLotCode, material_batch_id: materialBatchId },
       });
       const cps: Checkpoint[] = (insp.checkpoints ?? []).filter((c) => c.is_enabled).sort((a, b) => a.sort_order - b.sort_order);
       setDraft({ ...prepared, serverId: insp.id, version: insp.version, checkpoints: cps.length ? cps : prepared.checkpoints, updatedAt: Date.now() });
@@ -216,6 +274,11 @@ export default function PartInfo() {
             <Icon name="check" size={18} color={C.lime} />
           </View>
         </View>
+        {gate ? (
+          <View style={{ marginBottom: S.sm }}>
+            <ReleaseGateBadge gate={gate} />
+          </View>
+        ) : null}
         <RepeatDefectWarningPanel machineId={draft.machine.id} machineCode={draft.machine.code}
           partId={draft.part?.id ?? null} partRevisionId={draft.revision?.id ?? null} />
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, marginBottom: S.sm }}>
@@ -254,6 +317,10 @@ export default function PartInfo() {
         onChangeText={(t: string) => setDraft({ ...draft, batchLot: t })}
         placeholder="Batch / lot (e.g. LOT-2026-001)" placeholderTextColor={C.faint} autoCapitalize="characters" autoCorrect={false}
         style={{ backgroundColor: C.inputBg, borderWidth: 1, borderColor: lotError ? C.ng : C.border, borderRadius: 12, color: C.text, fontSize: 15, fontVariant: ['tabular-nums'], paddingHorizontal: 14, minHeight: 44, marginBottom: 8 }} />
+      <TextInput accessibilityLabel="Material lot code (optional)" value={lotCode}
+        onChangeText={setLotCode}
+        placeholder="Material lot MAT-YYYY-XXXX (optional, IQC accepted)" placeholderTextColor={C.faint} autoCapitalize="characters" autoCorrect={false}
+        style={{ backgroundColor: C.inputBg, borderWidth: 1, borderColor: C.border, borderRadius: 12, color: C.text, fontSize: 15, fontVariant: ['tabular-nums'], paddingHorizontal: 14, minHeight: 44, marginBottom: 8 }} />
       {lotError ? <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, marginBottom: 8 }}>{lotError}</Text> : null}
       <PrimaryButton title="Continue to barcode scan" icon="barcode" onPress={proceed} loading={busy} disabled={!draft.part || !draft.revision} />
     </StickyFooter>

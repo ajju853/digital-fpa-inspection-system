@@ -49,6 +49,8 @@ const VALUE_FIELDS: Partial<Record<ChangeType, {
               prevLabel: 'Previous operator', nextLabel: 'New operator *' },
   SHIFT: { prev: 'previous_shift', next: 'new_shift',
            prevLabel: 'Previous shift', nextLabel: 'New shift *' },
+  PROCESS: { prev: 'previous_process', next: 'new_process',
+             prevLabel: 'Previous process', nextLabel: 'New process *' },
 };
 
 /** Light-surface field for the white form card (same state/validation). */
@@ -132,6 +134,8 @@ export default function ProductionChange() {
       new_operator: values.new_operator?.trim() || undefined,
       previous_shift: values.previous_shift?.trim() || undefined,
       new_shift: values.new_shift?.trim() || undefined,
+      previous_process: values.previous_process?.trim() || undefined,
+      new_process: values.new_process?.trim() || undefined,
       operator_name: values.operator_name?.trim() || undefined,
       shift_name: values.shift_name?.trim() || undefined,
       reason: values.reason?.trim() || undefined,
@@ -204,7 +208,7 @@ export default function ProductionChange() {
           onRefresh={() => load(true)} tintColor={C.muted} />}>
         {/* Header already carries the title — no in-page duplicate. */}
         <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
-          Record a mould, material, operator or shift change. If the configured
+          Record a mould, material, operator, shift or process change. If the configured
           trigger rules require it, a pending FPA requirement is created and
           Inspector + Quality Engineer are notified in-app. Shift-change
           trigger is configurable and defaults off.

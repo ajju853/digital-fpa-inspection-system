@@ -10,20 +10,22 @@ import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { canConfigureIntelligence, canRecordProductionChange, canReviewInspections } from '../permissions';
+import { canConfigureIntelligence, canManageValidityPolicy, canRecordProductionChange, canReleaseProduction, canReviewInspections } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, SkeletonRows, errText, fmtDate, useToast,
 } from '../ui';
 import {
   CHANGE_TYPES, CHANGE_TYPE_LABEL, ChangeType, FpaRequirement,
-  ProductionChangeInput, TriggerConfig, changeOutcomeMessage,
-  fpaTriggersApi, primaryScope, requirementPill, requirementStatusLabel,
+  ProductionChangeInput, ReleaseGate, TriggerConfig, ValidityPolicy,
+  changeOutcomeMessage, fpaTriggersApi, primaryScope, releaseGateLabel,
+  releaseGatePill, requirementPill, requirementStatusLabel,
   resolutionLabel, validateProductionChange, warningHeadline,
 } from '../fpaTriggers';
 import { cleanMachineDisplayName, cleanPartDisplayName } from '../displayLabels';
 
 interface MachineRow { id: string; code: string; name: string; is_active: boolean }
-interface PartRow { id: string; part_number: string; name: string; is_active: boolean }
+interface PartRow { id: string; part_number: string; name: string; is_active: boolean;
+  revisions?: { id: string; revision_code: string; is_current: boolean }[] }
 
 const newClientEventId = () =>
   `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
@@ -35,6 +37,8 @@ export default function FpaTriggersTab() {
   const canReview = canReviewInspections(user); // QE/QM; Admin view-only
   const canConfigure = canConfigureIntelligence(user); // QE/QM; Admin view-only
   const canRecord = canRecordProductionChange(user); // creators; pure Admin view-only
+  const canRelease = canReleaseProduction(user); // QE/QM; Inspector/Admin cannot release
+  const canValidity = canManageValidityPolicy(user); // QE/QM; Admin view-only
 
   const machinesQ = useQuery({
     queryKey: ['fpa-trigger-machines'],
@@ -54,9 +58,18 @@ export default function FpaTriggersTab() {
     queryKey: ['change-trigger-config'],
     queryFn: () => fpaTriggersApi.triggerConfig(),
   });
+  const policyQ = useQuery({
+    queryKey: ['fpa-validity-policy'],
+    queryFn: () => fpaTriggersApi.validityPolicy(),
+  });
+  const releaseQ = useQuery({
+    queryKey: ['fpa-release-status'],
+    queryFn: () => fpaTriggersApi.releaseStatus(),
+  });
 
   const [machineId, setMachineId] = useState('');
   const [partId, setPartId] = useState('');
+  const [releaseBatch, setReleaseBatch] = useState('');
   const [types, setTypes] = useState<ChangeType[]>(['MOULD']);
   const [values, setValues] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -92,6 +105,31 @@ export default function FpaTriggersTab() {
     },
     onError: (e) => toast('error', errText(e)),
   });
+  const policyMutation = useMutation({
+    mutationFn: (policy: ValidityPolicy) => fpaTriggersApi.saveValidityPolicy(policy),
+    onSuccess: () => {
+      toast('success', 'FPA validity policy saved');
+      qc.invalidateQueries({ queryKey: ['fpa-validity-policy'] });
+      qc.invalidateQueries({ queryKey: ['fpa-release-status'] });
+    },
+    onError: (e) => toast('error', errText(e)),
+  });
+  const releaseMutation = useMutation({
+    mutationFn: (machineId: string) => {
+      const part = (partsQ.data ?? []).find((p) => p.id === partId);
+      const revision = part?.revisions?.find((r) => r.is_current);
+      return fpaTriggersApi.releaseCheck(machineId, {
+        part_id: partId,
+        part_revision_id: revision?.id ?? '',
+        batch_lot: releaseBatch,
+      });
+    },
+    onSuccess: (gate: ReleaseGate) => {
+      toast('success', `Release check passed: ${gate.machine_code ?? 'machine'} — ${releaseGateLabel(gate.state)}`);
+      qc.invalidateQueries({ queryKey: ['fpa-release-status'] });
+    },
+    onError: (e) => toast('error', errText(e)),
+  });
   const configMutation = useMutation({
     mutationFn: (cfg: TriggerConfig) => fpaTriggersApi.saveTriggerConfig(cfg),
     onSuccess: () => {
@@ -121,6 +159,8 @@ export default function FpaTriggersTab() {
       new_operator: values.new_operator?.trim() || undefined,
       previous_shift: values.previous_shift?.trim() || undefined,
       new_shift: values.new_shift?.trim() || undefined,
+      previous_process: values.previous_process?.trim() || undefined,
+      new_process: values.new_process?.trim() || undefined,
       operator_name: values.operator_name?.trim() || undefined,
       shift_name: values.shift_name?.trim() || undefined,
       reason: values.reason?.trim() || undefined,
@@ -143,6 +183,7 @@ export default function FpaTriggersTab() {
     MATERIAL: ['previous_material', 'Previous material', 'new_material', 'New material *'],
     OPERATOR: ['previous_operator', 'Previous operator', 'new_operator', 'New operator *'],
     SHIFT: ['previous_shift', 'Previous shift', 'new_shift', 'New shift *'],
+    PROCESS: ['previous_process', 'Previous process', 'new_process', 'New process *'],
   };
 
   return (
@@ -403,7 +444,7 @@ export default function FpaTriggersTab() {
                   aria-pressed={enabled}
                   disabled={!canConfigure || configMutation.isPending}
                   title={canConfigure ? 'Toggle trigger rule'
-                    : 'Only QE/QM/Admin can change trigger rules'}
+                    : 'Only QE/QM can change trigger rules'}
                   onClick={() => configMutation.mutate({
                     ...cfg,
                     rules: { ...cfg.rules, [type]: { enabled: !enabled } },
@@ -419,6 +460,159 @@ export default function FpaTriggersTab() {
             Trigger rules are QE-configurable; your role can view them only.
           </p>
         )}
+      </section>
+
+
+      <section className="card" aria-label="FPA validity policy">
+        <div className="card-head">
+          <div>
+            <h2>FPA validity policy</h2>
+            <div className="sub">
+              {policyQ.data
+                ? `Policy v${policyQ.data.version}${policyQ.data.is_demo ? ' · DEMO/proposed — Quality must confirm official values' : ''}. `
+                  + 'Approved FPA validity is stamped on approval; shift-change expiry defaults OFF.'
+                : 'Loading validity policy…'}
+            </div>
+          </div>
+        </div>
+        {policyQ.isError ? (
+          <ErrorState error={policyQ.error} onRetry={() => policyQ.refetch()} />
+        ) : policyQ.data ? (
+          <>
+            <div className="toolbar" style={{ flexWrap: 'wrap', gap: 12 }}>
+              <div className="field">
+                <label htmlFor="fpa-validity-hours">Validity (hours)</label>
+                <input id="fpa-validity-hours" className="input" type="number" min={1} max={720}
+                  key={`vh-${policyQ.data.version}`}
+                  defaultValue={policyQ.data.validity_hours} disabled={!canValidity || policyMutation.isPending}
+                  onBlur={(e) => {
+                    const next = Math.max(1, Number(e.target.value) || 1);
+                    if (next !== policyQ.data!.validity_hours) {
+                      policyMutation.mutate({ ...policyQ.data!, validity_hours: next });
+                    }
+                  }} />
+              </div>
+              <div className="field">
+                <label htmlFor="fpa-expiring-soon">Expiring-soon window (minutes)</label>
+                <input id="fpa-expiring-soon" className="input" type="number" min={0} max={1440}
+                  key={`es-${policyQ.data.version}`}
+                  defaultValue={policyQ.data.expiring_soon_minutes} disabled={!canValidity || policyMutation.isPending}
+                  onBlur={(e) => {
+                    const next = Math.max(0, Number(e.target.value) || 0);
+                    if (next !== policyQ.data!.expiring_soon_minutes) {
+                      policyMutation.mutate({ ...policyQ.data!, expiring_soon_minutes: next });
+                    }
+                  }} />
+              </div>
+            </div>
+            <div className="chip-row" role="group" aria-label="Validity policy toggles" style={{ marginTop: 12 }}>
+              {([
+                ['expire_on_shift_change', 'Expire on shift change'],
+                ['block_on_expired', 'Block when expired'],
+                ['block_on_missing_fpa', 'Block when no approved FPA'],
+                ['block_on_open_requirement', 'Block on open FPA requirement'],
+                ['block_on_quarantine', 'Block when quarantined'],
+                ['block_on_changeover', 'Block during changeover'],
+              ] as [keyof ValidityPolicy, string][]).map(([key, label]) => {
+                const enabled = !!policyQ.data![key];
+                return (
+                  <button type="button" key={key}
+                    className={`btn btn-sm ${enabled ? 'btn-selected' : ''}`}
+                    aria-pressed={enabled}
+                    disabled={!canValidity || policyMutation.isPending}
+                    title={canValidity ? 'Toggle policy rule' : 'Only QE/QM can change the validity policy'}
+                    onClick={() => policyMutation.mutate({ ...policyQ.data!, [key]: !enabled })}>
+                    {label}: {enabled ? 'on' : 'off'}
+                  </button>
+                );
+              })}
+            </div>
+            {!canValidity && (
+              <p className="muted" style={{ marginTop: 10 }}>
+                Validity policy is QE/QM-configurable; your role can view it only.
+              </p>
+            )}
+          </>
+        ) : <SkeletonRows rows={2} />}
+      </section>
+
+      <section className="card" aria-label="Release status">
+        <div className="card-head">
+          <div>
+            <h2>Release status</h2>
+            <div className="sub">
+              Unified release gate per machine (server-evaluated). A blocked
+              machine cannot be released to production until Quality resolves
+              the blocking reason. A release check needs the full gate key:
+              select a part above (its current revision is used) and enter
+              the batch/lot.
+            </div>
+          </div>
+          <div className="right" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            {canRelease && (
+              <input className="input" aria-label="Release batch/lot"
+                placeholder="Batch/lot for release check *"
+                value={releaseBatch}
+                onChange={(e) => setReleaseBatch(e.target.value)} />
+            )}
+            <button type="button" className="btn btn-sm"
+              onClick={() => releaseQ.refetch()}>
+              <Icon name="sync" size={14} />Refresh
+            </button>
+          </div>
+        </div>
+        {releaseQ.isLoading ? <SkeletonRows rows={3} />
+          : releaseQ.isError ? (
+            <ErrorState error={releaseQ.error} onRetry={() => releaseQ.refetch()} />
+          ) : !(releaseQ.data?.data ?? []).length ? (
+            <EmptyState icon="machine" title="No active machines"
+              hint="Release status appears here once machines exist." />
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Machine</th><th>Release gate</th><th>Valid until</th>
+                    <th>Blocking reasons</th>{canRelease && <th>Release check</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {(releaseQ.data?.data ?? []).map((gate) => (
+                    <tr key={gate.machine_id}>
+                      <td>
+                        <div className="td-main mono">{gate.machine_code ?? '—'}</div>
+                        <div className="td-sub">{gate.machine_name ?? ''}</div>
+                      </td>
+                      <td>
+                        <span className={`pill ${releaseGatePill(gate.state)}`}>
+                          <i className="pill-dot" />{releaseGateLabel(gate.state)}
+                        </span>
+                      </td>
+                      <td>{gate.valid_until ? fmtDate(gate.valid_until) : '—'}</td>
+                      <td>
+                        {gate.blocking_reasons.length
+                          ? gate.blocking_reasons.map((r) => r.message).join('; ')
+                          : gate.warnings.map((w) => w.message).join('; ') || '—'}
+                      </td>
+                      {canRelease && (
+                        <td>
+                          <button type="button" className="btn btn-sm"
+                            disabled={releaseMutation.isPending || !partId
+                              || !releaseBatch.trim()}
+                            title={!partId || !releaseBatch.trim()
+                              ? 'Select a part and enter a batch/lot first (full gate key)'
+                              : 'Run release check for the selected part / current revision / batch'}
+                            onClick={() => releaseMutation.mutate(gate.machine_id)}>
+                            Release check
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
       </section>
 
       {waiving && (

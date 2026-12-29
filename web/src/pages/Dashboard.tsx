@@ -6,7 +6,8 @@ import {
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { api } from '../api';
-import { canViewReviewQueue } from '../permissions';
+import { can, canViewReviewQueue, canViewSqmReports } from '../permissions';
+import { fetchIncomingDashboard, fmtMetric } from '../sqm';
 import { useAuth } from '../auth';
 import {
   EmptyState, ErrorState, Icon, PageHead, SkeletonCards, SkeletonRows, StatusPill,
@@ -137,6 +138,12 @@ export default function Dashboard() {
   const summary = useQuery({ queryKey: ['dashboard', range], queryFn: () => api<DashboardSummary>(`/dashboard/summary${params}`), placeholderData: keepPreviousData });
   const pareto = useQuery({ queryKey: ['pareto', range], queryFn: () => api<ParetoRow[]>(`/dashboard/ng-pareto${params}`), placeholderData: keepPreviousData });
   const aging = useQuery({ queryKey: ['aging'], queryFn: () => api<AgingRow[]>('/dashboard/aging') });
+  // SQM-3 Incoming Quality tile: real counts only (no vendor names).
+  const incoming = useQuery({
+    queryKey: ['sqm-incoming-dashboard'],
+    queryFn: fetchIncomingDashboard,
+    enabled: can(user, 'sqm:read'),
+  });
 
   if (summary.isLoading) return <><PageHead title="Quality Dashboard" sub="Loading live quality data…" /><SkeletonCards /><div className="card dash-card"><SkeletonRows rows={5} /></div></>;
   if (summary.isError) return <ErrorState error={summary.error} onRetry={() => summary.refetch()} />;
@@ -228,6 +235,38 @@ export default function Dashboard() {
             sub={<>{num(d.ok_vs_ng.NG)} NG verdicts · action required</>} />
         </div>
       </section>
+
+      {can(user, 'sqm:read') && incoming.data && (
+        <section className="card dash-card" aria-label="Incoming Quality"
+          style={{ marginBottom: 16 }}>
+          <div className="card-head">
+            <div><h2>Incoming Quality</h2>
+              <div className="sub">Supplier lots at IQC · SCAR accountability</div></div>
+            <div className="right">
+              <button type="button" className="btn"
+                onClick={() => navigate(
+                  canViewSqmReports(user) ? '/suppliers/reports' : '/iqc')}>
+                {canViewSqmReports(user) ? 'Supplier reports' : 'Incoming IQC'}
+              </button>
+            </div>
+          </div>
+          <div className="chip-row">
+            <span className="pill pill-warn">
+              {incoming.data.iqc_pending_count} pending IQC</span>
+            <span className="pill pill-ng">
+              {incoming.data.iqc_rejected_today} rejected today</span>
+            <span className="pill pill-warn">
+              {incoming.data.iqc_on_hold_count} on hold</span>
+            <span className="pill pill-muted">
+              {incoming.data.open_scars} open SCAR
+              {incoming.data.overdue_scars > 0
+                ? ` (${incoming.data.overdue_scars} overdue)` : ''}</span>
+            <span className="pill pill-ok">
+              Lot acceptance {fmtMetric(incoming.data.acceptance_rate)}
+              {' '}of {incoming.data.decided_lots} decided</span>
+          </div>
+        </section>
+      )}
 
       <div className="grid-main dash-bento">
         <div className="stack">

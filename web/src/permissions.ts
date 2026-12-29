@@ -23,11 +23,13 @@ export const ROLE_LABELS: Record<string, string> = {
   QUALITY_ENGINEER: 'Quality Engineer',
   QUALITY_MANAGER: 'Quality Manager',
   ADMINISTRATOR: 'Administrator',
+  STORE_RECEIVER: 'Store Receiver',
 };
 
 const QE = 'QUALITY_ENGINEER';
 const QM = 'QUALITY_MANAGER';
 const ADMIN = 'ADMINISTRATOR';
+const STORE = 'STORE_RECEIVER';
 
 export function hasRole(user: User | null, ...roles: string[]): boolean {
   return !!user && roles.some((r) => user.roles.includes(r));
@@ -42,6 +44,12 @@ export function canAny(user: User | null, permissions: string[]): boolean {
 export function isInspectorOnly(user: User | null): boolean {
   return !!user && user.roles.length > 0 && user.roles.every((r) => r === 'INSPECTOR');
 }
+/** Store-Receiver-only accounts get the SQM receiving view only.
+ * parts:read exists for the GRN form part select, not the Parts
+ * master page; the shop-floor TV is not a store surface either. */
+export function isStoreReceiverOnly(user: User | null): boolean {
+  return !!user && user.roles.length > 0 && user.roles.every((r) => r === STORE);
+}
 /** Pure Administrator (no Inspector/QE/QM role): system management only —
  * never creates or reviews inspections, never acks/configures QI. A user
  * who also holds QE/QM acts through that role's permissions. */
@@ -50,7 +58,7 @@ export function isAdminOnly(user: User | null): boolean {
 }
 export function primaryRoleLabel(user: User | null): string {
   if (!user || user.roles.length === 0) return '—';
-  const order = [ADMIN, QM, QE, 'INSPECTOR'];
+  const order = [ADMIN, QM, QE, 'INSPECTOR', STORE];
   const top = order.find((r) => user.roles.includes(r)) ?? user.roles[0];
   return ROLE_LABELS[top] ?? top;
 }
@@ -184,6 +192,154 @@ export function canConfigureIntelligence(user: User | null): boolean {
 export function canRecordProductionChange(user: User | null): boolean {
   return can(user, 'inspections:create') && !isAdminOnly(user);
 }
+/** Release-gate status view: every role (Admin view-only). */
+export function canViewReleaseGate(user: User | null): boolean {
+  return can(user, 'release_gate:read');
+}
+/** Production release check: QE/QM only — Inspector cannot release,
+ * Administrator is view-only even with a stray grant. */
+export function canReleaseProduction(user: User | null): boolean {
+  return can(user, 'release_gate:release') && hasRole(user, QE, QM);
+}
+/** FPA validity policy configure: QE/QM only. */
+export function canManageValidityPolicy(user: User | null): boolean {
+  return can(user, 'fpa_validity:manage') && hasRole(user, QE, QM);
+}
+
+/* ---------------- Containment / Quarantine (Phase 2) ---------------- */
+
+/** Hold register visibility: every role with containment:read
+ * (Administrator view-only). */
+export function canViewContainment(user: User | null): boolean {
+  return can(user, 'containment:read');
+}
+/** Create a HOLD: Inspector/QE/QM, never pure Administrator. */
+export function canCreateHold(user: User | null): boolean {
+  return can(user, 'containment:create') && !isAdminOnly(user);
+}
+/** Move a hold to the quarantine cage: Inspector/QE/QM, never Admin. */
+export function canMoveHold(user: User | null): boolean {
+  return can(user, 'containment:move') && !isAdminOnly(user);
+}
+/** Release / partial-release / rework / scrap: QE/QM only.
+ * Inspector cannot release or scrap; Administrator is view-only
+ * even with a stray grant. Four-eyes is enforced by the backend. */
+export function canReleaseHold(user: User | null): boolean {
+  return can(user, 'containment:release') && hasRole(user, QE, QM);
+}
+
+/* ---------------- NCR + 8D/CAPA (Phase 3, severity-based) ---------------- */
+
+/** NCR register visibility: every role with ncr:read (Admin view-only). */
+export function canViewNcr(user: User | null): boolean {
+  return can(user, 'ncr:read');
+}
+/** Raise/advance/5-Why/CAPA actions/escalate: QE/QM, never Admin. */
+export function canManageNcr(user: User | null): boolean {
+  return can(user, 'ncr:manage') && hasRole(user, QE, QM);
+}
+/** Complete own assigned CAPA action: Inspector/QE/QM, never Admin. */
+export function canUpdateOwnCapa(user: User | null): boolean {
+  return can(user, 'ncr:update_own') && !isAdminOnly(user);
+}
+/** Verify CAPA + effectiveness: QE/QM only, four-eyes in backend.
+ * Inspector cannot verify; Administrator is view-only. */
+export function canVerifyNcr(user: User | null): boolean {
+  return can(user, 'ncr:verify') && hasRole(user, QE, QM);
+}
+/** Close NCR: QM only. Inspector/Admin never close. */
+export function canCloseNcr(user: User | null): boolean {
+  return can(user, 'ncr:close') && hasRole(user, QM);
+}
+
+/* ---------------- Patrol + Changeover (Phase 4) ---------------- */
+
+/** Patrol board visibility: every role with patrol:read (Admin view-only). */
+export function canViewPatrol(user: User | null): boolean {
+  return can(user, 'patrol:read');
+}
+/** Mark running / start slot: Inspector/QE/QM, never pure Admin. */
+export function canRunPatrol(user: User | null): boolean {
+  return can(user, 'patrol:run') && !isAdminOnly(user);
+}
+/** Skip a patrol window: QE/QM only. Inspector can never skip. */
+export function canSkipPatrol(user: User | null): boolean {
+  return can(user, 'patrol:skip') && hasRole(user, QE, QM);
+}
+/** Patrol policy config: QM only. */
+export function canConfigPatrol(user: User | null): boolean {
+  return can(user, 'patrol:config') && hasRole(user, QM);
+}
+/** Changeover register: every role with changeover:read (Admin view). */
+export function canViewChangeover(user: User | null): boolean {
+  return can(user, 'changeover:read');
+}
+/** Start/scan/checks/photos: Inspector/QE/QM, never pure Admin. */
+export function canCreateChangeover(user: User | null): boolean {
+  return can(user, 'changeover:create') && !isAdminOnly(user);
+}
+/** Clear/block: QE/QM only, four-eyes in backend. Inspector/Admin never. */
+export function canClearChangeover(user: User | null): boolean {
+  return can(user, 'changeover:clear') && hasRole(user, QE, QM);
+}
+
+/* ---------------- SQM Phase 1: suppliers / ASL / GRN ---------------- */
+
+/** Supplier directory visibility: every internal role with sqm:read
+ * (Administrator view-only, Store Receiver view + receive). */
+export function canViewSuppliers(user: User | null): boolean {
+  return can(user, 'sqm:read');
+}
+/** Supplier master + ASL mapping edits: QE/QM only. Admin is
+ * view-only on quality even with a stray grant; Inspector/Store
+ * never manage vendors. */
+export function canManageSuppliers(user: User | null): boolean {
+  return can(user, 'sqm:manage') && hasRole(user, QE, QM);
+}
+/** Approve/block vendor status + GRN waiver: QM only. */
+export function canApproveVendor(user: User | null): boolean {
+  return can(user, 'sqm:approve_vendor') && hasRole(user, QM);
+}
+/** Create GRN/lots: Store Receiver/QE/QM. Inspector views GRNs but
+ * never receives; Admin view-only. Receiver != IQC inspector. */
+export function canReceiveGrn(user: User | null): boolean {
+  return can(user, 'iqc:receive') && hasRole(user, STORE, QE, QM);
+}
+/** IQC page visibility: every internal role with sqm:read
+ * (Admin/Store view; backend enforces segregation). */
+export function canViewIqc(user: User | null): boolean {
+  return can(user, 'sqm:read');
+}
+/** Run IQC: Inspector/QE/QM with iqc:inspect. Store never inspects
+ * its own receipts; Admin view-only even with a stray grant. */
+export function canInspectIqc(user: User | null): boolean {
+  return can(user, 'iqc:inspect')
+    && hasRole(user, 'INSPECTOR', QE, QM);
+}
+/** Release ACCEPTED lots: QE/QM + Store (accepted only, backend
+ * 409s anything else). Inspector never releases. */
+export function canReleaseBatch(user: User | null): boolean {
+  return can(user, 'iqc:release') && hasRole(user, STORE, QE, QM);
+}
+
+/* ---------------- SQM Phase 3: scorecard / SCAR / reports ---------------- */
+
+/** Vendor reports + scorecard: QE/QM/Admin view. Inspector/Store never. */
+export function canViewSqmReports(user: User | null): boolean {
+  return can(user, 'sqm:reports') && hasRole(user, QE, QM, ADMIN);
+}
+/** Scorecard weights/tiers config: QM only. */
+export function canConfigScorecard(user: User | null): boolean {
+  return can(user, 'sqm:scorecard_config') && hasRole(user, QM);
+}
+/** Issue SCAR + log supplier reply + monitoring: QE/QM only. */
+export function canManageScar(user: User | null): boolean {
+  return can(user, 'sqm:scar_manage') && hasRole(user, QE, QM);
+}
+/** Close SCAR: QM only. Inspector/Admin never close. */
+export function canCloseScar(user: User | null): boolean {
+  return can(user, 'sqm:scar_close') && hasRole(user, QM);
+}
 
 /* ---------------- Reports / Users / Audit / Settings ---------------- */
 
@@ -219,11 +375,18 @@ export function navGroupsFor(user: User | null): { label: NavGroup; items: NavIt
 
 export const NAV: NavItem[] = [
   { to: '/dashboard', label: 'Dashboard', icon: 'dashboard', group: 'Operations', visible: (u) => can(u, 'dashboard:read') },
-  { to: '/tv', label: 'Shop Floor TV', icon: 'tv', group: 'Operations', visible: (u) => !!u && !isInspectorOnly(u) },
+  { to: '/tv', label: 'Shop Floor TV', icon: 'tv', group: 'Operations', visible: (u) => !!u && !isInspectorOnly(u) && !isStoreReceiverOnly(u) },
   { to: '/reviews', label: 'Quality Review', icon: 'review', group: 'Operations', badge: 'review', visible: (u) => canViewReviewQueue(u) },
   { to: '/inspections', label: 'Inspections', icon: 'inspections', group: 'Operations', visible: (u) => can(u, 'inspections:read') },
+  { to: '/containment', label: 'Containment', icon: 'shield', group: 'Operations', visible: (u) => canViewContainment(u) },
+  { to: '/ncr', label: 'NCR / 8D CAPA', icon: 'clipboardList', group: 'Operations', visible: (u) => canViewNcr(u) },
+  { to: '/patrol', label: 'Patrol', icon: 'clock', group: 'Operations', visible: (u) => canViewPatrol(u) },
+  { to: '/changeover', label: 'Changeover', icon: 'change4m', group: 'Operations', visible: (u) => canViewChangeover(u) },
+  { to: '/suppliers', label: 'Suppliers / GRN', icon: 'barcode', group: 'Operations', visible: (u) => canViewSuppliers(u) },
+  { to: '/iqc', label: 'Incoming IQC', icon: 'checkCircle', group: 'Operations', visible: (u) => canViewIqc(u) },
+  { to: '/suppliers/reports', label: 'Supplier Reports', icon: 'analytics', group: 'Operations', visible: (u) => canViewSqmReports(u) },
   { to: '/machines', label: 'Machines', icon: 'machine', group: 'Setup', visible: (u) => can(u, 'machines:read') && !isInspectorOnly(u) },
-  { to: '/parts', label: 'Parts', icon: 'part', group: 'Setup', visible: (u) => can(u, 'parts:read') && !isInspectorOnly(u) },
+  { to: '/parts', label: 'Parts', icon: 'part', group: 'Setup', visible: (u) => can(u, 'parts:read') && !isInspectorOnly(u) && !isStoreReceiverOnly(u) },
   { to: '/golden-samples', label: 'Golden Samples', icon: 'goldenSample', group: 'Setup', visible: (u) => canViewGoldenSamples(u) },
   { to: '/templates', label: 'Templates & Checkpoints', icon: 'template', group: 'Setup', visible: (u) => can(u, 'templates:read') && !isInspectorOnly(u) },
   { to: '/grades', label: 'Surface Grades', icon: 'grade', group: 'Setup', visible: (u) => canViewGrades(u) },
@@ -241,5 +404,6 @@ export const NAV: NavItem[] = [
 export function homePath(user: User | null): string {
   if (can(user, 'dashboard:read')) return '/dashboard';
   if (can(user, 'inspections:read')) return '/inspections';
+  if (can(user, 'sqm:read')) return '/suppliers';
   return '/notifications';
 }

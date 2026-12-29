@@ -110,3 +110,140 @@ export function inspectBlockedCopy(u: User | null | undefined): {
         hint: 'Your account does not have inspection-create permission. Inspection creation is for Inspector / QE / QM — ask Admin/QM if you need access.',
       };
 }
+
+/** Release-gate status view: every role (Admin view-only). */
+export function canViewReleaseGate(u: User | null | undefined): boolean {
+  return can(u, 'release_gate:read');
+}
+/** Production release check: QE/QM only — Inspector cannot release,
+ * Administrator is view-only even with a stray grant. */
+export function canReleaseProduction(u: User | null | undefined): boolean {
+  return can(u, 'release_gate:release') && hasAnyRole(u, [QE, QM]);
+}
+/** FPA validity policy configure: QE/QM only (web). */
+export function canManageValidityPolicy(u: User | null | undefined): boolean {
+  return can(u, 'fpa_validity:manage') && hasAnyRole(u, [QE, QM]);
+}
+
+/** Containment register view: every role (Admin view-only). */
+export function canViewContainment(u: User | null | undefined): boolean {
+  return can(u, 'containment:read');
+}
+/** Create a quarantine HOLD: Inspector/QE/QM, never pure Admin. */
+export function canCreateHold(u: User | null | undefined): boolean {
+  return can(u, 'containment:create') && !isAdminOnly(u);
+}
+/** Move a hold to the quarantine cage: Inspector/QE/QM, never Admin. */
+export function canMoveHold(u: User | null | undefined): boolean {
+  return can(u, 'containment:move') && !isAdminOnly(u);
+}
+/** Release/rework/scrap: QE/QM only — Inspector cannot release or
+ * scrap, Administrator is view-only even with a stray grant. */
+export function canReleaseHold(u: User | null | undefined): boolean {
+  return can(u, 'containment:release') && hasAnyRole(u, [QE, QM]);
+}
+
+/** NCR register view: every role (Admin view-only). */
+export function canViewNcr(u: User | null | undefined): boolean {
+  return can(u, 'ncr:read');
+}
+/** Raise/advance 8D: QE/QM only (desktop-first; mobile is floor actions). */
+export function canManageNcr(u: User | null | undefined): boolean {
+  return can(u, 'ncr:manage') && hasAnyRole(u, [QE, QM]);
+}
+/** Complete own assigned CAPA action: Inspector/QE/QM, never Admin. */
+export function canUpdateOwnCapa(u: User | null | undefined): boolean {
+  return can(u, 'ncr:update_own') && !isAdminOnly(u);
+}
+/** Verify CAPA/effectiveness: QE/QM four-eyes; Inspector/Admin never. */
+export function canVerifyNcr(u: User | null | undefined): boolean {
+  return can(u, 'ncr:verify') && hasAnyRole(u, [QE, QM]);
+}
+/** Close NCR: QM only. */
+export function canCloseNcr(u: User | null | undefined): boolean {
+  return can(u, 'ncr:close') && hasRole(u, QM);
+}
+
+/** Patrol board view: every role (Admin view-only). */
+export function canViewPatrol(u: User | null | undefined): boolean {
+  return can(u, 'patrol:read');
+}
+/** Mark running / start patrol: Inspector/QE/QM, never pure Admin. */
+export function canRunPatrol(u: User | null | undefined): boolean {
+  return can(u, 'patrol:run') && !isAdminOnly(u);
+}
+/** Skip patrol window: QE/QM only — Inspector can never skip. */
+export function canSkipPatrol(u: User | null | undefined): boolean {
+  return can(u, 'patrol:skip') && hasAnyRole(u, [QE, QM]);
+}
+/** Patrol policy config: QM only. */
+export function canConfigPatrol(u: User | null | undefined): boolean {
+  return can(u, 'patrol:config') && hasRole(u, QM);
+}
+/** Changeover register view: every role (Admin view-only). */
+export function canViewChangeover(u: User | null | undefined): boolean {
+  return can(u, 'changeover:read');
+}
+/** Start/scan/checks/photos: Inspector/QE/QM, never pure Admin. */
+export function canCreateChangeover(u: User | null | undefined): boolean {
+  return can(u, 'changeover:create') && !isAdminOnly(u);
+}
+/** Clear/block changeover: QE/QM four-eyes; Inspector/Admin never. */
+export function canClearChangeover(u: User | null | undefined): boolean {
+  return can(u, 'changeover:clear') && hasAnyRole(u, [QE, QM]);
+}
+
+/** SQM Phase 1: supplier/GRN view for every internal role with
+ * sqm:read (Admin view-only, Store Receiver view + receive). */
+export function canViewSuppliers(u: User | null | undefined): boolean {
+  return can(u, 'sqm:read');
+}
+/** Supplier master + ASL edits: QE/QM only. */
+export function canManageSuppliers(u: User | null | undefined): boolean {
+  return can(u, 'sqm:manage') && hasAnyRole(u, [QE, QM]);
+}
+/** Approve/block vendor + GRN waiver: QM only. Inspector/Admin never. */
+export function canApproveVendor(u: User | null | undefined): boolean {
+  return can(u, 'sqm:approve_vendor') && hasRole(u, QM);
+}
+/** Create GRN/lots: Store Receiver/QE/QM. Inspector never receives;
+ * receiver cannot decide IQC (SQM-2 received_by != inspector). */
+export function canReceiveGrn(u: User | null | undefined): boolean {
+  return can(u, 'iqc:receive')
+    && hasAnyRole(u, ['STORE_RECEIVER', QE, QM]);
+}
+
+/** SQM Phase 2 IQC page: sqm:read holders (Admin/Store view). */
+export function canViewIqc(u: User | null | undefined): boolean {
+  return can(u, 'sqm:read');
+}
+/** Run IQC: Inspector/QE/QM with iqc:inspect. Store never inspects
+ * its own receipts; Admin view-only even with a stray grant.
+ * Segregation (received_by != inspector) is backend-enforced. */
+export function canInspectIqc(u: User | null | undefined): boolean {
+  return can(u, 'iqc:inspect')
+    && hasAnyRole(u, ['INSPECTOR', QE, QM]);
+}
+/** Release ACCEPTED lots: QE/QM + Store (accepted only).
+ * Inspector never releases a lot. */
+export function canReleaseBatch(u: User | null | undefined): boolean {
+  return can(u, 'iqc:release')
+    && hasAnyRole(u, ['STORE_RECEIVER', QE, QM]);
+}
+
+/** SQM Phase 3: vendor reports/scorecard QE/QM/Admin view only. */
+export function canViewSqmReports(u: User | null | undefined): boolean {
+  return can(u, 'sqm:reports') && hasAnyRole(u, [QE, QM, ADMIN]);
+}
+/** Scorecard config: QM only. */
+export function canConfigScorecard(u: User | null | undefined): boolean {
+  return can(u, 'sqm:scorecard_config') && hasRole(u, QM);
+}
+/** Issue SCAR / log supplier reply: QE/QM only. */
+export function canManageScar(u: User | null | undefined): boolean {
+  return can(u, 'sqm:scar_manage') && hasAnyRole(u, [QE, QM]);
+}
+/** Close SCAR: QM only. Inspector/Admin never close. */
+export function canCloseScar(u: User | null | undefined): boolean {
+  return can(u, 'sqm:scar_close') && hasRole(u, QM);
+}

@@ -51,6 +51,7 @@ def ng_counts(db: Session, window_start: datetime, window_end: datetime,
                  models.Inspection.submitted_at >= window_start,
                  models.Inspection.submitted_at < window_end,
                  models.Inspection.status != "DRAFT",
+                 models.Inspection.inspection_kind == "FPA",
                  ~models.Inspection.id.in_(_superseded_inspection_ids(db))))
     if machine_id:
         q = q.filter(models.Inspection.machine_id == machine_id)
@@ -200,6 +201,7 @@ def run_detection(db: Session, now: datetime | None = None,
                              models.Inspection.submitted_at >= window_start,
                              models.Inspection.submitted_at < now + timedelta(seconds=1),
                              models.Inspection.status != "DRAFT",
+                             models.Inspection.inspection_kind == "FPA",
                              ~models.Inspection.id.in_(_superseded_inspection_ids(db)))
                      .group_by(models.Inspection.area_id,
                                models.InspectionCheckpoint.checkpoint_id).all())

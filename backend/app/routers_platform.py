@@ -241,6 +241,9 @@ def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
     # QA-03: the date range applies to EVERY figure below, not just
     # total/by_status, so filtered numbers reconcile with each other.
     def in_range(q):
+        # Phase 1 KPI non-pollution: dashboard figures (incl. first-pass)
+        # count FPA-kind inspections only; PATROL/CHANGEOVER never enter.
+        q = q.filter(models.Inspection.inspection_kind == "FPA")
         if date_from:
             q = q.filter(models.Inspection.created_at >= date_from)
         if date_to:
@@ -330,12 +333,11 @@ def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
 
     # OK/NG in one indexed pass (ix_insp_cp_verdict_cp); the inspections
     # join is only needed to apply an explicit date range.
-    verdict_query = (db.query(models.InspectionCheckpoint.verdict, func.count())
-                     .filter(models.InspectionCheckpoint.verdict.in_(("PASS", "NG"))))
-    if date_from or date_to:
-        verdict_query = in_range(verdict_query.join(
-            models.Inspection,
-            models.Inspection.id == models.InspectionCheckpoint.inspection_id))
+    verdict_query = in_range(
+        db.query(models.InspectionCheckpoint.verdict, func.count())
+        .join(models.Inspection,
+              models.Inspection.id == models.InspectionCheckpoint.inspection_id)
+        .filter(models.InspectionCheckpoint.verdict.in_(("PASS", "NG"))))
     verdict_counts = dict(verdict_query
                           .group_by(models.InspectionCheckpoint.verdict).all())
     ok = verdict_counts.get("PASS", 0)
@@ -374,7 +376,8 @@ def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
     else:  # SQLite stores naive UTC; IST is UTC+05:30 year-round
         ist_day = func.date(models.Inspection.created_at,
                             "+5 hours", "+30 minutes")
-    trend_query = db.query(ist_day, models.Inspection.status, func.count())
+    trend_query = (db.query(ist_day, models.Inspection.status, func.count())
+                   .filter(models.Inspection.inspection_kind == "FPA"))
     if date_from or date_to:
         trend_query = in_range(trend_query)
     else:
@@ -443,11 +446,11 @@ def ng_pareto(date_from: str | None = None, date_to: str | None = None,
     date_to, date_to_exclusive = _dashboard_date_bound(
         date_to, end=True, field="query.date_to")
     query = (db.query(models.InspectionCheckpoint.checkpoint_id, func.count())
-             .filter(models.InspectionCheckpoint.verdict == "NG"))
+             .join(models.Inspection,
+                   models.Inspection.id == models.InspectionCheckpoint.inspection_id)
+             .filter(models.InspectionCheckpoint.verdict == "NG",
+                     models.Inspection.inspection_kind == "FPA"))
     if date_from or date_to:
-        query = query.join(
-            models.Inspection,
-            models.Inspection.id == models.InspectionCheckpoint.inspection_id)
         if date_from:
             query = query.filter(models.Inspection.created_at >= date_from)
         if date_to:
@@ -481,7 +484,8 @@ def aging(user: models.User = Depends(require_permission("dashboard:read")),
                                models.Inspection.submitted_at),
                      joinedload(models.Inspection.machine)
                      .load_only(models.Machine.code))
-            .filter(models.Inspection.status.in_(("REJECTED", "UNDER_REVIEW", "PENDING", "SUBMITTED")))
+            .filter(models.Inspection.status.in_(("REJECTED", "UNDER_REVIEW", "PENDING", "SUBMITTED")),
+                    models.Inspection.inspection_kind == "FPA")
             # NULL submitted_at (legacy/anomaly rows) sorts LAST on both
             # SQLite (NULLs first by default) and Postgres, so unknown-age
             # rows never crowd genuinely old records out of the top 100;
@@ -604,6 +608,11 @@ def _report_inspections(db: Session, code: str, params: dict, user: models.User)
             selectinload(models.Inspection.photos).load_only(
                 models.InspectionPhoto.id)]
     query = db.query(models.Inspection).options(*options)
+    if code not in ("R1", "R5", "R6"):
+        # Phase 1 KPI non-pollution: quality summary reports count
+        # FPA-kind only (R1 = explicit record, R5 = barcode traceability,
+        # R6 = inspector activity keep every kind).
+        query = query.filter(models.Inspection.inspection_kind == "FPA")
     try:
         return _report_query(db, code, params, user, query)
     except ValueError:

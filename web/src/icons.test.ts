@@ -59,11 +59,11 @@ describe('areaIcon', () => {
   });
 });
 
-describe('sidebar semantics (all 18 items)', () => {
+describe('sidebar semantics (all 25 items)', () => {
   it('every nav icon is a distinct registered key', () => {
-    expect(NAV).toHaveLength(18);
+    expect(NAV).toHaveLength(25);
     const icons = NAV.map((n) => n.icon);
-    expect(new Set(icons).size).toBe(18);
+    expect(new Set(icons).size).toBe(25);
     for (const icon of icons) expect(ICON_NAMES).toContain(icon);
   });
   it('fixed metaphors: tv/machine/goldenSample/gauge/intelligence', () => {
@@ -75,6 +75,11 @@ describe('sidebar semantics (all 18 items)', () => {
     expect(byLabel['Quality Intelligence']).toBe('intelligence');
     expect(byLabel.Reports).toBe('report');
     expect(byLabel['Audit Logs']).toBe('audit');
+    expect(byLabel.Containment).toBe('shield');
+    expect(byLabel['NCR / 8D CAPA']).toBe('clipboardList');
+    expect(byLabel.Patrol).toBe('clock');
+    expect(byLabel.Changeover).toBe('change4m');
+    expect(byLabel['Supplier Reports']).toBe('analytics');
   });
 });
 

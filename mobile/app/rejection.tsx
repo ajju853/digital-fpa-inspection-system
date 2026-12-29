@@ -5,6 +5,7 @@ import React from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useApp } from '../src/lib/store';
+import { canCreateHold } from '../src/lib/roles';
 import { safeParamLines, safeParamText, validResultStatus } from '../src/lib/deeplink';
 import { Card, GhostButton, PrimaryButton, Screen, StatusPill } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
@@ -12,13 +13,26 @@ import { C, FONT, S } from '../src/theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function Rejection() {
-  const params = useLocalSearchParams<{ number?: string; status?: string; reasons?: string; ng?: string }>();
+  const params = useLocalSearchParams<{ number?: string; status?: string; reasons?: string; ng?: string;
+    inspectionId?: string; machineId?: string; machineCode?: string;
+    partId?: string; partNumber?: string; partRevisionId?: string;
+    batchLot?: string }>();
   // SEC-FPA-030: a deep link must not fake an approval — status is
   // allowlisted (unknown is never APPROVED) and text is bounded.
   const number = safeParamText(params.number, 64);
   const status = validResultStatus(params.status);
   const reasonLines = safeParamLines(params.reasons);
-  const router = useRouter(); const { draft, setDraft } = useApp(); const insets = useSafeAreaInsets();
+  const router = useRouter(); const { draft, setDraft, user } = useApp(); const insets = useSafeAreaInsets();
+  const holdPrefill = {
+    inspectionId: safeParamText(params.inspectionId, 64),
+    machineId: safeParamText(params.machineId, 64),
+    machineCode: safeParamText(params.machineCode, 64),
+    partId: safeParamText(params.partId, 64),
+    partNumber: safeParamText(params.partNumber, 64),
+    partRevisionId: safeParamText(params.partRevisionId, 64),
+    batchLot: safeParamText(params.batchLot, 128),
+    inspectionNumber: number,
+  };
   // The submitted draft is removed from the store before navigation,
   // so the NG list arrives via params; a still-resident draft (deep
   // link / review path) is only a fallback. Works fully offline —
@@ -60,6 +74,10 @@ export default function Rejection() {
       </Card>
       <Text style={{ color: C.muted, textAlign: 'center', marginTop: S.md, lineHeight: 20 }}>Quality Engineering will review. You cannot approve your own rejected inspection.</Text>
       <View style={{ alignSelf: 'stretch', gap: S.sm, marginTop: S.lg }}>
+        {rejected && canCreateHold(user) && (
+          <PrimaryButton title="Create quarantine hold" icon="lock" danger
+            onPress={() => router.push({ pathname: '/containment', params: holdPrefill })} />
+        )}
         <PrimaryButton title="Start next inspection" icon="qr" onPress={() => { setDraft(null); router.replace('/(tabs)/scan'); }} />
         <GhostButton title="View history" icon="history" onPress={() => { setDraft(null); router.replace('/(tabs)/history'); }} />
       </View>

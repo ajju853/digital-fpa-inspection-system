@@ -17,15 +17,18 @@ import { cleanMachineDisplayName, filterMachinesForArea, latestInspectionByMachi
 import { fetchAllPages } from '../src/lib/pagination';
 import { EmptyState as BlockedState } from '../src/components/ui';
 import { inspectBlockedCopy } from '../src/lib/roles';
+import { ReleaseGate, fetchReleaseStatus } from '../src/lib/fpaTriggers';
+import { ReleaseGateBadge } from '../src/components/release-gate-badge';
 
 const keyExtractor = (m: Machine) => m.id;
 
 /** Memoised row: a search keystroke re-renders only rows whose own
  * props changed, not every visible station card. */
-const MachineRow = memo(function MachineRow({ item, first, last, cleanName, areaName, statusKnown, fpa, onPick }: {
+const MachineRow = memo(function MachineRow({ item, first, last, cleanName, areaName, statusKnown, fpa, gate, onPick }: {
   item: Machine; first: boolean; last: boolean; cleanName: string;
   areaName?: string; statusKnown: boolean;
-  fpa: ReturnType<typeof machineFpaStatus>; onPick: (m: Machine) => void;
+  fpa: ReturnType<typeof machineFpaStatus>;
+  gate?: ReleaseGate | null; onPick: (m: Machine) => void;
 }) {
   const zone = areaIcon({ code: item.area?.code ?? item.code, name: item.area?.name ?? areaName });
   return (
@@ -56,8 +59,9 @@ const MachineRow = memo(function MachineRow({ item, first, last, cleanName, area
               <Text style={{ color: fpa.kind === 'today' ? C.text : C.faint, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{fpa.caption}</Text>
             </> : (
               <View style={{ backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2.5 }}>
-                <Text maxFontSizeMultiplier={1.25} style={{ color: C.faint, fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600' }}>{statusKnown ? 'No recent FPA' : 'Unavailable'}</Text>
+                <Text maxFontSizeMultiplier={1.25} style={{ color: C.faint, fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600', lineHeight: 13, includeFontPadding: false }}>{statusKnown ? 'No recent FPA' : 'Unavailable'}</Text>
               </View>)}
+            {gate ? <ReleaseGateBadge gate={gate} compact /> : null}
           </View>
           <Icon name="chevronRight" size={16} color={C.faint} />
         </View>
@@ -75,6 +79,7 @@ export default function Machines() {
   const [machines, setMachines] = useState<Machine[]>([]); const [q, setQ] = useState('');
   const [latestByMachine, setLatestByMachine] = useState<Record<string, Inspection>>({});
   const [statusKnown, setStatusKnown] = useState(false);
+  const [gateByMachine, setGateByMachine] = useState<Record<string, ReleaseGate>>({});
   const [loading, setLoading] = useState(true); const [error, setError] = useState('');
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -102,6 +107,13 @@ export default function Machines() {
         setLatestByMachine(latestInspectionByMachine(insp.data ?? insp ?? []));
         setStatusKnown(true);
       } catch { setStatusKnown(false); }
+      // FPA validity / release-gate badge per machine (one bulk call).
+      // Failure only hides the badge — never blocks machine selection
+      // and never fabricates a validity state.
+      try {
+        const rows = await fetchReleaseStatus();
+        setGateByMachine(Object.fromEntries(rows.map((r) => [r.machine_id, r])));
+      } catch { setGateByMachine({}); }
     } catch (e: any) { setError(safeErrorMessage(e)); } finally { setLoading(false); }
   }, [areaId]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -149,8 +161,9 @@ export default function Machines() {
       cleanName={searchIndex.get(item.id)?.cleanName ?? item.name}
       areaName={areaName} statusKnown={statusKnown}
       fpa={fpaByMachine.get(item.id) ?? { kind: 'none' as const, status: null, caption: 'No recent FPA' }}
+      gate={gateByMachine[item.id] ?? null}
       onPick={pick} />
-  ), [filteredLength, searchIndex, areaName, statusKnown, fpaByMachine, pick]);
+  ), [filteredLength, searchIndex, areaName, statusKnown, fpaByMachine, gateByMachine, pick]);
   if (!canInspect) { const blocked = inspectBlockedCopy(user); return <Screen><BlockedState icon="lock" title={blocked.title} hint={blocked.hint} actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>; }
   return (
     <Screen><ScreenHeader title="Machines" right={

@@ -77,7 +77,8 @@ def _latest_inspection_per_machine(db: Session) -> dict:
         partition_by=models.Inspection.machine_id,
         order_by=(models.Inspection.created_at.desc(),
                   models.Inspection.id.desc())).label("rn")
-    sub = db.query(models.Inspection.id.label("iid"), rn).subquery()
+    sub = (db.query(models.Inspection.id.label("iid"), rn)
+           .filter(models.Inspection.inspection_kind == "FPA").subquery())
     rows = (db.query(models.Inspection)
             .join(sub, sub.c.iid == models.Inspection.id)
             .filter(sub.c.rn == 1).all())
@@ -100,6 +101,7 @@ def _first_pass_by_area(db: Session) -> dict:
         models.QualityReview.action == "CLOSE",
         models.QualityReview.from_status == "APPROVED")
     first_pass = and_(
+        models.Inspection.inspection_kind == "FPA",
         models.Inspection.submitted_at.isnot(None),
         or_(models.Inspection.status == "APPROVED",
             and_(models.Inspection.status == "CLOSED",
@@ -110,6 +112,7 @@ def _first_pass_by_area(db: Session) -> dict:
         func.sum(case((models.Inspection.submitted_at.isnot(None), 1),
                       else_=0)),
         func.sum(case((first_pass, 1), else_=0)))
+        .filter(models.Inspection.inspection_kind == "FPA")
         .group_by(models.Inspection.area_id).all())
     out = {}
     for area_id, submitted, approved in rows:
@@ -219,6 +222,14 @@ def _pending_change_trigger_section(db: Session) -> dict:
             "source_tables": ["fpa_requirements"]}
 
 
+def _iqc_counts(db: Session) -> dict:
+    try:
+        from .sqm_service import iqc_tv_counts
+        return iqc_tv_counts(db)
+    except Exception:
+        return {"iqc_pending_count": 0, "iqc_rejected_today": 0}
+
+
 def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
     now = datetime.now(timezone.utc)
     areas = (db.query(models.ProductionArea)
@@ -231,6 +242,23 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
                 .filter(models.Machine.deleted_at.is_(None))
                 .order_by(models.Machine.code).all())
     latest = _latest_inspection_per_machine(db)
+    # Phase 2: PII-free open quarantine hold count per machine tile
+    # (count only — never remarks, users, batch/lot or hold reasons).
+    try:
+        from .containment_service import holds_count_by_machine
+        quarantine_by_machine = holds_count_by_machine(db)
+    except Exception:
+        quarantine_by_machine = {}
+    # Phase 4: PII-free patrol missed count (count only — never slot
+    # assignees, skip reasons or inspection ids on the TV feed).
+    try:
+        from .patrol_service import (patrol_missed_by_machine,
+                                     patrol_missed_count)
+        patrol_missed_total = patrol_missed_count(db)
+        patrol_missed_by = patrol_missed_by_machine(db)
+    except Exception:
+        patrol_missed_total = 0
+        patrol_missed_by = {}
     repeat_machines, repeat_by_code = _repeat_defect_machines(db)
     first_pass_by_area = _first_pass_by_area(db)
     _fp_approved = sum(v["first_pass_approved"]
@@ -248,6 +276,7 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
 
     inspection_counts = {s: 0 for s in models.INSPECTION_STATUSES}
     for status, count in (db.query(models.Inspection.status, func.count())
+                          .filter(models.Inspection.inspection_kind == "FPA")
                           .group_by(models.Inspection.status).all()):
         inspection_counts[status] = int(count)
 
@@ -277,6 +306,8 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
                     "updated_at": utc_iso(insp.updated_at),
                 },
                 "open_repeat_defect_alerts": repeat_by_code.get(m.code, 0),
+                "quarantine_holds_count": quarantine_by_machine.get(m.id, 0),
+                "patrol_missed_count": patrol_missed_by.get(m.id, 0),
             }
             machine_rows.append(row)
             if display == "UNDER_INSPECTION":
@@ -310,7 +341,8 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
                      models.Checkpoint.id ==
                      models.InspectionCheckpoint.checkpoint_id)
                .filter(models.InspectionCheckpoint.verdict == "NG",
-                       models.Inspection.status != "DRAFT")
+                       models.Inspection.status != "DRAFT",
+                       models.Inspection.inspection_kind == "FPA")
                .order_by(models.Inspection.created_at.desc(),
                          models.InspectionCheckpoint.id.desc())
                .limit(recent_ng_limit).all())
@@ -341,6 +373,10 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
         "repeat_defect_machines": repeat_machines,
         "expired_gauge_alerts": _expired_gauge_section(db),
         "pending_change_triggered_fpa": _pending_change_trigger_section(db),
+        "quarantine_holds_count": sum(quarantine_by_machine.values()),
+        "patrol_missed_count": patrol_missed_total,
+        # SQM-2: counts only — never vendor/lot/PO/person data.
+        **_iqc_counts(db),
     }
 
 
@@ -396,6 +432,9 @@ def public_shop_floor_payload(db: Session,
                 },
                 "open_repeat_defect_alerts":
                     m["open_repeat_defect_alerts"],
+                "quarantine_holds_count": m.get(
+                    "quarantine_holds_count", 0),
+                "patrol_missed_count": m.get("patrol_missed_count", 0),
             })
         areas.append({
             "area_code": area["area_code"],
@@ -460,6 +499,10 @@ def public_shop_floor_payload(db: Session,
             } for r in pending["items"]],
             "source_tables": [],
         },
+        "quarantine_holds_count": full.get("quarantine_holds_count", 0),
+        "patrol_missed_count": full.get("patrol_missed_count", 0),
+        "iqc_pending_count": full.get("iqc_pending_count", 0),
+        "iqc_rejected_today": full.get("iqc_rejected_today", 0),
     }
 
 

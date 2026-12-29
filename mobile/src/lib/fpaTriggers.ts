@@ -77,8 +77,8 @@ export interface RepeatDefectWarning {
   part_history: WarningScope | null;
 }
 
-export type ChangeType = 'MOULD' | 'MATERIAL' | 'OPERATOR' | 'SHIFT' | 'OTHER';
-export const CHANGE_TYPES: ChangeType[] = ['MOULD', 'MATERIAL', 'OPERATOR', 'SHIFT', 'OTHER'];
+export type ChangeType = 'MOULD' | 'MATERIAL' | 'OPERATOR' | 'SHIFT' | 'PROCESS' | 'OTHER';
+export const CHANGE_TYPES: ChangeType[] = ['MOULD', 'MATERIAL', 'OPERATOR', 'SHIFT', 'PROCESS', 'OTHER'];
 
 export interface FpaRequirement {
   id: string;
@@ -124,6 +124,8 @@ export interface ProductionChangeInput {
   new_operator?: string;
   previous_shift?: string;
   new_shift?: string;
+  previous_process?: string;
+  new_process?: string;
   operator_name?: string;
   shift_name?: string;
   reason?: string;
@@ -194,15 +196,17 @@ export function repeatBadge(row: Pick<PreviousNgCheckpoint, 'ng_count' | 'is_rep
 
 const NEW_VALUE: Partial<Record<ChangeType, keyof ProductionChangeInput>> = {
   MOULD: 'new_mould', MATERIAL: 'new_material',
-  OPERATOR: 'new_operator', SHIFT: 'new_shift',
+  OPERATOR: 'new_operator', SHIFT: 'new_shift', PROCESS: 'new_process',
 };
 const PREV_VALUE: Partial<Record<ChangeType, keyof ProductionChangeInput>> = {
   MOULD: 'previous_mould', MATERIAL: 'previous_material',
   OPERATOR: 'previous_operator', SHIFT: 'previous_shift',
+  PROCESS: 'previous_process',
 };
 export const CHANGE_TYPE_LABEL: Record<ChangeType, string> = {
   MOULD: 'Mould change', MATERIAL: 'Material change',
-  OPERATOR: 'Operator change', SHIFT: 'Shift change', OTHER: 'Other change',
+  OPERATOR: 'Operator change', SHIFT: 'Shift change',
+  PROCESS: 'Process change', OTHER: 'Other change',
 };
 
 /**
@@ -305,3 +309,68 @@ export const reviewFpaRequirement = (
   method: 'POST',
   body: { action, ...(remarks?.trim() ? { remarks: remarks.trim() } : {}) },
 });
+
+/* ---------------- Phase 1: FPA validity + release gate ---------------- */
+
+export type ReleaseGateState = 'VALID' | 'EXPIRING_SOON' | 'EXPIRED'
+  | 'FPA_REQUIRED' | 'QUARANTINED' | 'CHANGEOVER_OPEN' | 'BLOCKED';
+
+export interface ReleaseGate {
+  machine_id: string;
+  machine_code: string | null;
+  part_id: string | null;
+  part_number: string | null;
+  batch_lot?: string | null; part_revision_id?: string | null;
+  revision_code?: string | null; scope?: string;
+  state: ReleaseGateState;
+  can_release: boolean;
+  blocking_reasons: { code: string; message: string }[];
+  warnings: { code: string; message: string }[];
+  approved_inspection_number: string | null;
+  valid_until: string | null;
+  minutes_remaining: number | null;
+  policy_is_demo: boolean;
+}
+
+export function releaseGateLabel(state?: string | null): string {
+  switch ((state || '').toUpperCase()) {
+    case 'VALID': return 'FPA valid';
+    case 'EXPIRING_SOON': return 'FPA expiring soon';
+    case 'EXPIRED': return 'FPA expired';
+    case 'FPA_REQUIRED': return 'FPA required';
+    case 'QUARANTINED': return 'Quarantined';
+    case 'CHANGEOVER_OPEN': return 'Changeover open';
+    case 'BLOCKED': return 'Release blocked';
+    default: return 'Release status unknown';
+  }
+}
+
+/** Compact badge copy, e.g. "FPA valid · 10h left" / "FPA expired". */
+export function releaseGateBadgeText(gate: ReleaseGate | null | undefined): string {
+  if (!gate) return '';
+  const label = releaseGateLabel(gate.state);
+  const mins = gate.minutes_remaining;
+  if ((gate.state === 'VALID' || gate.state === 'EXPIRING_SOON')
+      && mins != null && mins > 0) {
+    const left = mins >= 60 ? `${Math.floor(mins / 60)}h left` : `${mins}m left`;
+    return `${label} · ${left}`;
+  }
+  return label;
+}
+
+export const fetchReleaseGate = (
+  machineId: string, partId?: string | null,
+  opts: { partRevisionId?: string | null; batchLot?: string | null } = {},
+) => {
+  const q = new URLSearchParams();
+  if (partId) q.set('part_id', partId);
+  if (opts.partRevisionId) q.set('part_revision_id', opts.partRevisionId);
+  if (opts.batchLot) q.set('batch_lot', opts.batchLot);
+  const qs = q.toString();
+  return api<ReleaseGate>(
+    `/machines/${machineId}/release-gate${qs ? `?${qs}` : ''}`);
+};
+
+export const fetchReleaseStatus = () =>
+  api<{ data: ReleaseGate[] }>('/fpa-triggers/release-status')
+    .then((r) => r.data ?? []);

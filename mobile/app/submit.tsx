@@ -59,7 +59,13 @@ export default function Submit() {
         const remark = draft.results[c.checkpoint_id]?.remark?.trim();
         return `${c.code} — ${c.label}${remark ? `: “${remark}”` : ''}`.slice(0, 240);
       }).join('\n');
-      const params = { number: res.inspectionNumber || '', status: res.serverStatus || '', reasons: (res.statusReasons ?? []).map((r: any) => (typeof r === 'string' ? r : r.message || r.code || '')).join('\n'), ng: ngParam };
+      const params = { number: res.inspectionNumber || '', status: res.serverStatus || '', reasons: (res.statusReasons ?? []).map((r: any) => (typeof r === 'string' ? r : r.message || r.code || '')).join('\n'), ng: ngParam,
+        // Phase 2 containment prefill: rejected lot identity travels
+        // to rejection.tsx -> containment.tsx (bounded on read).
+        inspectionId: res.draft?.serverId || draft.serverId || draft.clientInspectionId || '',
+        machineId: draft.machine?.id || '', machineCode: draft.machine?.code || '',
+        partId: draft.part?.id || '', partNumber: draft.part?.part_number || '',
+        partRevisionId: draft.revision?.id || '', batchLot: draft.batchLot || '' };
       if ((res.serverStatus || '').toUpperCase() === 'REJECTED') router.replace({ pathname: '/rejection', params });
       else router.replace({ pathname: '/success', params });
     } catch (e: any) {

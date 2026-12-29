@@ -137,6 +137,13 @@ function ThemedShell() {
           <Stack.Screen name="defect-history" options={{ title: 'Defect history' }} />
           <Stack.Screen name="golden-compare" options={{ title: 'Golden sample compare' }} />
           <Stack.Screen name="production-change" options={{ title: 'Production change' }} />
+          <Stack.Screen name="containment" options={{ title: 'Containment / Quarantine', headerShown: false }} />
+          <Stack.Screen name="ncr" options={{ title: 'NCR / 8D CAPA', headerShown: false }} />
+          <Stack.Screen name="patrol" options={{ title: 'Patrol Inspection', headerShown: false }} />
+          <Stack.Screen name="changeover" options={{ title: 'Changeover Clearance', headerShown: false }} />
+          <Stack.Screen name="grn-receive" options={{ title: 'Receive GRN', headerShown: false }} />
+          <Stack.Screen name="iqc" options={{ title: 'Incoming IQC', headerShown: false }} />
+          <Stack.Screen name="supplier-scorecard" options={{ title: 'Supplier scorecard', headerShown: false }} />
         </Stack>
       </AppProvider>
      </SafeAreaProvider>
