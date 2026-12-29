@@ -61,11 +61,11 @@ describe('scope D screens have in-page back headers (web deep-link safe)', () =>
 });
 
 describe('lime restraint + layout fixes', () => {
-  it('detail tabs/avatar/orbital neutral, Evidence is the lime hero', () => {
+  it('detail readiness card: segmented tabs, NG louder than evidence', () => {
     const s = read('app/detail/[id].tsx');
-    expect(s).toContain('backgroundColor: active ? C.text : C.card'); // inverted tab, visible in Daylight
+    expect(s).toContain("backgroundColor: active ? (isDaylight ? '#121412' : '#DCFF00')");
     expect(s).not.toContain('color={n.dark ? C.primary');
-    expect(s).toContain('backgroundColor: C.primary'); // Evidence bento
+    expect(s).not.toContain('backgroundColor: C.primary'); // evidence tile is calm neutral now
   });
   it('production chips: no lime text, machine search + show-all, short CTA', () => {
     const s = read('app/production-change.tsx');

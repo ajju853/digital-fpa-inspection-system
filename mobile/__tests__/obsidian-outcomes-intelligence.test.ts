@@ -43,9 +43,10 @@ describe('outcomes screens', () => {
 });
 
 describe('detail + offline', () => {
-  it('detail orbital: SVG ellipses, 4 nodes, tabs, real bento counts', () => {
+  it('detail readiness: segmented gauge, tabs, real counts, no orbital', () => {
     const s = read('app/detail/[id].tsx');
-    expect(s).toContain('<Ellipse');
+    expect(s).not.toContain('<Ellipse');
+    expect(s).toContain('CHECKPOINT VERIFICATION');
     expect(s).toContain('is_enabled !== false');
     expect(s).toContain('evidenceCount');
     expect(s).toContain('ngNotes');
