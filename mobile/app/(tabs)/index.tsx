@@ -21,7 +21,7 @@ import { pendingCount } from '../../src/lib/outbox';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateIST, formatDateShortIST } from '../../src/lib/dates';
 import { formatDateWithYearIST, formatRoles, greetingDisplayName, greetingIST } from '../../src/lib/format';
-import { canInspectIqc, canReceiveGrn, canViewContainment, canViewSqmReports, canViewChangeover, canViewNcr, canViewPatrol, canViewReviewQueue, isAdminOnly } from '../../src/lib/roles';
+import { can, canInspectIqc, canReceiveGrn, canViewContainment, canViewSqmReports, canViewChangeover, canViewNcr, canViewPatrol, canViewReviewQueue, isAdminOnly } from '../../src/lib/roles';
 import { KEYS, getJSON, setJSON } from '../../src/lib/storage';
 import { cleanMachineName, compactDraftLabel, draftLabel } from '../../src/lib/draftLabel';
 import { useTheme } from '../../src/lib/themeContext';
@@ -78,7 +78,7 @@ const RecentRow = React.memo(function RecentRow({ item, onOpen, t, lang }: { ite
 });
 
 export default function Home() {
-  const { user, outbox, drafts, isReviewer, canInspect, online, setOnline, t, lang } = useApp(); const { mode: themeMode } = useTheme(); const queueView = canViewReviewQueue(user); const router = useRouter(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
+  const { user, outbox, drafts, isReviewer, canInspect, online, setOnline, t, lang } = useApp(); const { mode: themeMode } = useTheme(); const queueView = canViewReviewQueue(user); const canReadInspections = can(user, 'inspections:read'); const canReadMachines = can(user, 'machines:read'); const router = useRouter(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
   const [items, setItems] = useState<Inspection[]>([]); const [areas, setAreas] = useState<Area[]>([]);
   const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [offline, setOffline] = useState(false);
   const [filter, setFilter] = useState('ALL');
@@ -88,12 +88,14 @@ export default function Home() {
   const [shopFloor, setShopFloor] = useState<ShopFloorArea[] | null>(null);
   // Patrol due/missed counts (Phase 4); null = unknown, badge omitted.
   const [patrolDue, setPatrolDue] = useState<{ due: number; missed: number } | null>(null);
-  const inFlight = useRef<{ queueView: boolean; promise: Promise<void> } | null>(null);
+  const inFlight = useRef<{ key: string; promise: Promise<void> } | null>(null);
   const load = useCallback(() => {
     // Focus + pull-to-refresh can race: share one in-flight load instead
-    // of firing the same four requests twice. Keyed by queueView so a
-    // role change never reuses a load started for the previous role.
-    if (inFlight.current?.queueView === queueView) return inFlight.current.promise;
+    // of firing the same four requests twice. Keyed by queueView +
+    // inspections:read so a role change never reuses a load started for
+    // the previous role (e.g. Store Receiver has no inspections:read).
+    const flightKey = `${queueView}:${canReadInspections}`;
+    if (inFlight.current?.key === flightKey) return inFlight.current.promise;
     const promise = (async () => {
     setLoading(true); setError('');
     // Secondary, best-effort feeds: failures omit their UI, never block
@@ -113,25 +115,38 @@ export default function Home() {
           ? { due: d.due_count, missed: d.missed_count ?? 0 } : null))
         .catch(() => setPatrolDue(null));
     } else setPatrolDue(null);
-    api<any>('/dashboard/shop-floor')
-      .then((d) => setShopFloor(Array.isArray(d?.areas) ? d.areas : null))
-      .catch(() => setShopFloor(null));
+    if (canReadInspections) {
+      api<any>('/dashboard/shop-floor')
+        .then((d) => setShopFloor(Array.isArray(d?.areas) ? d.areas : null))
+        .catch(() => setShopFloor(null));
+    } else setShopFloor(null);
     try {
-      const [insp, ars] = await Promise.all([api<any>('/inspections?limit=50'), api<any>('/production-areas')]);
-      setItems(insp.data ?? insp ?? []); const a: Area[] = ars.data ?? ars ?? []; setAreas(a); setOffline(false); setOnline(true);
-      try { await setJSON(KEYS.refCache, { areas: a }); }
-      catch (e: any) { setError(t('home.areasCacheError', { reason: String(e?.message ?? e) })); }
+      if (!canReadInspections) {
+        // Store Receiver (no inspections:read): never call /inspections
+        // or shop-floor — backend 403 is correct, UI must not surface it.
+        setItems([]); setError('');
+        if (canReadMachines) {
+          const ars = await api<any>('/production-areas');
+          const a: Area[] = ars.data ?? ars ?? []; setAreas(a); setOffline(false); setOnline(true);
+          try { await setJSON(KEYS.refCache, { areas: a }); } catch { /* cache best-effort */ }
+        } else setAreas([]);
+      } else {
+        const [insp, ars] = await Promise.all([api<any>('/inspections?limit=50'), api<any>('/production-areas')]);
+        setItems(insp.data ?? insp ?? []); const a: Area[] = ars.data ?? ars ?? []; setAreas(a); setOffline(false); setOnline(true);
+        try { await setJSON(KEYS.refCache, { areas: a }); }
+        catch (e: any) { setError(t('home.areasCacheError', { reason: String(e?.message ?? e) })); }
+      }
     } catch (e: any) {
-      if (isNetworkError(e)) { setOffline(true); setOnline(false); const cache = await getJSON<any>(KEYS.refCache, {}); setAreas(cache.areas ?? []); }
-      else setError(safeErrorMessage(e));
+      if (isNetworkError(e)) { setOffline(true); setOnline(false); const cache = await getJSON<any>(KEYS.refCache, {}); setAreas(canReadInspections || canReadMachines ? cache.areas ?? [] : []); }
+      else if (canReadInspections) setError(safeErrorMessage(e));
     } finally { setLoading(false); }
     })();
-    inFlight.current = { queueView, promise };
+    inFlight.current = { key: flightKey, promise };
     // Clear only our own entry so the next focus/refresh refetches.
     const clear = () => { if (inFlight.current?.promise === promise) inFlight.current = null; };
     void promise.then(clear, clear);
     return promise;
-  }, [queueView, setOnline, user, t]);
+  }, [queueView, canReadInspections, canReadMachines, setOnline, user, t]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   // Derived data is memoized on its real inputs: secondary feeds
   // (reviewCount/shopFloor) and loading toggles re-render Home several
@@ -260,7 +275,7 @@ export default function Home() {
                 </View>
               </View>
             </View>
-            <View accessible accessibilityLabel={t('home.todayA11y', { done: doneToday, total: today.length })}
+            {canReadInspections ? <View accessible accessibilityLabel={t('home.todayA11y', { done: doneToday, total: today.length })}
               style={{ width: 58, height: 58, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
               <Svg width={58} height={58} style={{ position: 'absolute', transform: [{ rotate: '-90deg' }] }}>
                 <Circle cx={29} cy={29} r={ringR} stroke={C.card2} strokeWidth={4.2} fill="none" />
@@ -269,10 +284,21 @@ export default function Home() {
               </Svg>
               <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 12.5, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'], lineHeight: 14 }}>{doneToday}/{today.length}</Text>
               <Text maxFontSizeMultiplier={1.2} style={{ color: C.muted, fontSize: 7.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.4, lineHeight: 9 }}>{t('home.today')}</Text>
-            </View>
+            </View> : null}
           </View>
+          {!canReadInspections ? (
+            <View accessible accessibilityLabel={roleLabel}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 14, padding: 12, marginBottom: S.sm }}>
+              <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon name="part" size={17} color={C.neutralIcon} />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={{ color: C.text, fontSize: 14.5, fontFamily: FONT.heading, fontWeight: '700', lineHeight: 19, includeFontPadding: false }}>{roleLabel}</Text>
+                <Text numberOfLines={2} style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', marginTop: 1, lineHeight: 17, includeFontPadding: false }}>{t('home.receiveGrnSub')}</Text>
+              </View>
+            </View>) : null}
           {/* 5 circular filter orbs — lime active, charcoal inactive. */}
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: S.sm }}>
+          {canReadInspections ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: S.sm }}>
             {ORBS.map((o) => {
               const selected = filter === o.value;
               return (
@@ -285,10 +311,10 @@ export default function Home() {
                   <Text maxFontSizeMultiplier={1.2} style={{ color: selected ? C.text : C.muted, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600' }}>{t(o.labelKey)}</Text>
                 </Pressable>);
             })}
-          </View>
-          {offline ? <Card style={{ marginBottom: S.md, borderColor: C.amber, backgroundColor: C.card, flexDirection: 'row', gap: S.sm, alignItems: 'flex-start' }}><Icon name="wifiOff" size={20} color={C.amberDark} /><Text style={{ color: C.amberDark, fontFamily: FONT.heading, fontWeight: '700', flex: 1, lineHeight: 20 }}>{t('home.offlineCached')}</Text></Card> : null}
-          {error ? <View style={{ marginBottom: S.md }}><ErrorBox message={error} onRetry={load} /></View> : null}
-          {loading && !hero ? <Skeleton height={190} /> : hero ? (
+          </View> : null}
+          {offline && canReadInspections ? <Card style={{ marginBottom: S.md, borderColor: C.amber, backgroundColor: C.card, flexDirection: 'row', gap: S.sm, alignItems: 'flex-start' }}><Icon name="wifiOff" size={20} color={C.amberDark} /><Text style={{ color: C.amberDark, fontFamily: FONT.heading, fontWeight: '700', flex: 1, lineHeight: 20 }}>{t('home.offlineCached')}</Text></Card> : null}
+          {error && canReadInspections ? <View style={{ marginBottom: S.md }}><ErrorBox message={error} onRetry={load} /></View> : null}
+          {canReadInspections && loading && !hero ? <Skeleton height={190} /> : canReadInspections && hero ? (
             <Pressable accessibilityRole="button"
               accessibilityLabel={t('home.openLatestA11y', { title: hero.inspection_number || draftLabel(hero as any), status: statusLabelI18n(lang, hero.status) })}
               onPress={() => router.push({ pathname: '/detail/[id]', params: { id: hero.id } })}
@@ -344,7 +370,7 @@ export default function Home() {
             <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="arrowRight" size={19} color={C.white} />
             </View>
-          </Pressable> : (
+          </Pressable> : !canReadInspections ? null : (
             <View accessible accessibilityLabel={isAdminOnly(user) ? t('home.readOnlyAdminA11y') : t('home.readOnlyRoleA11y')}
               style={{ marginTop: S.md, flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 14, padding: 12 }}>
               <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -464,6 +490,7 @@ export default function Home() {
               <Icon name="chevronRight" size={20} color={C.faint} />
             </Card>
           ) : null}
+          {canReadInspections ? <>
           <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.1, marginTop: S.md }}>{t('home.today')}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={t('home.draftsA11y', { started: today.length, done: doneToday, drafts: drafts.length, queued })}
             onPress={() => router.push('/offline-drafts')}
@@ -477,6 +504,8 @@ export default function Home() {
               ))}
             </View>
           </Pressable>
+          </> : null}
+          {canReadInspections || canReadMachines ? <>
           <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.1, textTransform: 'uppercase', marginTop: S.lg, marginBottom: S.sm }}>{t('home.productionAreas')}</Text>
           {loading && !areas.length ? <><Skeleton height={72} /><Skeleton height={72} /></> :
             areas.length ? <View style={{ gap: S.sm }}>
@@ -516,10 +545,12 @@ export default function Home() {
                   })}
                   {row.length === 1 ? <View style={{ flex: 1 }} /> : null}
                 </View>))}
-            </View> : error ? null : <EmptyState icon="area" title={t('home.noAreas')} hint={t('home.noAreasHint')} actionTitle={t('common.retry')} onAction={load} />}
+            </View> : error && canReadInspections ? null : <EmptyState icon="area" title={t('home.noAreas')} hint={t('home.noAreasHint')} actionTitle={t('common.retry')} onAction={load} />}
+          </> : null}
           {/* Clearance so the last area row is never under the tab pill
               when Recent is empty/short. */}
           <View style={{ height: 8 }} />
+          {canReadInspections ? <>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm, marginTop: S.lg, marginBottom: S.sm }}>
             <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.1, textTransform: 'uppercase', flex: 1 }}>{t('home.recentInspections')}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel={t('home.seeAllA11y')} hitSlop={8}
@@ -529,8 +560,9 @@ export default function Home() {
             </Pressable>
           </View>
           {loading && !items.length ? <><Skeleton /><Skeleton /></> : null}
+          </> : null}
         </>}
-        ListEmptyComponent={!loading && !hero && !error ? (items.length
+        ListEmptyComponent={canReadInspections && !loading && !hero && !error ? (items.length
           ? <EmptyState icon="inspections" title={t('shared.noFilteredInspections', { filter: t(ORBS.find((o) => o.value === filter)?.labelKey ?? 'shared.all') })} hint={t('home.tryAnotherFilter')} actionTitle={t('shared.showAll')} onAction={() => setFilter('ALL')} />
           : <EmptyState icon="inspections" title={t('home.noInspections')} hint={canInspect ? t('home.noInspectionsHintInspect') : t('home.noInspectionsHintReadOnly')} actionTitle={canInspect ? t('home.scanTitle') : undefined} onAction={canInspect ? () => router.push('/(tabs)/scan') : undefined} />) : null}
         ListFooterComponent={filtered.length > rest.length ? (

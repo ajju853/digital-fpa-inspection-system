@@ -25,6 +25,7 @@ import { WEB_NO_OUTLINE, useTabBarInset } from '../../src/lib/layout';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateIST } from '../../src/lib/dates';
 import { compactDraftLabel, draftLabel } from '../../src/lib/draftLabel';
+import { can, canReceiveGrn } from '../../src/lib/roles';
 
 const FILTERS: { value: string; labelKey: TranslationKey }[] = [
   { value: 'ALL', labelKey: 'shared.all' },
@@ -123,7 +124,8 @@ const FilterChip = React.memo(function FilterChip({ value, label, selected, coun
 });
 
 export default function History() {
-  const router = useRouter(); const { canInspect, drafts, outbox, setDraft, t, lang } = useApp(); const { isDaylight } = useTheme(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
+  const router = useRouter(); const { user, canInspect, drafts, outbox, setDraft, t, lang } = useApp(); const { isDaylight } = useTheme(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
+  const canReadInspections = can(user, 'inspections:read');
   const [items, setItems] = useState<Inspection[]>([]); const [filter, setFilter] = useState('ALL');
   const [cursor, setCursor] = useState<string | null>(null); const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [query, setQuery] = useState('');
@@ -136,6 +138,7 @@ export default function History() {
   const loadedFilterRef = useRef<string | null>(null);
   const lastFetchRef = useRef<{ filter: string; at: number } | null>(null);
   const load = useCallback(async (f: string, cur?: string | null, force = false) => {
+    if (!canReadInspections) { setItems([]); setError(''); setLoading(false); setHasMore(false); setCursor(null); return; }
     const key = `${f}|${cur ?? ''}`;
     if (inFlightRef.current === key) return; // identical request already running
     // Refocus bounce: same filter's page was just loaded — reuse it.
@@ -171,7 +174,7 @@ export default function History() {
         loadingRef.current = false; setLoading(false);
       }
     }
-  }, []);
+  }, [canReadInspections]);
   useFocusEffect(useCallback(() => { load(filter); }, [load, filter]));
   const onRefresh = useCallback(() => { load(filter, null, true); }, [load, filter]);
   const onEndReached = useCallback(() => {
@@ -269,6 +272,9 @@ export default function History() {
     ? <EmptyState icon="history" title={t('shared.noFilteredInspections', { filter: t(FILTERS.find((f) => f.value === filter)?.labelKey ?? 'shared.all') })} hint={t('history.noFilteredHint')} actionTitle={t('shared.showAll')} onAction={() => setFilter('ALL')} />
     : <EmptyState icon="history" title={t('history.nothingHere')} hint={canInspect ? t('history.nothingHintInspect') : t('history.nothingHintOther')} actionTitle={canInspect ? t('shared.startInspection') : undefined} onAction={canInspect ? () => router.push('/(tabs)/scan') : undefined} />),
   [loading, error, query, filter, canInspect, router, isDaylight, t]);
+  if (!canReadInspections) {
+    return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center', paddingBottom: tabBarInset }} icon="lock" title={t('home.readOnly')} hint={t('home.receiveGrnSub')} actionTitle={canReceiveGrn(user) ? t('home.receiveGrn') : t('checklist.goHome')} onAction={() => router.replace(canReceiveGrn(user) ? '/grn-receive' : '/(tabs)')} /></Screen>;
+  }
   return (
     <Screen>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, paddingHorizontal: S.md, paddingTop: insets.top + 8, width: '100%', maxWidth: 760, alignSelf: 'center' }}>
