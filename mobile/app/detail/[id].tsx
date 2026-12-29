@@ -146,10 +146,15 @@ export default function Detail() {
   const inspectorName = insp.inspector?.full_name || insp.inspector_name || '';
   const initials = inspectorName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || 'FPA';
   const barcodeCount = (insp.barcodes ?? []).length;
-  const passRate = checkedCount > 0 ? `${((okCount / checkedCount) * 100).toFixed(1)}%` : '—';
-  const passSummary = ngCount > 0 ? `pass rate · ${ngCount} defect${ngCount === 1 ? '' : 's'} flagged`
-    : enabled.length > 0 && pendingCount === 0 ? 'all checks passed'
-    : enabled.length === 0 ? 'no checkpoints loaded' : `${checkedCount} of ${enabled.length} checked`;
+  // Denominator is ALL enabled checkpoints, never just the checked
+  // subset: 1 OK with 19 pending is 5.0% passed, not "100%".
+  // Pending is always named in the summary while any remain.
+  const passRate = enabled.length > 0 ? `${((okCount / enabled.length) * 100).toFixed(1)}%` : '—';
+  const passSummary = enabled.length === 0 ? 'no checkpoints loaded'
+    : pendingCount > 0
+      ? `passed of ${enabled.length} · ${pendingCount} pending${ngCount ? ` · ${ngCount} defect${ngCount === 1 ? '' : 's'} flagged` : ''}`
+      : ngCount > 0 ? `pass rate · ${ngCount} defect${ngCount === 1 ? '' : 's'} flagged`
+      : 'all checks passed';
   const gaugePill = ngCount > 0
     ? { label: 'NG · Action req.', bg: isDaylight ? '#FEF2F2' : 'rgba(255,59,48,0.11)', fg: C.ngDark, bd: isDaylight ? '#FCA5A5' : 'rgba(255,59,48,0.38)' }
     : enabled.length > 0 && pendingCount === 0
@@ -159,7 +164,7 @@ export default function Detail() {
   const stripTiles: { icon: IconName; value: string; label: string; a11y: string; onPress: () => void }[] = [
     { icon: 'template', value: `${checkedCount}/${enabled.length}`, label: 'Checklist', a11y: `Checkpoints, ${enabled.length} recorded. Show checkpoints.`, onPress: () => setTab('checkpoints') },
     { icon: 'barcode', value: `${barcodeCount}/3`, label: 'Barcodes', a11y: `Barcodes, ${barcodeCount} recorded. Show barcodes.`, onPress: () => setTab('barcodes') },
-    { icon: 'review', value: gradeCode ? gradeCode : insp.surface_grade_id ? 'Verified' : 'Pending', label: 'Grade / ID', a11y: `Reviews, ${(insp.reviews ?? []).length} recorded. Show checkpoints.`, onPress: () => setTab('checkpoints') },
+    { icon: 'review', value: gradeCode ? gradeCode : insp.surface_grade_id ? 'Verified' : 'Pending', label: 'Grade / ID', a11y: `Grade / ID, ${gradeCode ? `grade ${gradeCode}` : insp.surface_grade_id ? 'grade selected' : 'grade pending'}. Show checkpoints.`, onPress: () => setTab('checkpoints') },
     { icon: 'image', value: `${evidenceCount} Files`, label: 'Photos', a11y: `Evidence photos, ${evidenceCount} recorded. Show evidence.`, onPress: () => setTab('evidence') },
   ];
   const narrowStrip = winW <= 360;

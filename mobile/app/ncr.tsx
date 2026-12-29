@@ -48,8 +48,13 @@ export default function Ncr() {
 
   const load = useCallback(async () => {
     // Replay any offline completions first (idempotent server-side).
-    await flushQueue().catch(() => {});
-    setQueued(await loadQueue().catch(() => []));
+    // Explicit screen flush: own items + legacy unstamped ones;
+    // another user's stamped items stay quarantined (global
+    // auto-sync in the store flushes own items from anywhere).
+    await flushQueue({ ownerId: user?.id, includeLegacy: true })
+      .catch(() => {});
+    setQueued((await loadQueue().catch(() => []))
+      .filter((q) => !q.owner_id || q.owner_id === user?.id));
     try {
       const [mine, open] = await Promise.all([
         fetchMyActions(), fetchOpenNcrs(),
@@ -62,7 +67,7 @@ export default function Ncr() {
       if (actions === null) setActions([]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [user?.id]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const pickPhoto = async () => {
@@ -89,7 +94,7 @@ export default function Ncr() {
     setBusy(true);
     try {
       const result = await completeActionOfflineSafe(
-        target, note, photoUri);
+        target, note, photoUri, user?.id);
       showAlert(
         result.queued ? 'Saved offline' : 'Action marked done',
         result.queued

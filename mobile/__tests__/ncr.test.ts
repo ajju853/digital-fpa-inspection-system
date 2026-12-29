@@ -157,7 +157,7 @@ describe('ncr mobile helpers', () => {
     // Offline queue / photo / complete logic stays wired as before.
     expect(screen).toContain('compressEvidencePhoto(');
     expect(screen).toContain('completeActionOfflineSafe(');
-    expect(screen).toContain('flushQueue()');
+    expect(screen).toContain('flushQueue({ ownerId: user?.id, includeLegacy: true })');
     const lib = fs.readFileSync(
       path.join(root, 'src/lib/ncr.ts'), 'utf8');
     expect(lib).toContain('persistCapturedPhoto');

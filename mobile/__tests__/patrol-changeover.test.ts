@@ -188,7 +188,11 @@ describe('patrol screen polish', () => {
     expect(s).toContain('skipPatrol(skipFor.id, skipReason.trim())');
     expect(s).toContain("slot.status === 'DUE' && canRunPatrol(user)");
     expect(s).toContain('canSkipPatrol(user)');
-    expect(s).toContain("pathname: '/detail/[id]'");
+    // E2E fix: Start/Open hydrate the patrol draft and land in the
+    // checklist — never the read-only detail dead end.
+    expect(s).toContain('fetchPatrolDraft(inspectionId, existing)');
+    expect(s).toContain("router.push('/checklist'");
+    expect(s).not.toContain("pathname: '/detail/[id]'");
     expect(s).toContain('sortMyDue(data.items)');
   });
 });

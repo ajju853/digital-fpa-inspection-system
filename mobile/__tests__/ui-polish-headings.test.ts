@@ -105,8 +105,10 @@ describe('summary Review & submit disabled state', () => {
   });
   it('sync-resolvable items do not block (offline-complete can queue)', () => {
     const s = read('app/summary.tsx');
-    expect(s).toContain("!m.includes('Not created on server')");
-    expect(s).toContain("!m.includes('not uploaded yet')");
+    // Shared hard-gate classification in completeness.ts (a
+    // never-captured photo_required photo blocks; captured-not-
+    // uploaded is sync-resolvable and does not).
+    expect(s).toContain('hardMissingItems(draft)');
     // Logic check against the real completeness source: an otherwise
     // complete offline draft only misses the server-creation item.
     const photo = (t: string) => ({ uri: `file://${t}.jpg`, photo_type: t, serverPhotoId: 'p1' });
