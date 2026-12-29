@@ -19,3 +19,6 @@ backup/
 
 backend/storage-demo/
 storage-demo/
+
+# UAT sandbox runtime (DB + uploaded files, never commit)
+backend/uat_sandbox/
