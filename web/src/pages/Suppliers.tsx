@@ -10,8 +10,9 @@ import {
   errText, fmtDate, useToast,
 } from '../ui';
 import {
-  CATEGORY_LABELS, INSPECTION_MODES, MATERIAL_CATEGORIES,
-  MODE_LABELS, STATUS_LABELS, SUPPLIER_STATUSES, addMaterial,
+  CATEGORY_LABELS, MATERIAL_CATEGORIES, MODE_LABELS,
+  STATUS_LABELS, SUPPLIER_STATUSES, addMaterial, aslInspectionModes,
+  aslStatuses,
   createGrn, createSupplier, downloadLotLabel, fetchGrns,
   fetchPartOptions, fetchSupplier, fetchSuppliers, setSupplierStatus,
   fmtMetric, statusPillClass, suspendMaterial, tierLabel,
@@ -117,6 +118,14 @@ export default function Suppliers() {
   const saveMaterial = useMutation({
     mutationFn: () => addMaterial(selectedId!, {
       ...materialForm!,
+      // APPROVED / SKIP_LOT are QM-only (sqm:approve_vendor);
+      // options are hidden without it, and this coercion keeps a
+      // stale form state from ever sending them (backend 403s).
+      approval_status: canApproveVendor(user)
+        ? materialForm!.approval_status : 'PROBATION',
+      inspection_mode: canApproveVendor(user)
+        || materialForm!.inspection_mode !== 'SKIP_LOT'
+        ? materialForm!.inspection_mode : 'NORMAL',
       valid_until: materialForm!.valid_until || undefined,
       supplier_part_code: materialForm!.supplier_part_code || undefined,
     }),
@@ -246,7 +255,7 @@ export default function Suppliers() {
                   style={{
                     cursor: 'pointer',
                     outline: s.id === selectedId
-                      ? '2px solid var(--lime, #B7E332)' : undefined,
+                      ? '2px solid var(--lime)' : undefined,
                   }}>
                   <td>{s.supplier_code}</td>
                   <td><b>{s.legal_name}</b>
@@ -276,7 +285,7 @@ export default function Suppliers() {
           <div className="card">
             {d.approval_status === 'BLOCKED' && (
               <div role="alert" style={{
-                background: '#B4232A', color: '#fff', borderRadius: 10,
+                background: 'var(--danger-fill)', color: 'var(--on-danger)', borderRadius: 10,
                 padding: '12px 16px', marginBottom: 16, fontWeight: 700,
               }}>
                 ✕ BLOCKED VENDOR — receiving is paused for{' '}
@@ -632,9 +641,10 @@ export default function Suppliers() {
                   ...materialForm,
                   inspection_mode: e.target.value as InspectionMode,
                 })}>
-                {INSPECTION_MODES.map((m) => (
-                  <option key={m} value={m}>{MODE_LABELS[m]}</option>
-                ))}
+                {aslInspectionModes(canApproveVendor(user))
+                  .map((m) => (
+                    <option key={m} value={m}>{MODE_LABELS[m]}</option>
+                  ))}
               </select>
             </div>
             <div className="field">
@@ -645,8 +655,11 @@ export default function Suppliers() {
                   ...materialForm,
                   approval_status: e.target.value as AslStatus,
                 })}>
-                <option value="PROBATION">Probation</option>
-                <option value="APPROVED">Approved</option>
+                {aslStatuses(canApproveVendor(user)).map((s) => (
+                  <option key={s} value={s}>
+                    {s === 'APPROVED' ? 'Approved' : 'Probation'}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="field">
@@ -672,6 +685,11 @@ export default function Suppliers() {
               onClick={() => saveMaterial.mutate()}>
               Add mapping
             </button>
+            {!canApproveVendor(user) && (
+              <span className="small muted">
+                Approved status and Skip-lot are QM-only — this
+                mapping starts on Probation.
+              </span>)}
             <button type="button" className="btn"
               onClick={() => setMaterialForm(null)}>Cancel</button>
           </div>
@@ -759,7 +777,7 @@ export default function Suppliers() {
           </div>
           {grnSupplier?.approval_status === 'BLOCKED' && (
             <div role="alert" style={{
-              background: '#B4232A', color: '#fff', borderRadius: 10,
+              background: 'var(--danger-fill)', color: 'var(--on-danger)', borderRadius: 10,
               padding: '10px 14px', marginTop: 14, fontWeight: 700,
             }}>
               ✕ This vendor is BLOCKED. Receiving will be rejected

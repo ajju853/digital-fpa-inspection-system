@@ -41,9 +41,13 @@ def add_action(client, tokens, who, ncr_id, action_type, owner_id,
 
 
 def complete(client, tokens, who, action_id, **kw):
+    # CORRECTIVE proof requires note + photo; send both always.
     return client.post(f"/api/v1/ncr/actions/{action_id}/complete",
                        headers=auth(tokens, who),
-                       json={"completion_note": "done", **kw})
+                       files={"file": ("proof.png",
+                                       io.BytesIO(PNG_1PX),
+                                       "image/png")},
+                       data={"completion_note": "done", **kw})
 
 
 def verify(client, tokens, who, action_id, **kw):
@@ -382,7 +386,8 @@ def test_open_ncr_blocks_quarantine_release(client, tokens):
     blocked = client.post(
         f"/api/v1/containment/{hold['id']}/dispose",
         headers=auth(tokens, "qe01"),
-        json={"disposition": "RELEASE", "remarks": "sorted ok"})
+        json={"disposition": "RELEASE", "remarks": "sorted ok",
+               "client_event_id": f"evt-{uuid.uuid4().hex}", "expected_version": hold_now["version"]})
     assert blocked.status_code == 409, blocked.text
     assert "open NCR" in blocked.text
     # Close the MINOR NCR properly, then release succeeds.
@@ -399,7 +404,10 @@ def test_open_ncr_blocks_quarantine_release(client, tokens):
     released = client.post(
         f"/api/v1/containment/{hold['id']}/dispose",
         headers=auth(tokens, "qe01"),
-        json={"disposition": "RELEASE", "remarks": "NCR closed"})
+        json={"disposition": "RELEASE", "remarks": "NCR closed",
+               "client_event_id": f"evt-{uuid.uuid4().hex}", "expected_version": client.get(
+                   f"/api/v1/containment/{hold['id']}",
+                   headers=auth(tokens, "qe01")).json()["version"]})
     assert released.status_code == 200, released.text
     assert released.json()["status"] == "RELEASED"
 

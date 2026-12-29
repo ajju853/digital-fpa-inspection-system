@@ -24,7 +24,8 @@ import {
 import { cleanMachineDisplayName, cleanPartDisplayName } from '../displayLabels';
 
 interface MachineRow { id: string; code: string; name: string; is_active: boolean }
-interface PartRow { id: string; part_number: string; name: string; is_active: boolean }
+interface PartRow { id: string; part_number: string; name: string; is_active: boolean;
+  revisions?: { id: string; revision_code: string; is_current: boolean }[] }
 
 const newClientEventId = () =>
   `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
@@ -68,6 +69,7 @@ export default function FpaTriggersTab() {
 
   const [machineId, setMachineId] = useState('');
   const [partId, setPartId] = useState('');
+  const [releaseBatch, setReleaseBatch] = useState('');
   const [types, setTypes] = useState<ChangeType[]>(['MOULD']);
   const [values, setValues] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -113,7 +115,15 @@ export default function FpaTriggersTab() {
     onError: (e) => toast('error', errText(e)),
   });
   const releaseMutation = useMutation({
-    mutationFn: (machineId: string) => fpaTriggersApi.releaseCheck(machineId),
+    mutationFn: (machineId: string) => {
+      const part = (partsQ.data ?? []).find((p) => p.id === partId);
+      const revision = part?.revisions?.find((r) => r.is_current);
+      return fpaTriggersApi.releaseCheck(machineId, {
+        part_id: partId,
+        part_revision_id: revision?.id ?? '',
+        batch_lot: releaseBatch,
+      });
+    },
     onSuccess: (gate: ReleaseGate) => {
       toast('success', `Release check passed: ${gate.machine_code ?? 'machine'} — ${releaseGateLabel(gate.state)}`);
       qc.invalidateQueries({ queryKey: ['fpa-release-status'] });
@@ -533,10 +543,18 @@ export default function FpaTriggersTab() {
             <div className="sub">
               Unified release gate per machine (server-evaluated). A blocked
               machine cannot be released to production until Quality resolves
-              the blocking reason.
+              the blocking reason. A release check needs the full gate key:
+              select a part above (its current revision is used) and enter
+              the batch/lot.
             </div>
           </div>
-          <div className="right">
+          <div className="right" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            {canRelease && (
+              <input className="input" aria-label="Release batch/lot"
+                placeholder="Batch/lot for release check *"
+                value={releaseBatch}
+                onChange={(e) => setReleaseBatch(e.target.value)} />
+            )}
             <button type="button" className="btn btn-sm"
               onClick={() => releaseQ.refetch()}>
               <Icon name="sync" size={14} />Refresh
@@ -579,7 +597,11 @@ export default function FpaTriggersTab() {
                       {canRelease && (
                         <td>
                           <button type="button" className="btn btn-sm"
-                            disabled={releaseMutation.isPending}
+                            disabled={releaseMutation.isPending || !partId
+                              || !releaseBatch.trim()}
+                            title={!partId || !releaseBatch.trim()
+                              ? 'Select a part and enter a batch/lot first (full gate key)'
+                              : 'Run release check for the selected part / current revision / batch'}
                             onClick={() => releaseMutation.mutate(gate.machine_id)}>
                             Release check
                           </button>

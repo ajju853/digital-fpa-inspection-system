@@ -3,7 +3,7 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
 import { api } from './api';
-import { can, canAny, canBulkImport, canQrLabels, canViewContainment, canViewGauges, canViewNcr, canViewPatrol, canViewChangeover, canViewSuppliers, canViewIqc, canViewSqmReports, canViewGoldenSamples, canViewGrades, canViewIntelligence, canViewReports, canViewReviewQueue, homePath, isInspectorOnly, navGroupsFor, primaryRoleLabel } from './permissions';
+import { can, canAny, canBulkImport, canQrLabels, canViewContainment, canViewGauges, canViewNcr, canViewPatrol, canViewChangeover, canViewSuppliers, canViewIqc, canViewSqmReports, canViewGoldenSamples, canViewGrades, canViewIntelligence, canViewReports, canViewReviewQueue, homePath, isInspectorOnly, isStoreReceiverOnly, navGroupsFor, primaryRoleLabel } from './permissions';
 import { Icon, Logo, initials } from './ui';
 import CommandSearch from './CommandSearch';
 import type { User } from './types';
@@ -203,7 +203,8 @@ function Shell({ children }: { children: ReactNode }) {
   });
 
   if (!user) return <Navigate to="/login" replace />;
-  const title = TITLES.find(([p]) => location.pathname.startsWith(p));
+  const title = TITLES.filter(([p]) => location.pathname.startsWith(p))
+    .sort((a, b) => b[0].length - a[0].length)[0];
   const reviewCount = reviewQ.data?.all ?? 0;
   const reviewBadge = reviewCount;
   const unread = unreadQ.data?.unread_count ?? 0;
@@ -231,7 +232,7 @@ function Shell({ children }: { children: ReactNode }) {
             <div key={g.label} className="nav-group" role="group" aria-label={g.label}>
               <div className="nav-label">{g.label}</div>
               {g.items.map((n) => (
-                <NavLink key={n.to} to={n.to} title={n.to === '/inspections' && isInspectorOnly(user) ? 'My Inspections' : n.label}
+                <NavLink key={n.to} to={n.to} end={n.to === '/suppliers' || n.to === '/suppliers/reports'} title={n.to === '/inspections' && isInspectorOnly(user) ? 'My Inspections' : n.label}
                   className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
                   <Icon name={n.icon} size={18} />
                   <span className="nav-item-label">{n.to === '/inspections' && isInspectorOnly(user) ? 'My Inspections' : n.label}</span>
@@ -328,7 +329,8 @@ export default function App() {
     const p = location.pathname;
     const page = p.startsWith('/login') ? 'Sign in'
       : p.startsWith('/tv') ? 'Shop Floor TV'
-        : TITLES.find(([path]) => p.startsWith(path))?.[1];
+        : TITLES.filter(([path]) => p.startsWith(path))
+            .sort((a, b) => b[0].length - a[0].length)[0]?.[1];
     document.title = page ? `${page} · Digital FPA` : 'Digital FPA — Inspection Portal';
   }, [location.pathname]);
   return (
@@ -355,7 +357,7 @@ export default function App() {
         <Route path="/iqc" element={<Shell><Guard allow={(u) => canViewIqc(u)}><IncomingInspection /></Guard></Shell>} />
         <Route path="/suppliers/reports" element={<Shell><Guard allow={(u) => canViewSqmReports(u)}><SupplierReports /></Guard></Shell>} />
         <Route path="/machines" element={<Shell><Guard allow={(u) => can(u, 'machines:read') && !isInspectorOnly(u)}><Machines /></Guard></Shell>} />
-        <Route path="/parts" element={<Shell><Guard allow={(u) => can(u, 'parts:read') && !isInspectorOnly(u)}><Parts /></Guard></Shell>} />
+        <Route path="/parts" element={<Shell><Guard allow={(u) => can(u, 'parts:read') && !isInspectorOnly(u) && !isStoreReceiverOnly(u)}><Parts /></Guard></Shell>} />
         <Route path="/golden-samples" element={<Shell><Guard allow={(u) => canViewGoldenSamples(u)}><GoldenSamples /></Guard></Shell>} />
         <Route path="/templates" element={<Shell><Guard allow={(u) => can(u, 'templates:read') && !isInspectorOnly(u)}><Templates /></Guard></Shell>} />
         <Route path="/grades" element={<Shell><Guard allow={(u) => canViewGrades(u)}><Grades /></Guard></Shell>} />

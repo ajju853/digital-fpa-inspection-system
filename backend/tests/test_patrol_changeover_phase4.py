@@ -11,12 +11,13 @@ four-eyes; open clearance blocks the gate as CHANGEOVER_OPEN and
 clearing raises an FpaRequirement. Synthetic data only.
 """
 import io
+import itertools
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from tests.conftest import PNG_1PX, auth
+from tests.conftest import auth
 from tests.test_containment_quarantine_phase2 import audit_actions, fresh
 from tests.test_repeat_defect_warning_change_trigger import (
     _db, make_inspection)
@@ -377,11 +378,29 @@ def create_co(client, tokens, who, machine_id, from_part, from_rev,
                        headers=auth(tokens, who), json=body), body
 
 
-def upload_photo(client, tokens, who, record_id, kind):
+_photo_seq = itertools.count(1)
+
+
+def unique_png():
+    """Distinct proof-photo bytes per upload (sha dedupe rejects
+    identical bytes across kinds/clearances)."""
+    from PIL import Image
+    n = next(_photo_seq)
+    buf = io.BytesIO()
+    Image.new("RGB", (2, 2),
+              (n % 256, (n // 256) % 256, (n * 37) % 256)).save(
+                  buf, format="PNG")
+    return buf.getvalue()
+
+
+def upload_photo(client, tokens, who, record_id, kind, content=None,
+                 **data):
     return client.post(
         f"/api/v1/changeovers/{record_id}/photos",
-        headers=auth(tokens, who), data={"photo_kind": kind},
-        files={"file": (f"{kind.lower()}.png", io.BytesIO(PNG_1PX),
+        headers=auth(tokens, who),
+        data={"photo_kind": kind, **data},
+        files={"file": (f"{kind.lower()}.png",
+                        io.BytesIO(content or unique_png()),
                         "image/png")})
 
 

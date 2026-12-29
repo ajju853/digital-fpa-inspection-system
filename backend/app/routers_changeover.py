@@ -35,6 +35,7 @@ class ChangeoverCreate(RequestModel):
 
 class VerifyBarcode(RequestModel):
     barcode: str = Field(min_length=1, max_length=128)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class ChecksPatch(RequestModel):
@@ -44,18 +45,22 @@ class ChecksPatch(RequestModel):
     material_verified: bool | None = None
     poka_yoke_checked: bool | None = None
     checks_remarks: str | None = Field(default=None, max_length=4000)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class ClearIn(RequestModel):
     remarks: str | None = Field(default=None, max_length=4000)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class BlockIn(RequestModel):
     reason: str = Field(default="", max_length=2000)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class CancelIn(RequestModel):
     reason: str | None = Field(default=None, max_length=2000)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 def _require(db, user, permission, action, record_id=None):
@@ -108,7 +113,8 @@ def verify_barcode(record_id: uuid.UUID, body: VerifyBarcode,
                    db: Session = Depends(get_db)):
     _require(db, user, "changeover:create", "VERIFY_BARCODE",
              record_id)
-    record = svc.verify_barcode(db, user, record_id, body.barcode)
+    record = svc.verify_barcode(db, user, record_id, body.barcode,
+                                body.expected_version)
     db.commit()
     return svc.record_out(svc.get_record(db, record.id), detail=True)
 
@@ -127,6 +133,7 @@ def patch_checks(record_id: uuid.UUID, body: ChecksPatch,
              status_code=201)
 async def add_photo(record_id: uuid.UUID,
                     photo_kind: str = Form(...),
+                    expected_version: int | None = Form(default=None),
                     file: UploadFile = File(...),
                     user: models.User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
@@ -134,7 +141,8 @@ async def add_photo(record_id: uuid.UUID,
     content = await file.read()
     record = svc.add_photo(db, user, record_id,
                            photo_kind.strip().upper(),
-                           (content, file.content_type or ""))
+                           (content, file.content_type or ""),
+                           expected_version)
     db.commit()
     return svc.record_out(svc.get_record(db, record.id), detail=True)
 
@@ -144,7 +152,8 @@ def clear_changeover(record_id: uuid.UUID, body: ClearIn,
                      user: models.User = Depends(get_current_user),
                      db: Session = Depends(get_db)):
     _require(db, user, "changeover:clear", "CLEAR", record_id)
-    record = svc.clear_changeover(db, user, record_id, body.remarks)
+    record = svc.clear_changeover(db, user, record_id, body.remarks,
+                                  body.expected_version)
     db.commit()
     return svc.record_out(svc.get_record(db, record.id), detail=True)
 
@@ -154,7 +163,8 @@ def block_changeover(record_id: uuid.UUID, body: BlockIn,
                      user: models.User = Depends(get_current_user),
                      db: Session = Depends(get_db)):
     _require(db, user, "changeover:clear", "BLOCK", record_id)
-    record = svc.block_changeover(db, user, record_id, body.reason)
+    record = svc.block_changeover(db, user, record_id, body.reason,
+                                  body.expected_version)
     db.commit()
     return svc.record_out(svc.get_record(db, record.id), detail=True)
 
@@ -164,7 +174,8 @@ def unblock_changeover(record_id: uuid.UUID, body: ClearIn,
                        user: models.User = Depends(get_current_user),
                        db: Session = Depends(get_db)):
     _require(db, user, "changeover:clear", "UNBLOCK", record_id)
-    record = svc.unblock_changeover(db, user, record_id, body.remarks)
+    record = svc.unblock_changeover(db, user, record_id, body.remarks,
+                                    body.expected_version)
     db.commit()
     return svc.record_out(svc.get_record(db, record.id), detail=True)
 
@@ -176,6 +187,7 @@ def cancel_changeover(record_id: uuid.UUID, body: CancelIn,
     _require(db, user, "changeover:create", "CANCEL", record_id)
     record = svc.cancel_changeover(
         db, user, record_id, body.reason,
-        can_manage="changeover:clear" in user_permissions(user))
+        can_manage="changeover:clear" in user_permissions(user),
+        expected_version=body.expected_version)
     db.commit()
     return svc.record_out(svc.get_record(db, record.id), detail=True)

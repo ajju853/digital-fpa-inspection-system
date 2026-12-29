@@ -21,8 +21,8 @@ import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
   CapaAction, NcrRecord, QueuedCompletion, actionTypeLabel,
-  completeActionOfflineSafe, fetchMyActions, fetchOpenNcrs,
-  flushQueue, loadQueue, severityLabel,
+  completeActionOfflineSafe, completionProofError, fetchMyActions,
+  fetchOpenNcrs, flushQueue, loadQueue, severityLabel,
 } from '../src/lib/ncr';
 
 const text = (fontSize: number, lineHeight: number) => ({
@@ -69,6 +69,13 @@ export default function Ncr() {
 
   const submitDone = async () => {
     if (!target) return;
+    // CORRECTIVE: note + photo proof are mandatory (backend 422s
+    // without them) — never queue a completion that cannot sync.
+    const proofError = completionProofError(target, note, photoUri);
+    if (proofError) {
+      showAlert('Proof required', proofError);
+      return;
+    }
     setBusy(true);
     try {
       const result = await completeActionOfflineSafe(
@@ -191,24 +198,44 @@ export default function Ncr() {
             </Text>
             <Text style={{ color: C.muted, marginTop: 4,
               ...text(13, 19) }}>{target.description}</Text>
-            <Field label="Completion note" value={note}
+            {target.action_type === 'CORRECTIVE' ? (
+              <Text style={{ color: C.amberDark, marginTop: 6,
+                fontFamily: FONT.heading, fontWeight: '700',
+                ...text(13, 19) }}>
+                Corrective action: completion note and photo proof
+                are both required.
+              </Text>
+            ) : null}
+            <Field label={target.action_type === 'CORRECTIVE'
+              ? 'Completion note *' : 'Completion note'}
+              value={note}
               onChangeText={setNote} multiline
               placeholder="What was done?" />
             <Pressable accessibilityRole="button"
-              accessibilityLabel="Attach photo proof"
+              accessibilityLabel={target.action_type === 'CORRECTIVE'
+                ? 'Attach photo proof (required)'
+                : 'Attach photo proof'}
               onPress={pickPhoto}
               style={{ minHeight: 48, borderRadius: 999,
-                borderWidth: 1, borderColor: C.border,
+                borderWidth: 1,
+                borderColor: target.action_type === 'CORRECTIVE'
+                  && !photoUri ? C.amber : C.border,
                 alignItems: 'center', justifyContent: 'center',
                 flexDirection: 'row', gap: 8, marginBottom: S.md }}>
               <Icon name="camera" size={18} color={C.text} />
               <Text style={{ color: C.text, fontFamily: FONT.heading,
                 fontWeight: '700', ...text(14, 19) }}>
-                {photoUri ? 'Photo proof attached' : 'Attach photo proof'}
+                {photoUri ? 'Photo proof attached'
+                  : target.action_type === 'CORRECTIVE'
+                    ? 'Attach photo proof *'
+                    : 'Attach photo proof'}
               </Text>
             </Pressable>
             <PrimaryButton title="Mark done" icon="checkCircle"
-              loading={busy} onPress={submitDone} />
+              loading={busy}
+              disabled={!!completionProofError(
+                target, note, photoUri)}
+              onPress={submitDone} />
             <GhostButton title="Cancel" onPress={() => setTarget(null)} />
             <Text style={{ color: C.muted, marginTop: S.sm,
               ...text(12.5, 18) }}>

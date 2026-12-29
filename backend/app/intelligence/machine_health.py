@@ -68,6 +68,7 @@ def _batch_machine_stats(db: Session, machine_ids: list, start, end) -> dict:
                       models.Inspection.submitted_at >= start,
                       models.Inspection.submitted_at < end,
                       models.Inspection.status != "DRAFT",
+                      models.Inspection.inspection_kind == "FPA",
                       ~models.Inspection.id.in_(superseded))
               .group_by(models.Inspection.machine_id).all())
     for row in totals:
@@ -87,6 +88,7 @@ def _batch_machine_stats(db: Session, machine_ids: list, start, end) -> dict:
                        models.Inspection.submitted_at >= start,
                        models.Inspection.submitted_at < end,
                        models.Inspection.status != "DRAFT",
+                       models.Inspection.inspection_kind == "FPA",
                        ~models.Inspection.id.in_(superseded))
                .group_by(models.Inspection.machine_id,
                          models.InspectionCheckpoint.checkpoint_id).all())
@@ -107,6 +109,7 @@ def _batch_machine_stats(db: Session, machine_ids: list, start, end) -> dict:
                         models.Inspection.submitted_at >= start,
                         models.Inspection.submitted_at < end,
                         models.Inspection.status != "DRAFT",
+                        models.Inspection.inspection_kind == "FPA",
                         ~models.Inspection.id.in_(superseded))
                 .group_by(models.Inspection.machine_id).all())
     for row in answered:

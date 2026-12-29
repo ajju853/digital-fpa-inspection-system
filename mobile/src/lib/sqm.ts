@@ -39,14 +39,15 @@ export interface GrnResult {
   }[];
 }
 
-/** Blocked/inactive vendors cannot receive without a QM waiver —
- * the form must say so before submit, not after a 409. */
+/** Only APPROVED/CONDITIONAL vendors receive without a QM
+ * waiver (PROBATION/BLOCKED/INACTIVE cannot) — the form must
+ * say so before submit, not after a 409. */
 export function receivingBlocked(
   supplier: SupplierOption | null | undefined,
 ): boolean {
   return !!supplier
-    && (supplier.approval_status === 'BLOCKED'
-      || supplier.approval_status === 'INACTIVE');
+    && supplier.approval_status !== 'APPROVED'
+    && supplier.approval_status !== 'CONDITIONAL';
 }
 
 export function grnFormValid(form: {

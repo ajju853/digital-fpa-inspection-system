@@ -115,7 +115,6 @@ export default function Reports() {
   return (
     <>
       <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
-      <style>{':root[data-theme="daylight"] .report-generate{color:#3F6212!important;background:rgba(132,204,22,.18)!important;border-color:rgba(101,163,13,.5)!important}'}</style>
       {/* IMP-09: 10 cards never strand R9/R10. >=1240px styles.css
           gives 5x2 and <=767px 2/1-col rows divide evenly; in between
           a 6-col grid tiles 3/3/2/2 (last four cards span 3) so every
@@ -140,8 +139,7 @@ export default function Reports() {
                   {r.params.length ? `Filters: ${r.params.map((p) => PARAM_LABELS[p] ?? p).join(', ')}` : 'No filters — full report'}
                 </p>
                 <button type="button" className="btn report-generate" aria-label={`Generate ${r.code} — ${r.name}`}
-                  style={{ width: '100%', justifyContent: 'center', marginTop: 'auto', minHeight: 42, fontWeight: 750,
-                    background: 'rgba(220,255,0,.13)', color: 'var(--lime, #DCFF00)', borderColor: 'rgba(220,255,0,.35)' }}
+                  style={{ width: '100%', justifyContent: 'center', marginTop: 'auto', minHeight: 42, fontWeight: 750 }}
                   onClick={() => { setSelected(r); setParams({}); setFormat('EXCEL'); }}>
                   <Icon name="download" size={15} /> Generate
                 </button>

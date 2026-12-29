@@ -25,6 +25,22 @@ barcode_match_ok, >=2 proof photos including EMPTY_LINE + NEW_LABEL,
 four-eyes requested_by != clearer. Clearing raises/links an
 FpaRequirement (via a ProductionChangeEvent) — clearance alone never
 approves the first piece.
+
+GROUP E hardening:
+- Revision-only changeover (same part, rev A -> rev B) is clearable:
+  the new-revision label passes, the old-revision label is mixing.
+- A PART_MIXING_RISK scan invalidates a prior barcode_match_ok.
+- Barcode identity is canonicalised to ``PART|REV`` so separator
+  variants (``|`` / ``/`` / ``:``) cannot bypass duplicate checks.
+- Clearer must differ from preparer, barcode verifier and every
+  proof-photo uploader.
+- Identical proof-photo bytes (sha256) cannot serve two kinds or
+  two clearances (same record+kind re-upload dedupes idempotently).
+- BLOCKED is immutable (only unblock, or a non-requester QE/QM
+  cancel, exits it); the requester cannot cancel a blocked record.
+- Mutations accept expected_version; a stale version is a 409.
+- Create replay with the same client_event_id but a different
+  payload (or user) is a 409, never a silent return of the original.
 """
 import hashlib
 import os
@@ -67,7 +83,11 @@ def _load(db: Session, record_id) -> cm.ChangeoverClearance:
                        joinedload(cm.ChangeoverClearance.to_part),
                        joinedload(cm.ChangeoverClearance.to_part_rev),
                        joinedload(cm.ChangeoverClearance.photos))
-              .filter(cm.ChangeoverClearance.id == record_id).first())
+              .filter(cm.ChangeoverClearance.id == record_id)
+              # Same-session reloads (e.g. photo upload response)
+              # must see the just-added photo, not the identity
+              # map's stale collection.
+              .populate_existing().first())
     if record is None:
         raise ApiError(404, "NOT_FOUND", "Changeover not found")
     return record
@@ -77,16 +97,67 @@ def get_record(db: Session, record_id) -> cm.ChangeoverClearance:
     return _load(db, record_id)
 
 
+def _check_version(db, user, record, action, expected_version):
+    """Optimistic-concurrency gate: when the caller supplies
+    expected_version it must match the stored version (409)."""
+    if expected_version is None:
+        return
+    try:
+        expected = int(expected_version)
+    except (TypeError, ValueError):
+        deny(db, user, action, record.id, "version_invalid", 422,
+             "VALIDATION_ERROR", "expected_version must be an integer",
+             {"fields": {"expected_version": ["invalid"]}})
+    if expected != record.version:
+        deny(db, user, action, record.id, "version_conflict", 409,
+             "CONFLICT",
+             "Changeover changed since it was loaded; reload",
+             {"current_version": record.version})
+
+
+def _ensure_not_frozen(db, user, record, action, what):
+    """CLEARED/CANCELLED are terminal and BLOCKED is immutable:
+    no checks/barcode/photo/block edits until unblocked."""
+    if record.status in ("CLEARED", "CANCELLED", "BLOCKED"):
+        deny(db, user, action, record.id,
+             f"status:{record.status}", 409, "CONFLICT",
+             f"Changeover is {record.status}; {what} "
+             + ("are frozen until it is unblocked"
+                if record.status == "BLOCKED" else "are frozen"))
+
+
+def _canonical_barcode(value) -> str:
+    """Canonical barcode identity: separator variants of an encoded
+    PART<sep>REV label all map to ``PART|REV``."""
+    normalized = normalize_barcode(str(value or ""))
+    match = re.fullmatch(r"(.+?)[|/:](.+)", normalized)
+    if match:
+        return f"{match.group(1)}|{match.group(2)}"
+    return normalized
+
+
 def clear_blockers(record: cm.ChangeoverClearance) -> list[str]:
     blockers = [f"check:{c}" for c in record.missing_checks()]
     if not record.barcode_match_ok:
         blockers.append("barcode_match_ok")
     kinds = [p.photo_kind for p in record.photos]
-    if len(kinds) < 2:
+    # Identical bytes count once: the same sha cannot be both the
+    # empty-line and the new-label proof (legacy rows included).
+    def _sha_key(photo):
+        return photo.sha256 or f"photo:{photo.id}"
+    if len({_sha_key(p) for p in record.photos}) < 2:
         blockers.append("photos:min_2")
     for required in ("EMPTY_LINE", "NEW_LABEL"):
         if required not in kinds:
             blockers.append(f"photo:{required}")
+    if all(r in kinds for r in ("EMPTY_LINE", "NEW_LABEL")):
+        empty_shas = {_sha_key(p) for p in record.photos
+                      if p.photo_kind == "EMPTY_LINE"}
+        label_shas = {_sha_key(p) for p in record.photos
+                      if p.photo_kind == "NEW_LABEL"}
+        if not any(e != label for e in empty_shas
+                   for label in label_shas):
+            blockers.append("photos:duplicate_sha")
     return blockers
 
 
@@ -248,6 +319,29 @@ def create_changeover(db: Session, user, payload: dict):
     existing = (db.query(cm.ChangeoverClearance)
                 .filter_by(client_event_id=client_event_id).first())
     if existing is not None:
+        # Replay is idempotent only for the identical payload from
+        # the same user; reusing the id for a different changeover
+        # must never silently return the original as if recorded.
+        def _norm(value):
+            return str(value) if value else None
+        mismatched = (
+            existing.requested_by != user.id
+            or any(_norm(getattr(existing, field))
+                   != _norm(payload.get(field))
+                   for field in ("machine_id", "from_part_id",
+                                 "from_part_rev_id", "to_part_id",
+                                 "to_part_rev_id"))
+            # change_event_id may be auto-filled at clear time, so
+            # only an explicitly supplied, different id mismatches.
+            or (payload.get("change_event_id")
+                and _norm(existing.change_event_id)
+                != _norm(payload.get("change_event_id"))))
+        if mismatched:
+            deny(db, user, "CREATE", existing.id,
+                 "replay_payload_mismatch", 409, "CONFLICT",
+                 "client_event_id already used with a different "
+                 "changeover payload",
+                 {"fields": {"client_event_id": ["payload mismatch"]}})
         return _load(db, existing.id), True
     machine = _active_machine(db, user, payload.get("machine_id"))
     to_part, to_rev = _part_rev(
@@ -334,8 +428,16 @@ def _resolve_barcode(db: Session, normalized: str):
                 # mismatch is decided by the caller.
                 return candidate, revision, "encoded_label"
     # 2. Registered on an inspection -> that part + revision.
+    # Separator variants of the same label resolve identically.
+    canonical = _canonical_barcode(normalized)
+    variants = {normalized, canonical}
+    match = re.fullmatch(r"(.+?)\|(.+)", canonical)
+    if match:
+        variants |= {f"{match.group(1)}{sep}{match.group(2)}"
+                     for sep in ("|", "/", ":")}
     registered = (db.query(models.InspectionBarcode)
-                  .filter_by(normalized_value=normalized)
+                  .filter(models.InspectionBarcode.normalized_value
+                          .in_(variants))
                   .order_by(models.InspectionBarcode.created_at.desc())
                   .first())
     if registered is not None:
@@ -356,10 +458,20 @@ def _resolve_barcode(db: Session, normalized: str):
 
 
 def _barcode_reject(db, user, record, barcode, code, message):
+    if code == "PART_MIXING_RISK" and record.barcode_match_ok:
+        # Old/wrong-part stock is present on the line: a prior good
+        # scan no longer proves the setup. Invalidate it (the
+        # scanned label is retained as evidence and keeps its
+        # duplicate claim) and re-derive the status.
+        record.barcode_match_ok = False
+        record.version += 1
+        _derive_status(record)
+        db.flush()
     audit(db, user, "CHANGEOVER_BARCODE_REJECTED",
           "changeover_clearance", record.id,
           after={"clearance_number": record.clearance_number,
                  "barcode": barcode, "code": code,
+                 "barcode_match_ok": bool(record.barcode_match_ok),
                  "from_part_number": (record.from_part.part_number
                                       if record.from_part else None),
                  "to_part_number": (record.to_part.part_number
@@ -369,13 +481,13 @@ def _barcode_reject(db, user, record, barcode, code, message):
                    {"fields": {"barcode": [code]}})
 
 
-def verify_barcode(db: Session, user, record_id, barcode: str):
+def verify_barcode(db: Session, user, record_id, barcode: str,
+                   expected_version=None):
     record = _load(db, record_id)
-    if record.status in ("CLEARED", "CANCELLED"):
-        deny(db, user, "VERIFY_BARCODE", record.id,
-             f"status:{record.status}", 409, "CONFLICT",
-             f"Changeover is {record.status}; barcode cannot be "
-             "verified")
+    _ensure_not_frozen(db, user, record, "VERIFY_BARCODE",
+                       "barcode verification")
+    _check_version(db, user, record, "VERIFY_BARCODE",
+                   expected_version)
     normalized = normalize_barcode(str(barcode or ""))
     if not normalized:
         deny(db, user, "VERIFY_BARCODE", record.id, "barcode_empty",
@@ -387,12 +499,26 @@ def verify_barcode(db: Session, user, record_id, barcode: str):
                         "BARCODE_UNREGISTERED",
                         "Barcode is not registered to any known "
                         "part/revision; do not use this bin/label")
-    if record.from_part_id and part.id == record.from_part_id:
+    revision_only = bool(
+        record.from_part_id
+        and record.from_part_id == record.to_part_id)
+    if (record.from_part_id and part.id == record.from_part_id
+            and not revision_only):
         _barcode_reject(db, user, record, normalized,
                         "PART_MIXING_RISK",
                         "Scanned barcode belongs to the OLD part "
                         f"({part.part_number}); remove old stock/bins "
                         "before clearing the line")
+    if (revision_only and part.id == record.to_part_id
+            and revision is not None
+            and record.from_part_rev_id
+            and revision.id == record.from_part_rev_id):
+        # Same part, OLD revision: mixing, not a revision typo.
+        _barcode_reject(db, user, record, normalized,
+                        "PART_MIXING_RISK",
+                        "Scanned barcode belongs to the OLD revision "
+                        f"of {part.part_number}; remove old-revision "
+                        "stock/bins before clearing the line")
     if part.id != record.to_part_id:
         _barcode_reject(db, user, record, normalized,
                         "PART_MIXING_RISK",
@@ -407,22 +533,31 @@ def verify_barcode(db: Session, user, record_id, barcode: str):
                         f"({record.to_part_rev.revision_code if record.to_part_rev else '?'}); "
                         "scan the correct revision label "
                         "(PART_NUMBER|REVISION_CODE)")
-    duplicate = (db.query(cm.ChangeoverClearance)
-                 .filter(cm.ChangeoverClearance.id != record.id,
-                         cm.ChangeoverClearance.scanned_new_barcode
-                         == normalized,
-                         cm.ChangeoverClearance.barcode_match_ok
-                         .is_(True),
-                         cm.ChangeoverClearance.status.notin_(
-                             ("CANCELLED",)))
-                 .first())
+    # Canonical identity: PART/A, PART:A and PART|A are one label.
+    # A label claimed by another non-cancelled clearance (even one
+    # whose match was later invalidated by a mixing scan) cannot
+    # clear a second line.
+    canonical = _canonical_barcode(normalized)
+    if _source == "encoded_label" and revision is not None:
+        canonical = (f"{normalize_barcode(part.part_number)}|"
+                     f"{normalize_barcode(revision.revision_code)}")
+    duplicate = next(
+        (other for other in db.query(cm.ChangeoverClearance)
+         .filter(cm.ChangeoverClearance.id != record.id,
+                 cm.ChangeoverClearance.scanned_new_barcode
+                 .isnot(None),
+                 cm.ChangeoverClearance.status.notin_(
+                     ("CANCELLED",))).all()
+         if _canonical_barcode(other.scanned_new_barcode)
+         == canonical),
+        None)
     if duplicate is not None:
-        _barcode_reject(db, user, record, normalized,
+        _barcode_reject(db, user, record, canonical,
                         "BARCODE_DUPLICATE",
                         "This barcode already cleared changeover "
                         f"{duplicate.clearance_number}; a label cannot "
                         "clear a second line")
-    record.scanned_new_barcode = normalized
+    record.scanned_new_barcode = canonical
     record.barcode_match_ok = True
     record.barcode_verified_by = user.id
     record.barcode_verified_at = datetime.now(timezone.utc)
@@ -432,7 +567,7 @@ def verify_barcode(db: Session, user, record_id, barcode: str):
     audit(db, user, "CHANGEOVER_BARCODE_VERIFIED",
           "changeover_clearance", record.id,
           after={"clearance_number": record.clearance_number,
-                 "barcode": normalized,
+                 "barcode": canonical,
                  "to_part_number": part.part_number,
                  "to_revision_code": revision.revision_code})
     return _load(db, record.id)
@@ -451,10 +586,9 @@ def _derive_status(record: cm.ChangeoverClearance) -> None:
 
 def update_checks(db: Session, user, record_id, payload: dict):
     record = _load(db, record_id)
-    if record.status in ("CLEARED", "CANCELLED"):
-        deny(db, user, "CHECKS", record.id,
-             f"status:{record.status}", 409, "CONFLICT",
-             f"Changeover is {record.status}; checks are frozen")
+    _ensure_not_frozen(db, user, record, "CHECKS", "checks")
+    _check_version(db, user, record, "CHECKS",
+                   payload.get("expected_version"))
     for check in cm.MANDATORY_CHECKS:
         if payload.get(check) is not None:
             setattr(record, check, bool(payload[check]))
@@ -473,12 +607,10 @@ def update_checks(db: Session, user, record_id, payload: dict):
 
 
 def add_photo(db: Session, user, record_id, photo_kind: str,
-              photo: tuple[bytes, str]):
+              photo: tuple[bytes, str], expected_version=None):
     record = _load(db, record_id)
-    if record.status in ("CLEARED", "CANCELLED"):
-        deny(db, user, "PHOTO", record.id,
-             f"status:{record.status}", 409, "CONFLICT",
-             f"Changeover is {record.status}; photos are frozen")
+    _ensure_not_frozen(db, user, record, "PHOTO", "photos")
+    _check_version(db, user, record, "PHOTO", expected_version)
     if photo_kind not in cm.PHOTO_KINDS:
         deny(db, user, "PHOTO", record.id, "photo_kind_invalid",
              422, "VALIDATION_ERROR",
@@ -500,6 +632,39 @@ def add_photo(db: Session, user, record_id, photo_kind: str,
                        "File content is not a valid image of the "
                        "declared type",
                        {"fields": {"file": ["invalid image content"]}})
+    digest = hashlib.sha256(content).hexdigest()
+    # Sha dedupe: identical bytes cannot prove two kinds on this
+    # clearance or be reused as proof on another (non-cancelled)
+    # clearance. An exact same-record/same-kind re-upload is an
+    # idempotent retry and returns the existing proof.
+    same_proof = None
+    for existing in (db.query(cm.ChangeoverPhoto)
+                     .filter_by(sha256=digest).all()):
+        if existing.changeover_id == record.id:
+            if existing.photo_kind == photo_kind:
+                same_proof = existing
+                continue
+            deny(db, user, "PHOTO", record.id,
+                 "photo_duplicate_sha_other_kind", 409,
+                 "PHOTO_DUPLICATE",
+                 "Identical photo already uploaded as "
+                 f"{existing.photo_kind}; one photo cannot prove "
+                 "two changeover checks",
+                 {"fields": {"file": ["duplicate photo"]},
+                  "sha256": digest})
+        other = db.get(cm.ChangeoverClearance,
+                       existing.changeover_id)
+        if other is not None and other.status != "CANCELLED":
+            deny(db, user, "PHOTO", record.id,
+                 "photo_duplicate_sha_other_changeover", 409,
+                 "PHOTO_DUPLICATE",
+                 "Identical photo already used as proof on "
+                 f"changeover {other.clearance_number}; take a "
+                 "fresh proof photo",
+                 {"fields": {"file": ["duplicate photo"]},
+                  "sha256": digest})
+    if same_proof is not None:
+        return _load(db, record.id)
     key = (f"changeover/{record.id}/{photo_kind.lower()}-"
            f"{uuid.uuid4().hex}.{_EXT[declared]}")
     path = os.path.join(settings.storage_dir, key)
@@ -510,7 +675,7 @@ def add_photo(db: Session, user, record_id, photo_kind: str,
         changeover_id=record.id, photo_kind=photo_kind,
         object_key=key, content_type=declared,
         size_bytes=len(content),
-        sha256=hashlib.sha256(content).hexdigest(),
+        sha256=digest,
         uploaded_by=user.id)
     db.add(row)
     record.version += 1
@@ -579,19 +744,51 @@ def _raise_fpa_requirement(db: Session, user,
     return requirement
 
 
-def clear_changeover(db: Session, user, record_id, remarks=None):
+def clear_changeover(db: Session, user, record_id, remarks=None,
+                     expected_version=None):
     """Four-eyes sign-off. RBAC (changeover:clear) in the router."""
     record = _load(db, record_id)
     if record.status in ("CLEARED", "CANCELLED"):
         deny(db, user, "CLEAR", record.id,
              f"status:{record.status}", 409, "CONFLICT",
              f"Changeover is already {record.status}")
+    _check_version(db, user, record, "CLEAR", expected_version)
+    # Four-eyes covers everyone who prepared the proof: the
+    # requester/preparer, the barcode verifier and every proof
+    # photo uploader must all differ from the clearer.
     if record.requested_by == user.id:
         deny(db, user, "CLEAR", record.id, "four_eyes_requester",
              403, "FOUR_EYES_VIOLATION",
              "Four-eyes: the requester cannot clear their own "
              "changeover; a second QE/QM must sign off")
+    if record.barcode_verified_by == user.id:
+        deny(db, user, "CLEAR", record.id,
+             "four_eyes_barcode_verifier", 403,
+             "FOUR_EYES_VIOLATION",
+             "Four-eyes: the barcode verifier cannot clear this "
+             "changeover; a second QE/QM must sign off")
+    if any(p.uploaded_by == user.id for p in record.photos):
+        deny(db, user, "CLEAR", record.id,
+             "four_eyes_photo_uploader", 403,
+             "FOUR_EYES_VIOLATION",
+             "Four-eyes: a proof-photo uploader cannot clear this "
+             "changeover; a second QE/QM must sign off")
     blockers = clear_blockers(record)
+    # Legacy cross-clearance photo reuse (upload now rejects it).
+    proof_shas = {p.sha256 for p in record.photos if p.sha256}
+    if proof_shas and "photos:duplicate_sha" not in blockers:
+        reused = (db.query(cm.ChangeoverPhoto)
+                  .join(cm.ChangeoverClearance,
+                        cm.ChangeoverPhoto.changeover_id
+                        == cm.ChangeoverClearance.id)
+                  .filter(cm.ChangeoverPhoto.changeover_id
+                          != record.id,
+                          cm.ChangeoverPhoto.sha256.in_(proof_shas),
+                          cm.ChangeoverClearance.status
+                          != "CANCELLED")
+                  .first())
+        if reused is not None:
+            blockers.append("photos:duplicate_sha")
     if record.status == "BLOCKED":
         blockers = ["status:BLOCKED"] + blockers
     if blockers:
@@ -630,17 +827,16 @@ def clear_changeover(db: Session, user, record_id, remarks=None):
     return _load(db, record.id)
 
 
-def block_changeover(db: Session, user, record_id, reason: str):
+def block_changeover(db: Session, user, record_id, reason: str,
+                     expected_version=None):
     record = _load(db, record_id)
+    _ensure_not_frozen(db, user, record, "BLOCK", "blocking")
+    _check_version(db, user, record, "BLOCK", expected_version)
     reason = str(reason or "").strip()
     if not reason:
         deny(db, user, "BLOCK", record.id, "reason_required", 422,
              "VALIDATION_ERROR", "Block reason is required",
              {"fields": {"reason": ["required"]}})
-    if record.status in ("CLEARED", "CANCELLED"):
-        deny(db, user, "BLOCK", record.id,
-             f"status:{record.status}", 409, "CONFLICT",
-             f"Changeover is {record.status}; it cannot be blocked")
     record.status = "BLOCKED"
     record.blocked_by = user.id
     record.blocked_at = datetime.now(timezone.utc)
@@ -663,10 +859,12 @@ def block_changeover(db: Session, user, record_id, reason: str):
     return _load(db, record.id)
 
 
-def unblock_changeover(db: Session, user, record_id, remarks=None):
+def unblock_changeover(db: Session, user, record_id, remarks=None,
+                       expected_version=None):
     """QE/QM resolves a BLOCKED clearance back to its derived
     status (gates must still be met before clear)."""
     record = _load(db, record_id)
+    _check_version(db, user, record, "UNBLOCK", expected_version)
     if record.status != "BLOCKED":
         deny(db, user, "UNBLOCK", record.id,
              f"status:{record.status}", 409, "CONFLICT",
@@ -688,8 +886,17 @@ def unblock_changeover(db: Session, user, record_id, remarks=None):
 
 
 def cancel_changeover(db: Session, user, record_id, reason=None,
-                      can_manage=False):
+                      can_manage=False, expected_version=None):
     record = _load(db, record_id)
+    _check_version(db, user, record, "CANCEL", expected_version)
+    if record.status == "BLOCKED" and record.requested_by == user.id:
+        # A blocked clearance cannot be cancelled away by its
+        # requester (even a QE/QM requester); QE/QM disposition
+        # (unblock, or cancel by a non-requester manager) only.
+        deny(db, user, "CANCEL", record.id,
+             "blocked_requester_cancel", 403, "FORBIDDEN",
+             "A BLOCKED changeover cannot be cancelled by its "
+             "requester; a QE/QM must unblock or disposition it")
     if record.requested_by != user.id and not can_manage:
         deny(db, user, "CANCEL", record.id, "not_requester", 403,
              "FORBIDDEN",

@@ -38,6 +38,23 @@ export const MODE_LABELS: Record<InspectionMode, string> = {
   SKIP_LOT: 'Skip-lot',
 };
 
+/** ASL create options by authority (backend sqm_service mirrors
+ * this): an APPROVED mapping and SKIP_LOT (reduced inspection)
+ * are QM decisions (sqm:approve_vendor) only — QE mappings start
+ * PROBATION with NORMAL/TIGHTENED. Never offer an option the
+ * backend will 403. */
+export function aslInspectionModes(
+  qmApproveVendor: boolean,
+): InspectionMode[] {
+  return INSPECTION_MODES.filter(
+    (m) => qmApproveVendor || m !== 'SKIP_LOT');
+}
+export function aslStatuses(
+  qmApproveVendor: boolean,
+): AslStatus[] {
+  return qmApproveVendor ? ['PROBATION', 'APPROVED'] : ['PROBATION'];
+}
+
 /** Safety semantics: Approved green, Blocked red, Probation/
  * Conditional amber, Inactive neutral grey (never lime). */
 export function statusPillClass(status: SupplierStatus): string {
@@ -344,7 +361,8 @@ export interface Scorecard {
   approval_status: SupplierStatus;
   total_lots: number; decided_lots: number; accepted_lots: number;
   rejected_lots: number; rtv_lots: number; pending_lots: number;
-  on_hold_lots: number; inspected_qty: number; rejected_qty: number;
+  on_hold_lots: number; expired_lots: number;
+  inspected_qty: number; rejected_qty: number;
   acceptance_rate: number | null; rejection_rate: number | null;
   defect_ppm: number | null; due_scars: number; on_time_scars: number;
   on_time_scar_pct: number | null; open_scars: number;
@@ -471,8 +489,10 @@ export interface TraceabilityTree {
             unit: string };
 }
 export interface Traceability {
-  query: string; matches: number; trees: TraceabilityTree[];
-  impact: { lots: number; machines_affected: number;
+  query: string; matches: number; total: number; limit: number;
+  truncated: boolean; trees: TraceabilityTree[];
+  impact: { lots: number; total_lots: number; truncated: boolean;
+            machines_affected: number;
             fpa_inspections: number; open_holds: number;
             open_scars: number };
 }

@@ -15,14 +15,16 @@ Mutating routes check permission manually so a denied attempt is
 audit-logged (SQM_DENIED) before the 403.
 """
 import hashlib
+import math
 import os
 import re
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 
 from fastapi import (APIRouter, Depends, File, Form, Query, Response,
                      UploadFile)
-from pydantic import Field
+from pydantic import Field, field_validator
 from sqlalchemy.orm import Session
 
 from . import models
@@ -80,7 +82,8 @@ class SupplierPatch(RequestModel):
 class SupplierStatusIn(RequestModel):
     approval_status: str = Field(min_length=1, max_length=32)
     remarks: str = Field(min_length=1, max_length=2000)
-    version: int | None = None
+    # Optimistic-lock version is mandatory for a QM status decision.
+    version: int
 
 
 class MaterialIn(RequestModel):
@@ -95,12 +98,16 @@ class MaterialIn(RequestModel):
     valid_until: date | None = None
 
 
+class MaterialRestoreIn(RequestModel):
+    approval_status: str | None = Field(default=None, max_length=32)
+
+
 class GrnLineIn(RequestModel):
     part_id: uuid.UUID
     part_revision_id: uuid.UUID | None = None
     material_category: str = Field(min_length=1, max_length=32)
     supplier_batch_no: str = Field(min_length=1, max_length=128)
-    qty_received: float = Field(gt=0)
+    qty_received: Decimal = Field(gt=0)
     unit: str | None = Field(default=None, max_length=16)
     mfg_date: date | None = None
     expiry_date: date | None = None
@@ -141,7 +148,8 @@ def list_suppliers(status: str | None = Query(default=None),
                    db: Session = Depends(get_db)):
     return svc.list_suppliers(db, status=status, tier=tier,
                               category=category, search=search,
-                              page=page, page_size=page_size)
+                              page=page, page_size=page_size,
+                              user=user)
 
 
 @router.post("/suppliers", response_model=dict, status_code=201)
@@ -152,7 +160,8 @@ def create_supplier(body: SupplierIn, response: Response,
     supplier = svc.create_supplier(db, user, body.model_dump())
     db.commit()
     response.headers["Location"] = f"/api/v1/sqm/suppliers/{supplier.id}"
-    return svc.supplier_out(supplier)
+    return svc.supplier_out(
+        supplier, include_pii=svc.can_see_supplier_pii(user))
 
 
 @router.get("/suppliers/reports", response_model=dict)
@@ -193,7 +202,8 @@ def update_supplier(supplier_id: uuid.UUID, body: SupplierPatch,
     payload = body.model_dump(exclude_unset=True)
     supplier = svc.update_supplier(db, user, supplier_id, payload)
     db.commit()
-    return svc.supplier_out(supplier)
+    return svc.supplier_out(
+        supplier, include_pii=svc.can_see_supplier_pii(user))
 
 
 @router.delete("/suppliers/{supplier_id}", response_model=dict)
@@ -204,7 +214,21 @@ def delete_supplier(supplier_id: uuid.UUID,
              entity_id=supplier_id)
     supplier = svc.delete_supplier(db, user, supplier_id)
     db.commit()
-    return svc.supplier_out(supplier)
+    return svc.supplier_out(
+        supplier, include_pii=svc.can_see_supplier_pii(user))
+
+
+@router.post("/suppliers/{supplier_id}/restore", response_model=dict)
+def restore_supplier(supplier_id: uuid.UUID,
+                     user: models.User = Depends(get_current_user),
+                     db: Session = Depends(get_db)):
+    """Undo a supplier soft-delete (QM only, audited)."""
+    _require(db, user, "sqm:approve_vendor", "RESTORE_SUPPLIER",
+             entity_id=supplier_id)
+    supplier = svc.restore_supplier(db, user, supplier_id)
+    db.commit()
+    return svc.supplier_out(
+        supplier, include_pii=svc.can_see_supplier_pii(user))
 
 
 @router.post("/suppliers/{supplier_id}/status", response_model=dict)
@@ -217,7 +241,8 @@ def set_supplier_status(supplier_id: uuid.UUID,
     supplier = svc.set_supplier_status(db, user, supplier_id,
                                        body.model_dump())
     db.commit()
-    return svc.supplier_out(supplier)
+    return svc.supplier_out(
+        supplier, include_pii=svc.can_see_supplier_pii(user))
 
 
 # ---------------- ASL materials ----------------
@@ -251,6 +276,24 @@ def suspend_material(supplier_id: uuid.UUID, material_id: uuid.UUID,
     _require(db, user, "sqm:manage", "SUSPEND_MATERIAL",
              entity_type="supplier_material", entity_id=material_id)
     material = svc.suspend_material(db, user, supplier_id, material_id)
+    db.commit()
+    return svc.material_out(material)
+
+
+@router.post(
+    "/suppliers/{supplier_id}/materials/{material_id}/restore",
+    response_model=dict)
+def restore_material(supplier_id: uuid.UUID, material_id: uuid.UUID,
+                     body: MaterialRestoreIn | None = None,
+                     user: models.User = Depends(get_current_user),
+                     db: Session = Depends(get_db)):
+    """Undo an ASL soft-suspend (PROBATION default; APPROVED /
+    SKIP_LOT restore is QM-only in the service)."""
+    _require(db, user, "sqm:manage", "RESTORE_MATERIAL",
+             entity_type="supplier_material", entity_id=material_id)
+    material = svc.restore_material(
+        db, user, supplier_id, material_id,
+        body.model_dump() if body else {})
     db.commit()
     return svc.material_out(material)
 
@@ -339,6 +382,20 @@ def upload_coa(grn_id: uuid.UUID, file: UploadFile = File(...),
     digest = hashlib.sha256(content).hexdigest()
     if grn.coa_object_key and grn.coa_sha256 == digest:
         return svc.get_grn(db, grn_id)  # idempotent re-upload
+    # COA freeze: once any lot on this GRN has a decided IQC, the
+    # COA that decision relied on can never be swapped out.
+    decided = (db.query(sm.IqcInspection.id)
+               .join(sm.MaterialBatch,
+                     sm.MaterialBatch.id
+                     == sm.IqcInspection.batch_id)
+               .filter(sm.MaterialBatch.grn_id == grn.id,
+                       sm.IqcInspection.verdict != "DRAFT")
+               .first())
+    if decided is not None:
+        svc.deny(db, user, "UPLOAD_COA", "grn_receipt", grn.id,
+                 "coa_frozen_after_iqc_decided", 409, "CONFLICT",
+                 "COA is frozen: a lot on this GRN already has a "
+                 "decided IQC that relied on the attached COA")
     ext = COA_TYPES[file.content_type]
     object_key = f"sqm/grn/{grn_id}/coa-{uuid.uuid4()}.{ext}"
     with open(storage_path(object_key), "wb") as fh:
@@ -454,40 +511,40 @@ def batch_label_pdf(batch_id: uuid.UUID,
 
 class IqcIn(RequestModel):
     batch_id: uuid.UUID | None = None
-    internal_lot_code: str | None = Field(default=None, max_length=32)
+    internal_lot_code: str | None = Field(default=None, max_length=64)
     client_event_id: str | None = Field(default=None, max_length=128)
-    sample_qty: float | None = Field(default=None, ge=0)
+    sample_qty: Decimal | None = Field(default=None, ge=0)
     remarks: str | None = Field(default=None, max_length=2000)
 
 
 class IqcResultIn(RequestModel):
     check_label: str = Field(min_length=1, max_length=255)
     is_mandatory: bool = True
-    spec_min: float | None = None
-    spec_max: float | None = None
+    spec_min: Decimal | None = None
+    spec_max: Decimal | None = None
     unit: str | None = Field(default=None, max_length=32)
-    measured_value: float | None = None
+    measured_value: Decimal | None = None
     verdict: str | None = Field(default=None, max_length=8)
     remark: str | None = Field(default=None, max_length=2000)
 
 
 class IqcResultsIn(RequestModel):
     results: list[IqcResultIn] = Field(max_length=200)
-    sample_qty: float | None = Field(default=None, ge=0)
-    inspected_qty: float | None = Field(default=None, ge=0)
-    rejected_qty: float | None = Field(default=None, ge=0)
+    sample_qty: Decimal | None = Field(default=None, ge=0)
+    inspected_qty: Decimal | None = Field(default=None, ge=0)
+    rejected_qty: Decimal | None = Field(default=None, ge=0)
     remarks: str | None = Field(default=None, max_length=2000)
 
 
 class IqcSubmitIn(RequestModel):
-    sample_qty: float | None = Field(default=None, ge=0)
-    inspected_qty: float | None = Field(default=None, ge=0)
-    rejected_qty: float | None = Field(default=None, ge=0)
+    sample_qty: Decimal | None = Field(default=None, ge=0)
+    inspected_qty: Decimal | None = Field(default=None, ge=0)
+    rejected_qty: Decimal | None = Field(default=None, ge=0)
     remarks: str | None = Field(default=None, max_length=2000)
 
 
 class BatchReleaseIn(RequestModel):
-    qty: float | None = Field(default=None, gt=0)
+    qty: Decimal | None = Field(default=None, gt=0)
     remarks: str | None = Field(default=None, max_length=2000)
 
 
@@ -679,6 +736,32 @@ def _require_any(db, user, permissions, action,
 
 
 class ScorecardConfigIn(RequestModel):
+    # bool/NaN/Infinity must reach a 422, not be coerced by
+    # pydantic (True -> 1.0) or slip past range checks (NaN).
+    @field_validator(
+        "acceptance_weight", "scar_timeliness_weight",
+        "repeat_penalty_weight", "tier_a_min", "tier_b_min",
+        "tier_c_min", "min_lots", "critical_reject_count",
+        "effectiveness_clean_lots", "scar_response_days",
+        "repeat_window_days", "repeat_threshold", mode="before")
+    @classmethod
+    def _finite_not_bool(cls, value):
+        if isinstance(value, bool) or (
+                isinstance(value, float)
+                and not math.isfinite(value)) or (
+                isinstance(value, str) and value.strip().lower()
+                in ("nan", "inf", "+inf", "-inf", "infinity",
+                    "+infinity", "-infinity")):
+            raise ValueError("must be a finite number")
+        return value
+
+    @field_validator("is_demo", mode="before")
+    @classmethod
+    def _is_demo_bool(cls, value):
+        if value is not None and not isinstance(value, bool):
+            raise ValueError("is_demo must be true or false")
+        return value
+
     acceptance_weight: float | None = None
     scar_timeliness_weight: float | None = None
     repeat_penalty_weight: float | None = None
@@ -846,8 +929,11 @@ def list_scars(status: str | None = Query(default=None),
                page_size: int = Query(50, ge=1, le=200),
                user: models.User = Depends(get_current_user),
                db: Session = Depends(get_db)):
-    _require(db, user, "sqm:read", "SCAR_LIST",
-             entity_type="ncr_record")
+    # SCAR read scope: sqm:reports / sqm:scar_manage only —
+    # Store (and Inspector) sqm:read does not include supplier
+    # defect/response records.
+    _require_any(db, user, ("sqm:reports", "sqm:scar_manage"),
+                 "SCAR_LIST", entity_type="ncr_record")
     result = svc.list_scars(db, status=status, severity=severity,
                             supplier_id=supplier_id,
                             overdue=overdue, q=q, page=page,
@@ -872,8 +958,9 @@ def sweep_scars(user: models.User = Depends(get_current_user),
 def get_scar(scar_id: uuid.UUID,
              user: models.User = Depends(get_current_user),
              db: Session = Depends(get_db)):
-    _require(db, user, "sqm:read", "SCAR_READ",
-             entity_type="ncr_record", entity_id=scar_id)
+    _require_any(db, user, ("sqm:reports", "sqm:scar_manage"),
+                 "SCAR_READ", entity_type="ncr_record",
+                 entity_id=scar_id)
     return svc.scar_out(db, svc._scar_or_404(db, scar_id))
 
 

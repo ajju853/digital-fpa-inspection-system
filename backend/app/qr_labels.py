@@ -362,12 +362,14 @@ def render_hold_tag_pdf(record: dict) -> bytes:
 def render_lot_label_pdf(batch: dict) -> bytes:
     """Print-ready material lot label (A6, SQM Phase 1).
 
-    Reuses the shared QR renderer (_draw_qr). The QR payload is the
-    internal lot code deep link (/sqm/batches/{id}) plus the printed
-    MAT-YYYY-XXXX code — SQM-2 IQC scans it to open the lot. No
-    contact/PO/GST data on the sticker; supplier + part + supplier
-    batch are the traceability minimum a store label needs. A
-    PENDING_IQC lot is unmistakably amber/red-flagged DO NOT USE.
+    Reuses the shared QR renderer (_draw_qr). The QR payload is
+    the MAT-YYYY-XXXX internal lot code itself — exactly what
+    mobile IQC scanning parses (parseLotCode) to open the lot.
+    No contact/PO/GST data on the sticker; supplier + part +
+    supplier batch are the traceability minimum a store label
+    needs. Banner whitelist: green ONLY for a non-expired
+    ACCEPTED/RELEASED lot; expired is always red EXPIRED whatever
+    the IQC status, PENDING_IQC amber, everything else red.
     """
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A6, pageCompression=0)
@@ -375,17 +377,28 @@ def render_lot_label_pdf(batch: dict) -> bytes:
     c.setTitle(f"FPA Material Lot {lot}")
     page_w, page_h = A6
     iqc_status = str(batch.get("iqc_status") or "")
-    if iqc_status == "PENDING_IQC":
+    expired = bool(batch.get("expired"))
+    if not expired and batch.get("expiry_date"):
+        try:
+            expiry = datetime.fromisoformat(
+                str(batch["expiry_date"])[:10]).date()
+            expired = expiry < datetime.now(timezone.utc).date()
+        except ValueError:
+            expired = False
+    if expired or iqc_status == "EXPIRED":
+        banner, sub, rgb = ("EXPIRED", "DO NOT USE - MATERIAL EXPIRED",
+                            (0.85, 0.08, 0.08))
+    elif iqc_status == "PENDING_IQC":
         banner, sub, rgb = ("PENDING IQC", "DO NOT USE - AWAITING IQC",
                             (0.85, 0.45, 0.0))
-    elif iqc_status in ("REJECTED", "ON_HOLD", "EXPIRED"):
+    elif iqc_status in ("ACCEPTED", "RELEASED"):
         banner, sub, rgb = (f"IQC {iqc_status}",
-                            "DO NOT USE - DO NOT DISPATCH",
-                            (0.85, 0.08, 0.08))
-    else:
-        banner, sub, rgb = (f"IQC {iqc_status or 'UNKNOWN'}",
                             "Verify status in system before use",
                             (0.08, 0.35, 0.12))
+    else:
+        banner, sub, rgb = (f"IQC {iqc_status or 'UNKNOWN'}",
+                            "DO NOT USE - DO NOT DISPATCH",
+                            (0.85, 0.08, 0.08))
     c.setFillColorRGB(*rgb)
     c.rect(0, page_h - 22 * mm, page_w, 22 * mm, stroke=0, fill=1)
     c.setFillColorRGB(1, 1, 1)
@@ -418,7 +431,7 @@ def render_lot_label_pdf(batch: dict) -> bytes:
                                    page_w - 16 * mm):
             c.drawCentredString(page_w / 2, y, wrapped)
             y -= 5 * mm
-    payload = f"/sqm/batches/{batch.get('id')}"
+    payload = lot
     qr_size = 38 * mm
     _draw_qr(c, payload, (page_w - qr_size) / 2, y - qr_size - 2 * mm,
              qr_size)

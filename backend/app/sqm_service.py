@@ -1,24 +1,35 @@
 """SQM Phase 1 service: suppliers, ASL mappings, GRN, material lots.
 
 Guards (all denied attempts audit-logged BEFORE the 403/409):
-- BLOCKED / INACTIVE supplier GRN -> 409 unless the actor is QM
-  (sqm:approve_vendor) with an explicit waiver_reason (audited
+- GRN only from an APPROVED/CONDITIONAL supplier; PROBATION /
+  BLOCKED / INACTIVE -> 409 unless the actor is QM
+  (sqm:approve_vendor) with an explicit waiver_reason (>= 10 chars,
+  only accepted when a guard actually tripped; audited
   GRN_WAIVER_GRANTED). A store receiver can never self-waive.
 - Every GRN line needs an active ASL mapping (supplier+part+
   category, approval_status APPROVED/PROBATION, not past
-  valid_until); missing/suspended/expired -> 409 unless QM waiver.
+  valid_until, part revision matching the ASL revision when the
+  ASL pins one); missing/suspended/expired/mismatched -> 409
+  unless QM waiver. Creating an APPROVED ASL mapping or a
+  SKIP_LOT mode is QM-only (sqm:approve_vendor); QE creates
+  PROBATION NORMAL/TIGHTENED mappings.
 - Supplier status changes are QM-only (router permission) with
-  mandatory remarks; cached_score/quality_tier are never settable
-  through the API (scorecard-owned, SQM-3).
-- GRN creation is idempotent on client_event_id; lots start
+  mandatory remarks + required optimistic-lock version;
+  cached_score/quality_tier are never settable through the API
+  (scorecard-owned, SQM-3). Supplier PII (contact/email/phone/
+  address/GST) is only serialized for sqm:manage / sqm:reports.
+- GRN/IQC creation is idempotent on client_event_id, but a replay
+  whose payload (or actor) differs from the original is a 409,
+  never a silent return of someone else's record. Lots start
   PENDING_IQC fully quarantined (qty CHECK keeps the balance).
 """
 import csv
 import io
+import math
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import case, func, or_
@@ -91,6 +102,86 @@ def _enum(value, allowed, field, default=None):
     return text
 
 
+def _strict_decimal(value, field, *, places=3, integer_digits=11,
+                    allow_negative=False):
+    """Decimal quantity/spec validation: finite, bounded to the
+    Numeric column shape, and strict on decimal places (a 4dp GRN
+    qty is a 422, never silently rounded into Numeric(14,3)).
+    Negative values only where the caller allows them (spec /
+    measured values may legitimately be negative, quantities may
+    not). Booleans are never numbers here."""
+    if value is None or isinstance(value, bool):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"{field} must be a number",
+                       {"fields": {field: ["invalid number"]}})
+    try:
+        out = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError, AttributeError):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"{field} must be a number",
+                       {"fields": {field: ["invalid number"]}})
+    if not out.is_finite():
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"{field} must be a finite number",
+                       {"fields": {field: ["must be finite"]}})
+    if -out.as_tuple().exponent > places:
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            f"{field} allows at most {places} decimal places",
+            {"fields": {field: [f"max {places} decimal places"]}})
+    limit = Decimal(10) ** integer_digits - Decimal(1).scaleb(-places)
+    if abs(out) > limit:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"{field} is out of range",
+                       {"fields": {field: ["out of range"]}})
+    if not allow_negative and out < 0:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"{field} must be zero or greater",
+                       {"fields": {field: ["must be >= 0"]}})
+    return out
+
+
+def _dec(value, field):
+    """Non-negative quantity: Numeric(14,3) shape, strict 3dp."""
+    return _strict_decimal(value, field, places=3, integer_digits=11)
+
+
+def _spec_dec(value, field):
+    """Spec/measured value: Numeric(14,4) shape, strict 4dp,
+    negative allowed (e.g. a -0.05 mm lower limit)."""
+    return _strict_decimal(value, field, places=4, integer_digits=10,
+                           allow_negative=True)
+
+
+def _date_or_none(value, field):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value).strip())
+    except ValueError:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"{field} must be a date (YYYY-MM-DD)",
+                       {"fields": {field: ["invalid date"]}})
+
+
+SUPPLIER_PII_FIELDS = ("contact_person", "email", "phone", "address",
+                       "gst_or_tax_id")
+
+
+def can_see_supplier_pii(user) -> bool:
+    """Supplier contact/tax PII only for sqm:manage (QE/QM master
+    data) or sqm:reports (QE/QM/Admin vendor reports). Store and
+    Inspector get the operational fields only, PII keys null."""
+    if user is None:
+        return False
+    perms = user_permissions(user)
+    return "sqm:manage" in perms or "sqm:reports" in perms
+
+
 def _next_code(db, column, prefix, pattern):
     values = (db.query(column).filter(column.like(f"{prefix}%"))
               .all())
@@ -105,16 +196,19 @@ def _next_code(db, column, prefix, pattern):
 # ---------------- serialization ----------------
 
 def supplier_out(s: sm.Supplier, *, materials_count=None,
-                 open_lots=None, last_grn_at=None) -> dict:
+                 open_lots=None, last_grn_at=None,
+                 include_pii=False) -> dict:
+    # PII keys stay present (contract shape) but null unless the
+    # caller proved sqm:manage / sqm:reports (can_see_supplier_pii).
     return {
         "id": str(s.id),
         "supplier_code": s.supplier_code,
         "legal_name": s.legal_name,
-        "contact_person": s.contact_person,
-        "email": s.email,
-        "phone": s.phone,
-        "address": s.address,
-        "gst_or_tax_id": s.gst_or_tax_id,
+        "contact_person": s.contact_person if include_pii else None,
+        "email": s.email if include_pii else None,
+        "phone": s.phone if include_pii else None,
+        "address": s.address if include_pii else None,
+        "gst_or_tax_id": s.gst_or_tax_id if include_pii else None,
         "approval_status": s.approval_status,
         "quality_tier": s.quality_tier,
         # Honest No Data until SQM-3 computes a score from decided
@@ -252,7 +346,7 @@ def _supplier_or_404(db, supplier_id, *, include_deleted=False):
 
 def list_suppliers(db, *, status=None, tier=None, search=None,
                    category=None, include_deleted=False,
-                   page=1, page_size=50):
+                   page=1, page_size=50, user=None):
     query = db.query(sm.Supplier)
     if not include_deleted:
         query = query.filter(sm.Supplier.deleted_at.is_(None))
@@ -270,14 +364,18 @@ def list_suppliers(db, *, status=None, tier=None, search=None,
             sm.SupplierMaterial,
             sm.SupplierMaterial.supplier_id == sm.Supplier.id).filter(
                 sm.SupplierMaterial.material_category == cat)
+    include_pii = can_see_supplier_pii(user)
     if search:
         like = f"%{search.strip()}%"
-        query = query.filter(or_(
-            sm.Supplier.legal_name.ilike(like),
-            sm.Supplier.supplier_code.ilike(like),
-            sm.Supplier.contact_person.ilike(like),
-            sm.Supplier.email.ilike(like),
-            sm.Supplier.gst_or_tax_id.ilike(like)))
+        # No PII search oracle for Store/Inspector: searching by a
+        # contact email / GST must not confirm the value exists.
+        fields = [sm.Supplier.legal_name.ilike(like),
+                  sm.Supplier.supplier_code.ilike(like)]
+        if include_pii:
+            fields += [sm.Supplier.contact_person.ilike(like),
+                       sm.Supplier.email.ilike(like),
+                       sm.Supplier.gst_or_tax_id.ilike(like)]
+        query = query.filter(or_(*fields))
     total = query.distinct().count()
     rows = (query.distinct()
             .order_by(sm.Supplier.supplier_code)
@@ -312,7 +410,8 @@ def list_suppliers(db, *, status=None, tier=None, search=None,
         "data": [supplier_out(
             s, materials_count=materials_count.get(s.id, 0),
             open_lots=open_lots.get(s.id, 0),
-            last_grn_at=last_grn.get(s.id)) for s in rows],
+            last_grn_at=last_grn.get(s.id),
+            include_pii=include_pii) for s in rows],
         "total": total, "page": page, "page_size": page_size,
     }
 
@@ -381,7 +480,8 @@ def get_supplier(db, supplier_id, user=None):
         materials_count=sum(1 for m in materials
                             if m.approval_status != "SUSPENDED"),
         open_lots=sum(1 for b in lots
-                      if b.iqc_status == "PENDING_IQC"))
+                      if b.iqc_status == "PENDING_IQC"),
+        include_pii=can_see_supplier_pii(user))
     out["materials"] = [material_out(m) for m in materials]
     out["recent_lots"] = [batch_out(b) for b in lots]
     # SQM-3: real scorecard for sqm:reports holders (QE/QM/Admin);
@@ -410,19 +510,29 @@ def get_supplier(db, supplier_id, user=None):
     return out
 
 
-def update_supplier(db, user, supplier_id, payload):
-    _reject_forbidden(payload, "UPDATE_SUPPLIER")
-    supplier = _supplier_or_404(db, supplier_id)
+def _required_version(payload):
     version = payload.get("version")
-    if version is None:
+    if version is None or isinstance(version, bool):
         raise ApiError(422, "VALIDATION_ERROR",
                        "version is required for optimistic locking",
                        {"fields": {"version": ["required"]}})
-    if int(version) != supplier.version:
+    try:
+        return int(version)
+    except (TypeError, ValueError):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "version must be an integer",
+                       {"fields": {"version": ["invalid"]}})
+
+
+def update_supplier(db, user, supplier_id, payload):
+    _reject_forbidden(payload, "UPDATE_SUPPLIER")
+    supplier = _supplier_or_404(db, supplier_id)
+    if _required_version(payload) != supplier.version:
         deny(db, user, "UPDATE_SUPPLIER", "supplier", supplier.id,
              "stale_version", 409, "CONFLICT",
              "Supplier was changed by someone else; reload and retry",
-             {"current": supplier_out(supplier)})
+             {"current": supplier_out(
+                 supplier, include_pii=can_see_supplier_pii(user))})
     before = {f: getattr(supplier, f) for f in SUPPLIER_EDITABLE}
     for field in SUPPLIER_EDITABLE:
         if field in payload:
@@ -449,18 +559,26 @@ def set_supplier_status(db, user, supplier_id, payload):
                        {"fields": {"approval_status": ["required"]}})
     remarks = _clean(payload.get("remarks"), "remarks",
                      required=True, max_length=2000)
-    version = payload.get("version")
-    if version is not None and int(version) != supplier.version:
+    # Version is mandatory: a status decision made against a stale
+    # supplier snapshot must never land silently.
+    if _required_version(payload) != supplier.version:
         deny(db, user, "SUPPLIER_STATUS", "supplier", supplier.id,
              "stale_version", 409, "CONFLICT",
              "Supplier was changed by someone else; reload and retry",
-             {"current": supplier_out(supplier)})
+             {"current": supplier_out(
+                 supplier, include_pii=can_see_supplier_pii(user))})
     before = supplier.approval_status
     supplier.approval_status = new_status
     supplier.status_remarks = remarks
-    if new_status == "APPROVED":
+    if new_status in ("APPROVED", "CONDITIONAL"):
         supplier.approved_by = user.id
         supplier.approved_at = _now()
+    else:
+        # BLOCKED / INACTIVE / back to PROBATION: the approval
+        # marker is cleared so approved_by never claims a blocked
+        # vendor is QM-approved (history stays in the audit log).
+        supplier.approved_by = None
+        supplier.approved_at = None
     supplier.version += 1
     db.flush()
     audit(db, user, "SUPPLIER_STATUS_CHANGED", "supplier", supplier.id,
@@ -470,14 +588,53 @@ def set_supplier_status(db, user, supplier_id, payload):
 
 
 def delete_supplier(db, user, supplier_id):
-    """Soft-delete only; GRN history keeps its vendor row."""
+    """Soft-delete only; GRN history keeps its vendor row. A
+    supplier the QM has decided on (any status past fresh
+    PROBATION, or an approval marker) can only be deleted by the
+    QM (sqm:approve_vendor) — QE deleting a QM-approved vendor
+    would silently undo the QM decision. QE may delete a fresh
+    PROBATION supplier that was never approved."""
     supplier = _supplier_or_404(db, supplier_id)
+    qm_decided = (supplier.approval_status != "PROBATION"
+                  or supplier.approved_by is not None)
+    if qm_decided and "sqm:approve_vendor" not in \
+            user_permissions(user):
+        deny(db, user, "DELETE_SUPPLIER", "supplier", supplier.id,
+             "qm_approved_supplier_delete", 403, "FORBIDDEN",
+             "Only the Quality Manager can delete a supplier that "
+             "has a QM status decision "
+             f"({supplier.approval_status})")
     supplier.deleted_at = _now()
     supplier.version += 1
     db.flush()
     audit(db, user, "SUPPLIER_DELETED", "supplier", supplier.id,
           after={"supplier_code": supplier.supplier_code,
+                 "approval_status": supplier.approval_status,
                  "soft_delete": True})
+    return supplier
+
+
+def restore_supplier(db, user, supplier_id):
+    """Undo a soft-delete. QM-only (sqm:approve_vendor, checked
+    here as well as in the router): restoring a deleted vendor
+    re-enables GRN against it, a QM decision."""
+    if "sqm:approve_vendor" not in user_permissions(user):
+        deny(db, user, "RESTORE_SUPPLIER", "supplier", supplier_id,
+             "restore_requires_qm", 403, "FORBIDDEN",
+             "Only the Quality Manager can restore a deleted "
+             "supplier")
+    supplier = _supplier_or_404(db, supplier_id,
+                                include_deleted=True)
+    if supplier.deleted_at is None:
+        deny(db, user, "RESTORE_SUPPLIER", "supplier", supplier.id,
+             "supplier_not_deleted", 409, "CONFLICT",
+             "Supplier is not deleted")
+    supplier.deleted_at = None
+    supplier.version += 1
+    db.flush()
+    audit(db, user, "SUPPLIER_RESTORED", "supplier", supplier.id,
+          after={"supplier_code": supplier.supplier_code,
+                 "approval_status": supplier.approval_status})
     return supplier
 
 
@@ -532,6 +689,23 @@ def create_material(db, user, supplier_id, payload):
         raise ApiError(422, "VALIDATION_ERROR",
                        "material_category is required",
                        {"fields": {"material_category": ["required"]}})
+    inspection_mode = _enum(payload.get("inspection_mode"),
+                            sm.INSPECTION_MODES, "inspection_mode",
+                            default="NORMAL")
+    approval_status = _enum(payload.get("approval_status"),
+                            sm.ASL_STATUSES, "approval_status",
+                            default="PROBATION")
+    # ASL approval and SKIP_LOT (reduced inspection) are QM
+    # decisions: QE (sqm:manage) may only create PROBATION
+    # NORMAL/TIGHTENED mappings.
+    if (approval_status == "APPROVED"
+            or inspection_mode == "SKIP_LOT") and \
+            "sqm:approve_vendor" not in user_permissions(user):
+        deny(db, user, "CREATE_MATERIAL", "supplier", supplier.id,
+             "asl_approval_requires_qm", 403, "FORBIDDEN",
+             "Only the Quality Manager can create an APPROVED ASL "
+             "mapping or a SKIP_LOT inspection mode; QE mappings "
+             "start PROBATION with NORMAL/TIGHTENED inspection")
     template_id = payload.get("iqc_template_id")
     if template_id is not None:
         template = (db.query(models.InspectionTemplate)
@@ -540,6 +714,16 @@ def create_material(db, user, supplier_id, payload):
             raise ApiError(422, "VALIDATION_ERROR",
                            "iqc_template_id not found",
                            {"fields": {"iqc_template_id": ["not found"]}})
+        if not template.is_active:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "iqc_template_id is not an active template",
+                           {"fields": {"iqc_template_id": ["inactive"]}})
+        if template.part_id is not None and \
+                str(template.part_id) != str(part_id):
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "iqc_template_id belongs to a different part",
+                {"fields": {"iqc_template_id": ["part mismatch"]}})
     existing = (db.query(sm.SupplierMaterial)
                 .filter_by(supplier_id=supplier.id, part_id=part_id,
                            material_category=category).first())
@@ -550,9 +734,13 @@ def create_material(db, user, supplier_id, payload):
              "part and category",
              {"existing_id": str(existing.id),
               "approval_status": existing.approval_status})
-    valid_until = payload.get("valid_until")
-    if isinstance(valid_until, datetime):
-        valid_until = valid_until.date()
+    valid_until = _date_or_none(payload.get("valid_until"),
+                                "valid_until")
+    is_primary = payload.get("is_primary", False)
+    if not isinstance(is_primary, bool):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "is_primary must be a boolean",
+                       {"fields": {"is_primary": ["invalid"]}})
     material = sm.SupplierMaterial(
         supplier_id=supplier.id,
         part_id=part_id,
@@ -560,14 +748,10 @@ def create_material(db, user, supplier_id, payload):
         material_category=category,
         supplier_part_code=_clean(payload.get("supplier_part_code"),
                                   "supplier_part_code", max_length=64),
-        inspection_mode=_enum(payload.get("inspection_mode"),
-                              sm.INSPECTION_MODES, "inspection_mode",
-                              default="NORMAL"),
+        inspection_mode=inspection_mode,
         iqc_template_id=template_id,
-        is_primary=bool(payload.get("is_primary")),
-        approval_status=_enum(payload.get("approval_status"),
-                              sm.ASL_STATUSES, "approval_status",
-                              default="PROBATION"),
+        is_primary=is_primary,
+        approval_status=approval_status,
         valid_until=valid_until,
         created_by=user.id)
     db.add(material)
@@ -599,6 +783,46 @@ def suspend_material(db, user, supplier_id, material_id):
               before={"approval_status": before},
               after={"approval_status": "SUSPENDED",
                      "soft_suspend": True})
+    return material
+
+
+def restore_material(db, user, supplier_id, material_id,
+                     payload=None):
+    """Undo an ASL soft-suspend. Restores to PROBATION by default;
+    restoring straight to APPROVED, or restoring a SKIP_LOT
+    mapping at all, is a QM decision (sqm:approve_vendor)."""
+    payload = payload or {}
+    _supplier_or_404(db, supplier_id)
+    material = (db.query(sm.SupplierMaterial)
+                .options(joinedload(sm.SupplierMaterial.part),
+                         joinedload(sm.SupplierMaterial.part_revision),
+                         joinedload(sm.SupplierMaterial.supplier))
+                .filter_by(id=material_id, supplier_id=supplier_id)
+                .first())
+    if material is None:
+        raise ApiError(404, "NOT_FOUND", "ASL mapping not found")
+    if material.approval_status != "SUSPENDED":
+        deny(db, user, "RESTORE_MATERIAL", "supplier_material",
+             material.id, "asl_not_suspended", 409, "CONFLICT",
+             "ASL mapping is not suspended")
+    target = _enum(payload.get("approval_status"),
+                   ("APPROVED", "PROBATION"), "approval_status",
+                   default="PROBATION")
+    if (target == "APPROVED"
+            or material.inspection_mode == "SKIP_LOT") and \
+            "sqm:approve_vendor" not in user_permissions(user):
+        deny(db, user, "RESTORE_MATERIAL", "supplier_material",
+             material.id, "asl_restore_requires_qm", 403, "FORBIDDEN",
+             "Only the Quality Manager can restore an ASL mapping "
+             "to APPROVED or restore a SKIP_LOT mapping")
+    material.approval_status = target
+    material.version += 1
+    db.flush()
+    audit(db, user, "SUPPLIER_MATERIAL_RESTORED",
+          "supplier_material", material.id,
+          before={"approval_status": "SUSPENDED"},
+          after={"approval_status": target,
+                 "inspection_mode": material.inspection_mode})
     return material
 
 
@@ -636,6 +860,85 @@ def _asl_problem(material):
     return None
 
 
+def _grn_replay_mismatches(user, payload, grn, batches):
+    """Field names where a client_event_id replay payload differs
+    from the GRN it claims to replay. An idempotent retry resends
+    the same payload as the same receiver; anything else is a
+    collision/forgery and must 409, not return the original."""
+    mismatches = []
+    if grn.received_by != user.id:
+        mismatches.append("received_by")
+    if str(payload.get("supplier_id") or "") != str(grn.supplier_id):
+        mismatches.append("supplier_id")
+    for field, limit in (("invoice_no", 64), ("po_no", 64),
+                         ("remarks", 2000), ("waiver_reason", 2000)):
+        try:
+            value = _clean(payload.get(field), field,
+                           max_length=limit)
+        except ApiError:
+            value = object()
+        if value != getattr(grn, field):
+            mismatches.append(field)
+    received_at = payload.get("received_at")
+    if received_at is not None:
+        try:
+            parsed = (received_at if isinstance(received_at, datetime)
+                      else datetime.fromisoformat(
+                          str(received_at).replace("Z", "+00:00")))
+            if parsed.tzinfo is not None:
+                parsed = parsed.astimezone(timezone.utc).replace(
+                    tzinfo=None)
+            stored = grn.received_at
+            if stored is not None and stored.tzinfo is not None:
+                stored = stored.astimezone(timezone.utc).replace(
+                    tzinfo=None)
+            if parsed != stored:
+                mismatches.append("received_at")
+        except (ValueError, TypeError):
+            mismatches.append("received_at")
+    lines = payload.get("lines")
+    if not isinstance(lines, list) or len(lines) != len(batches):
+        mismatches.append("lines")
+        return mismatches
+    for index, (line, batch) in enumerate(zip(lines, batches)):
+        prefix = f"lines[{index}]"
+        if str(line.get("part_id") or "") != str(batch.part_id):
+            mismatches.append(f"{prefix}.part_id")
+        if str(line.get("part_revision_id") or "") != str(
+                batch.part_revision_id or ""):
+            mismatches.append(f"{prefix}.part_revision_id")
+        if str(line.get("material_category") or "").upper() != \
+                batch.material_category:
+            mismatches.append(f"{prefix}.material_category")
+        if _clean(line.get("supplier_batch_no"), "supplier_batch_no",
+                  max_length=128) != batch.supplier_batch_no:
+            mismatches.append(f"{prefix}.supplier_batch_no")
+        try:
+            qty = _strict_decimal(line.get("qty_received"),
+                                  "qty_received")
+        except ApiError:
+            qty = None
+        if qty is None or qty != Decimal(str(batch.qty_received)):
+            mismatches.append(f"{prefix}.qty_received")
+        unit = _clean(line.get("unit"), "unit", max_length=16) or "NOS"
+        if unit.upper() != (batch.unit or "NOS").upper():
+            mismatches.append(f"{prefix}.unit")
+        for field in ("mfg_date", "expiry_date"):
+            try:
+                value = _date_or_none(line.get(field), field)
+            except ApiError:
+                value = object()
+            stored = getattr(batch, field)
+            if isinstance(stored, datetime):
+                stored = stored.date()
+            if value != stored:
+                mismatches.append(f"{prefix}.{field}")
+        if _clean(line.get("storage_bin"), "storage_bin",
+                  max_length=64) != batch.storage_bin:
+            mismatches.append(f"{prefix}.storage_bin")
+    return mismatches
+
+
 def create_grn(db, user, payload):
     """Returns (grn, batches, replayed). Caller commits."""
     client_event_id = _clean(payload.get("client_event_id"),
@@ -652,6 +955,15 @@ def create_grn(db, user, payload):
                             joinedload(sm.MaterialBatch.grn))
                    .filter_by(grn_id=existing.id)
                    .order_by(sm.MaterialBatch.created_at).all())
+        mismatches = _grn_replay_mismatches(user, payload, existing,
+                                            batches)
+        if mismatches:
+            deny(db, user, "CREATE_GRN", "grn_receipt", existing.id,
+                 "grn_replay_payload_mismatch", 409, "CONFLICT",
+                 "client_event_id was already used for a different "
+                 "GRN payload; refusing to replay it",
+                 {"mismatched_fields": mismatches,
+                  "grn_number": existing.grn_number})
         return existing, batches, True
 
     supplier_id = payload.get("supplier_id")
@@ -669,15 +981,11 @@ def create_grn(db, user, payload):
     waiver_reason = _clean(payload.get("waiver_reason"),
                            "waiver_reason", max_length=2000)
     is_qm = "sqm:approve_vendor" in user_permissions(user)
-    waiver = bool(waiver_reason and is_qm)
-    if waiver_reason and not is_qm:
-        deny(db, user, "GRN_WAIVER", "supplier", supplier.id,
-             "waiver_requires_qm", 403, "FORBIDDEN",
-             "Only the Quality Manager can waive a blocked supplier "
-             "or ASL guard")
 
     problems = []
-    if supplier.approval_status in ("BLOCKED", "INACTIVE"):
+    # Only APPROVED / CONDITIONAL suppliers receive without a QM
+    # waiver — a PROBATION vendor has no QM approval yet.
+    if supplier.approval_status not in ("APPROVED", "CONDITIONAL"):
         problems.append(f"supplier_{supplier.approval_status.lower()}")
     prepared = []
     for index, line in enumerate(lines):
@@ -702,23 +1010,19 @@ def create_grn(db, user, payload):
             line.get("supplier_batch_no"),
             f"lines[{index}].supplier_batch_no", required=True,
             max_length=128)
-        qty_raw = line.get("qty_received")
-        try:
-            qty = Decimal(str(qty_raw))
-        except Exception:
-            qty = Decimal("0")
-        if qty_raw is None or qty <= 0:
+        qty = _strict_decimal(
+            line.get("qty_received"),
+            f"lines[{index}].qty_received")
+        if qty <= 0:
             raise ApiError(
                 422, "VALIDATION_ERROR",
                 "qty_received must be greater than zero",
                 {"fields": {f"lines[{index}].qty_received":
                             ["must be > 0"]}})
-        mfg = line.get("mfg_date")
-        expiry = line.get("expiry_date")
-        if isinstance(mfg, datetime):
-            mfg = mfg.date()
-        if isinstance(expiry, datetime):
-            expiry = expiry.date()
+        mfg = _date_or_none(line.get("mfg_date"),
+                            f"lines[{index}].mfg_date")
+        expiry = _date_or_none(line.get("expiry_date"),
+                               f"lines[{index}].expiry_date")
         if mfg and expiry and expiry < mfg:
             raise ApiError(
                 422, "VALIDATION_ERROR",
@@ -730,6 +1034,13 @@ def create_grn(db, user, payload):
         if problem:
             problems.append(
                 f"line[{index}]:{problem}:{category}")
+        elif material.part_revision_id is not None and str(
+                line.get("part_revision_id") or "") != str(
+                material.part_revision_id):
+            # ASL pins a part revision: receiving a different (or
+            # unstated) revision is not the approved mapping.
+            problems.append(
+                f"line[{index}]:asl_revision_mismatch:{category}")
         prepared.append({
             "part_id": part_id,
             "part_revision_id": line.get("part_revision_id"),
@@ -744,10 +1055,37 @@ def create_grn(db, user, payload):
             "material": material,
         })
 
+    # A waiver is only meaningful when a guard tripped. Recording
+    # one on a clean GRN would fabricate a QM override that never
+    # happened, so it is refused instead of stored.
+    if waiver_reason and not problems:
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            "waiver_reason supplied but no supplier/ASL guard "
+            "tripped; a waiver is only accepted when it is needed",
+            {"fields": {"waiver_reason": ["not needed"]}})
+    waiver = False
+    if problems and waiver_reason:
+        if not is_qm:
+            deny(db, user, "GRN_WAIVER", "supplier", supplier.id,
+                 "waiver_requires_qm", 403, "FORBIDDEN",
+                 "Only the Quality Manager can waive a supplier "
+                 "or ASL guard")
+        if len(waiver_reason) < 10:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "waiver_reason must explain the override "
+                "(at least 10 characters)",
+                {"fields": {"waiver_reason": ["too short"]}})
+        waiver = True
     if problems and not waiver:
-        code = ("SUPPLIER_BLOCKED"
-                if any(p.startswith("supplier_") for p in problems)
-                else "ASL_NOT_APPROVED")
+        if any(p in ("supplier_blocked", "supplier_inactive")
+               for p in problems):
+            code = "SUPPLIER_BLOCKED"
+        elif any(p.startswith("supplier_") for p in problems):
+            code = "SUPPLIER_NOT_APPROVED"
+        else:
+            code = "ASL_NOT_APPROVED"
         deny(db, user, "CREATE_GRN", "supplier", supplier.id,
              ";".join(problems), 409, code,
              "GRN blocked: " + "; ".join(problems) +
@@ -916,20 +1254,6 @@ def get_batch(db, batch_id):
 
 # ---------------- SQM Phase 2: IQC + release ----------------
 
-def _dec(value, field):
-    try:
-        out = Decimal(str(value))
-    except Exception:
-        raise ApiError(422, "VALIDATION_ERROR",
-                       f"{field} must be a number",
-                       {"fields": {field: ["invalid number"]}})
-    if not out.is_finite() or out < 0:
-        raise ApiError(422, "VALIDATION_ERROR",
-                       f"{field} must be zero or greater",
-                       {"fields": {field: ["must be >= 0"]}})
-    return out
-
-
 def mode_for_batch(batch) -> str:
     """ASL inspection mode for the lot. A waiver lot with no ASL
     mapping gets the strictest mode (TIGHTENED), never SKIP_LOT."""
@@ -959,9 +1283,13 @@ def _batch_loaded(db, batch_id=None, lot_code=None):
     if batch_id:
         query = query.filter(sm.MaterialBatch.id == batch_id)
     elif lot_code:
+        # Accept the raw MAT-YYYY-XXXX code or any scanned payload
+        # containing it (the printed lot QR encodes the MAT code).
+        match = re.search(r"MAT-\d{4}-\d{4,}",
+                          str(lot_code).upper())
+        code = match.group(0) if match else str(lot_code).strip().upper()
         query = query.filter(
-            func.upper(sm.MaterialBatch.internal_lot_code)
-            == str(lot_code).strip().upper())
+            func.upper(sm.MaterialBatch.internal_lot_code) == code)
     else:
         return None
     return query.first()
@@ -1014,8 +1342,11 @@ def iqc_out(iqc: sm.IqcInspection, *, detail=True) -> dict:
         "grn_id": str(batch.grn_id) if batch else None,
         "grn_number": (batch.grn.grn_number
                        if batch and batch.grn else None),
-        "coa_present": bool(batch and batch.grn
-                            and batch.grn.coa_object_key),
+        # GRN COA or an IQC COA photo both count (same rule the
+        # verdict uses in _coa_present).
+        "coa_present": bool(
+            (batch and batch.grn and batch.grn.coa_object_key)
+            or any(p.kind == "COA" for p in (iqc.photos or []))),
         "supplier_id": str(iqc.supplier_id),
         "supplier_code": (iqc.supplier.supplier_code
                           if iqc.supplier else None),
@@ -1090,7 +1421,41 @@ def create_iqc(db, user, payload):
         existing = (db.query(sm.IqcInspection)
                     .filter_by(client_event_id=client_event_id).first())
         if existing is not None:
-            return _iqc_or_404(db, existing.id), True
+            # Replay is only a replay for the same inspector, same
+            # lot, same sample. Segregation is checked BEFORE the
+            # record is returned — the GRN receiver must never
+            # obtain/continue the IQC through a replayed event id.
+            loaded = _iqc_or_404(db, existing.id)
+            _segregation_check(db, user, loaded.batch, "CREATE_IQC",
+                               entity_id=loaded.id)
+            requested = _batch_loaded(
+                db, batch_id=payload.get("batch_id"),
+                lot_code=payload.get("internal_lot_code"))
+            if requested is not None and requested.id != loaded.batch_id:
+                deny(db, user, "CREATE_IQC", "iqc_inspection",
+                     loaded.id, "iqc_replay_batch_mismatch", 409,
+                     "CONFLICT",
+                     "client_event_id was already used for a "
+                     "different material lot",
+                     {"iqc_number": loaded.iqc_number,
+                      "internal_lot_code":
+                          loaded.batch.internal_lot_code})
+            if loaded.inspector_id != user.id:
+                deny(db, user, "CREATE_IQC", "iqc_inspection",
+                     loaded.id, "iqc_replay_other_inspector", 403,
+                     "FORBIDDEN",
+                     "client_event_id belongs to another "
+                     "inspector's IQC")
+            if payload.get("sample_qty") is not None and _dec(
+                    payload["sample_qty"], "sample_qty") != Decimal(
+                    str(loaded.sample_qty)):
+                deny(db, user, "CREATE_IQC", "iqc_inspection",
+                     loaded.id, "iqc_replay_payload_mismatch", 409,
+                     "CONFLICT",
+                     "client_event_id replay sample_qty differs "
+                     "from the original IQC",
+                     {"iqc_number": loaded.iqc_number})
+            return loaded, True
     batch = _batch_loaded(db, batch_id=payload.get("batch_id"),
                           lot_code=payload.get("internal_lot_code"))
     if batch is None:
@@ -1099,17 +1464,21 @@ def create_iqc(db, user, payload):
                        "internal_lot_code)",
                        {"fields": {"batch_id": ["not found"]}})
     _segregation_check(db, user, batch, "CREATE_IQC")
-    if batch.iqc_status != "PENDING_IQC":
-        deny(db, user, "CREATE_IQC", "material_batch", batch.id,
-             f"batch_status_{batch.iqc_status.lower()}", 409,
-             "CONFLICT",
-             f"Lot {batch.internal_lot_code} is {batch.iqc_status}; "
-             "IQC can only start on a PENDING_IQC lot",
-             {"iqc_status": batch.iqc_status})
     draft = (db.query(sm.IqcInspection)
              .filter_by(batch_id=batch.id, verdict="DRAFT").first())
     if draft is not None:
         if draft.inspector_id == user.id:
+            if payload.get("sample_qty") is not None and _dec(
+                    payload["sample_qty"], "sample_qty") != Decimal(
+                    str(draft.sample_qty)):
+                deny(db, user, "CREATE_IQC", "iqc_inspection",
+                     draft.id, "iqc_draft_payload_mismatch", 409,
+                     "CONFLICT",
+                     "An IQC draft already exists for this lot "
+                     "with a different sample_qty; continue that "
+                     "draft instead of starting over",
+                     {"existing_iqc_id": str(draft.id),
+                      "iqc_number": draft.iqc_number})
             return _iqc_or_404(db, draft.id), True
         deny(db, user, "CREATE_IQC", "material_batch", batch.id,
              "iqc_draft_exists", 409, "CONFLICT",
@@ -1117,7 +1486,28 @@ def create_iqc(db, user, payload):
              "for this lot",
              {"existing_iqc_id": str(draft.id),
               "iqc_number": draft.iqc_number})
-    sample = _dec(payload.get("sample_qty") or 0, "sample_qty")
+    # ON_HOLD lots get a re-IQC path: a NEW inspection supersedes
+    # the held decision (the held IQC + its quarantine stay as
+    # history; the open quarantine still blocks release until a
+    # four-eyes disposition). ACCEPTED/REJECTED/RELEASED lots are
+    # terminal for IQC.
+    supersedes = None
+    if batch.iqc_status == "ON_HOLD":
+        supersedes = (db.query(sm.IqcInspection)
+                      .filter_by(batch_id=batch.id, verdict="ON_HOLD")
+                      .order_by(sm.IqcInspection.created_at.desc())
+                      .first())
+    elif batch.iqc_status != "PENDING_IQC":
+        deny(db, user, "CREATE_IQC", "material_batch", batch.id,
+             f"batch_status_{batch.iqc_status.lower()}", 409,
+             "CONFLICT",
+             f"Lot {batch.internal_lot_code} is {batch.iqc_status}; "
+             "IQC can only start on a PENDING_IQC or ON_HOLD "
+             "(re-IQC) lot",
+             {"iqc_status": batch.iqc_status})
+    sample = _dec(payload.get("sample_qty")
+                  if payload.get("sample_qty") is not None else 0,
+                  "sample_qty")
     if sample > Decimal(str(batch.qty_received)):
         raise ApiError(422, "VALIDATION_ERROR",
                        "sample_qty cannot exceed qty_received",
@@ -1136,12 +1526,21 @@ def create_iqc(db, user, payload):
         remarks=_clean(payload.get("remarks"), "remarks",
                        max_length=2000))
     db.add(iqc)
+    if supersedes is not None:
+        # Back to PENDING_IQC while the re-inspection runs: the
+        # lot is undecided again and release stays blocked.
+        batch.iqc_status = "PENDING_IQC"
+        batch.version += 1
     db.flush()
     audit(db, user, "IQC_CREATED", "iqc_inspection", iqc.id,
           after={"iqc_number": iqc.iqc_number,
                  "internal_lot_code": batch.internal_lot_code,
                  "inspection_mode": iqc.inspection_mode,
-                 "sample_qty": float(sample)})
+                 "sample_qty": float(sample),
+                 "supersedes_iqc_id": (str(supersedes.id)
+                                       if supersedes else None),
+                 "supersedes_iqc_number": (supersedes.iqc_number
+                                           if supersedes else None)})
     return _iqc_or_404(db, iqc.id), False
 
 
@@ -1172,6 +1571,94 @@ def _forced_verdict(spec_min, spec_max, measured, verdict):
     return verdict, False
 
 
+def _template_mandatory_checks(db, batch):
+    """Mandatory floor from the ASL IQC template: enabled +
+    required checkpoints of the latest PUBLISHED template version
+    (latest version at all if none published — fail closed, a
+    draft template's mandatory checks still floor the IQC)."""
+    material = getattr(batch, "supplier_material", None)
+    template_id = getattr(material, "iqc_template_id", None)
+    if not template_id:
+        return []
+    versions = (db.query(models.InspectionTemplateVersion)
+                .options(joinedload(
+                    models.InspectionTemplateVersion
+                    .checkpoint_versions))
+                .filter_by(template_id=template_id)
+                .order_by(
+                    models.InspectionTemplateVersion
+                    .version_number.desc()).all())
+    if not versions:
+        return []
+    chosen = next((v for v in versions if v.status == "PUBLISHED"),
+                  versions[0])
+    checks = []
+    for cv in chosen.checkpoint_versions:
+        if cv.is_enabled and cv.is_required:
+            checks.append({
+                "label": cv.label,
+                "result_type": cv.result_type,
+                "spec_min": (Decimal(str(cv.numeric_min))
+                             if cv.numeric_min is not None else None),
+                "spec_max": (Decimal(str(cv.numeric_max))
+                             if cv.numeric_max is not None else None),
+                "unit": cv.unit,
+            })
+    return checks
+
+
+def _norm_label(label):
+    return " ".join(str(label or "").split()).casefold()
+
+
+def _template_floor_problems(db, iqc, rows, *, require_present):
+    """rows: dicts with check_label/is_mandatory/spec_min/spec_max/
+    unit/measured_value. Returns problem strings: a mandatory
+    template check omitted (submit only), downgraded to optional,
+    given looser spec bounds than the template, or a numeric
+    mandatory check without a measured value."""
+    problems = []
+    by_label = {_norm_label(r["check_label"]): r for r in rows}
+    for check in _template_mandatory_checks(db, iqc.batch):
+        row = by_label.get(_norm_label(check["label"]))
+        if row is None:
+            if require_present:
+                problems.append(
+                    f"missing mandatory template check: "
+                    f"{check['label']}")
+            continue
+        if not row["is_mandatory"]:
+            problems.append(
+                f"mandatory template check downgraded to "
+                f"optional: {check['label']}")
+        if check["spec_min"] is not None and (
+                row["spec_min"] is None
+                or row["spec_min"] < check["spec_min"]):
+            problems.append(
+                f"spec_min loosened below template for: "
+                f"{check['label']}")
+        if check["spec_max"] is not None and (
+                row["spec_max"] is None
+                or row["spec_max"] > check["spec_max"]):
+            problems.append(
+                f"spec_max loosened above template for: "
+                f"{check['label']}")
+        if check["unit"] and row["unit"] and \
+                str(row["unit"]).casefold() != \
+                str(check["unit"]).casefold():
+            problems.append(
+                f"unit differs from template for: {check['label']}")
+        numeric = (check["result_type"] == "NUMERIC"
+                   or check["spec_min"] is not None
+                   or check["spec_max"] is not None)
+        if numeric and row["measured_value"] is None and \
+                require_present:
+            problems.append(
+                f"numeric mandatory check has no measured "
+                f"value: {check['label']}")
+    return problems
+
+
 def put_iqc_results(db, user, iqc_id, payload):
     iqc = assert_can_edit_iqc(db, user, iqc_id, "IQC_RESULTS")
     rows = payload.get("results")
@@ -1184,29 +1671,28 @@ def put_iqc_results(db, user, iqc_id, payload):
                        "too many result rows (max 200)",
                        {"fields": {"results": ["too many"]}})
     prepared = []
+    seen_labels = set()
     for index, row in enumerate(rows):
         label = _clean(row.get("check_label"),
                        f"results[{index}].check_label",
                        required=True, max_length=255)
-        spec_min = (_dec(row["spec_min"], "spec_min")
+        if _norm_label(label) in seen_labels:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                f"duplicate check_label: {label}",
+                {"fields": {f"results[{index}].check_label":
+                            ["duplicate"]}})
+        seen_labels.add(_norm_label(label))
+        # Spec/measured: finite, bounded, strict 4dp, negative
+        # bounds allowed (e.g. -0.05 mm).
+        spec_min = (_spec_dec(row["spec_min"],
+                              f"results[{index}].spec_min")
                     if row.get("spec_min") is not None else None)
-        spec_max = (_dec(row["spec_max"], "spec_max")
+        spec_max = (_spec_dec(row["spec_max"],
+                              f"results[{index}].spec_max")
                     if row.get("spec_max") is not None else None)
-        # spec bounds may legitimately be negative (e.g. -0.05 mm)
-        for key in ("spec_min", "spec_max", "measured_value"):
-            if row.get(key) is not None:
-                try:
-                    val = Decimal(str(row[key]))
-                except Exception:
-                    raise ApiError(
-                        422, "VALIDATION_ERROR",
-                        f"{key} must be a number",
-                        {"fields": {key: ["invalid number"]}})
-                if key == "spec_min":
-                    spec_min = val
-                elif key == "spec_max":
-                    spec_max = val
-        measured = (Decimal(str(row["measured_value"]))
+        measured = (_spec_dec(row["measured_value"],
+                              f"results[{index}].measured_value")
                     if row.get("measured_value") is not None else None)
         if (spec_min is not None and spec_max is not None
                 and spec_min > spec_max):
@@ -1215,17 +1701,50 @@ def put_iqc_results(db, user, iqc_id, payload):
                            {"fields": {"spec_min": ["above spec_max"]}})
         verdict = _enum(row.get("verdict"), sm.IQC_RESULT_VERDICTS,
                         f"results[{index}].verdict", default="NA")
+        if (spec_min is not None or spec_max is not None) and \
+                measured is None and verdict in ("OK", "NG"):
+            # A numeric check decided without a measurement is a
+            # fabricated verdict.
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "measured_value is required for a numeric check "
+                f"decided {verdict}: {label}",
+                {"fields": {f"results[{index}].measured_value":
+                            ["required for numeric check"]}})
+        is_mandatory = row.get("is_mandatory", True)
+        if not isinstance(is_mandatory, bool):
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "is_mandatory must be a boolean",
+                {"fields": {f"results[{index}].is_mandatory":
+                            ["invalid"]}})
         verdict, forced = _forced_verdict(spec_min, spec_max,
                                           measured, verdict)
         prepared.append(sm.IqcResult(
             iqc_id=iqc.id, check_label=label,
-            is_mandatory=bool(row.get("is_mandatory", True)),
+            is_mandatory=is_mandatory,
             spec_min=spec_min, spec_max=spec_max,
             unit=_clean(row.get("unit"), "unit", max_length=32),
             measured_value=measured, verdict=verdict,
             remark=_clean(row.get("remark"), "remark",
                           max_length=2000),
             sort_order=index))
+    # Draft saves may omit template checks (work in progress), but
+    # a present mandatory template check can never be downgraded
+    # or given looser bounds. Omission is blocked at submit.
+    floor = _template_floor_problems(
+        db, iqc,
+        [{"check_label": r.check_label,
+          "is_mandatory": r.is_mandatory,
+          "spec_min": r.spec_min, "spec_max": r.spec_max,
+          "unit": r.unit, "measured_value": r.measured_value}
+         for r in prepared],
+        require_present=False)
+    if floor:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "IQC template mandatory floor: "
+                       + "; ".join(floor),
+                       {"fields": {"results": floor}})
     for old in list(iqc.results):
         db.delete(old)
     db.flush()
@@ -1250,16 +1769,27 @@ def put_iqc_results(db, user, iqc_id, payload):
 
 
 def _validate_iqc_qtys(iqc):
+    # Re-validate stored quantities through the strict Decimal
+    # gate too (finite / bounded / 3dp), whatever path set them.
+    for field in ("sample_qty", "inspected_qty", "rejected_qty"):
+        _dec(getattr(iqc, field), field)
     if Decimal(str(iqc.rejected_qty)) > Decimal(str(iqc.inspected_qty)):
         raise ApiError(422, "VALIDATION_ERROR",
                        "rejected_qty cannot exceed inspected_qty",
                        {"fields": {"rejected_qty": ["exceeds inspected"]}})
     batch = iqc.batch
-    if batch is not None and Decimal(str(iqc.inspected_qty)) > Decimal(
-            str(batch.qty_received)):
-        raise ApiError(422, "VALIDATION_ERROR",
-                       "inspected_qty cannot exceed lot qty_received",
-                       {"fields": {"inspected_qty": ["exceeds lot qty"]}})
+    if batch is not None:
+        lot_qty = Decimal(str(batch.qty_received))
+        if Decimal(str(iqc.sample_qty)) > lot_qty:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "sample_qty cannot exceed lot qty_received",
+                           {"fields": {"sample_qty": ["exceeds lot qty"]}})
+        if Decimal(str(iqc.inspected_qty)) > lot_qty:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "inspected_qty cannot exceed lot "
+                           "qty_received",
+                           {"fields": {"inspected_qty":
+                                       ["exceeds lot qty"]}})
 
 
 def add_iqc_photo(db, user, iqc, kind, object_key, file_name,
@@ -1285,11 +1815,32 @@ def _coa_present(iqc) -> bool:
     return any(p.kind == "COA" for p in iqc.photos)
 
 
+def _supplier_accept_block(batch, supplier):
+    """Supplier status that blocks IQC-accept / release, or None.
+    A supplier blocked (or dropped to PROBATION/INACTIVE) after
+    GRN must not have its lot accepted/released — unless this
+    very GRN was received under a QM waiver, which already
+    decided that receipt explicitly."""
+    if supplier is None:
+        return None
+    if supplier.approval_status in ("APPROVED", "CONDITIONAL"):
+        return None
+    grn = getattr(batch, "grn", None) if batch is not None else None
+    if grn is not None and grn.waiver_by and grn.waiver_reason:
+        return None
+    return supplier.approval_status
+
+
 def compute_iqc_verdict(iqc):
     """Returns (verdict, reasons[]). Rules (documented, no invented
     AQL acceptance numbers — any rejected sample qty rejects):
     - expired lot -> REJECTED
     - rejected_qty > 0 or mandatory NG -> REJECTED
+    - supplier not APPROVED/CONDITIONAL at decision time (and no
+      QM waiver on this GRN) -> ON_HOLD, never ACCEPTED
+    - results present but not one OK check (e.g. a single NA)
+      -> ON_HOLD; acceptance needs positive evidence
+    - numeric mandatory check without measured value -> ON_HOLD
     - TIGHTENED: any NG -> REJECTED; COA + evidence photo
       mandatory, missing -> ON_HOLD; NA anywhere -> ON_HOLD
     - NORMAL: non-mandatory NG / mandatory NA -> ON_HOLD
@@ -1315,6 +1866,15 @@ def compute_iqc_verdict(iqc):
             f"{float(iqc.rejected_qty):g} of "
             f"{float(iqc.inspected_qty):g} inspected rejected",
             "REJECT")
+    blocked_status = _supplier_accept_block(
+        batch, getattr(iqc, "supplier", None)
+        or (batch.supplier if batch is not None else None))
+    if blocked_status:
+        add("SUPPLIER_NOT_APPROVED",
+            f"Supplier is {blocked_status}; lot cannot be "
+            "accepted until the Quality Manager approves the "
+            "supplier (or waives this GRN)", "HOLD")
+    ok_count = 0
     for r in results:
         verdict, forced = _forced_verdict(
             Decimal(str(r.spec_min)) if r.spec_min is not None else None,
@@ -1322,6 +1882,14 @@ def compute_iqc_verdict(iqc):
             Decimal(str(r.measured_value))
             if r.measured_value is not None else None,
             r.verdict)
+        if verdict == "OK":
+            ok_count += 1
+        if r.is_mandatory and (r.spec_min is not None
+                               or r.spec_max is not None) and \
+                r.measured_value is None:
+            add("MEASURED_VALUE_MISSING",
+                f"Numeric mandatory check has no measured "
+                f"value: {r.check_label}", "HOLD")
         if verdict == "NG":
             if r.is_mandatory or mode == "TIGHTENED":
                 add("MANDATORY_CHECK_NG" if r.is_mandatory
@@ -1346,6 +1914,10 @@ def compute_iqc_verdict(iqc):
         add("PHOTO_MISSING",
             "Evidence photo (packaging/label/sample) is mandatory "
             "in TIGHTENED mode", "HOLD")
+    if results and ok_count == 0:
+        add("NO_OK_CHECKS",
+            "No check was recorded OK; a lot cannot be accepted "
+            "on NA/NG evidence alone", "HOLD")
     if any(r["severity"] == "REJECT" for r in reasons):
         return "REJECTED", reasons
     if any(r["severity"] == "HOLD" for r in reasons):
@@ -1457,6 +2029,28 @@ def submit_iqc(db, user, iqc_id, payload=None):
              "Only the IQC inspector who started this inspection "
              "can submit it")
     if iqc.verdict != "DRAFT":
+        # Decided replay only for the identical payload; different
+        # quantities/remarks are a mismatch, not a silent replay
+        # of a decision made on other numbers.
+        mismatches = []
+        for field in ("sample_qty", "inspected_qty",
+                      "rejected_qty"):
+            if payload.get(field) is not None and _dec(
+                    payload[field], field) != Decimal(
+                    str(getattr(iqc, field))):
+                mismatches.append(field)
+        if payload.get("remarks") is not None and _clean(
+                payload["remarks"], "remarks",
+                max_length=2000) != iqc.remarks:
+            mismatches.append("remarks")
+        if mismatches:
+            deny(db, user, "IQC_SUBMIT", "iqc_inspection", iqc.id,
+                 "iqc_submit_replay_mismatch", 409, "CONFLICT",
+                 f"{iqc.iqc_number} is already {iqc.verdict} and "
+                 "the replay payload differs from the decided "
+                 "inspection",
+                 {"verdict": iqc.verdict,
+                  "mismatched_fields": mismatches})
         return iqc, True
     for field in ("sample_qty", "inspected_qty", "rejected_qty"):
         if payload.get(field) is not None:
@@ -1472,18 +2066,50 @@ def submit_iqc(db, user, iqc_id, payload=None):
                            "At least one checklist result is "
                            f"required in {mode} mode",
                            {"fields": {"results": ["required"]}})
+        if not any(r.is_mandatory for r in iqc.results):
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "At least one mandatory checklist result is "
+                f"required in {mode} mode",
+                {"fields": {"results": ["mandatory check required"]}})
+        if Decimal(str(iqc.sample_qty)) <= 0:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "sample_qty must be greater than zero "
+                           f"in {mode} mode",
+                           {"fields": {"sample_qty": ["must be > 0"]}})
         if Decimal(str(iqc.inspected_qty)) <= 0:
             raise ApiError(422, "VALIDATION_ERROR",
                            "inspected_qty must be greater than zero "
                            f"in {mode} mode",
                            {"fields": {"inspected_qty": ["must be > 0"]}})
-    if mode == "TIGHTENED" and Decimal(str(iqc.sample_qty)) > 0 \
-            and Decimal(str(iqc.inspected_qty)) < Decimal(
-                str(iqc.sample_qty)):
+    if mode == "TIGHTENED" and Decimal(str(iqc.inspected_qty)) < \
+            Decimal(str(iqc.sample_qty)):
         raise ApiError(422, "VALIDATION_ERROR",
                        "TIGHTENED mode: inspected_qty must cover "
                        "the full sample_qty",
                        {"fields": {"inspected_qty": ["below sample"]}})
+    # Template mandatory floor at the decision point: omitted /
+    # downgraded / loosened mandatory checks and numeric
+    # mandatory checks without a measurement cannot be submitted.
+    floor = _template_floor_problems(
+        db, iqc,
+        [{"check_label": r.check_label,
+          "is_mandatory": bool(r.is_mandatory),
+          "spec_min": (Decimal(str(r.spec_min))
+                       if r.spec_min is not None else None),
+          "spec_max": (Decimal(str(r.spec_max))
+                       if r.spec_max is not None else None),
+          "unit": r.unit,
+          "measured_value": (Decimal(str(r.measured_value))
+                             if r.measured_value is not None
+                             else None)}
+         for r in iqc.results],
+        require_present=True)
+    if floor:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "IQC template mandatory floor: "
+                       + "; ".join(floor),
+                       {"fields": {"results": floor}})
     verdict, reasons = compute_iqc_verdict(iqc)
     batch = iqc.batch
     iqc.verdict = verdict
@@ -1552,6 +2178,20 @@ def list_iqc(db, *, verdict=None, batch_id=None, supplier_id=None,
             "total": total, "page": page, "page_size": page_size}
 
 
+def _open_quarantine_for_batch(db, batch_id):
+    """Open containment hold linked to this lot, if any. A lot
+    re-accepted on re-IQC still has its ON_HOLD quarantine open;
+    release/production use stays blocked until that hold gets a
+    four-eyes disposition."""
+    from . import containment_models as cm
+    return (db.query(cm.QuarantineRecord)
+            .filter(cm.QuarantineRecord.material_batch_id == batch_id,
+                    cm.QuarantineRecord.status.in_(
+                        cm.OPEN_QUARANTINE_STATUSES))
+            .order_by(cm.QuarantineRecord.created_at.desc())
+            .first())
+
+
 def release_batch(db, user, batch_id, payload=None):
     """Issue an ACCEPTED lot to production: quarantined -> available.
     409 (audited BATCH_RELEASE_DENIED) for any non-ACCEPTED or
@@ -1580,6 +2220,28 @@ def release_batch(db, user, batch_id, payload=None):
              f"{batch.iqc_status}; only an IQC ACCEPTED lot can be "
              "released to production",
              {"iqc_status": batch.iqc_status},
+             audit_action="BATCH_RELEASE_DENIED")
+    blocked_status = _supplier_accept_block(batch, batch.supplier)
+    if blocked_status:
+        deny(db, user, "BATCH_RELEASE", "material_batch", batch.id,
+             f"supplier_{blocked_status.lower()}", 409,
+             "SUPPLIER_NOT_APPROVED",
+             f"Supplier is {blocked_status}; lot "
+             f"{batch.internal_lot_code} cannot be released until "
+             "the Quality Manager approves the supplier",
+             {"iqc_status": batch.iqc_status,
+              "supplier_status": blocked_status},
+             audit_action="BATCH_RELEASE_DENIED")
+    hold = _open_quarantine_for_batch(db, batch.id)
+    if hold is not None:
+        deny(db, user, "BATCH_RELEASE", "material_batch", batch.id,
+             "open_quarantine_hold", 409, "QUARANTINE_HOLD_OPEN",
+             f"Lot {batch.internal_lot_code} has an open "
+             f"quarantine hold ({hold.hold_tag_no}); release needs "
+             "its four-eyes disposition first",
+             {"iqc_status": batch.iqc_status,
+              "hold_tag_no": hold.hold_tag_no,
+              "quarantine_id": str(hold.id)},
              audit_action="BATCH_RELEASE_DENIED")
     quarantined = Decimal(str(batch.qty_quarantined))
     qty = (_dec(payload["qty"], "qty")
@@ -1643,6 +2305,27 @@ def raw_material_reasons(db, material_batch_id, part_id=None):
             "material_batch_id": str(batch.id),
             "internal_lot_code": batch.internal_lot_code,
             "iqc_status": batch.iqc_status})
+    blocked_status = _supplier_accept_block(batch, batch.supplier)
+    if blocked_status:
+        reasons.append({
+            "code": "SUPPLIER_NOT_APPROVED",
+            "message": f"Supplier is {blocked_status}; lot "
+                       f"{batch.internal_lot_code} may not go to "
+                       "production until the Quality Manager "
+                       "approves the supplier",
+            "material_batch_id": str(batch.id),
+            "internal_lot_code": batch.internal_lot_code,
+            "supplier_status": blocked_status})
+    hold = _open_quarantine_for_batch(db, batch.id)
+    if hold is not None:
+        reasons.append({
+            "code": "QUARANTINE_HOLD_OPEN",
+            "message": f"Lot {batch.internal_lot_code} has an "
+                       f"open quarantine hold ({hold.hold_tag_no})",
+            "material_batch_id": str(batch.id),
+            "internal_lot_code": batch.internal_lot_code,
+            "hold_tag_no": hold.hold_tag_no,
+            "quarantine_id": str(hold.id)})
     return batch, reasons
 
 
@@ -1702,11 +2385,37 @@ def _aware(value):
             value.replace(tzinfo=timezone.utc))
 
 
+def _config_disclaimer(config):
+    """DEMO disclaimer text is shown ONLY for a demo config. A
+    legacy official (SOP) config that stored the demo text gets an
+    official note instead; a QM-supplied custom disclaimer on an
+    official config is kept verbatim."""
+    text = (getattr(config, "disclaimer", None) or "").strip()
+    if getattr(config, "is_demo", True):
+        return text or sm.SCORECARD_DISCLAIMER
+    if not text or text == sm.SCORECARD_DISCLAIMER.strip() \
+            or text.upper().startswith("DEMO"):
+        sop = getattr(config, "sop_ref", None)
+        return (f"Official SOP config ({sop}); weights and tier "
+                "bands are plant-approved." if sop else
+                "Official SOP config; weights and tier bands are "
+                "plant-approved.")
+    return text
+
+
+def _escape_like(text):
+    """Escape LIKE/ILIKE wildcards so a recall search for a lot
+    containing % or _ matches literally, never as a pattern."""
+    return (str(text).replace("\\", "\\\\")
+            .replace("%", "\\%").replace("_", "\\_"))
+
+
 def config_out(c) -> dict:
     return {
         "id": str(c.id), "version_no": c.version_no,
         "is_active": bool(c.is_active), "is_demo": bool(c.is_demo),
-        "sop_ref": c.sop_ref, "disclaimer": c.disclaimer,
+        "sop_ref": c.sop_ref,
+        "disclaimer": _config_disclaimer(c),
         "acceptance_weight": c.acceptance_weight,
         "scar_timeliness_weight": c.scar_timeliness_weight,
         "repeat_penalty_weight": c.repeat_penalty_weight,
@@ -1756,12 +2465,30 @@ def _num(payload, field, default, *, lo=None, hi=None, integer=False):
     value = payload.get(field)
     if value is None:
         return default
+    # bool is an int subclass (True == 1) and NaN/Infinity slip
+    # past every range comparison: both are 422, never a weight.
+    if isinstance(value, bool):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"{field} must be a number",
+                       {"fields": {field: ["invalid number"]}})
     try:
-        value = int(value) if integer else float(value)
+        number = float(value)
     except (TypeError, ValueError):
         raise ApiError(422, "VALIDATION_ERROR",
                        f"{field} must be a number",
                        {"fields": {field: ["invalid number"]}})
+    if not math.isfinite(number):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"{field} must be a finite number",
+                       {"fields": {field: ["invalid number"]}})
+    if integer:
+        if number != int(number):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           f"{field} must be a whole number",
+                           {"fields": {field: ["invalid number"]}})
+        value = int(number)
+    else:
+        value = number
     if lo is not None and value < lo:
         raise ApiError(422, "VALIDATION_ERROR",
                        f"{field} must be >= {lo}",
@@ -1771,7 +2498,6 @@ def _num(payload, field, default, *, lo=None, hi=None, integer=False):
                        f"{field} must be <= {hi}",
                        {"fields": {field: ["out of range"]}})
     return value
-
 
 def create_scorecard_config(db, user, payload):
     """QM only (router sqm:scorecard_config). Creates a NEW version
@@ -1811,15 +2537,23 @@ def create_scorecard_config(db, user, payload):
     sop_ref = _clean(payload.get("sop_ref"), "sop_ref",
                      max_length=128)
     is_demo = payload.get("is_demo")
-    is_demo = (not sop_ref) if is_demo is None else bool(is_demo)
+    if is_demo is not None and not isinstance(is_demo, bool):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "is_demo must be true or false",
+                       {"fields": {"is_demo": ["invalid value"]}})
+    is_demo = (not sop_ref) if is_demo is None else is_demo
     if not is_demo and not sop_ref:
         raise ApiError(
             422, "VALIDATION_ERROR",
             "A non-demo (official SOP) config requires sop_ref",
             {"fields": {"sop_ref": ["required when is_demo=false"]}})
+    # The DEMO disclaimer is the default ONLY for a demo config;
+    # an official SOP config never inherits demo wording.
     disclaimer = (_clean(payload.get("disclaimer"), "disclaimer",
                          max_length=2000)
-                  or sm.SCORECARD_DISCLAIMER)
+                  or (sm.SCORECARD_DISCLAIMER if is_demo else
+                      f"Official SOP config ({sop_ref}); weights "
+                      "and tier bands are plant-approved."))
     for row in db.query(sm.SupplierScorecardConfig).filter_by(
             is_active=True).all():
         row.is_active = False
@@ -1902,93 +2636,182 @@ def _round(value, digits=2):
     return None if value is None else round(float(value), digits)
 
 
+def _effective_lot_status(batch, as_of):
+    """Lot status as of an instant, expiry-consistent: a lot past
+    its expiry_date counts EXPIRED whether or not a release
+    attempt has flipped iqc_status yet, so the scorecard, S2 and
+    the release gate can never disagree about the same lot.
+    CONSUMED/REJECTED/RETURNED keep their decided status (the
+    decision already happened); PENDING/ON_HOLD/ACCEPTED/RELEASED
+    past expiry are EXPIRED, never accepted/pending."""
+    status = batch.iqc_status
+    if status == "EXPIRED":
+        return "EXPIRED"
+    if status in ("PENDING_IQC", "ON_HOLD", "ACCEPTED", "RELEASED") \
+            and batch.expiry_date is not None:
+        expiry = batch.expiry_date
+        if isinstance(expiry, datetime):
+            expiry = expiry.date()
+        if expiry < _aware(as_of).astimezone(IST).date():
+            return "EXPIRED"
+    return status
+
+
+def _decided_at_map(db, batch_ids):
+    """batch_id -> latest IQC decided_at (ACCEPTED/REJECTED/
+    ON_HOLD). Period membership for a decided/held lot is its
+    decided_at everywhere (scorecard, S2, repeat window, PPM),
+    never the GRN/batch created_at."""
+    if not batch_ids:
+        return {}
+    rows = (db.query(sm.IqcInspection.batch_id,
+                     func.max(sm.IqcInspection.decided_at))
+            .filter(sm.IqcInspection.batch_id.in_(batch_ids),
+                    sm.IqcInspection.verdict.in_(
+                        ("ACCEPTED", "REJECTED", "ON_HOLD")),
+                    sm.IqcInspection.decided_at.isnot(None))
+            .group_by(sm.IqcInspection.batch_id).all())
+    return {batch_id: _aware(decided)
+            for batch_id, decided in rows if decided}
+
+
+def _lot_period_date(batch, decided_map):
+    """Date that places a lot in a period: decided_at when a
+    decision exists, else created_at for a still-pending lot
+    (legacy decided rows without an IQC fall back to updated_at)."""
+    decided = decided_map.get(batch.id)
+    if decided is not None:
+        return decided
+    if batch.iqc_status == "PENDING_IQC":
+        return _aware(batch.created_at)
+    return _aware(batch.updated_at or batch.created_at)
+
+
 def compute_scorecard(db, supplier, *, date_from=None, date_to=None,
                       config=None, part_id=None, category=None):
-    """SQL-aggregated scorecard for one supplier (see header)."""
+    """Scorecard for one supplier (see header). part_id/category
+    scope EVERY component (lots, PPM, SCAR timeliness, repeat
+    score); the period is [date_from, date_to) on decided_at."""
     from . import ncr_models as nm
     config = config or active_scorecard_config(db)
+    if category:
+        category = _enum(category, sm.MATERIAL_CATEGORIES,
+                         "category")
     start, end = _period_bounds(date_from, date_to)
-    batch_q = db.query(
-        func.count(sm.MaterialBatch.id),
-        func.sum(case((sm.MaterialBatch.iqc_status.in_(
-            ACCEPTED_LOT_STATUSES), 1), else_=0)),
-        func.sum(case((sm.MaterialBatch.iqc_status.in_(
-            REJECTED_LOT_STATUSES), 1), else_=0)),
-        func.sum(case((sm.MaterialBatch.iqc_status == "RETURNED",
-                       1), else_=0)),
-        func.sum(case((sm.MaterialBatch.iqc_status == "PENDING_IQC",
-                       1), else_=0)),
-        func.sum(case((sm.MaterialBatch.iqc_status == "ON_HOLD",
-                       1), else_=0)),
-    ).filter(sm.MaterialBatch.supplier_id == supplier.id)
+    now = _now()
+    as_of = (end - timedelta(microseconds=1)) if end else now
+    batch_q = db.query(sm.MaterialBatch).filter(
+        sm.MaterialBatch.supplier_id == supplier.id)
     if part_id:
         batch_q = batch_q.filter(sm.MaterialBatch.part_id == part_id)
     if category:
         batch_q = batch_q.filter(
             sm.MaterialBatch.material_category == category)
-    if start:
-        batch_q = batch_q.filter(sm.MaterialBatch.created_at >= start)
-    if end:
-        batch_q = batch_q.filter(sm.MaterialBatch.created_at < end)
-    (total_lots, accepted, rejected, rtv, pending,
-     on_hold) = [int(v or 0) for v in batch_q.one()]
+    batches = batch_q.all()
+    decided_map = _decided_at_map(db, [b.id for b in batches])
+    counts = {"total": 0, "accepted": 0, "rejected": 0, "rtv": 0,
+              "pending": 0, "on_hold": 0, "expired": 0}
+    for batch in batches:
+        when = _lot_period_date(batch, decided_map)
+        if start and (when is None or when < start):
+            continue
+        if end and (when is None or when >= end):
+            continue
+        eff = _effective_lot_status(batch, as_of)
+        counts["total"] += 1
+        if eff in ACCEPTED_LOT_STATUSES:
+            counts["accepted"] += 1
+        elif eff in REJECTED_LOT_STATUSES:
+            counts["rejected"] += 1
+            if eff == "RETURNED":
+                counts["rtv"] += 1
+        elif eff == "PENDING_IQC":
+            counts["pending"] += 1
+        elif eff == "ON_HOLD":
+            counts["on_hold"] += 1
+        elif eff == "EXPIRED":
+            counts["expired"] += 1
+    total_lots = counts["total"]
+    accepted, rejected = counts["accepted"], counts["rejected"]
+    rtv, pending = counts["rtv"], counts["pending"]
+    on_hold, expired = counts["on_hold"], counts["expired"]
     decided = accepted + rejected
 
-    iqc_q = db.query(
-        func.coalesce(func.sum(sm.IqcInspection.inspected_qty), 0),
-        func.coalesce(func.sum(sm.IqcInspection.rejected_qty), 0),
-    ).filter(sm.IqcInspection.supplier_id == supplier.id,
-             sm.IqcInspection.verdict.in_(("ACCEPTED", "REJECTED")))
-    if part_id or category:
-        iqc_q = iqc_q.join(
-            sm.MaterialBatch,
-            sm.MaterialBatch.id == sm.IqcInspection.batch_id)
-        if part_id:
-            iqc_q = iqc_q.filter(sm.MaterialBatch.part_id == part_id)
-        if category:
-            iqc_q = iqc_q.filter(
-                sm.MaterialBatch.material_category == category)
+    # PPM quantities: decided IQCs (decided_at in period) whose
+    # lot is still a decided lot at period end — an accepted lot
+    # that has since expired leaves both the lot counts and PPM.
+    batch_by_id = {b.id: b for b in batches}
+    iqc_q = db.query(sm.IqcInspection).filter(
+        sm.IqcInspection.supplier_id == supplier.id,
+        sm.IqcInspection.verdict.in_(("ACCEPTED", "REJECTED")))
     if start:
         iqc_q = iqc_q.filter(sm.IqcInspection.decided_at >= start)
     if end:
         iqc_q = iqc_q.filter(sm.IqcInspection.decided_at < end)
-    inspected_qty, rejected_qty = iqc_q.one()
-    inspected_qty = float(inspected_qty or 0)
-    rejected_qty = float(rejected_qty or 0)
+    inspected_qty = rejected_qty = 0.0
+    for iqc in iqc_q.all():
+        batch = batch_by_id.get(iqc.batch_id)
+        if batch is None:
+            continue  # outside part/category scope
+        if _effective_lot_status(batch, as_of) \
+                not in DECIDED_LOT_STATUSES:
+            continue
+        inspected_qty += float(iqc.inspected_qty or 0)
+        rejected_qty += float(iqc.rejected_qty or 0)
 
-    now = _now()
     scar_q = db.query(nm.NcrRecord).filter(
         nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
         nm.NcrRecord.supplier_id == supplier.id)
-    scars = scar_q.all()
+    scars = []
+    for record in scar_q.all():
+        if part_id and str(record.part_id) != str(part_id):
+            continue
+        if category:
+            lot = record.material_batch
+            if lot is None or lot.material_category != category:
+                continue
+        scars.append(record)
     due_scars = [s for s in scars
                  if s.supplier_response_due_at
-                 and _aware(s.supplier_response_due_at) <= (end or now)
                  and (not start or _aware(
-                     s.supplier_response_due_at) >= start)]
+                     s.supplier_response_due_at) >= start)
+                 and (_aware(s.supplier_response_due_at) < end
+                      if end else _aware(
+                          s.supplier_response_due_at) <= now)]
     on_time = sum(
         1 for s in due_scars
         if s.supplier_response_received_at
         and _aware(s.supplier_response_received_at)
         <= _aware(s.supplier_response_due_at))
-    open_scars = sum(1 for s in scars if s.status == "OPEN")
+    # Open/overdue are a snapshot as of period end (or now): a
+    # SCAR created after the period never inflates that period.
+    snapshot = [s for s in scars if s.status == "OPEN"
+                and (not end or _aware(s.created_at) < end)]
+    open_scars = len(snapshot)
     overdue_scars = sum(
-        1 for s in scars if s.status == "OPEN"
-        and s.supplier_response_due_at
+        1 for s in snapshot
+        if s.supplier_response_due_at
         and not s.supplier_response_received_at
-        and _aware(s.supplier_response_due_at) < now)
+        and _aware(s.supplier_response_due_at) < as_of)
 
+    # Repeat score: trailing repeat_window_days ending AT period
+    # end (or now), same part/category scope, decided_at based;
+    # rejects decided after period end never count backwards.
     window_start = (end or now) - timedelta(
         days=config.repeat_window_days)
-    recent_rejects = int(db.query(func.count(sm.MaterialBatch.id))
-                         .filter(
-                             sm.MaterialBatch.supplier_id
-                             == supplier.id,
-                             sm.MaterialBatch.iqc_status.in_(
-                                 REJECTED_LOT_STATUSES),
-                             sm.MaterialBatch.created_at
-                             >= window_start)
-                         .scalar() or 0)
+    recent_rejects = 0
+    for batch in batches:
+        if _effective_lot_status(batch, as_of) \
+                not in REJECTED_LOT_STATUSES:
+            continue
+        when = _lot_period_date(batch, decided_map)
+        if when is None or when < window_start:
+            continue
+        if end and when >= end:
+            continue
+        if not end and when > now:
+            continue
+        recent_rejects += 1
 
     enough = decided >= config.min_lots
     acceptance = (accepted / decided * 100
@@ -2031,7 +2854,7 @@ def compute_scorecard(db, supplier, *, date_from=None, date_to=None,
         "total_lots": total_lots, "decided_lots": decided,
         "accepted_lots": accepted, "rejected_lots": rejected,
         "rtv_lots": rtv, "pending_lots": pending,
-        "on_hold_lots": on_hold,
+        "on_hold_lots": on_hold, "expired_lots": expired,
         "inspected_qty": inspected_qty,
         "rejected_qty": rejected_qty,
         "acceptance_rate": _round(acceptance),
@@ -2049,19 +2872,40 @@ def compute_scorecard(db, supplier, *, date_from=None, date_to=None,
         "min_lots": config.min_lots,
         "config_version": config.version_no,
         "config_is_demo": bool(config.is_demo),
-        "disclaimer": config.disclaimer,
+        "disclaimer": _config_disclaimer(config),
         "formula": (
             "decided=ACCEPTED/RELEASED/CONSUMED+REJECTED+RETURNED"
-            "(RTV), pending/on-hold excluded; composite=weighted"
+            "(RTV) by IQC decided_at in period; pending/on-hold/"
+            "expired excluded (expired = past expiry_date at "
+            "period end, flipped or not); composite=weighted"
             "(acceptance, SCAR on-time, repeat score) per config "
-            f"v{config.version_no}; null below {config.min_lots} "
-            "decided lots"),
+            f"v{config.version_no}; repeat = rejects decided in "
+            f"the {config.repeat_window_days}d window ending at "
+            "period end, same part/category scope; null below "
+            f"{config.min_lots} decided lots"),
     }
-
 
 def scorecard_for_supplier(db, supplier_id, **filters):
     supplier = _supplier_or_404(db, supplier_id)
     return compute_scorecard(db, supplier, **filters)
+
+
+def _refresh_cached_tier(db, supplier_id):
+    """Persist cached_score/quality_tier from the live scorecard.
+    Version bumps only when the cache actually changes, so an
+    IQC decision never silently invalidates an editor's version
+    for a no-op refresh."""
+    supplier = db.get(sm.Supplier, supplier_id)
+    if supplier is None:
+        return None
+    card = compute_scorecard(db, supplier)
+    if (supplier.cached_score != card["composite_score"]
+            or supplier.quality_tier != card["tier"]):
+        supplier.cached_score = card["composite_score"]
+        supplier.quality_tier = card["tier"]
+        supplier.version += 1
+        db.flush()
+    return card
 
 
 def recompute_supplier_cache(db, user, supplier_id):
@@ -2084,38 +2928,52 @@ def recompute_supplier_cache(db, user, supplier_id):
 
 
 def list_scorecards(db, *, status=None, tier=None, category=None,
-                    search=None, date_from=None, date_to=None):
+                    search=None, date_from=None, date_to=None,
+                    supplier_id=None, part_id=None):
+    """Scorecards for the supplier-filtered set. category/part_id
+    scope each card's computation (not just which suppliers are
+    listed); tier_distribution is counted BEFORE the tier filter
+    but AFTER every supplier filter (status/category/search/
+    supplier_id), so filtering to Tier B still shows the whole
+    filtered population's distribution."""
     config = active_scorecard_config(db)
+    # Validate every filter up front: an invalid value is a 422
+    # even when the supplier set happens to be empty.
+    status = (_enum(status, sm.SUPPLIER_STATUSES, "status")
+              if status else None)
+    tier = _enum(tier, sm.QUALITY_TIERS, "tier") if tier else None
+    category = (_enum(category, sm.MATERIAL_CATEGORIES, "category")
+                if category else None)
+    _period_bounds(date_from, date_to)
     query = db.query(sm.Supplier).filter(
         sm.Supplier.deleted_at.is_(None))
+    if supplier_id:
+        query = query.filter(sm.Supplier.id == supplier_id)
     if status:
-        query = query.filter(sm.Supplier.approval_status == _enum(
-            status, sm.SUPPLIER_STATUSES, "status"))
+        query = query.filter(sm.Supplier.approval_status == status)
     if category:
-        cat = _enum(category, sm.MATERIAL_CATEGORIES, "category")
         query = query.join(
             sm.SupplierMaterial,
             sm.SupplierMaterial.supplier_id == sm.Supplier.id).filter(
-                sm.SupplierMaterial.material_category == cat)
+                sm.SupplierMaterial.material_category == category)
     if search:
-        like = f"%{search.strip()}%"
+        like = f"%{_escape_like(search.strip())}%"
         query = query.filter(or_(
-            sm.Supplier.legal_name.ilike(like),
-            sm.Supplier.supplier_code.ilike(like)))
+            sm.Supplier.legal_name.ilike(like, escape="\\"),
+            sm.Supplier.supplier_code.ilike(like, escape="\\")))
     suppliers = query.distinct().order_by(
         sm.Supplier.supplier_code).all()
     cards = [compute_scorecard(db, s, date_from=date_from,
-                               date_to=date_to, config=config)
+                               date_to=date_to, config=config,
+                               part_id=part_id, category=category)
              for s in suppliers]
-    if tier:
-        wanted = _enum(tier, sm.QUALITY_TIERS, "tier")
-        cards = [c for c in cards if c["tier"] == wanted]
     distribution = {t: sum(1 for c in cards if c["tier"] == t)
                     for t in sm.QUALITY_TIERS}
+    if tier:
+        cards = [c for c in cards if c["tier"] == tier]
     return {"data": cards, "total": len(cards),
             "tier_distribution": distribution,
             "config": config_out(config)}
-
 
 # ---------------- SCAR (reuses ncr_records) ----------------
 
@@ -2169,7 +3027,7 @@ def issue_scar(db, user, payload):
     this lot) -> FULL_8D. Asking for QUICK_CAPA on a repeat/major
     defect is denied + audited, never silently downgraded."""
     from . import ncr_models as nm
-    from .ncr_service import _active_user, _load
+    from .ncr_service import _assignee_user, _load
     payload = payload or {}
     client_event_id = _clean(payload.get("client_event_id"),
                              "client_event_id", required=False,
@@ -2256,10 +3114,35 @@ def issue_scar(db, user, payload):
         severity = "MAJOR"
     ng_labels = [r.check_label for r in (iqc.results if iqc else [])
                  if r.verdict == "NG"]
-    defect_category = (_clean(payload.get("defect_category"),
-                              "defect_category")
-                       or (ng_labels[0] if ng_labels else None)
-                       or "IQC rejection")
+    # defect_category is derived from the IQC NG check(s), never
+    # free-typed past them: a supplied category must match an NG
+    # check label (canonical casing stored), so repeat-defect
+    # matching and clean-lot defect checks cannot be evaded by
+    # naming some other defect. With no NG check (e.g. sample
+    # rejects only) an explicit category is required — there is
+    # nothing honest to derive.
+    supplied_defect = _clean(payload.get("defect_category"),
+                             "defect_category", max_length=255)
+    if ng_labels:
+        match = next((label for label in ng_labels
+                      if label.strip().lower()
+                      == (supplied_defect or "").lower()), None)
+        if supplied_defect and match is None:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "defect_category must match an NG check on the "
+                f"source IQC ({', '.join(ng_labels)})",
+                {"fields": {"defect_category": [
+                    "must match an NG check label"]}})
+        defect_category = match or ng_labels[0]
+    elif supplied_defect:
+        defect_category = supplied_defect
+    else:
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            "defect_category is required: the source IQC has no "
+            "NG check to derive it from",
+            {"fields": {"defect_category": ["required"]}})
     reasons = "; ".join(
         r["message"] for r in (iqc.decision_reasons if iqc else [])
         if r.get("severity") == "REJECT")
@@ -2271,7 +3154,7 @@ def issue_scar(db, user, payload):
                    + f": {defect_category}"
                    + (f" — {reasons}" if reasons else "")))
     owner_id = payload.get("owner_id") or user.id
-    _active_user(db, owner_id, "owner_id")
+    _assignee_user(db, owner_id, "owner_id")
     due_at = None
     if payload.get("supplier_response_due_at"):
         _start, due_at = _period_bounds(
@@ -2359,15 +3242,12 @@ def list_scars(db, *, status=None, severity=None, supplier_id=None,
     # Lazy overdue sweep (patrol pattern): reminders land even
     # without a scheduler; the outbox dedupe makes it idempotent.
     sweep_scar_overdue(db)
-    result = list_records(
+    # Overdue filters in SQL before count/pagination.
+    return list_records(
         db, status=status, severity=severity,
         supplier_id=supplier_id, q=q, page=page,
-        page_size=page_size, ncr_kind="SUPPLIER_SCAR")
-    if overdue:
-        rows = [r for r in result["data"]
-                if r["supplier_response_overdue"]]
-        result = {**result, "data": rows, "total": len(rows)}
-    return result
+        page_size=page_size, ncr_kind="SUPPLIER_SCAR",
+        scar_overdue=bool(overdue))
 
 
 def log_supplier_response(db, user, scar_id, payload):
@@ -2411,13 +3291,26 @@ def log_supplier_response(db, user, scar_id, payload):
 
 
 def _verified_action_exists(db, record):
+    """Monitoring may start only on a verified action from the
+    CURRENT cycle: after a re-open the previous cycle's verified
+    action does not count (a NEW corrective verified after the
+    re-open is required), and no relevant action may still be
+    unverified (a new corrective added after a PASS/monitoring
+    invalidation blocks restart until it is verified)."""
     from . import ncr_models as nm
+    from .ncr_service import _scar_reopen_cutoff
     types = (("CORRECTIVE",) if record.scar_discipline == "FULL_8D"
              else ("CORRECTION", "CONTAINMENT", "CORRECTIVE"))
-    return bool(db.query(nm.CapaAction.id).filter(
-        nm.CapaAction.ncr_id == record.id,
-        nm.CapaAction.action_type.in_(types),
-        nm.CapaAction.status == "VERIFIED").first())
+    actions = (db.query(nm.CapaAction)
+               .filter(nm.CapaAction.ncr_id == record.id,
+                       nm.CapaAction.action_type.in_(types)).all())
+    if any(a.status != "VERIFIED" for a in actions):
+        return False
+    cutoff = _scar_reopen_cutoff(db, record)
+    return any(a.status == "VERIFIED" and a.verified_at
+               and (cutoff is None
+                    or _aware(a.verified_at) > cutoff)
+               for a in actions)
 
 
 def maybe_start_scar_monitoring(db, user, record):
@@ -2535,12 +3428,51 @@ def sweep_scar_overdue(db, *, now=None):
                .order_by(sm.SqmNotificationOutbox.created_at)
                .limit(200).all())
     for row in pending:
+        # Re-check at dispatch time: a response logged (or SCAR
+        # closed / due date moved) since enqueue means this
+        # reminder must NOT go out. Stale rows are FAILED with
+        # the reason, never silently SENT.
+        record = db.get(nm.NcrRecord, row.ncr_id)
+        still_overdue = bool(
+            record is not None and record.is_scar
+            and record.status == "OPEN"
+            and record.supplier_response_due_at is not None
+            and _aware(record.supplier_response_due_at) < now
+            and record.supplier_response_received_at is None
+            and row.dedupe_key == (
+                f"scar-overdue:{record.id}:"
+                f"{_aware(record.supplier_response_due_at).date().isoformat()}"
+                f":{row.target_role}"))
+        if not still_overdue:
+            row.status = "FAILED"
+            row.attempts += 1
+            row.last_error = ("superseded: SCAR no longer "
+                              "response-overdue at dispatch")
+            continue
+        # SENT only when at least one active recipient actually
+        # gets the notification; an empty role stays PENDING.
+        recipients = (db.query(models.User)
+                      .join(models.UserRole,
+                            models.UserRole.user_id
+                            == models.User.id)
+                      .join(models.Role,
+                            models.Role.id
+                            == models.UserRole.role_id)
+                      .filter(models.Role.code == row.target_role,
+                              models.User.is_active.is_(True))
+                      .all())
+        if not recipients:
+            row.attempts += 1
+            row.last_error = (f"no active recipients for role "
+                              f"{row.target_role}")
+            continue
         try:
-            notify_role(db, row.target_role, "SCAR_OVERDUE",
-                        row.title, row.body,
-                        entity_type="ncr_record",
-                        entity_id=row.ncr_id,
-                        dedupe_prefix=row.dedupe_key)
+            for recipient in recipients:
+                notify(db, recipient.id, "SCAR_OVERDUE",
+                       row.title, row.body,
+                       entity_type="ncr_record",
+                       entity_id=row.ncr_id,
+                       dedupe_key=f"{row.dedupe_key}:{recipient.id}")
             row.status = "SENT"
             row.attempts += 1
             row.sent_at = _now()
@@ -2582,14 +3514,25 @@ def _tighten_supplier_material(db, user, batch, reason):
 
 def on_iqc_decided(db, user, iqc):
     """Effectiveness hook from submit_iqc. ACCEPTED counts as a
-    clean lot for monitoring SCARs (same supplier+part, decided
-    after monitoring started, never the SCAR's own lot).
+    clean lot for monitoring SCARs only when ALL hold: same
+    supplier+part+revision, lot RECEIVED after monitoring
+    started (not merely decided after), the defect check itself
+    is present and OK, the full sample was inspected with zero
+    rejects, and the lot was actually inspected (never
+    SKIP_LOT, never the SCAR's own lot).
     REJECTED with the same defect re-opens a closed/monitoring
-    SCAR and tightens the ASL mapping; a repeat on an already
-    open SCAR escalates it to FULL_8D + TIGHTENED."""
+    SCAR (escalated to FULL_8D, stage reset to D1) and tightens
+    the ASL mapping; a repeat on an already open SCAR escalates
+    it to FULL_8D + TIGHTENED."""
     from . import ncr_models as nm
     batch = iqc.batch
-    if batch is None or iqc.verdict not in ("ACCEPTED", "REJECTED"):
+    if batch is None:
+        return
+    if iqc.verdict not in ("ACCEPTED", "REJECTED"):
+        # ON_HOLD is still an IQC decision: counts moved, so the
+        # cached score/tier must not stay stale either.
+        if iqc.verdict == "ON_HOLD":
+            _refresh_cached_tier(db, batch.supplier_id)
         return
     decided_at = _aware(iqc.decided_at) or _now()
     scars = (db.query(nm.NcrRecord)
@@ -2598,10 +3541,28 @@ def on_iqc_decided(db, user, iqc):
                      nm.NcrRecord.part_id == batch.part_id)
              .all())
     if iqc.verdict == "ACCEPTED":
+        received_at = _aware(
+            batch.grn.received_at if batch.grn else batch.created_at)
+        sample_met = bool(
+            Decimal(str(iqc.sample_qty)) > 0
+            and Decimal(str(iqc.inspected_qty))
+            >= Decimal(str(iqc.sample_qty))
+            and Decimal(str(iqc.rejected_qty)) == 0)
         for record in scars:
+            defect = (record.defect_category or "").strip().lower()
+            defect_ok = bool(defect) and any(
+                r.check_label.strip().lower() == defect
+                and r.verdict == "OK" for r in iqc.results)
             if (record.status != "OPEN"
                     or record.effectiveness_started_at is None
                     or record.material_batch_id == batch.id
+                    or batch.part_revision_id
+                    != record.part_revision_id
+                    or iqc.inspection_mode == "SKIP_LOT"
+                    or not sample_met or not defect_ok
+                    or received_at is None
+                    or received_at <= _aware(
+                        record.effectiveness_started_at)
                     or _aware(record.effectiveness_started_at)
                     > decided_at
                     or record.effectiveness_status == "PASS"):
@@ -2644,6 +3605,7 @@ def on_iqc_decided(db, user, iqc):
                             f"scar-effective:{record.id}:"
                             f"{record.reopened_count}:{role}"),
                         exclude_user_id=user.id)
+        _refresh_cached_tier(db, batch.supplier_id)
         return
     # REJECTED: recurring defect?
     ng_labels = {r.check_label.strip().lower()
@@ -2653,7 +3615,7 @@ def on_iqc_decided(db, user, iqc):
         if record.material_batch_id == batch.id:
             continue
         defect = (record.defect_category or "").strip().lower()
-        if defect and ng_labels and defect not in ng_labels:
+        if not defect or defect not in ng_labels:
             continue
         monitoring = (record.status == "OPEN"
                       and record.effectiveness_started_at
@@ -2665,8 +3627,24 @@ def on_iqc_decided(db, user, iqc):
             record.status = "OPEN"
             record.closed_by = None
             record.closed_at = None
+            record.closure_note = None
             record.reopened_count += 1
+            # Re-open escalates to FULL_8D (severity at least
+            # MAJOR) and restarts at D1: the quick cycle failed,
+            # so containment/5-Why/corrective/effectiveness are
+            # all re-earned, with a NEW corrective verified
+            # after this re-open (see _verified_action_exists).
+            record.scar_discipline = "FULL_8D"
+            if record.severity == "MINOR":
+                record.severity = "MAJOR"
+            record.current_stage = "D1"
+            record.containment_summary = (
+                f"Repeat lot {batch.internal_lot_code} "
+                "quarantined at IQC; no material released.")
+            record.preventive_summary = None
             record.effectiveness_status = "FAIL"
+            record.effectiveness_checked_by = None
+            record.effectiveness_checked_at = _now()
             record.effectiveness_clean_lots_count = 0
             record.effectiveness_started_at = None
             record.effectiveness_note = (
@@ -2678,8 +3656,7 @@ def on_iqc_decided(db, user, iqc):
             record.supplier_response_due_at = (
                 _now() + timedelta(
                     days=config.scar_response_days))
-            if record.scar_discipline == "FULL_8D":
-                record.current_stage = "D5"
+            record.due_date = record.supplier_response_due_at.date()
             record.version += 1
             db.flush()
             tightened = _tighten_supplier_material(
@@ -2693,6 +3670,9 @@ def on_iqc_decided(db, user, iqc):
                          "iqc_number": iqc.iqc_number,
                          "defect_category":
                              record.defect_category,
+                         "discipline": record.scar_discipline,
+                         "severity": record.severity,
+                         "current_stage": record.current_stage,
                          "reopened_count": record.reopened_count,
                          "tightened_mappings": tightened})
             for role in ("QUALITY_ENGINEER", "QUALITY_MANAGER"):
@@ -2719,6 +3699,16 @@ def on_iqc_decided(db, user, iqc):
             if record.severity == "MINOR":
                 record.severity = "MAJOR"
                 changed = True
+            if changed:
+                # Escalation restarts at D1 with fresh
+                # containment, like a severity escalation.
+                from .ncr_service import _invalidate_effectiveness
+                record.current_stage = "D1"
+                record.containment_summary = (
+                    f"Repeat lot {batch.internal_lot_code} "
+                    "quarantined at IQC; no material released.")
+                record.preventive_summary = None
+                _invalidate_effectiveness(record)
             tightened = _tighten_supplier_material(
                 db, user, batch,
                 f"SCAR {record.ncr_number} repeat defect")
@@ -2733,6 +3723,10 @@ def on_iqc_decided(db, user, iqc):
                              "discipline": record.scar_discipline,
                              "severity": record.severity,
                              "tightened_mappings": tightened})
+    # Cached score/tier refresh in the same transaction as the
+    # decision (after any SCAR re-open/escalation above), so
+    # supplier lists filtering on quality_tier are never stale.
+    _refresh_cached_tier(db, batch.supplier_id)
 
 
 # ---------------- reports S1-S4 + genealogy ----------------
@@ -2750,18 +3744,65 @@ def _month_key(value):
     return f"{value.year:04d}-{value.month:02d}" if value else None
 
 
+# Filters each report actually applies. A supplied filter that a
+# report cannot apply is a 422, never silently ignored (a screen
+# that looks filtered but is not is worse than an error).
+REPORT_FILTERS = {
+    "S1": ("supplier_id", "part_id", "category", "tier", "status",
+           "date_from", "date_to"),
+    "S2": ("supplier_id", "part_id", "category", "date_from",
+           "date_to", "months"),
+    "S3": ("supplier_id", "part_id", "category", "date_from",
+           "date_to"),
+    "S4": ("supplier_id", "part_id", "category", "severity",
+           "status", "date_from", "date_to"),
+}
+
+
 def report_data(db, code, *, supplier_id=None, part_id=None,
                 category=None, tier=None, severity=None,
                 status=None, date_from=None, date_to=None,
                 months=12):
     """One report payload for JSON/CSV/PDF — same rows everywhere,
-    so exports can never disagree with the screen."""
+    so exports can never disagree with the screen. Read-only:
+    S4 never sweeps the overdue outbox (POST /scars/overdue-sweep
+    owns that side effect)."""
     from . import containment_models as cm
     from . import ncr_models as nm
     code = str(code or "").strip().upper()
-    if code not in ("S1", "S2", "S3", "S4"):
+    if code not in REPORT_FILTERS:
         raise ApiError(404, "NOT_FOUND",
                        "Report must be S1, S2, S3 or S4")
+    supplied = {"supplier_id": supplier_id, "part_id": part_id,
+                "category": category, "tier": tier,
+                "severity": severity, "status": status,
+                "date_from": date_from, "date_to": date_to}
+    for field, value in supplied.items():
+        if value not in (None, "") \
+                and field not in REPORT_FILTERS[code]:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                f"{field} filter is not supported for report "
+                f"{code} (supported: "
+                f"{', '.join(REPORT_FILTERS[code])})",
+                {"fields": {field: ["not supported for "
+                                    f"{code}"]}})
+    if isinstance(months, bool) or not isinstance(months, int) \
+            or not 1 <= months <= 36:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "months must be a whole number 1-36",
+                       {"fields": {"months": ["out of range"]}})
+    if code != "S2" and months != 12:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"months filter is not supported for "
+                       f"report {code}",
+                       {"fields": {"months": ["not supported for "
+                                              f"{code}"]}})
+    category = (_enum(category, sm.MATERIAL_CATEGORIES, "category")
+                if category else None)
+    tier = _enum(tier, sm.QUALITY_TIERS, "tier") if tier else None
+    severity = (_enum(severity, nm.SEVERITIES, "severity")
+                if severity else None)
     config = active_scorecard_config(db)
     start, end = _period_bounds(date_from, date_to)
     title = next(r["name"] for r in REPORT_CATALOG
@@ -2770,18 +3811,23 @@ def report_data(db, code, *, supplier_id=None, part_id=None,
             "generated_at": _iso(_now()),
             "config_version": config.version_no,
             "config_is_demo": bool(config.is_demo),
-            "disclaimer": config.disclaimer}
+            "disclaimer": _config_disclaimer(config),
+            "filters": {k: (str(v) if v not in (None, "")
+                            else None)
+                        for k, v in supplied.items()}}
     if code == "S1":
+        # status = supplier approval status; supplier_id is a
+        # supplier filter, so tier_distribution (counted before
+        # the tier filter) already reflects it.
         result = list_scorecards(
-            db, tier=tier, category=category,
-            date_from=date_from, date_to=date_to)
+            db, status=status, tier=tier, category=category,
+            date_from=date_from, date_to=date_to,
+            supplier_id=supplier_id, part_id=part_id)
         rows = result["data"]
-        if supplier_id:
-            rows = [r for r in rows
-                    if r["supplier_id"] == str(supplier_id)]
         columns = ["supplier_code", "supplier_name",
                    "approval_status", "decided_lots",
                    "accepted_lots", "rejected_lots", "rtv_lots",
+                   "expired_lots",
                    "acceptance_rate", "rejection_rate",
                    "defect_ppm", "on_time_scar_pct",
                    "composite_score", "tier", "open_scars",
@@ -2792,13 +3838,22 @@ def report_data(db, code, *, supplier_id=None, part_id=None,
                     "tier_distribution":
                         result["tier_distribution"]}}
     if code == "S2":
-        months = max(1, min(int(months or 12), 36))
+        # Monthly trend by IQC decided_at month (the decision
+        # month), never batch/GRN created_at. Expired-at-period-
+        # end lots are excluded, consistent with the scorecard.
         end = end or _now()
         start = start or (end - timedelta(days=31 * months))
-        query = db.query(sm.MaterialBatch).filter(
-            sm.MaterialBatch.iqc_status.in_(DECIDED_LOT_STATUSES),
-            sm.MaterialBatch.created_at >= start,
-            sm.MaterialBatch.created_at < end)
+        as_of = end - timedelta(microseconds=1)
+        query = (db.query(sm.IqcInspection, sm.MaterialBatch)
+                 .join(sm.MaterialBatch,
+                       sm.MaterialBatch.id
+                       == sm.IqcInspection.batch_id)
+                 .filter(sm.IqcInspection.verdict.in_(
+                             ("ACCEPTED", "REJECTED")),
+                         sm.IqcInspection.decided_at >= start,
+                         sm.IqcInspection.decided_at < end,
+                         sm.MaterialBatch.iqc_status.in_(
+                             DECIDED_LOT_STATUSES)))
         if supplier_id:
             query = query.filter(
                 sm.MaterialBatch.supplier_id == supplier_id)
@@ -2806,12 +3861,13 @@ def report_data(db, code, *, supplier_id=None, part_id=None,
             query = query.filter(sm.MaterialBatch.part_id == part_id)
         if category:
             query = query.filter(
-                sm.MaterialBatch.material_category
-                == _enum(category, sm.MATERIAL_CATEGORIES,
-                         "category"))
+                sm.MaterialBatch.material_category == category)
         buckets = {}
-        for batch in query.all():
-            key = (_month_key(batch.created_at),
+        for iqc, batch in query.all():
+            if _effective_lot_status(batch, as_of) \
+                    not in DECIDED_LOT_STATUSES:
+                continue
+            key = (_month_key(iqc.decided_at),
                    str(batch.supplier_id))
             row = buckets.setdefault(key, {
                 "month": key[0],
@@ -2844,16 +3900,27 @@ def report_data(db, code, *, supplier_id=None, part_id=None,
                    "rejection_rate"]
         return {**base, "columns": columns, "rows": rows,
                 "summary": {"months": months,
-                            "points": len(rows)}}
+                            "points": len(rows),
+                            "decided_lots": sum(
+                                r["decided_lots"] for r in rows),
+                            "rejected_lots": sum(
+                                r["rejected_lots"]
+                                for r in rows)}}
     if code == "S3":
-        query = (db.query(sm.IqcResult.check_label,
-                          func.count(sm.IqcResult.id))
+        # Decided IQCs only: REJECTED verdicts. ON_HOLD is not a
+        # decision and never enters the pareto. Labels group
+        # case/whitespace-insensitively ("Width", " width ",
+        # "WIDTH" are one defect); the display label is the most
+        # frequent original variant.
+        query = (db.query(sm.IqcResult.check_label)
                  .join(sm.IqcInspection,
                        sm.IqcInspection.id
                        == sm.IqcResult.iqc_id)
+                 .join(sm.MaterialBatch,
+                       sm.MaterialBatch.id
+                       == sm.IqcInspection.batch_id)
                  .filter(sm.IqcResult.verdict == "NG",
-                         sm.IqcInspection.verdict.in_(
-                             ("REJECTED", "ON_HOLD"))))
+                         sm.IqcInspection.verdict == "REJECTED"))
         if supplier_id:
             query = query.filter(
                 sm.IqcInspection.supplier_id == supplier_id)
@@ -2862,29 +3929,35 @@ def report_data(db, code, *, supplier_id=None, part_id=None,
                 sm.IqcInspection.decided_at >= start)
         if end:
             query = query.filter(sm.IqcInspection.decided_at < end)
-        if part_id or category:
-            query = query.join(
-                sm.MaterialBatch,
-                sm.MaterialBatch.id == sm.IqcInspection.batch_id)
-            if part_id:
-                query = query.filter(
-                    sm.MaterialBatch.part_id == part_id)
-            if category:
-                query = query.filter(
-                    sm.MaterialBatch.material_category
-                    == _enum(category, sm.MATERIAL_CATEGORIES,
-                             "category"))
-        counts = query.group_by(sm.IqcResult.check_label).all()
-        total = sum(int(c) for _label, c in counts)
+        if part_id:
+            query = query.filter(sm.MaterialBatch.part_id == part_id)
+        if category:
+            query = query.filter(
+                sm.MaterialBatch.material_category == category)
+        groups = {}
+        for (label,) in query.all():
+            display = " ".join(str(label or "").split()) \
+                or "(unnamed)"
+            group = groups.setdefault(display.casefold(),
+                                      {"count": 0, "variants": {}})
+            group["count"] += 1
+            group["variants"][display] = \
+                group["variants"].get(display, 0) + 1
+        total = sum(g["count"] for g in groups.values())
+        ordered = sorted(
+            groups.values(),
+            key=lambda g: (-g["count"],
+                           sorted(g["variants"])[0].casefold()))
         rows = []
         cumulative = 0
-        for label, count in sorted(counts,
-                                   key=lambda x: (-int(x[1]),
-                                                  x[0])):
-            count = int(count)
+        for group in ordered:
+            count = group["count"]
             cumulative += count
+            display = sorted(
+                group["variants"].items(),
+                key=lambda kv: (-kv[1], kv[0].casefold()))[0][0]
             rows.append({
-                "defect": label, "ng_count": count,
+                "defect": display, "ng_count": count,
                 "share_pct": _round(count / total * 100
                                     if total else None),
                 "cumulative_pct": _round(
@@ -2895,21 +3968,46 @@ def report_data(db, code, *, supplier_id=None, part_id=None,
                 "rows": rows,
                 "summary": {"total_ng": total,
                             "defect_kinds": len(rows)}}
-    # S4: open SCAR aging + hold/stuck lots
-    sweep_scar_overdue(db)
+    # S4: SCAR aging + hold lots. GET is read-only — no overdue
+    # sweep here; reminders are the POST sweep's job.
+    # status names either a SCAR status (OPEN/CLOSED/CANCELLED)
+    # or a quarantine status (HOLD/...); anything else is 422.
+    wanted = status.strip().upper() if status else None
+    scar_status = wanted if wanted in nm.NCR_STATUSES else (
+        None if wanted else "OPEN")
+    hold_status = wanted if wanted in cm.QUARANTINE_STATUSES else (
+        None if wanted else "HOLD")
+    if wanted and scar_status is None and hold_status is None:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "status must be a SCAR status "
+                       f"({', '.join(nm.NCR_STATUSES)}) or a hold "
+                       f"status ({', '.join(cm.QUARANTINE_STATUSES)})",
+                       {"fields": {"status": ["invalid value"]}})
     now = _now()
     scar_q = db.query(nm.NcrRecord).filter(
         nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
-        nm.NcrRecord.status == "OPEN")
+        nm.NcrRecord.status == scar_status) \
+        if scar_status else db.query(nm.NcrRecord).filter(
+            nm.NcrRecord.id.is_(None))
     if supplier_id:
         scar_q = scar_q.filter(
             nm.NcrRecord.supplier_id == supplier_id)
     if severity:
-        scar_q = scar_q.filter(nm.NcrRecord.severity == _enum(
-            severity, nm.SEVERITIES, "severity"))
+        scar_q = scar_q.filter(nm.NcrRecord.severity == severity)
+    if part_id:
+        scar_q = scar_q.filter(nm.NcrRecord.part_id == part_id)
+    if start:
+        scar_q = scar_q.filter(nm.NcrRecord.created_at >= start)
+    if end:
+        scar_q = scar_q.filter(nm.NcrRecord.created_at < end)
     rows = []
     for record in scar_q.order_by(
-            nm.NcrRecord.supplier_response_due_at).all():
+            nm.NcrRecord.supplier_response_due_at,
+            nm.NcrRecord.ncr_number).all():
+        if category:
+            lot = record.material_batch
+            if lot is None or lot.material_category != category:
+                continue
         due = _aware(record.supplier_response_due_at)
         rows.append({
             "kind": "SCAR", "reference": record.ncr_number,
@@ -2933,37 +4031,66 @@ def report_data(db, code, *, supplier_id=None, part_id=None,
             "lot": (record.material_batch.internal_lot_code
                     if record.material_batch else None),
             "qty_held": None, "unit": None})
-    hold_q = db.query(cm.QuarantineRecord).filter(
-        cm.QuarantineRecord.status == "HOLD",
-        cm.QuarantineRecord.material_batch_id.isnot(None))
-    for hold in hold_q.order_by(
-            cm.QuarantineRecord.created_at).all():
-        batch = db.get(sm.MaterialBatch, hold.material_batch_id)
-        if supplier_id and batch and str(batch.supplier_id) \
-                != str(supplier_id):
-            continue
-        rows.append({
-            "kind": "HOLD_LOT", "reference": hold.hold_tag_no,
-            "supplier_code": (batch.supplier.supplier_code
-                              if batch and batch.supplier
-                              else None),
-            "supplier_name": (batch.supplier.legal_name
-                              if batch and batch.supplier
-                              else None),
-            "severity": None, "discipline": None,
-            "status": hold.status,
-            "age_days": _round(
-                (now - _aware(hold.created_at)).total_seconds()
-                / 86400, 1),
-            "response_due_at": None, "response_overdue": False,
-            "clean_lots": None,
-            "lot": batch.internal_lot_code if batch else None,
-            "qty_held": float(hold.qty_remaining),
-            "unit": hold.qty_unit})
-    stuck = int(db.query(func.count(sm.MaterialBatch.id)).filter(
+    # Hold lots have no severity: a severity filter means SCARs
+    # only. A status filter applies to holds only when it names
+    # a quarantine status (OPEN/CLOSED/CANCELLED = SCARs only).
+    if not severity and hold_status:
+        hold_q = db.query(cm.QuarantineRecord).filter(
+            cm.QuarantineRecord.status == hold_status,
+            cm.QuarantineRecord.material_batch_id.isnot(None))
+        if start:
+            hold_q = hold_q.filter(
+                cm.QuarantineRecord.created_at >= start)
+        if end:
+            hold_q = hold_q.filter(
+                cm.QuarantineRecord.created_at < end)
+        for hold in hold_q.order_by(
+                cm.QuarantineRecord.created_at,
+                cm.QuarantineRecord.hold_tag_no).all():
+            batch = db.get(sm.MaterialBatch, hold.material_batch_id)
+            if supplier_id and (batch is None or str(
+                    batch.supplier_id) != str(supplier_id)):
+                continue
+            if part_id and (batch is None or str(batch.part_id)
+                            != str(part_id)):
+                continue
+            if category and (batch is None or
+                             batch.material_category != category):
+                continue
+            rows.append({
+                "kind": "HOLD_LOT", "reference": hold.hold_tag_no,
+                "supplier_code": (batch.supplier.supplier_code
+                                  if batch and batch.supplier
+                                  else None),
+                "supplier_name": (batch.supplier.legal_name
+                                  if batch and batch.supplier
+                                  else None),
+                "severity": None, "discipline": None,
+                "status": hold.status,
+                "age_days": _round(
+                    (now - _aware(hold.created_at)).total_seconds()
+                    / 86400, 1),
+                "response_due_at": None, "response_overdue": False,
+                "clean_lots": None,
+                "lot": batch.internal_lot_code if batch else None,
+                "qty_held": float(hold.qty_remaining),
+                "unit": hold.qty_unit})
+    stuck_q = db.query(sm.MaterialBatch).filter(
         sm.MaterialBatch.iqc_status.in_(("PENDING_IQC", "ON_HOLD")),
-        sm.MaterialBatch.created_at < now - timedelta(hours=48)
-    ).scalar() or 0)
+        sm.MaterialBatch.created_at < now - timedelta(hours=48))
+    if supplier_id:
+        stuck_q = stuck_q.filter(
+            sm.MaterialBatch.supplier_id == supplier_id)
+    if part_id:
+        stuck_q = stuck_q.filter(sm.MaterialBatch.part_id == part_id)
+    if category:
+        stuck_q = stuck_q.filter(
+            sm.MaterialBatch.material_category == category)
+    if start:
+        stuck_q = stuck_q.filter(sm.MaterialBatch.created_at >= start)
+    if end:
+        stuck_q = stuck_q.filter(sm.MaterialBatch.created_at < end)
+    stuck = stuck_q.count()
     columns = ["kind", "reference", "supplier_code",
                "supplier_name", "severity", "discipline",
                "status", "age_days", "response_due_at",
@@ -2972,14 +4099,15 @@ def report_data(db, code, *, supplier_id=None, part_id=None,
     return {**base, "columns": columns, "rows": rows,
             "summary": {
                 "open_scars": sum(1 for r in rows
-                                  if r["kind"] == "SCAR"),
+                                  if r["kind"] == "SCAR"
+                                  and r["status"] == "OPEN"),
+                "scars": sum(1 for r in rows
+                             if r["kind"] == "SCAR"),
                 "overdue_scars": sum(
                     1 for r in rows if r["response_overdue"]),
                 "hold_lots": sum(1 for r in rows
                                  if r["kind"] == "HOLD_LOT"),
                 "stuck_lots_over_48h": stuck}}
-
-
 def csv_safe(value):
     """Spreadsheet formula-injection guard (reports._safe twin):
     a cell starting = + - @ | % (after whitespace/control chars)
@@ -3007,72 +4135,243 @@ def report_csv(report) -> bytes:
     return buf.getvalue().encode("utf-8-sig")
 
 
+# Helvetica is a WinAnsi (cp1252) font: map common symbols to
+# readable ASCII, replace anything else unencodable with "?" and
+# say so in the PDF instead of silently dropping/mangling text.
+_PDF_SYMBOL_MAP = {
+    "\u20b9": "Rs. ", "\u2713": "OK", "\u2717": "NG",
+    "\u2718": "NG", "\u2192": "->", "\u2265": ">=",
+    "\u2264": "<=", "\u2260": "!=", "\u00d7": "x",
+}
+
+
+def _pdf_safe_text(value):
+    """(text, replaced?) — text guaranteed cp1252-encodable."""
+    text = "" if value is None else str(value)
+    replaced = False
+    out = []
+    for ch in text:
+        if ch in _PDF_SYMBOL_MAP:
+            out.append(_PDF_SYMBOL_MAP[ch])
+            replaced = True
+            continue
+        try:
+            ch.encode("cp1252")
+            out.append(ch)
+        except UnicodeEncodeError:
+            out.append("?")
+            replaced = True
+    return "".join(out), replaced
+
+
 def build_table_pdf(title, columns, rows, *, disclaimer=None,
                     subtitle=None) -> bytes:
-    """Generic SQM report / SCAR / supplier PDF (reportlab)."""
+    """Generic SQM report / SCAR / supplier PDF (reportlab).
+
+    No silent truncation: cell text wraps by measured width
+    (long unbroken tokens are hard-wrapped), column widths are
+    weighted by content, rows split across pages line by line,
+    and non-WinAnsi characters fall back to "?" / ASCII symbols
+    with an explicit note (exact text stays in CSV/JSON)."""
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.units import mm
+    from reportlab.pdfbase.pdfmetrics import stringWidth
     from reportlab.pdfgen import canvas
+    columns = [str(c) for c in columns] or ["value"]
     page = landscape(A4) if len(columns) > 6 else A4
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=page)
     width, height = page
+    margin = 14 * mm
+    usable = width - 2 * margin
     generated = _now().strftime("%Y-%m-%d %H:%M UTC")
+    font_size = 7.5 if len(columns) > 6 else 8.5
+    leading = font_size + 2.5
+    unicode_fallback = False
+
+    def safe(value):
+        nonlocal unicode_fallback
+        text, replaced = _pdf_safe_text(value)
+        unicode_fallback = unicode_fallback or replaced
+        return text
+
+    # Normalize rows to lists of safe strings first so column
+    # weighting and the unicode note know the full content.
+    norm_rows = []
+    for row in rows:
+        values = [row.get(col) if isinstance(row, dict)
+                  else row[i] if i < len(row) else None
+                  for i, col in enumerate(columns)]
+        norm_rows.append([safe(v) for v in values])
+    headers = [safe(col.replace("_", " ")) for col in columns]
+    title = safe(title)
+    subtitle = safe(subtitle) if subtitle else None
+    disclaimer = safe(disclaimer) if disclaimer else None
+
+    # Column widths: weight by longest content (capped), with a
+    # floor so narrow code/date columns stay readable and a cap
+    # so one prose column cannot starve the rest. Two-column
+    # field/value sheets naturally give value most of the page.
+    weights = []
+    for i, header in enumerate(headers):
+        longest = max([len(header)] + [len(r[i])
+                                       for r in norm_rows])
+        weights.append(min(48, max(8, longest)))
+    total_weight = sum(weights)
+    col_widths = [usable * w / total_weight for w in weights]
+    min_w = 16 * mm if len(columns) <= 8 else 12 * mm
+    for _ in range(len(columns)):
+        narrow = [i for i, w in enumerate(col_widths) if w < min_w]
+        if not narrow:
+            break
+        deficit = sum(min_w - col_widths[i] for i in narrow)
+        wide = [i for i, w in enumerate(col_widths) if w > min_w]
+        spare = sum(col_widths[i] - min_w for i in wide)
+        if not wide or spare <= 0:
+            break
+        for i in narrow:
+            col_widths[i] = min_w
+        for i in wide:
+            col_widths[i] -= deficit * (col_widths[i] - min_w) / spare
+
+    def wrap(text, col_w, bold=False):
+        """Word-wrap to measured width; hard-wrap long tokens."""
+        font = "Helvetica-Bold" if bold else "Helvetica"
+        avail = max(10, col_w - 4)
+        lines = []
+        for paragraph in str(text).split("\n"):
+            words = paragraph.split(" ")
+            line = ""
+            for word in words:
+                while stringWidth(word, font, font_size) > avail:
+                    cut = max(1, int(len(word) * avail / max(
+                        1, stringWidth(word, font, font_size))))
+                    while cut > 1 and stringWidth(
+                            word[:cut], font, font_size) > avail:
+                        cut -= 1
+                    if line:
+                        lines.append(line)
+                        line = ""
+                    lines.append(word[:cut])
+                    word = word[cut:]
+                candidate = f"{line} {word}".strip()
+                if line and stringWidth(
+                        candidate, font, font_size) > avail:
+                    lines.append(line)
+                    line = word
+                else:
+                    line = candidate
+            lines.append(line)
+        return lines or [""]
+
+    def wrap_full(text, size, bold=False):
+        font = "Helvetica-Bold" if bold else "Helvetica"
+        lines = []
+        for paragraph in str(text).split("\n"):
+            line = ""
+            for word in paragraph.split(" "):
+                while stringWidth(word, font, size) > usable:
+                    cut = max(1, int(len(word) * usable / max(
+                        1, stringWidth(word, font, size))))
+                    while cut > 1 and stringWidth(
+                            word[:cut], font, size) > usable:
+                        cut -= 1
+                    if line:
+                        lines.append(line)
+                        line = ""
+                    lines.append(word[:cut])
+                    word = word[cut:]
+                candidate = f"{line} {word}".strip()
+                if line and stringWidth(
+                        candidate, font, size) > usable:
+                    lines.append(line)
+                    line = word
+                else:
+                    line = candidate
+            lines.append(line)
+        return lines
+
+    page_no = 0
 
     def header(continued=False):
+        nonlocal page_no
+        page_no += 1
         y = height - 16 * mm
         c.setFont("Helvetica-Bold", 14)
-        c.drawString(14 * mm, y, "Digital FPA Inspection System")
+        c.drawString(margin, y, "Digital FPA Inspection System")
         y -= 7 * mm
         c.setFont("Helvetica-Bold", 12)
-        c.drawString(14 * mm, y,
-                     title + (" (continued)" if continued else ""))
-        y -= 6 * mm
+        for line in wrap_full(
+                title + (" (continued)" if continued else ""), 12,
+                bold=True):
+            c.drawString(margin, y, line)
+            y -= 6 * mm
         c.setFont("Helvetica", 9)
-        c.drawString(14 * mm, y, f"Generated: {generated}")
+        c.drawString(margin, y, f"Generated: {generated}")
+        y -= 5 * mm
         if subtitle:
-            y -= 5 * mm
-            c.drawString(14 * mm, y, str(subtitle)[:150])
+            for line in wrap_full(subtitle, 9):
+                c.drawString(margin, y, line)
+                y -= 5 * mm
         if disclaimer:
-            y -= 5 * mm
             c.setFont("Helvetica-Oblique", 7.5)
-            text = str(disclaimer)
-            while text:
-                c.drawString(14 * mm, y, text[:165])
-                text = text[165:]
+            for line in wrap_full(disclaimer, 7.5):
+                c.drawString(margin, y, line)
                 y -= 4 * mm
             c.setFont("Helvetica", 9)
-        return y - 4 * mm
+        if unicode_fallback:
+            c.setFont("Helvetica-Oblique", 7.5)
+            note = ("Note: some characters are not available in "
+                    "the PDF font and were replaced (e.g. ? / "
+                    "Rs. / OK / NG); CSV/JSON carry the exact "
+                    "text.")
+            for line in wrap_full(note, 7.5):
+                c.drawString(margin, y, line)
+                y -= 4 * mm
+            c.setFont("Helvetica", 9)
+        c.setFont("Helvetica", 7.5)
+        c.drawRightString(width - margin, 10 * mm,
+                          f"Page {page_no}")
+        return y - 3 * mm
+
+    def draw_cells(cell_lines, y, bold=False):
+        """Draw one visual line-slice of a row; returns new y."""
+        c.setFont("Helvetica-Bold" if bold else "Helvetica",
+                  font_size)
+        x = margin
+        for i, lines in enumerate(cell_lines):
+            if lines:
+                c.drawString(x + 2, y, lines[0])
+            x += col_widths[i]
+        # Light row rule under the slice.
+        c.setStrokeGray(0.85)
+        c.line(margin, y - 2, width - margin, y - 2)
+        return y - leading
 
     def draw_row(values, y, bold=False):
-        usable = width - 28 * mm
-        col_w = usable / max(1, len(columns))
-        c.setFont("Helvetica-Bold" if bold else "Helvetica", 7.5)
-        for i, value in enumerate(values):
-            text = "" if value is None else str(value)
-            max_chars = max(6, int(col_w / (1.9 * mm)))
-            c.drawString(14 * mm + i * col_w, y, text[:max_chars])
-        return y - 5 * mm
+        cell_lines = [wrap(v, col_widths[i], bold=bold)
+                      for i, v in enumerate(values)]
+        while any(cell_lines):
+            if y < 16 * mm:
+                c.showPage()
+                y = header(continued=True)
+                if not bold:
+                    y = draw_row(headers, y, bold=True)
+            y = draw_cells(cell_lines, y, bold=bold)
+            cell_lines = [lines[1:] for lines in cell_lines]
+        return y - 1.5 * mm
 
     y = header()
-    y = draw_row(columns, y, bold=True)
-    if not rows:
+    y = draw_row(headers, y, bold=True)
+    if not norm_rows:
         c.setFont("Helvetica", 10)
-        c.drawString(14 * mm, y, "No Data — no rows for the "
-                                 "selected filters.")
-    for row in rows:
-        if y < 16 * mm:
-            c.showPage()
-            y = header(continued=True)
-            y = draw_row(columns, y, bold=True)
-        values = [row.get(col) if isinstance(row, dict) else row[i]
-                  for i, col in enumerate(columns)]
+        c.drawString(margin, y, "No Data - no rows for the "
+                                "selected filters.")
+    for values in norm_rows:
         y = draw_row(values, y)
     c.showPage()
     c.save()
     return buf.getvalue()
-
-
 def scar_pdf(db, record) -> bytes:
     """Supplier-facing SCAR report PDF (emailed by QE; internal
     system, no supplier login)."""
@@ -3132,44 +4431,58 @@ def supplier_report_pdf(db, supplier_id) -> bytes:
         disclaimer=card["disclaimer"])
 
 
+TRACEABILITY_LIMIT = 50
+
+
 def traceability(db, batch_no):
     """Recall / genealogy tree: Supplier -> GRN -> Batch -> IQC ->
     quarantine/SCAR -> machines -> FPA. Matches supplier batch
     no, internal lot code, or GRN number (exact, case-insensitive;
-    falls back to a contains search for recall impact)."""
+    falls back to a contains search for recall impact). The
+    contains search escapes LIKE wildcards (%/_ in a lot number
+    match literally) and the 50-tree cap is explicit: total +
+    truncated flag, never a silent partial recall."""
     from . import containment_models as cm
     from . import ncr_models as nm
     needle = _clean(batch_no, "batch_no", required=True,
                     max_length=128)
-    batches = (db.query(sm.MaterialBatch)
-               .options(joinedload(sm.MaterialBatch.supplier),
-                        joinedload(sm.MaterialBatch.grn),
-                        joinedload(sm.MaterialBatch.part),
-                        joinedload(sm.MaterialBatch.part_revision))
-               .filter(or_(
-                   func.lower(sm.MaterialBatch.supplier_batch_no)
-                   == needle.lower(),
-                   func.lower(sm.MaterialBatch.internal_lot_code)
-                   == needle.lower()))
-               .all())
-    if not batches:
-        batches = (db.query(sm.MaterialBatch)
-                   .options(joinedload(sm.MaterialBatch.supplier),
-                            joinedload(sm.MaterialBatch.grn),
-                            joinedload(sm.MaterialBatch.part),
-                            joinedload(sm.MaterialBatch
-                                       .part_revision))
-                   .join(sm.GrnReceipt,
-                         sm.GrnReceipt.id
-                         == sm.MaterialBatch.grn_id)
-                   .filter(or_(
-                       func.lower(sm.GrnReceipt.grn_number)
-                       == needle.lower(),
-                       sm.MaterialBatch.supplier_batch_no.ilike(
-                           f"%{needle}%"),
-                       sm.MaterialBatch.internal_lot_code.ilike(
-                           f"%{needle}%")))
-                   .limit(50).all())
+
+    def loaded(query):
+        return query.options(
+            joinedload(sm.MaterialBatch.supplier),
+            joinedload(sm.MaterialBatch.grn),
+            joinedload(sm.MaterialBatch.part),
+            joinedload(sm.MaterialBatch.part_revision))
+
+    exact_q = db.query(sm.MaterialBatch).filter(or_(
+        func.lower(sm.MaterialBatch.supplier_batch_no)
+        == needle.lower(),
+        func.lower(sm.MaterialBatch.internal_lot_code)
+        == needle.lower()))
+    total = exact_q.count()
+    if total:
+        batches = (loaded(exact_q)
+                   .order_by(sm.MaterialBatch.created_at,
+                             sm.MaterialBatch.internal_lot_code)
+                   .limit(TRACEABILITY_LIMIT).all())
+    else:
+        like = f"%{_escape_like(needle)}%"
+        fallback_q = (db.query(sm.MaterialBatch)
+                      .join(sm.GrnReceipt,
+                            sm.GrnReceipt.id
+                            == sm.MaterialBatch.grn_id)
+                      .filter(or_(
+                          func.lower(sm.GrnReceipt.grn_number)
+                          == needle.lower(),
+                          sm.MaterialBatch.supplier_batch_no.ilike(
+                              like, escape="\\"),
+                          sm.MaterialBatch.internal_lot_code.ilike(
+                              like, escape="\\"))))
+        total = fallback_q.count()
+        batches = (loaded(fallback_q)
+                   .order_by(sm.MaterialBatch.created_at,
+                             sm.MaterialBatch.internal_lot_code)
+                   .limit(TRACEABILITY_LIMIT).all())
     if not batches:
         raise ApiError(404, "NOT_FOUND",
                        f"No material lot matches '{needle}'")
@@ -3260,9 +4573,12 @@ def traceability(db, batch_no):
                 "unit": batch.unit},
         })
     return {"query": needle, "matches": len(trees),
+            "total": total, "limit": TRACEABILITY_LIMIT,
+            "truncated": total > len(trees),
             "trees": trees,
             "impact": {
-                "lots": len(trees),
+                "lots": len(trees), "total_lots": total,
+                "truncated": total > len(trees),
                 "machines_affected": len({
                     m["id"] for t in trees
                     for m in t["machines"]}),
@@ -3276,11 +4592,20 @@ def traceability(db, batch_no):
 
 def incoming_dashboard(db):
     """Dashboard Incoming Quality tile: counts only, real data,
-    no vendor names (TV already carries its two PII-free counts)."""
+    no vendor names (TV already carries its two PII-free counts).
+    Lot counts use the same expiry-effective status as the
+    scorecard/S2, so an expired accepted lot never boosts the
+    dashboard acceptance rate."""
     from . import ncr_models as nm
     counts = iqc_tv_counts(db)
-    on_hold = int(db.query(func.count(sm.MaterialBatch.id)).filter(
-        sm.MaterialBatch.iqc_status == "ON_HOLD").scalar() or 0)
+    now = _now()
+    eff = [_effective_lot_status(b, now)
+           for b in db.query(sm.MaterialBatch).all()]
+    pending = sum(1 for e in eff if e == "PENDING_IQC")
+    on_hold = sum(1 for e in eff if e == "ON_HOLD")
+    expired = sum(1 for e in eff if e == "EXPIRED")
+    decided = sum(1 for e in eff if e in DECIDED_LOT_STATUSES)
+    accepted = sum(1 for e in eff if e in ACCEPTED_LOT_STATUSES)
     open_scars = int(db.query(func.count(nm.NcrRecord.id)).filter(
         nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
         nm.NcrRecord.status == "OPEN").scalar() or 0)
@@ -3288,16 +4613,12 @@ def incoming_dashboard(db):
         nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
         nm.NcrRecord.status == "OPEN",
         nm.NcrRecord.supplier_response_due_at.isnot(None),
-        nm.NcrRecord.supplier_response_due_at < _now(),
+        nm.NcrRecord.supplier_response_due_at < now,
         nm.NcrRecord.supplier_response_received_at.is_(None),
     ).scalar() or 0)
-    decided = int(db.query(func.count(sm.MaterialBatch.id)).filter(
-        sm.MaterialBatch.iqc_status.in_(DECIDED_LOT_STATUSES)
-    ).scalar() or 0)
-    accepted = int(db.query(func.count(sm.MaterialBatch.id)).filter(
-        sm.MaterialBatch.iqc_status.in_(ACCEPTED_LOT_STATUSES)
-    ).scalar() or 0)
-    return {**counts, "iqc_on_hold_count": on_hold,
+    return {**counts, "iqc_pending_count": pending,
+            "iqc_on_hold_count": on_hold,
+            "expired_lots": expired,
             "open_scars": open_scars, "overdue_scars": overdue,
             "decided_lots": decided,
             "acceptance_rate": _round(

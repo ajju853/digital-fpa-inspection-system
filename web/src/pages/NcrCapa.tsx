@@ -13,11 +13,12 @@ import {
 } from '../ui';
 import {
   SEVERITIES, STAGES, STAGE_LABELS, addAction, advanceStage,
-  canVerifyAction, closeNcr, completeAction, createNcr,
-  disciplineNote, escalateSeverity, fetchAssignees, fetchNcr,
-  fetchNcrs, ncrCsv, nextStage, putFiveWhys, recordEffectiveness,
-  severityLabel, severityPillClass, validateCreateNcr, verifyAction,
-  type ActionType, type NcrRecord, type Severity,
+  canVerifyAction, closeNcr, completeAction, completionProofError,
+  createNcr, disciplineNote, escalateSeverity, fetchAssignees,
+  fetchNcr, fetchNcrs, ncrCsv, nextStage, putFiveWhys,
+  recordEffectiveness, severityLabel, severityPillClass,
+  validateCreateNcr, verifyAction,
+  type ActionType, type CapaAction, type NcrRecord, type Severity,
 } from '../ncr';
 
 interface MachineRow { id: string; code: string; name: string }
@@ -359,6 +360,12 @@ function NcrDetail({ record: d, userId, manage, verify, close,
     description: '', owner_id: '', due_date: '',
   });
   const [effNote, setEffNote] = useState('');
+  // Completion proof form: CORRECTIVE needs note + photo upload
+  // (multipart) before the backend accepts DONE — never a bare
+  // one-click "Mark done" for it.
+  const [completing, setCompleting] = useState<{
+    action: CapaAction; note: string; photo: File | null;
+  } | null>(null);
   useEffect(() => {
     setContainment(d.containment_summary ?? '');
     setPreventive(d.preventive_summary ?? '');
@@ -500,8 +507,8 @@ function NcrDetail({ record: d, userId, manage, verify, close,
                       && a.status !== 'VERIFIED' && (
                       <button type="button" className="btn btn-sm"
                         disabled={busy}
-                        onClick={() => act(
-                          () => completeAction(a.id), 'Marked done')}>
+                        onClick={() => setCompleting({
+                          action: a, note: '', photo: null })}>
                         Mark done</button>)}
                     {open && canVerifyAction(userId, a, verify) && (
                       <>
@@ -528,6 +535,66 @@ function NcrDetail({ record: d, userId, manage, verify, close,
             </tbody>
           </table></div>
         )}
+
+      {open && completing && (() => {
+        const corrective =
+          completing.action.action_type === 'CORRECTIVE';
+        const proofError = completionProofError(
+          completing.action, completing.note, completing.photo);
+        return (
+          <form style={{ marginTop: 12 }} onSubmit={(e) => {
+            e.preventDefault();
+            if (proofError) return;
+            act(() => completeAction(completing.action.id,
+              completing.note, completing.photo)
+              .then((r) => { setCompleting(null); return r; }),
+            'Marked done');
+          }}>
+            <h4 style={{ margin: '0 0 8px' }}>
+              Complete {completing.action.action_type} action
+            </h4>
+            <p className="small muted" style={{ marginTop: 0 }}>
+              {completing.action.description}
+              {corrective
+                ? ' — corrective actions require a completion '
+                  + 'note AND a photo proof before they can be '
+                  + 'marked done.'
+                : ' — note and photo proof are optional.'}
+            </p>
+            <div className="form-grid">
+              <div className="field full">
+                <label htmlFor="capa-completion-note">
+                  Completion note{corrective ? ' *' : ''}</label>
+                <textarea id="capa-completion-note" className="input"
+                  maxLength={4000} value={completing.note}
+                  placeholder="What was done, and how was it checked?"
+                  onChange={(e) => setCompleting({
+                    ...completing, note: e.target.value })} />
+              </div>
+              <div className="field full">
+                <label htmlFor="capa-completion-photo">
+                  Photo proof{corrective ? ' *' : ''}{' '}
+                  (JPEG/PNG/WebP, max 10 MB)</label>
+                <input id="capa-completion-photo" className="input"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(e) => setCompleting({
+                    ...completing,
+                    photo: e.target.files?.[0] ?? null })} />
+              </div>
+            </div>
+            {proofError && (completing.note || completing.photo) && (
+              <p className="small" role="alert">{proofError}</p>)}
+            <div className="row-actions" style={{ marginTop: 10 }}>
+              <button type="submit" className="btn btn-primary"
+                disabled={busy || !!proofError}>
+                Mark done</button>
+              <button type="button" className="btn"
+                onClick={() => setCompleting(null)}>Cancel</button>
+            </div>
+          </form>
+        );
+      })()}
 
       {open && manage && (
         <form style={{ marginTop: 12 }} onSubmit={(e) => {

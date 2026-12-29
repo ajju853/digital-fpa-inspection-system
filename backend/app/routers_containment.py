@@ -9,9 +9,11 @@ audit-logged as CONTAINMENT_RELEASE_DENIED before the 403.
 """
 import re
 import uuid
+from decimal import Decimal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import Field
+from pydantic import BeforeValidator, Field
 from sqlalchemy.orm import Session
 
 from . import containment_service as svc
@@ -24,6 +26,19 @@ from .schemas import RequestModel
 from .services import audit
 
 router = APIRouter(tags=["containment"])
+
+
+def _reject_non_number_qty(value):
+    # Strict Decimal quantities: JSON numbers only. Booleans and
+    # numeric strings are 422, never coerced; the service then
+    # enforces Numeric(14,3) bounds, <=3dp and PCS/BIN integers.
+    if isinstance(value, (bool, str)):
+        raise ValueError("quantity must be a number")
+    return value
+
+
+Qty = Annotated[Decimal, BeforeValidator(_reject_non_number_qty)]
+StrictVersion = Annotated[int, Field(strict=True, ge=1)]
 
 
 class ContainmentCreate(RequestModel):
@@ -40,8 +55,8 @@ class ContainmentCreate(RequestModel):
     internal_barcode: str | None = Field(default=None, max_length=128)
     external_barcode: str | None = Field(default=None, max_length=128)
     bin_card_barcode: str | None = Field(default=None, max_length=128)
-    qty_initial: float | None = None
-    qty: float | None = None
+    qty_initial: Qty | None = None
+    qty: Qty | None = None
     qty_unit: str = Field(default="PCS", max_length=8)
     current_location: str | None = Field(default=None, max_length=255)
     location: str | None = Field(default=None, max_length=255)
@@ -53,19 +68,21 @@ class ContainmentMove(RequestModel):
     current_location: str | None = Field(default=None, max_length=255)
     remarks: str | None = Field(default=None, max_length=2000)
     photo_key: str | None = Field(default=None, max_length=512)
-    client_event_id: str | None = Field(default=None, max_length=128)
-    expected_version: int | None = None
+    # Mandatory: idempotency identity + optimistic-lock token.
+    client_event_id: str = Field(min_length=1, max_length=128)
+    expected_version: StrictVersion
 
 
 class ContainmentDispose(RequestModel):
     disposition: str = Field(min_length=1, max_length=32)
-    qty: float | None = None
-    qty_released: float | None = None
+    qty: Qty | None = None
+    qty_released: Qty | None = None
     remarks: str | None = Field(default=None, max_length=2000)
     to_location: str | None = Field(default=None, max_length=255)
     photo_key: str | None = Field(default=None, max_length=512)
-    client_event_id: str | None = Field(default=None, max_length=128)
-    expected_version: int | None = None
+    # Mandatory: idempotency identity + optimistic-lock token.
+    client_event_id: str = Field(min_length=1, max_length=128)
+    expected_version: StrictVersion
 
 
 def _require(db, user, permission, action, record_id=None):

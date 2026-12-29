@@ -171,7 +171,7 @@ export default function GrnReceive() {
                       color: '#fff', fontFamily: FONT.heading,
                       fontWeight: '700', ...text(14, 19),
                     }}>
-                      ✕ BLOCKED VENDOR — receiving is paused. This GRN
+                      ✕ VENDOR NOT APPROVED — receiving is paused. This GRN
                       will be rejected unless the Quality Manager
                       grants an audited waiver.
                     </Text>

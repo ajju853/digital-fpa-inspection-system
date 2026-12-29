@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { downloadBlob } from '../api';
 import { useAuth } from '../auth';
@@ -36,6 +36,9 @@ export default function SupplierReports() {
   const [tab, setTab] = useState<SqmReportCode | 'TRACE' | 'SCARS'>('S1');
   const [batchNo, setBatchNo] = useState('');
   const [trace, setTrace] = useState<Traceability | null>(null);
+  // Latest trace query issued: a slow earlier search must never
+  // overwrite (or resurrect) results for a newer query.
+  const traceQuery = useRef('');
   const [responseDraft, setResponseDraft] = useState<
     Record<string, string>>({});
   const [configForm, setConfigForm] = useState<
@@ -82,10 +85,24 @@ export default function SupplierReports() {
     onError: fail,
   });
   const searchTrace = useMutation({
-    mutationFn: () => fetchTraceability(batchNo.trim()),
-    onSuccess: (data) => setTrace(data),
-    onError: fail,
+    mutationFn: (query: string) => fetchTraceability(query),
+    onSuccess: (data, query) => {
+      if (traceQuery.current === query) setTrace(data);
+    },
+    onError: (e, query) => {
+      // A failed search clears the previous tree: stale recall
+      // results for a different lot must never stay on screen.
+      if (traceQuery.current === query) setTrace(null);
+      fail(e);
+    },
   });
+  const runTrace = () => {
+    const query = batchNo.trim();
+    if (!query) return;
+    traceQuery.current = query;
+    setTrace(null);
+    searchTrace.mutate(query);
+  };
   const exportReport = async (code: SqmReportCode,
                               format: 'csv' | 'pdf') => {
     try {
@@ -112,9 +129,11 @@ export default function SupplierReports() {
             ? <span className="pill pill-warn">DEMO defaults</span>
             : <span className="pill pill-ok">
                 SOP {active.sop_ref}</span>}
-          <span className="hint" style={{ display: 'block', marginTop: 6 }}>
-            {active.disclaimer}
-          </span>
+          {active.disclaimer && (
+            <span className="hint"
+              style={{ display: 'block', marginTop: 6 }}>
+              {active.disclaimer}
+            </span>)}
           <span className="hint">
             Weights acceptance {active.acceptance_weight} / SCAR
             on-time {active.scar_timeliness_weight} / repeat{' '}
@@ -265,13 +284,13 @@ export default function SupplierReports() {
                           <td>
                             <div style={{
                               height: 10, minWidth: 80,
-                              background: 'var(--surface-muted, #eee)',
+                              background: 'var(--surface-muted)',
                             }}>
                               <div style={{
                                 height: '100%',
                                 width: `${Number(row.ng_count ?? 0)
                                   / maxPareto * 100}%`,
-                                background: '#D92D20',
+                                background: 'var(--ng)',
                               }} />
                             </div>
                           </td>)}
@@ -357,7 +376,7 @@ export default function SupplierReports() {
                             Start monitoring</button>)}
                         {s.status === 'OPEN' && canCloseScar(user) && (
                           <button type="button"
-                            className="btn btn-primary"
+                            className="btn"
                             onClick={() => act.mutate(() =>
                               closeScar(s.id, 'Effectiveness verified'))}>
                             Close (QM)</button>)}
@@ -374,22 +393,29 @@ export default function SupplierReports() {
             <input value={batchNo} placeholder=
               "Supplier batch no / internal lot / GRN number"
               style={{ minWidth: 320 }}
-              onChange={(e) => setBatchNo(e.target.value)}
+              onChange={(e) => {
+                setBatchNo(e.target.value);
+                // Editing the query invalidates the shown tree.
+                traceQuery.current = '';
+                setTrace(null);
+              }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && batchNo.trim()) {
-                  searchTrace.mutate();
-                }
+                if (e.key === 'Enter') runTrace();
               }} />
             <button type="button" className="btn btn-primary"
               disabled={!batchNo.trim() || searchTrace.isPending}
-              onClick={() => searchTrace.mutate()}>
+              onClick={runTrace}>
               <Icon name="search" size={14} /> Trace / recall impact
             </button>
           </div>
           {trace && (
             <div>
               <p className="hint">
-                {trace.matches} lot(s) · {trace.impact.machines_affected}
+                {trace.matches} of {trace.total} lot(s)
+                {trace.truncated
+                  ? ` — truncated at ${trace.limit}, refine the search`
+                  : ''}
+                {' · '}{trace.impact.machines_affected}
                 {' '}machine(s) · {trace.impact.fpa_inspections} FPA
                 {' '}· {trace.impact.open_holds} open hold(s) ·{' '}
                 {trace.impact.open_scars} open SCAR(s)

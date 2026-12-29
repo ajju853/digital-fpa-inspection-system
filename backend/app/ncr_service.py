@@ -77,6 +77,64 @@ def deny(db: Session, user, action: str, ncr_id, reason: str,
     raise ApiError(status_code, code, message, details or {})
 
 
+def _requires_full(record) -> bool:
+    """Full-8D discipline: MAJOR/CRITICAL, or a SCAR whose
+    discipline is FULL_8D (even if a legacy row kept MINOR)."""
+    return bool(record.requires_full_8d
+                or (record.is_scar
+                    and record.scar_discipline == "FULL_8D"))
+
+
+def _invalidate_effectiveness(record, *, clear_fail=False) -> bool:
+    """A PASS/MONITORING verdict no longer stands when its basis
+    changes (action rejected, new corrective, 5-Why edit,
+    escalation). SCAR clean-lot monitoring restarts from zero.
+    FAIL is only cleared by a NEW corrective action (clear_fail),
+    never by rejecting/editing the old plan. Returns True if a
+    recorded verdict was invalidated."""
+    if record.effectiveness_status == "NOT_CHECKED":
+        return False
+    if record.effectiveness_status == "FAIL" and not clear_fail:
+        return False
+    record.effectiveness_status = "NOT_CHECKED"
+    record.effectiveness_note = None
+    record.effectiveness_checked_by = None
+    record.effectiveness_checked_at = None
+    if record.is_scar:
+        record.effectiveness_clean_lots_count = 0
+        record.effectiveness_started_at = None
+    return True
+
+
+def _why_rows(db: Session, record_id):
+    return (db.query(nm.NcrFiveWhy).filter_by(ncr_id=record_id)
+            .order_by(nm.NcrFiveWhy.level).all())
+
+
+def _whys_valid(rows, *, minimum=3) -> bool:
+    """Contiguous levels from 1, exactly one root cause, and the
+    root is the deepest level."""
+    levels = [w.level for w in rows]
+    if len(rows) < minimum or levels != list(range(1, len(rows) + 1)):
+        return False
+    roots = [w.level for w in rows if w.is_root_cause]
+    return roots == [levels[-1]]
+
+
+def _scar_reopen_cutoff(db: Session, record):
+    """When this SCAR was last re-opened (audit trail is the
+    durable record; no reopened_at column). Actions verified
+    before this instant belong to the failed cycle."""
+    if not record.is_scar or not record.reopened_count:
+        return None
+    row = (db.query(models.AuditLog.created_at)
+           .filter(models.AuditLog.action == "SCAR_REOPENED",
+                   models.AuditLog.entity_type == "ncr_record",
+                   models.AuditLog.entity_id == record.id)
+           .order_by(models.AuditLog.created_at.desc()).first())
+    return _aware(row[0]) if row and row[0] else None
+
+
 # ---------------- serialization ----------------
 
 def _aware(value):
@@ -125,11 +183,26 @@ def why_out(w: nm.NcrFiveWhy) -> dict:
 
 def close_blockers(db: Session, record: nm.NcrRecord) -> list[str]:
     """Human-readable reasons this NCR cannot close yet (empty = ready).
-    Single source for the close gate and the UI checklist."""
+    Single source for the close gate and the UI checklist.
+
+    Universal gates (every severity, SCAR included): an
+    effectiveness FAIL blocks closure, and ANY action that is not
+    VERIFIED blocks closure — an open preventive/containment
+    action cannot be left behind by closing the record."""
     if record.status != "OPEN":
         return [f"NCR is already {record.status}"]
     actions = db.query(nm.CapaAction).filter_by(ncr_id=record.id).all()
     blockers: list[str] = []
+    if record.effectiveness_status == "FAIL":
+        blockers.append(
+            "Effectiveness check FAILED: a new corrective action "
+            "must be implemented and verified before closure")
+    unverified = [a for a in actions if a.status != "VERIFIED"]
+    if unverified:
+        kinds = ", ".join(sorted({a.action_type for a in unverified}))
+        blockers.append(
+            f"Every action must be verified before closure "
+            f"({len(unverified)} not verified: {kinds})")
     if record.is_scar:
         # SQM-3 SCAR closure: supplier reply logged by QE (internal
         # only) + effectiveness proven over the next N clean lots.
@@ -145,39 +218,38 @@ def close_blockers(db: Session, record: nm.NcrRecord) -> list[str]:
                 f"incoming lots after corrective action "
                 f"({record.effectiveness_clean_lots_count}/"
                 f"{required} so far)")
-    if not record.requires_full_8d:
+        cutoff = _scar_reopen_cutoff(db, record)
+        if cutoff is not None and not any(
+                a.action_type == "CORRECTIVE"
+                and a.status == "VERIFIED" and a.verified_at
+                and _aware(a.verified_at) > cutoff for a in actions):
+            blockers.append(
+                "SCAR: a new CORRECTIVE action verified after the "
+                "re-open is required (the previous cycle's verified "
+                "action does not count)")
+    if not _requires_full(record):
         corrections = [a for a in actions if a.action_type
                        in ("CORRECTION", "CONTAINMENT")]
         if not any(a.status == "VERIFIED" for a in corrections):
             blockers.append(
                 "MINOR: a correction/containment action must be "
                 "done and verified")
-        if any(a.status != "VERIFIED" for a in corrections):
-            blockers.append(
-                "MINOR: every correction/containment action must "
-                "be verified")
         return blockers
     if record.current_stage != "D8":
         blockers.append(
             f"{record.severity}: full 8D required — currently "
             f"{record.current_stage}, must reach D8")
-    whys = (db.query(func.count(nm.NcrFiveWhy.id))
-            .filter(nm.NcrFiveWhy.ncr_id == record.id,
-                    func.length(func.trim(nm.NcrFiveWhy.answer)) > 0)
-            .scalar() or 0)
-    if whys < 3:
+    rows = _why_rows(db, record.id)
+    if not _whys_valid(rows):
         blockers.append(
             f"{record.severity}: 5-Why root cause needs at least "
-            f"3 answered levels (has {whys})")
+            "3 contiguous levels from 1 with exactly one root "
+            f"cause at the deepest level (has {len(rows)})")
     corrective = [a for a in actions if a.action_type == "CORRECTIVE"]
     if not corrective:
         blockers.append(
             f"{record.severity}: at least one CORRECTIVE action "
             "is required")
-    elif any(a.status != "VERIFIED" for a in corrective):
-        blockers.append(
-            f"{record.severity}: every CORRECTIVE action must be "
-            "verified (four-eyes)")
     if record.effectiveness_status != "PASS":
         blockers.append(
             f"{record.severity}: effectiveness check must PASS "
@@ -187,7 +259,6 @@ def close_blockers(db: Session, record: nm.NcrRecord) -> list[str]:
             f"{record.severity}: D7 preventive note (CP/SOP "
             "update) is required")
     return blockers
-
 
 def record_out(db: Session, record: nm.NcrRecord, detail=False) -> dict:
     out = {
@@ -217,7 +288,7 @@ def record_out(db: Session, record: nm.NcrRecord, detail=False) -> dict:
         "revision_code": (record.part_revision.revision_code
                           if record.part_revision else None),
         "severity": record.severity,
-        "requires_full_8d": record.requires_full_8d,
+        "requires_full_8d": _requires_full(record),
         "status": record.status, "is_open": record.is_open,
         "current_stage": record.current_stage,
         "stage_label": nm.STAGE_LABELS.get(record.current_stage),
@@ -378,9 +449,9 @@ def summary(db: Session) -> dict:
     return {
         "open_ncrs": len(open_rows),
         "open_major_critical": sum(
-            1 for r in open_rows if r.requires_full_8d),
+            1 for r in open_rows if _requires_full(r)),
         "open_minor": sum(1 for r in open_rows
-                          if not r.requires_full_8d),
+                          if not _requires_full(r)),
         "overdue_capas": int(overdue_actions),
         "avg_closure_days": tat,
         "repeat_root_causes": int(root_causes),
@@ -390,7 +461,8 @@ def summary(db: Session) -> dict:
 def list_records(db: Session, *, status=None, severity=None, stage=None,
                  owner_id=None, machine_id=None, part_id=None,
                  overdue=False, q=None, page=1, page_size=50,
-                 ncr_kind=None, supplier_id=None):
+                 ncr_kind=None, supplier_id=None,
+                 scar_overdue=False):
     query = (db.query(nm.NcrRecord)
              .options(joinedload(nm.NcrRecord.machine),
                       joinedload(nm.NcrRecord.area),
@@ -448,6 +520,16 @@ def list_records(db: Session, *, status=None, severity=None, stage=None,
         query = query.filter(nm.NcrRecord.status == "OPEN",
                              nm.NcrRecord.due_date.isnot(None),
                              nm.NcrRecord.due_date < today_ist())
+    if scar_overdue:
+        # Supplier-response overdue, filtered in SQL BEFORE
+        # count/pagination (never page-then-filter).
+        query = query.filter(
+            nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
+            nm.NcrRecord.status == "OPEN",
+            nm.NcrRecord.supplier_response_due_at.isnot(None),
+            nm.NcrRecord.supplier_response_due_at
+            < datetime.now(timezone.utc),
+            nm.NcrRecord.supplier_response_received_at.is_(None))
     if q:
         like = f"%{str(q).strip()}%"
         query = query.filter(
@@ -481,11 +563,16 @@ def my_actions(db: Session, user, *, include_done=False):
 
 def assignees(db: Session):
     """Minimal user picker for NCR/CAPA assignment (QE has no
-    users:read): id + name + role codes only, active users."""
+    users:read): id + name + role codes only, active users who
+    hold ncr:update_own (an assignee without it could never
+    complete the action)."""
     users = (db.query(models.User)
-             .options(joinedload(models.User.roles))
+             .options(joinedload(models.User.roles)
+                      .joinedload(models.Role.permissions))
              .filter(models.User.is_active.is_(True))
              .order_by(models.User.full_name).all())
+    users = [u for u in users if "ncr:update_own" in {
+        p.code for r in u.roles for p in r.permissions}]
     return {"data": [{"id": str(u.id), "full_name": u.full_name,
                       "username": u.username,
                       "roles": [r.code for r in u.roles]}
@@ -515,6 +602,29 @@ def _active_user(db, user_id, field):
     if user is None:
         raise ApiError(422, "VALIDATION_ERROR", f"{field} not found",
                        {"fields": {field: ["not found"]}})
+    return user
+
+
+def _assignee_user(db, user_id, field):
+    """An assignee (NCR/SCAR owner, CAPA action owner) must be an
+    active user holding ncr:update_own — otherwise the assigned
+    work can never be completed by them (Admin/Store view-only
+    or receiving roles are not assignable)."""
+    user = (db.query(models.User)
+            .options(joinedload(models.User.roles)
+                     .joinedload(models.Role.permissions))
+            .filter(models.User.id == user_id,
+                    models.User.is_active.is_(True)).first())
+    if user is None:
+        raise ApiError(422, "VALIDATION_ERROR", f"{field} not found",
+                       {"fields": {field: ["not found"]}})
+    if "ncr:update_own" not in {p.code for r in user.roles
+                                for p in r.permissions}:
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            f"{field} must hold ncr:update_own to be assigned "
+            "NCR/CAPA work",
+            {"fields": {field: ["missing ncr:update_own"]}})
     return user
 
 
@@ -635,7 +745,7 @@ def create_ncr(db: Session, user, payload: dict):
                        {"fields": {"part_id": ["revision mismatch"]}})
 
     owner_id = payload.get("owner_id") or user.id
-    _active_user(db, owner_id, "owner_id")
+    _assignee_user(db, owner_id, "owner_id")
     team = payload.get("team_user_ids") or []
     if not isinstance(team, list) or len(team) > 50:
         raise ApiError(422, "VALIDATION_ERROR",
@@ -711,7 +821,7 @@ def create_ncr(db: Session, user, payload: dict):
                                    if quarantine else None),
                  "alert_id": str(alert.id) if alert else None})
     discipline = ("full 8D + 5-Why + CAPA + effectiveness PASS"
-                  if record.requires_full_8d
+                  if _requires_full(record)
                   else "correction/containment + verification only")
     for role in ("QUALITY_ENGINEER", "QUALITY_MANAGER"):
         notify_role(
@@ -749,8 +859,9 @@ def _check_version(db, user, record, action, expected):
 
 def _stage_gate(db, record, target) -> str | None:
     """Prerequisite message for entering `target`, or None if clear.
-    MINOR has no stage gates (no full 8D required)."""
-    if not record.requires_full_8d:
+    MINOR has no stage gates (no full 8D required), but still
+    advances one stage at a time (advance_stage)."""
+    if not _requires_full(record):
         return None
     actions = db.query(nm.CapaAction).filter_by(ncr_id=record.id).all()
     if target == "D3" and not (record.problem_statement or "").strip():
@@ -759,20 +870,20 @@ def _stage_gate(db, record, target) -> str | None:
         contained = (
             bool((record.containment_summary or "").strip())
             or record.quarantine_id is not None
-            or any(a.action_type == "CONTAINMENT" for a in actions))
+            or any(a.action_type == "CONTAINMENT"
+                   and a.status in ("DONE", "VERIFIED")
+                   for a in actions))
         if not contained:
             return ("D3 containment is required before D4: add a "
                     "containment summary, link a quarantine hold, "
                     "or add a CONTAINMENT action")
     if target == "D5":
-        whys = (db.query(func.count(nm.NcrFiveWhy.id))
-                .filter(nm.NcrFiveWhy.ncr_id == record.id,
-                        func.length(func.trim(
-                            nm.NcrFiveWhy.answer)) > 0)
-                .scalar() or 0)
-        if whys < 3:
-            return ("D4 root cause needs at least 3 answered "
-                    f"5-Why levels before D5 (has {whys})")
+        rows = _why_rows(db, record.id)
+        if not _whys_valid(rows):
+            return ("D4 root cause needs at least 3 contiguous "
+                    "5-Why levels from 1 with exactly one root "
+                    f"cause at the deepest level before D5 "
+                    f"(has {len(rows)})")
     if target == "D6":
         if not any(a.action_type == "CORRECTIVE" for a in actions):
             return ("D5 needs at least one CORRECTIVE action "
@@ -840,7 +951,9 @@ def advance_stage(db: Session, user, record_id, payload: dict):
              "CONFLICT",
              f"8D stage cannot move backward from "
              f"{record.current_stage} to {target}")
-    if record.requires_full_8d and target_idx > current_idx + 1:
+    if target_idx > current_idx + 1:
+        # No stage jump at ANY severity: a MINOR walked to D8 in
+        # one call then escalated would otherwise inherit D8.
         db.rollback()
         deny(db, user, "STAGE", record.id, "stage_skip", 409,
              "CONFLICT",
@@ -883,20 +996,41 @@ def escalate_severity(db: Session, user, record_id, payload: dict):
         return record
     reason = _clean(payload.get("reason"), "reason", required=False)
     before = record.severity
+    before_stage = record.current_stage
+    before_containment = record.containment_summary
+    before_preventive = record.preventive_summary
     record.severity = target
+    if record.is_scar and target in nm.FULL_8D_SEVERITIES:
+        record.scar_discipline = "FULL_8D"
+    # Escalation restarts the discipline at D1: stage progress,
+    # containment and the D7 note earned under the lower severity
+    # do not carry over — D3 containment must be re-confirmed
+    # before D4, and a prior effectiveness PASS is invalidated
+    # (a FAIL stays FAIL until a new corrective is verified).
+    record.current_stage = "D1"
+    record.containment_summary = None
+    record.preventive_summary = None
+    invalidated = _invalidate_effectiveness(record)
     record.version += 1
     db.flush()
     audit(db, user, "NCR_SEVERITY_ESCALATED", "ncr_record", record.id,
-          before={"severity": before},
+          before={"severity": before,
+                  "current_stage": before_stage,
+                  "containment_summary": before_containment,
+                  "preventive_summary": before_preventive},
           after={"severity": target, "reason": reason,
+                 "current_stage": "D1",
+                 "containment_required": True,
+                 "effectiveness_invalidated": invalidated,
+                 "scar_discipline": record.scar_discipline,
                  "ncr_number": record.ncr_number,
-                 "requires_full_8d": record.requires_full_8d})
+                 "requires_full_8d": _requires_full(record)})
     for role in ("QUALITY_ENGINEER", "QUALITY_MANAGER"):
         notify_role(
             db, role, "NCR_SEVERITY_ESCALATED",
             f"{record.ncr_number} escalated {before} -> {target}",
             (reason or "Full 8D discipline now applies.")
-            if record.requires_full_8d else (reason or ""),
+            if _requires_full(record) else (reason or ""),
             entity_type="ncr_record", entity_id=record.id,
             dedupe_prefix=(f"ncr-escalated:{record.id}:{target}:"
                            f"{record.version}:{role}"),
@@ -909,6 +1043,20 @@ def escalate_severity(db: Session, user, record_id, payload: dict):
 def upsert_five_whys(db: Session, user, record_id, payload: dict):
     record = get_record(db, record_id)
     _check_open(db, user, record, "FIVE_WHYS")
+    # Root cause locks once the corrective plan is chosen (D5+;
+    # a PASS at D6+ is therefore locked too). Before D5 an edit
+    # is allowed but invalidates any standing effectiveness
+    # verdict / SCAR monitoring built on the old root cause
+    # (below; clean lots recount from zero). After a FAIL /
+    # SCAR re-open
+    # (stage reset to D1) rework is allowed again.
+    if (nm.STAGES.index(record.current_stage)
+            >= nm.STAGES.index("D5")):
+        deny(db, user, "FIVE_WHYS", record.id, "five_whys_locked",
+             409, "CONFLICT",
+             "5-Why root cause is locked after D5 "
+             f"(stage {record.current_stage}, effectiveness "
+             f"{record.effectiveness_status})")
     rows = payload.get("five_whys") or payload.get("whys") or []
     if not isinstance(rows, list) or not rows or len(rows) > 5:
         raise ApiError(422, "VALIDATION_ERROR",
@@ -943,6 +1091,23 @@ def upsert_five_whys(db: Session, user, record_id, payload: dict):
         })
     existing = {w.level: w for w in db.query(nm.NcrFiveWhy)
                 .filter_by(ncr_id=record.id).all()}
+    # Validate the MERGED chain: contiguous from level 1, exactly
+    # one root cause, at the deepest level. A partial upsert
+    # cannot leave a gap or a second/shallow root behind.
+    merged = {level: bool(w.is_root_cause)
+              for level, w in existing.items()}
+    for row in cleaned:
+        merged[row["level"]] = row["is_root_cause"]
+    levels = sorted(merged)
+    roots = [level for level in levels if merged[level]]
+    if levels != list(range(1, len(levels) + 1)) \
+            or roots != [levels[-1]]:
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            "5-Why levels must be contiguous from 1 with exactly "
+            "one root cause at the deepest level",
+            {"fields": {"five_whys": [
+                "contiguous from 1, one root at deepest level"]}})
     for row in cleaned:
         why = existing.get(row["level"])
         if why is None:
@@ -951,11 +1116,14 @@ def upsert_five_whys(db: Session, user, record_id, payload: dict):
             for key, value in row.items():
                 if key != "level":
                     setattr(why, key, value)
+    invalidated = _invalidate_effectiveness(record)
     record.version += 1
     db.flush()
     audit(db, user, "NCR_FIVE_WHYS_UPDATED", "ncr_record", record.id,
           after={"ncr_number": record.ncr_number,
-                 "levels": sorted(seen)})
+                 "levels": sorted(seen),
+                 "root_cause_level": levels[-1],
+                 "effectiveness_invalidated": invalidated})
     return _load(db, record.id)
 
 
@@ -972,7 +1140,7 @@ def add_action(db: Session, user, record_id, payload: dict):
                            "CONTAINMENT, CORRECTION, CORRECTIVE "
                            "or PREVENTIVE"]}})
     owner_id = payload.get("owner_id") or user.id
-    _active_user(db, owner_id, "owner_id")
+    _assignee_user(db, owner_id, "owner_id")
     action = nm.CapaAction(
         ncr_id=record.id, action_type=action_type,
         description=_clean(payload.get("description"), "description"),
@@ -980,12 +1148,20 @@ def add_action(db: Session, user, record_id, payload: dict):
         due_date=_parse_date(payload.get("due_date"), "due_date"),
         status="OPEN", version=1)
     db.add(action)
+    # A new CORRECTIVE action changes the basis of any standing
+    # effectiveness verdict: PASS/MONITORING is invalidated, and
+    # a FAIL is cleared only into NOT_CHECKED — closure still
+    # needs this action verified (and PASS re-earned for full
+    # 8D), never the old plan.
+    invalidated = (_invalidate_effectiveness(record, clear_fail=True)
+                   if action_type == "CORRECTIVE" else False)
     record.version += 1
     db.flush()
     audit(db, user, "CAPA_ACTION_CREATED", "ncr_record", record.id,
           after={"ncr_number": record.ncr_number,
                  "action_id": str(action.id),
                  "action_type": action_type,
+                 "effectiveness_invalidated": invalidated,
                  "owner_id": str(owner_id)})
     if owner_id != user.id:
         notify(db, owner_id, "CAPA_ACTION_ASSIGNED",
@@ -999,18 +1175,25 @@ def add_action(db: Session, user, record_id, payload: dict):
 
 def complete_action(db: Session, user, action_id, payload: dict,
                     photo: tuple[bytes, str] | None = None):
-    """Owner marks DONE, optionally with validated photo proof.
-    `photo` is (raw_bytes, declared_content_type); bytes are
-    sanitized via upload_validation before anything is stored."""
+    """Owner marks DONE with validated photo proof. CORRECTIVE
+    actions require BOTH a completion note and a photo — a bare
+    "done" never proves a corrective action. `photo` is
+    (raw_bytes, declared_content_type); bytes are sanitized via
+    upload_validation before anything is stored."""
     action = get_action(db, action_id)
     record = get_record(db, action.ncr_id)
     _check_open(db, user, record, "ACTION_COMPLETE")
     client_event_id = _clean(payload.get("client_event_id"),
                              "client_event_id", required=False,
                              max_length=128)
+    proof_complete = bool(
+        (action.completion_note or "").strip()
+        and action.evidence_photo_key)
     if (client_event_id
             and action.completion_client_event_id == client_event_id
-            and action.status in ("DONE", "VERIFIED")):
+            and action.status in ("DONE", "VERIFIED")
+            and (action.action_type != "CORRECTIVE"
+                 or proof_complete)):
         return action, True
     if action.owner_id != user.id:
         deny(db, user, "ACTION_COMPLETE", record.id,
@@ -1020,10 +1203,24 @@ def complete_action(db: Session, user, action_id, payload: dict,
         deny(db, user, "ACTION_COMPLETE", record.id,
              "action_verified", 409, "CONFLICT",
              "A verified action cannot be completed again")
-    if action.status == "DONE" and not photo:
+    if action.status == "DONE" and not photo and (
+            action.action_type != "CORRECTIVE" or proof_complete):
         return action, True
     note = _clean(payload.get("completion_note"), "completion_note",
                   required=False)
+    if action.action_type == "CORRECTIVE":
+        if not (note or (action.completion_note or "").strip()):
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "CORRECTIVE action proof requires a "
+                "completion_note",
+                {"fields": {"completion_note": ["required"]}})
+        if photo is None and not action.evidence_photo_key:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "CORRECTIVE action proof requires a photo "
+                "(multipart file)",
+                {"fields": {"file": ["required"]}})
     if photo is not None:
         content, declared = photo
         if declared not in _EXT:
@@ -1080,11 +1277,11 @@ def verify_action(db: Session, user, action_id, payload: dict):
     record = get_record(db, action.ncr_id)
     _check_open(db, user, record, "ACTION_VERIFY")
     # Four-eyes first: owner can never verify own action, any role.
-    if action.owner_id == user.id:
+    if user.id in (action.owner_id, action.completed_by):
         deny(db, user, "ACTION_VERIFY", record.id,
              "four_eyes_action_owner", 403, "FORBIDDEN",
-             "Four-eyes: the action owner cannot verify their "
-             "own action")
+             "Four-eyes: the action owner/completer cannot "
+             "verify their own action")
     if action.status != "DONE":
         deny(db, user, "ACTION_VERIFY", record.id,
              "action_not_done", 409, "CONFLICT",
@@ -1097,6 +1294,7 @@ def verify_action(db: Session, user, action_id, payload: dict):
     note = _clean(payload.get("verification_note")
                   or payload.get("note"), "verification_note",
                   required=(outcome == "REJECTED"))
+    invalidated = False
     if outcome == "VERIFIED":
         action.status = "VERIFIED"
         action.verified_by = user.id
@@ -1108,6 +1306,16 @@ def verify_action(db: Session, user, action_id, payload: dict):
         action.completed_at = None
         action.completed_by = None
         action.completion_client_event_id = None
+        # Rejected proof does not stand: clear note + photo
+        # evidence (DB keys; the orphaned file is unreachable
+        # through the auth-gated download) and invalidate any
+        # effectiveness verdict built on it.
+        action.completion_note = None
+        action.evidence_photo_key = None
+        action.evidence_content_type = None
+        action.evidence_sha256 = None
+        action.evidence_size_bytes = None
+        invalidated = _invalidate_effectiveness(record)
     action.verification_note = note
     action.version += 1
     record.version += 1
@@ -1116,6 +1324,7 @@ def verify_action(db: Session, user, action_id, payload: dict):
           after={"ncr_number": record.ncr_number,
                  "action_id": str(action.id),
                  "action_type": action.action_type,
+                 "effectiveness_invalidated": invalidated,
                  "verification_note": note})
     if outcome == "VERIFIED" and record.is_scar:
         from .sqm_service import maybe_start_scar_monitoring
@@ -1133,6 +1342,17 @@ def verify_action(db: Session, user, action_id, payload: dict):
 # ---------------- effectiveness + close ----------------
 
 def record_effectiveness(db: Session, user, record_id, payload: dict):
+    """Independent effectiveness verdict.
+
+    PASS gates: stage at/after D6 and every CORRECTIVE action
+    VERIFIED (four-eyes) — for a QUICK_CAPA SCAR the clean-lot
+    window is the verdict, so a verified correction/containment/
+    corrective + the required clean lots stand in for D6.
+    The checker can be neither the NCR owner nor any relevant
+    action's owner/completer. After a FAIL, PASS additionally
+    needs a NEW corrective created after the FAIL and verified
+    (adding it clears FAIL to NOT_CHECKED; re-PASSing the old
+    plan in place is denied)."""
     record = get_record(db, record_id)
     _check_open(db, user, record, "EFFECTIVENESS")
     if record.owner_id == user.id:
@@ -1148,6 +1368,18 @@ def record_effectiveness(db: Session, user, record_id, payload: dict):
                        {"fields": {"result": ["PASS or FAIL"]}})
     note = _clean(payload.get("note") or payload.get("effectiveness_note"),
                   "note")
+    actions = db.query(nm.CapaAction).filter_by(ncr_id=record.id).all()
+    corrective = [a for a in actions if a.action_type == "CORRECTIVE"]
+    quick_scar = record.is_scar and not _requires_full(record)
+    relevant = ([a for a in actions if a.action_type in
+                 ("CORRECTION", "CONTAINMENT", "CORRECTIVE")]
+                if quick_scar else corrective)
+    if any(user.id in (a.owner_id, a.completed_by) for a in relevant):
+        deny(db, user, "EFFECTIVENESS", record.id,
+             "four_eyes_action_owner", 403, "FORBIDDEN",
+             "Four-eyes: an action owner/completer cannot record "
+             "the effectiveness check on their own corrective "
+             "action")
     if record.is_scar and result == "PASS":
         required = record.effectiveness_clean_lots_required or 3
         if record.effectiveness_clean_lots_count < required:
@@ -1158,17 +1390,30 @@ def record_effectiveness(db: Session, user, record_id, payload: dict):
                  f"({record.effectiveness_clean_lots_count}/"
                  f"{required}); it is set automatically when the "
                  "monitoring window passes, never by hand")
-    if result == "PASS" and record.requires_full_8d:
-        corrective = (db.query(nm.CapaAction)
-                      .filter_by(ncr_id=record.id,
-                                 action_type="CORRECTIVE").all())
-        if not corrective or any(
-                a.status not in ("DONE", "VERIFIED")
-                for a in corrective):
+    if result == "PASS":
+        if not quick_scar and nm.STAGES.index(
+                record.current_stage) < nm.STAGES.index("D6"):
             deny(db, user, "EFFECTIVENESS", record.id,
-                 "corrective_not_implemented", 409, "CONFLICT",
-                 "Effectiveness cannot PASS before every "
-                 "CORRECTIVE action is implemented (done)")
+                 "effectiveness_stage", 409, "CONFLICT",
+                 "Effectiveness cannot PASS before D6 "
+                 f"(currently {record.current_stage})")
+        if not relevant or any(a.status != "VERIFIED"
+                               for a in relevant):
+            deny(db, user, "EFFECTIVENESS", record.id,
+                 "corrective_not_verified", 409, "CONFLICT",
+                 "Effectiveness cannot PASS until every "
+                 "CORRECTIVE action is verified (four-eyes)")
+        if record.effectiveness_status == "FAIL":
+            checked_at = (record.effectiveness_checked_at
+                          and _aware(record.effectiveness_checked_at))
+            if not any(a.created_at and checked_at
+                       and _aware(a.created_at) > checked_at
+                       for a in corrective):
+                deny(db, user, "EFFECTIVENESS", record.id,
+                     "fail_needs_new_corrective", 409, "CONFLICT",
+                     "Effectiveness FAILED: a new CORRECTIVE "
+                     "action created after the FAIL and verified "
+                     "is required before PASS")
     before = record.effectiveness_status
     record.effectiveness_status = result
     record.effectiveness_note = note
@@ -1177,14 +1422,19 @@ def record_effectiveness(db: Session, user, record_id, payload: dict):
     if payload.get("effectiveness_due_date") is not None:
         record.effectiveness_due_date = _parse_date(
             payload["effectiveness_due_date"], "effectiveness_due_date")
-    # A FAIL sends a major/critical NCR back to D5: the corrective
-    # plan did not work, so D6-D8 progress cannot stand.
+    # A FAIL sends a full-8D NCR back to D5: the corrective plan
+    # did not work, so D6-D8 progress cannot stand. A SCAR FAIL
+    # also resets the clean-lot window.
     regressed = None
-    if (result == "FAIL" and record.requires_full_8d
-            and nm.STAGES.index(record.current_stage)
-            > nm.STAGES.index("D5")):
-        regressed = record.current_stage
-        record.current_stage = "D5"
+    if result == "FAIL":
+        if (_requires_full(record)
+                and nm.STAGES.index(record.current_stage)
+                > nm.STAGES.index("D5")):
+            regressed = record.current_stage
+            record.current_stage = "D5"
+        if record.is_scar:
+            record.effectiveness_clean_lots_count = 0
+            record.effectiveness_started_at = None
     record.version += 1
     db.flush()
     audit(db, user, "NCR_EFFECTIVENESS_RECORDED", "ncr_record",
@@ -1196,6 +1446,30 @@ def record_effectiveness(db: Session, user, record_id, payload: dict):
                  "current_stage": record.current_stage})
     return _load(db, record.id)
 
+
+def get_action_evidence(db: Session, action_id):
+    """(action, content_bytes) for the auth-gated evidence
+    download. The stored key is server-generated; resolve it
+    inside the storage dir and verify the recorded sha256."""
+    action = get_action(db, action_id)
+    if not action.evidence_photo_key:
+        raise ApiError(404, "NOT_FOUND",
+                       "No evidence photo on this action")
+    root = os.path.realpath(settings.storage_dir)
+    path = os.path.realpath(os.path.join(
+        root, action.evidence_photo_key))
+    if os.path.commonpath([root, path]) != root:
+        raise ApiError(404, "NOT_FOUND", "Evidence photo not found")
+    if not os.path.exists(path):
+        raise ApiError(404, "NOT_FOUND", "Evidence photo missing")
+    with open(path, "rb") as fh:
+        content = fh.read()
+    if action.evidence_sha256 and hashlib.sha256(
+            content).hexdigest() != action.evidence_sha256:
+        raise ApiError(500, "EVIDENCE_INTEGRITY_ERROR",
+                       "Evidence photo does not match its "
+                       "recorded sha256; contact Quality")
+    return action, content
 
 def close_ncr(db: Session, user, record_id, payload: dict):
     record = get_record(db, record_id)

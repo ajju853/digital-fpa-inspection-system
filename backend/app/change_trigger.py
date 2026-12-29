@@ -81,15 +81,85 @@ def _config_is_demo(values: dict, current: tm.ChangeTriggerConfig) -> bool:
              DEMO_TRIGGER_CONFIG["minimum_conditions"])
 
 
+_MINIMUM_CONDITION_KEYS = ("require_reason", "suppress_duplicate_pending",
+                           "suppress_if_approved_fpa_after_change")
+_EXCLUSION_KEYS = ("machine_ids", "part_ids", "area_ids")
+# A production change may be recorded late (offline/shift reporting),
+# but not backdated without bound: an arbitrarily old occurred_at
+# would let any later approved FPA suppress the requirement for a
+# change that is only being recorded now.
+MAX_OCCURRED_BACKDATE = timedelta(days=7)
+
+
 def update_trigger_config(db: Session, user, values: dict) -> tm.ChangeTriggerConfig:
+    """Create a new config version. Partial updates preserve every
+    omitted rule/condition/exclusion — omitting PROCESS (or any type)
+    never silently disables it. Provided flags are strictly typed:
+    only a real bool is accepted ("false"/0/1 are 422, never coerced).
+    """
     current = ensure_trigger_config(db)
+    fields: dict[str, list[str]] = {}
+    rules = effective_rules(current)
+    if values.get("rules") is not None:
+        provided = values["rules"]
+        if not isinstance(provided, dict):
+            fields["rules"] = ["must be an object"]
+        else:
+            for change_type, rule in provided.items():
+                if change_type not in tm.CHANGE_TYPES:
+                    fields.setdefault("rules", []).append(
+                        f"unknown trigger type: {change_type}")
+                elif not isinstance(rule, dict) \
+                        or set(rule) - {"enabled"} \
+                        or type(rule.get("enabled")) is not bool:
+                    fields.setdefault("rules", []).append(
+                        f"rule {change_type} must be "
+                        "{'enabled': true|false}")
+                else:
+                    rules[change_type] = {"enabled": rule["enabled"]}
+    exclusions = {k: list((current.exclusions or {}).get(k, []))
+                  for k in _EXCLUSION_KEYS}
+    if values.get("exclusions") is not None:
+        provided = values["exclusions"]
+        if not isinstance(provided, dict) \
+                or set(provided) - set(_EXCLUSION_KEYS):
+            fields["exclusions"] = ["unknown exclusion keys"]
+        else:
+            for key, items in provided.items():
+                try:
+                    exclusions[key] = [str(uuid.UUID(str(i)))
+                                       for i in items]
+                except (ValueError, TypeError, AttributeError):
+                    fields.setdefault("exclusions", []).append(
+                        f"{key} must be a list of UUIDs")
+    minimum = {k: bool((current.minimum_conditions or {}).get(k, True))
+               for k in _MINIMUM_CONDITION_KEYS}
+    if values.get("minimum_conditions") is not None:
+        provided = values["minimum_conditions"]
+        if not isinstance(provided, dict) \
+                or set(provided) - set(_MINIMUM_CONDITION_KEYS):
+            fields["minimum_conditions"] = ["unknown minimum conditions"]
+        else:
+            for key, value in provided.items():
+                if type(value) is not bool:
+                    fields.setdefault("minimum_conditions", []).append(
+                        f"{key} must be a boolean")
+                else:
+                    minimum[key] = value
+    if fields:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Invalid change-trigger configuration",
+                       {"fields": fields})
+    merged = {"rules": rules, "exclusions": exclusions,
+              "minimum_conditions": minimum}
+    note = values["note"] if "note" in values else current.note
     current.is_active = False
     cfg = tm.ChangeTriggerConfig(
         version=current.version + 1, is_active=True,
-        is_demo=_config_is_demo(values, current),
-        rules=values["rules"], exclusions=values["exclusions"],
-        minimum_conditions=values["minimum_conditions"],
-        note=values.get("note"), created_by=user.id)
+        is_demo=_config_is_demo(merged, current),
+        rules=rules, exclusions=exclusions,
+        minimum_conditions=minimum,
+        note=note, created_by=user.id)
     db.add(cfg)
     db.flush()
     audit(db, user, "CHANGE_TRIGGER_CONFIG_UPDATED", "change_trigger_config",
@@ -279,19 +349,56 @@ def validate_change_payload(cfg: tm.ChangeTriggerConfig, data: dict) -> None:
 
 
 def _approved_fpa_after(db: Session, event: tm.ProductionChangeEvent):
-    """An APPROVED inspection for the same machine (+ part) submitted at or
-    after the change. Read-only: the approved record is never modified."""
+    """A still-valid approved FPA that genuinely covers this change.
+
+    Scope is the full gate key, not just machine+part: the approval
+    must be for the event's part revision (or a current revision of
+    the event's part), must match the event's batch/lot when one was
+    recorded, and — for a PROCESS change, which is batch-scoped
+    production — must carry a non-blank batch/lot of its own. It must
+    have been submitted at/after the change and still be within its
+    validity now, so backdating occurred_at before an old/expired
+    approval cannot suppress a fresh requirement. CLOSED-was-approved
+    counts like APPROVED. Read-only: the record is never modified."""
+    from .release_gate import (_candidate_valid_until,
+                               _was_approved_condition,
+                               ensure_validity_policy)
     q = (db.query(models.Inspection)
+         .options(joinedload(models.Inspection.part_revision)
+                  .joinedload(models.PartRevision.part))
+         .join(models.PartRevision,
+               models.PartRevision.id == models.Inspection.part_revision_id)
          .filter(models.Inspection.machine_id == event.machine_id,
-                 models.Inspection.status == "APPROVED",
+                 _was_approved_condition(),
                  models.Inspection.inspection_kind == "FPA",
                  models.Inspection.submitted_at.isnot(None),
-                 models.Inspection.submitted_at >= aware(event.occurred_at)))
-    if event.part_id:
-        q = q.join(models.PartRevision,
-                   models.PartRevision.id == models.Inspection.part_revision_id) \
-             .filter(models.PartRevision.part_id == event.part_id)
-    return q.order_by(models.Inspection.submitted_at).first()
+                 models.Inspection.submitted_at >= aware(event.occurred_at),
+                 models.PartRevision.is_current.is_(True)))
+    if event.part_revision_id:
+        q = q.filter(
+            models.Inspection.part_revision_id == event.part_revision_id)
+    elif event.part_id:
+        q = q.filter(models.PartRevision.part_id == event.part_id)
+    rows = q.order_by(models.Inspection.submitted_at).all()
+    batch = (getattr(event, "_batch_lot", None) or "").strip()
+    is_process = "PROCESS" in (event.change_types or [])
+    policy = ensure_validity_policy(db)
+    now = datetime.now(timezone.utc)
+    for row in rows:
+        part = row.part_revision.part if row.part_revision else None
+        if part is not None and (part.deleted_at is not None
+                                 or not part.is_active):
+            continue
+        row_batch = (row.batch_lot or "").strip()
+        if batch and row_batch.casefold() != batch.casefold():
+            continue
+        if is_process and not row_batch:
+            continue
+        valid_until, _source = _candidate_valid_until(db, row, policy)
+        if valid_until is None or now >= valid_until:
+            continue
+        return row
+    return None
 
 
 def _open_requirement_for(db: Session, machine_id, part_id):
@@ -328,6 +435,11 @@ def evaluate_and_raise(db: Session, user, event: tm.ProductionChangeEvent,
         "disabled_change_types": disabled,
         "config_version": cfg.version,
         "config_is_demo": bool(cfg.is_demo),
+        # Batch/lot scope recorded with the change (no dedicated
+        # column): suppression and requirement fulfilment are scoped
+        # to it when present.
+        "batch_lot": (getattr(event, "_batch_lot", None) or "").strip()
+        or None,
     }
 
     def finish(required: bool, outcome: str, **extra):
@@ -420,7 +532,13 @@ def record_change(db: Session, user, data: dict) -> tuple[tm.ProductionChangeEve
                    for f in ("new_mould", "new_material", "new_operator",
                              "new_shift", "new_process"))
             or (str(existing.part_id) if existing.part_id else None)
-            != (str(data["part_id"]) if data.get("part_id") else None))
+            != (str(data["part_id"]) if data.get("part_id") else None)
+            or (str(existing.part_revision_id)
+                if existing.part_revision_id else None)
+            != (str(data["part_revision_id"])
+                if data.get("part_revision_id") else None)
+            or _norm((existing.evaluation or {}).get("batch_lot"))
+            != _norm(data.get("batch_lot")))
         if mismatched:
             raise ApiError(409, "CONFLICT",
                            "client_event_id already used with a different "
@@ -448,6 +566,13 @@ def record_change(db: Session, user, data: dict) -> tuple[tm.ProductionChangeEve
             raise ApiError(422, "VALIDATION_ERROR",
                            "part_id does not match part_revision_id",
                            {"fields": {"part_id": ["mismatch with revision"]}})
+        if part is None or part.deleted_at is not None \
+                or not part.is_active or not part_revision.is_current:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "Part is deleted/inactive or revision is not current",
+                {"fields": {"part_revision_id": [
+                    "deleted/inactive part or non-current revision"]}})
     elif data.get("part_id"):
         part = db.query(models.Part).filter(
             models.Part.id == data["part_id"],
@@ -459,13 +584,24 @@ def record_change(db: Session, user, data: dict) -> tuple[tm.ProductionChangeEve
     cfg = ensure_trigger_config(db)
     validate_change_payload(cfg, data)
     occurred_at = aware(data.get("occurred_at")) or datetime.now(timezone.utc)
-    if occurred_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+    now = datetime.now(timezone.utc)
+    if occurred_at > now + timedelta(minutes=5):
         # A change cannot have occurred in the future (5 min clock-skew
         # allowance); a future timestamp would also defeat the
         # approved-FPA-after-change suppression check.
         raise ApiError(422, "VALIDATION_ERROR",
                        "occurred_at cannot be in the future",
                        {"fields": {"occurred_at": ["in the future"]}})
+    if occurred_at < now - MAX_OCCURRED_BACKDATE:
+        # Bounded backdating: late recording within the window is
+        # fine, but an arbitrarily old occurred_at would let an
+        # unrelated later approval suppress this change's FPA.
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            "occurred_at is too far in the past; record the change "
+            "with its actual recent occurrence time",
+            {"fields": {"occurred_at": [
+                f"more than {MAX_OCCURRED_BACKDATE.days} days ago"]}})
     event = tm.ProductionChangeEvent(
         client_event_id=data["client_event_id"],
         machine_id=machine.id, area_id=machine.area_id,
@@ -486,6 +622,9 @@ def record_change(db: Session, user, data: dict) -> tuple[tm.ProductionChangeEve
     event.machine = machine
     event.area = machine.area
     event.part = part
+    # Transient batch/lot scope for suppression; persisted into
+    # event.evaluation by evaluate_and_raise.
+    event._batch_lot = (data.get("batch_lot") or "").strip() or None
     db.add(event)
     db.flush()
     audit(db, user, "PRODUCTION_CHANGE_RECORDED", "production_change_event",
@@ -551,6 +690,21 @@ def link_inspection(db: Session, user, requirement: tm.FpaRequirement,
             raise ApiError(422, "VALIDATION_ERROR",
                            "Inspection part does not match the requirement",
                            {"fields": {"inspection_id": ["part mismatch"]}})
+    if requirement.part_revision_id \
+            and inspection.part_revision_id != requirement.part_revision_id:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Inspection revision does not match the "
+                       "requirement revision",
+                       {"fields": {"inspection_id": ["revision mismatch"]}})
+    required_batch = ((requirement.change_event.evaluation or {})
+                      .get("batch_lot")
+                      if requirement.change_event else None)
+    if required_batch and (inspection.batch_lot or "").strip().casefold() \
+            != str(required_batch).strip().casefold():
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Inspection batch/lot does not match the "
+                       "requirement batch/lot",
+                       {"fields": {"inspection_id": ["batch/lot mismatch"]}})
     if (getattr(inspection, "inspection_kind", "FPA") or "FPA") != "FPA":
         raise ApiError(422, "VALIDATION_ERROR",
                        "Only an FPA-kind inspection can fulfil an FPA "

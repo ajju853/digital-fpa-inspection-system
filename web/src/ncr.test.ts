@@ -3,10 +3,11 @@ import pageSrc from './pages/NcrCapa.tsx?raw';
 
 vi.mock('./api', () => ({ api: vi.fn(), qs: () => '' }));
 
+import { api } from './api';
 import {
-  canVerifyAction, csvCell, disciplineNote, ncrCsv, nextStage,
-  severityLabel, severityPillClass, validateCreateNcr,
-  type NcrRecord,
+  canVerifyAction, completeAction, completionProofError, csvCell,
+  disciplineNote, ncrCsv, nextStage, severityLabel,
+  severityPillClass, validateCreateNcr, type NcrRecord,
 } from './ncr';
 import {
   canCloseNcr, canManageNcr, canUpdateOwnCapa, canVerifyNcr,
@@ -87,6 +88,73 @@ describe('ncr RBAC mirror', () => {
       ['ncr:read', 'ncr:verify', 'ncr:close']);
     expect(canVerifyNcr(stray)).toBe(false);
     expect(canCloseNcr(stray)).toBe(false);
+  });
+});
+
+describe('CORRECTIVE completion proof (note + photo multipart)', () => {
+  const corrective = {
+    action_type: 'CORRECTIVE' as const,
+    completion_note: null, evidence_photo_key: null,
+  };
+  const photo = new File(['jpeg-bytes'], 'proof.jpg',
+    { type: 'image/jpeg' });
+
+  it('requires BOTH note and photo for CORRECTIVE only', () => {
+    expect(completionProofError(corrective, '', null))
+      .toContain('completion note');
+    expect(completionProofError(corrective, 'fixed', null))
+      .toContain('photo proof');
+    expect(completionProofError(corrective, ' ', photo))
+      .toContain('completion note');
+    expect(completionProofError(corrective, 'fixed', photo))
+      .toBeNull();
+    // Existing proof on the action satisfies the backend rule.
+    expect(completionProofError({
+      ...corrective, completion_note: 'done earlier',
+      evidence_photo_key: 'ncr-evidence/x.jpg',
+    }, '', null)).toBeNull();
+    // Non-CORRECTIVE stays optional.
+    expect(completionProofError({
+      action_type: 'CORRECTION', completion_note: null,
+      evidence_photo_key: null,
+    }, '', null)).toBeNull();
+    // Wrong type / oversize rejected before upload.
+    expect(completionProofError(corrective, 'fixed',
+      new File(['x'], 'proof.pdf', { type: 'application/pdf' })))
+      .toContain('JPEG, PNG or WebP');
+  });
+
+  it('uploads note+photo as multipart file/completion_note', async () => {
+    vi.mocked(api).mockClear();
+    await completeAction('act-1', '  jig replaced  ', photo);
+    expect(api).toHaveBeenCalledTimes(1);
+    const [path, opts] = vi.mocked(api).mock.calls[0] as any[];
+    expect(path).toBe('/ncr/actions/act-1/complete');
+    expect(opts.method).toBe('POST');
+    expect(opts.body).toBeUndefined();
+    expect(opts.formData).toBeInstanceOf(FormData);
+    expect(opts.formData.get('completion_note'))
+      .toBe('jig replaced');
+    const sent = opts.formData.get('file') as File;
+    expect(sent.name).toBe('proof.jpg');
+    expect(sent.type).toBe('image/jpeg');
+  });
+
+  it('without a photo sends JSON (non-CORRECTIVE path)', async () => {
+    vi.mocked(api).mockClear();
+    await completeAction('act-2', 'sorted');
+    const [, opts] = vi.mocked(api).mock.calls[0] as any[];
+    expect(opts.formData).toBeUndefined();
+    expect(opts.body).toEqual({ completion_note: 'sorted' });
+  });
+
+  it('page collects note+photo instead of bare Mark done', () => {
+    expect(pageSrc).toContain('completionProofError');
+    expect(pageSrc).toContain('capa-completion-note');
+    expect(pageSrc).toContain('capa-completion-photo');
+    expect(pageSrc).toContain(
+      'accept="image/jpeg,image/png,image/webp"');
+    expect(pageSrc).not.toContain('completeAction(a.id)');
   });
 });
 

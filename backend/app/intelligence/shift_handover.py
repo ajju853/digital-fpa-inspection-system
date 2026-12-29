@@ -34,6 +34,7 @@ def _summary_for_period(db: Session, area_id, start, end, health_cache: dict | N
                     models.Inspection.submitted_at >= start,
                     models.Inspection.submitted_at < end,
                     models.Inspection.status != "DRAFT",
+                    models.Inspection.inspection_kind == "FPA",
                     ~models.Inspection.id.in_(_superseded_inspection_ids(db))))
     by_status = dict(base.with_entities(models.Inspection.status,
                                         func.count(models.Inspection.id))
@@ -50,6 +51,7 @@ def _summary_for_period(db: Session, area_id, start, end, health_cache: dict | N
                        models.Inspection.submitted_at >= start,
                        models.Inspection.submitted_at < end,
                        models.Inspection.status != "DRAFT",
+                       models.Inspection.inspection_kind == "FPA",
                        ~models.Inspection.id.in_(_superseded_inspection_ids(db)))
                .group_by(models.Checkpoint.code)
                .order_by(func.count(func.distinct(models.Inspection.id)).desc()).all())
@@ -63,6 +65,7 @@ def _summary_for_period(db: Session, area_id, start, end, health_cache: dict | N
     # (was: every pending inspection in the area, unbounded).
     pending_q = (db.query(models.Inspection)
                  .filter(models.Inspection.area_id == area_id,
+                         models.Inspection.inspection_kind == "FPA",
                          models.Inspection.status.in_(("SUBMITTED", "UNDER_REVIEW", "REJECTED"))))
     pending_count = pending_q.count()
     pending_reviews = (pending_q.options(joinedload(models.Inspection.machine))

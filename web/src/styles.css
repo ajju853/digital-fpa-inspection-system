@@ -1110,6 +1110,8 @@ details.disclaimer summary{color:#F2F4F0}
 :root{
   --canvas:#121412; --card:#1C1C1C; --card-2:#242424;
   --bg:var(--canvas); --surface:var(--card); --surface2:var(--card-2);
+  --surface-muted:var(--card-2);
+  --danger-fill:#D92D20; --on-danger:#FFFFFF;
   --obsidian:#121412; --charcoal:#1C1C1C; --navy:#101010;
   --ink:#FFFFFF; --text:#F2F2F0; --muted:#B0B5B0; --faint:#A6ABA6;
   --secondary:#A6ABA6; --outline:rgba(255,255,255,.12);
@@ -1399,6 +1401,8 @@ tbody tr:hover{background:rgba(255,255,255,.03)}
   color-scheme:light;
   --canvas:#F2F3F1; --card:#FFFFFF; --card-2:#ECEEEC;
   --bg:var(--canvas); --surface:var(--card); --surface2:var(--card-2);
+  --surface-muted:var(--card-2);
+  --danger-fill:#B4232A; --on-danger:#FFFFFF;
   --ink:#121412; --text:#1C1F1C; --muted:#4A4F4A; --faint:#4A4F4A;
   --secondary:#4A4F4A; --outline:rgba(18,20,18,.14);
   --border:rgba(18,20,18,.14); --border-strong:rgba(18,20,18,.3);

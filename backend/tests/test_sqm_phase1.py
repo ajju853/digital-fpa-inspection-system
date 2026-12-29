@@ -66,6 +66,11 @@ def add_asl(client, tokens, supplier, part, category="RAW_MATERIAL",
     body = {"part_id": part["id"], "material_category": category,
             "inspection_mode": "TIGHTENED", "is_primary": True}
     body.update(extra)
+    # APPROVED ASL / SKIP_LOT creation is QM-only (Group F gate);
+    # helpers that need those go through QM unless told otherwise.
+    if who == "qe01" and (body.get("approval_status") == "APPROVED"
+                          or body.get("inspection_mode") == "SKIP_LOT"):
+        who = "qm01"
     return client.post(
         f"/api/v1/sqm/suppliers/{supplier['id']}/materials",
         headers=auth(tokens, who), json=body)
@@ -169,12 +174,14 @@ def test_status_qm_only_mandatory_remarks(client, tokens, store):
     r = client.post(f"/api/v1/sqm/suppliers/{supplier['id']}/status",
                     headers=sh(store),
                     json={"approval_status": "APPROVED",
-                          "remarks": "store tries"})
+                          "remarks": "store tries",
+                          "version": supplier["version"]})
     assert r.status_code == 403, r.text
     no_remarks = client.post(
         f"/api/v1/sqm/suppliers/{supplier['id']}/status",
         headers=auth(tokens, "qm01"),
-        json={"approval_status": "APPROVED", "remarks": "  "})
+        json={"approval_status": "APPROVED", "remarks": "  ",
+              "version": supplier["version"]})
     assert no_remarks.status_code == 422, no_remarks.text
     approved = approve_supplier(client, tokens, supplier)
     assert approved["approval_status"] == "APPROVED"
@@ -189,9 +196,13 @@ def test_supplier_soft_delete_keeps_history(client, tokens, store):
     grn = client.post("/api/v1/sqm/grn", headers=sh(store),
                       json=grn_body(supplier, part))
     assert grn.status_code == 201, grn.text
+    # QM-approved supplier: QE delete is blocked, QM deletes.
+    assert client.delete(
+        f"/api/v1/sqm/suppliers/{supplier['id']}",
+        headers=auth(tokens, "qe01")).status_code == 403
     deleted = client.delete(
         f"/api/v1/sqm/suppliers/{supplier['id']}",
-        headers=auth(tokens, "qe01"))
+        headers=auth(tokens, "qm01"))
     assert deleted.status_code == 200, deleted.text
     assert deleted.json()["deleted_at"] is not None
     gone = client.get(f"/api/v1/sqm/suppliers/{supplier['id']}",

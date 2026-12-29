@@ -216,9 +216,18 @@ export const fpaTriggersApi = {
       '/fpa-triggers/release-status'),
   releaseGate: (machineId: string, partId?: string) =>
     api<ReleaseGate>(`/machines/${machineId}/release-gate${qs({ part_id: partId })}`),
-  releaseCheck: (machineId: string, partId?: string) =>
+  // Release check requires the FULL gate key (part + revision +
+  // non-blank batch/lot); the server blocks a partial key (409).
+  releaseCheck: (machineId: string, key: ReleaseCheckKey) =>
     api<ReleaseGate>(`/machines/${machineId}/release-check`, {
-      method: 'POST', body: { part_id: partId ?? null },
+      method: 'POST',
+      body: {
+        part_id: key.part_id,
+        part_revision_id: key.part_revision_id,
+        batch_lot: key.batch_lot.trim(),
+        ...(key.material_batch_id
+          ? { material_batch_id: key.material_batch_id } : {}),
+      },
     }),
 };
 
@@ -235,6 +244,12 @@ export interface ValidityPolicy {
   block_on_open_requirement: boolean; block_on_quarantine: boolean;
   block_on_changeover: boolean;
   note: string | null; disclaimer: string;
+}
+export interface ReleaseCheckKey {
+  part_id: string;
+  part_revision_id: string;
+  batch_lot: string;
+  material_batch_id?: string | null;
 }
 export interface ReleaseGate {
   machine_id: string; machine_code: string | null;

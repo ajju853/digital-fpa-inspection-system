@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import suppliersSrc from './pages/Suppliers.tsx?raw';
 import {
-  STATUS_LABELS, iqcPillClass, statusPillClass, tierLabel,
+  STATUS_LABELS, aslInspectionModes, aslStatuses, iqcPillClass,
+  statusPillClass, tierLabel,
 } from './sqm';
 import {
   canApproveVendor, canInspectIqc, canManageSuppliers,
@@ -65,6 +67,43 @@ describe('SQM permissions mirror (internal-only V1)', () => {
     expect(labels(store)).toContain('Suppliers / GRN');
     expect(labels(user(['INSPECTOR'], [])))
       .not.toContain('Suppliers / GRN');
+  });
+});
+
+describe('ASL APPROVED/SKIP_LOT options are QM approve_vendor only', () => {
+  it('QE (no approve_vendor) never sees APPROVED or SKIP_LOT', () => {
+    expect(canApproveVendor(qe)).toBe(false);
+    expect(aslStatuses(canApproveVendor(qe)))
+      .toEqual(['PROBATION']);
+    expect(aslInspectionModes(canApproveVendor(qe)))
+      .toEqual(['NORMAL', 'TIGHTENED']);
+    expect(aslInspectionModes(canApproveVendor(qe)))
+      .not.toContain('SKIP_LOT');
+  });
+  it('QM with approve_vendor sees both', () => {
+    expect(canApproveVendor(qm)).toBe(true);
+    expect(aslStatuses(canApproveVendor(qm)))
+      .toEqual(['PROBATION', 'APPROVED']);
+    expect(aslInspectionModes(canApproveVendor(qm)))
+      .toEqual(['NORMAL', 'TIGHTENED', 'SKIP_LOT']);
+  });
+  it('stray approve_vendor on Admin still hides them', () => {
+    const stray = user(['ADMINISTRATOR'],
+      ['sqm:read', 'sqm:manage', 'sqm:approve_vendor']);
+    expect(aslStatuses(canApproveVendor(stray)))
+      .toEqual(['PROBATION']);
+    expect(aslInspectionModes(canApproveVendor(stray)))
+      .not.toContain('SKIP_LOT');
+  });
+  it('Suppliers page wires options + send-coercion to the gate', () => {
+    expect(suppliersSrc)
+      .toContain('aslInspectionModes(canApproveVendor(user))');
+    expect(suppliersSrc)
+      .toContain('aslStatuses(canApproveVendor(user))');
+    expect(suppliersSrc).not.toContain('INSPECTION_MODES.map');
+    expect(suppliersSrc)
+      .not.toContain('<option value="APPROVED">');
+    expect(suppliersSrc).toContain('QM-only');
   });
 });
 

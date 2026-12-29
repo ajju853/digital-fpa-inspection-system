@@ -32,7 +32,7 @@ def gate(client, tokens, machine_id, who="inspector01", part_id=None):
 
 
 def seed_approved(machine_id, part_id, rev_id, *, valid_until=None,
-                  submitted_at=None, kind="FPA"):
+                  submitted_at=None, kind="FPA", batch_lot=None):
     db = _db()
     try:
         from app import models
@@ -43,6 +43,7 @@ def seed_approved(machine_id, part_id, rev_id, *, valid_until=None,
             submitted_at=submitted_at or NOW() - timedelta(hours=1))
         insp.inspection_kind = kind
         insp.valid_until = valid_until
+        insp.batch_lot = batch_lot
         db.commit()
         return insp.id
     finally:
@@ -131,7 +132,7 @@ def test_validity_policy_defaults_demo_and_rbac(client, tokens):
 
 # ---------------- release gate states ----------------
 def test_gate_fpa_required_and_release_check_blocked_audited(client, tokens):
-    machine_id, part_id, _ = fresh("GATE0")
+    machine_id, part_id, rev_id = fresh("GATE0")
     result = gate(client, tokens, machine_id, part_id=part_id)
     assert result["state"] == "FPA_REQUIRED"
     assert result["can_release"] is False
@@ -143,7 +144,10 @@ def test_gate_fpa_required_and_release_check_blocked_audited(client, tokens):
         assert r.status_code == 403, (who, r.text)
     # QE release check is blocked 409 + audited.
     r = client.post(f"/api/v1/machines/{machine_id}/release-check",
-                    headers=auth(tokens, "qe01"), json={"part_id": str(part_id)})
+                    headers=auth(tokens, "qe01"),
+                    json={"part_id": str(part_id),
+                          "part_revision_id": str(rev_id),
+                          "batch_lot": "LOT-GATE0"})
     assert r.status_code == 409, r.text
     assert r.json()["error"]["code"] == "PRODUCTION_RELEASE_BLOCKED"
     assert r.json()["error"]["details"]["release_gate"]["state"] == "FPA_REQUIRED"
@@ -153,12 +157,16 @@ def test_gate_fpa_required_and_release_check_blocked_audited(client, tokens):
 def test_gate_valid_expiring_soon_expired(client, tokens):
     machine_id, part_id, rev_id = fresh("GATE1")
     seed_approved(machine_id, part_id, rev_id,
-                  valid_until=NOW() + timedelta(hours=10))
+                  valid_until=NOW() + timedelta(hours=10),
+                  batch_lot="LOT-GATE1")
     result = gate(client, tokens, machine_id, part_id=part_id)
     assert result["state"] == "VALID" and result["can_release"] is True
     assert result["blocking_reasons"] == []
     r = client.post(f"/api/v1/machines/{machine_id}/release-check",
-                    headers=auth(tokens, "qm01"), json={"part_id": str(part_id)})
+                    headers=auth(tokens, "qm01"),
+                    json={"part_id": str(part_id),
+                          "part_revision_id": str(rev_id),
+                          "batch_lot": "LOT-GATE1"})
     assert r.status_code == 200, r.text
     assert "PRODUCTION_RELEASE_CHECK_PASSED" in audit_actions(machine_id)
 
@@ -309,7 +317,7 @@ def test_gate_key_batch_and_revision_mismatch_block(client, tokens):
     codes = [x["code"] for x in
              r.json()["error"]["details"]["release_gate"]["blocking_reasons"]]
     assert "BATCH_LOT_MISMATCH" in codes
-    # Different revision blocks with mismatch reason.
+    # Different (non-current) revision blocks outright.
     r = client.post(f"/api/v1/machines/{machine_id}/release-check",
                     headers=auth(tokens, "qe01"),
                     json={"part_id": str(part_id),
@@ -318,4 +326,4 @@ def test_gate_key_batch_and_revision_mismatch_block(client, tokens):
     assert r.status_code == 409, r.text
     codes = [x["code"] for x in
              r.json()["error"]["details"]["release_gate"]["blocking_reasons"]]
-    assert "REVISION_MISMATCH" in codes
+    assert "PART_REVISION_NOT_CURRENT" in codes

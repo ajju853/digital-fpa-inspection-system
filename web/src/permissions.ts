@@ -44,6 +44,12 @@ export function canAny(user: User | null, permissions: string[]): boolean {
 export function isInspectorOnly(user: User | null): boolean {
   return !!user && user.roles.length > 0 && user.roles.every((r) => r === 'INSPECTOR');
 }
+/** Store-Receiver-only accounts get the SQM receiving view only.
+ * parts:read exists for the GRN form part select, not the Parts
+ * master page; the shop-floor TV is not a store surface either. */
+export function isStoreReceiverOnly(user: User | null): boolean {
+  return !!user && user.roles.length > 0 && user.roles.every((r) => r === STORE);
+}
 /** Pure Administrator (no Inspector/QE/QM role): system management only —
  * never creates or reviews inspections, never acks/configures QI. A user
  * who also holds QE/QM acts through that role's permissions. */
@@ -369,7 +375,7 @@ export function navGroupsFor(user: User | null): { label: NavGroup; items: NavIt
 
 export const NAV: NavItem[] = [
   { to: '/dashboard', label: 'Dashboard', icon: 'dashboard', group: 'Operations', visible: (u) => can(u, 'dashboard:read') },
-  { to: '/tv', label: 'Shop Floor TV', icon: 'tv', group: 'Operations', visible: (u) => !!u && !isInspectorOnly(u) },
+  { to: '/tv', label: 'Shop Floor TV', icon: 'tv', group: 'Operations', visible: (u) => !!u && !isInspectorOnly(u) && !isStoreReceiverOnly(u) },
   { to: '/reviews', label: 'Quality Review', icon: 'review', group: 'Operations', badge: 'review', visible: (u) => canViewReviewQueue(u) },
   { to: '/inspections', label: 'Inspections', icon: 'inspections', group: 'Operations', visible: (u) => can(u, 'inspections:read') },
   { to: '/containment', label: 'Containment', icon: 'shield', group: 'Operations', visible: (u) => canViewContainment(u) },
@@ -380,7 +386,7 @@ export const NAV: NavItem[] = [
   { to: '/iqc', label: 'Incoming IQC', icon: 'checkCircle', group: 'Operations', visible: (u) => canViewIqc(u) },
   { to: '/suppliers/reports', label: 'Supplier Reports', icon: 'analytics', group: 'Operations', visible: (u) => canViewSqmReports(u) },
   { to: '/machines', label: 'Machines', icon: 'machine', group: 'Setup', visible: (u) => can(u, 'machines:read') && !isInspectorOnly(u) },
-  { to: '/parts', label: 'Parts', icon: 'part', group: 'Setup', visible: (u) => can(u, 'parts:read') && !isInspectorOnly(u) },
+  { to: '/parts', label: 'Parts', icon: 'part', group: 'Setup', visible: (u) => can(u, 'parts:read') && !isInspectorOnly(u) && !isStoreReceiverOnly(u) },
   { to: '/golden-samples', label: 'Golden Samples', icon: 'goldenSample', group: 'Setup', visible: (u) => canViewGoldenSamples(u) },
   { to: '/templates', label: 'Templates & Checkpoints', icon: 'template', group: 'Setup', visible: (u) => can(u, 'templates:read') && !isInspectorOnly(u) },
   { to: '/grades', label: 'Surface Grades', icon: 'grade', group: 'Setup', visible: (u) => canViewGrades(u) },

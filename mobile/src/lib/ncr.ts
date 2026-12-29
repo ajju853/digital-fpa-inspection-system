@@ -152,13 +152,41 @@ export async function completeActionOnline(
   }
 }
 
+/** Backend proof rule (ncr_service.complete_action): a CORRECTIVE
+ * action needs BOTH a completion note and a photo proof — the
+ * server 422s without them, so block here instead of queueing a
+ * completion that can never sync. Existing note/evidence already
+ * on the action also satisfy it. Null = may send. */
+export function completionProofError(
+  action: Pick<CapaAction, 'action_type' | 'completion_note'
+    | 'evidence_photo_key'>,
+  note: string,
+  photoUri?: string | null,
+): string | null {
+  if (action.action_type !== 'CORRECTIVE') return null;
+  if (!note.trim() && !(action.completion_note ?? '').trim()) {
+    return 'Corrective action requires a completion note.';
+  }
+  if (!photoUri && !action.evidence_photo_key) {
+    return 'Corrective action requires a photo proof — '
+      + 'attach a photo before marking it done.';
+  }
+  return null;
+}
+
 /** Mark done, queueing offline on network failure. The photo is
  * sealed into the encrypted vault BEFORE queueing, so proof
  * survives app kill and never sits as plaintext cache. */
 export async function completeActionOfflineSafe(
-  action: Pick<CapaAction, 'id' | 'ncr_number'>,
+  action: Pick<CapaAction, 'id' | 'ncr_number' | 'action_type'
+    | 'completion_note' | 'evidence_photo_key'>,
   note: string, pickedPhotoUri?: string | null,
 ): Promise<{ queued: boolean; action?: CapaAction }> {
+  const proofError = completionProofError(
+    action, note, pickedPhotoUri);
+  if (proofError) {
+    throw new ApiError(422, 'VALIDATION_ERROR', proofError);
+  }
   const clientEventId = newClientEventId();
   let vaultUri: string | null = null;
   if (pickedPhotoUri) {

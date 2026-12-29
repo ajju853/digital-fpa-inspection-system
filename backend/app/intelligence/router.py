@@ -93,6 +93,7 @@ def defect_history(machine_id: uuid.UUID | None = None,
          .filter(NG_CONDITION,
                  models.Inspection.submitted_at.isnot(None),
                  models.Inspection.status != "DRAFT",
+                 models.Inspection.inspection_kind == "FPA",
                  # Same rule as every other QI query (analytics,
                  # detection, health, handover): an inspection superseded
                  # by a completed revision must not double-count its NGs.

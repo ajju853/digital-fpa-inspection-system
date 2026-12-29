@@ -72,10 +72,15 @@ export const fetchOpenHolds = (machineId?: string) =>
 export const createHold = (input: CreateHoldInput) =>
   api<QuarantineRecord>('/containment', { method: 'POST', body: input });
 
+// Move requires client_event_id (stable per form instance so a
+// retry replays) + expected_version — backend 422s without either.
 export const moveHold = (id: string, toLocation: string,
-  remarks?: string) =>
+  remarks: string | undefined, expectedVersion: number,
+  clientEventId: string) =>
   api<QuarantineRecord>(`/containment/${id}/move`, {
     method: 'POST',
     body: { to_location: toLocation,
-      remarks: remarks?.trim() || null },
+      remarks: remarks?.trim() || null,
+      client_event_id: clientEventId,
+      expected_version: expectedVersion },
   });

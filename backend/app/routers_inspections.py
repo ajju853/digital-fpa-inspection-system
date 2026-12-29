@@ -429,6 +429,76 @@ def _idempotency_store(db, user, key, endpoint, request_hash, status, body, reso
         expires_at=utcnow() + timedelta(days=7)))
 
 
+def _resolve_batch_pair(db, user, *, part_id, batch_lot, material_batch_id,
+                        attempted_action, machine_id=None,
+                        inspection_id=None):
+    """Batch/lot + material-lot pair guard for FPA create/PATCH.
+
+    Free-text batch_lot that resolves to a known MaterialBatch (internal
+    lot code or supplier batch no) links that lot and runs the IQC
+    raw-material gate — typing a rejected lot code cannot bypass IQC,
+    and null-clearing material_batch_id while keeping its lot code
+    re-links (and re-validates) it instead of clearing the guard.
+    Clearing batch_lot while a material lot stays linked restores the
+    lot's internal code; clearing both together unlinks. A batch text
+    resolving to a *different* lot than the linked one is a mismatch.
+    Returns (batch_lot, material_batch_id) to store."""
+    from .release_gate import resolve_material_batch
+    from .sqm_service import raw_material_reasons
+    batch_text = (batch_lot or "").strip() or None
+    resolved = None
+    candidates = []
+    if batch_text:
+        resolved, candidates = resolve_material_batch(
+            db, batch_text, part_id=part_id)
+    raw_reasons = []
+    effective_material_id = material_batch_id
+    if resolved is not None:
+        if material_batch_id and resolved.id != material_batch_id:
+            raw_reasons.append({
+                "code": "MATERIAL_BATCH_MISMATCH",
+                "message": f"Batch/lot {batch_text} is material lot "
+                           f"{resolved.internal_lot_code}, not the "
+                           "linked material lot",
+                "material_batch_id": str(resolved.id),
+                "internal_lot_code": resolved.internal_lot_code})
+        else:
+            effective_material_id = resolved.id
+    elif candidates and not (
+            material_batch_id
+            and any(c.id == material_batch_id for c in candidates)):
+        raw_reasons.append({
+            "code": "RAW_MATERIAL_NOT_APPROVED",
+            "message": f"Batch/lot {batch_text} matches multiple "
+                       "material lots and cannot be verified",
+            "batch_lot": batch_text})
+    material_batch = None
+    if effective_material_id and not raw_reasons:
+        material_batch, found = raw_material_reasons(
+            db, effective_material_id, part_id=part_id)
+        raw_reasons.extend(found)
+    if raw_reasons:
+        audit(db, user, "RAW_MATERIAL_BLOCKED", "material_batch",
+              effective_material_id,
+              after={"attempted_action": attempted_action,
+                     "machine_id": str(machine_id) if machine_id else None,
+                     "inspection_id": (str(inspection_id)
+                                       if inspection_id else None),
+                     "part_id": str(part_id) if part_id else None,
+                     "batch_lot": batch_text,
+                     "blocking_reasons": raw_reasons})
+        db.commit()
+        raise ApiError(409, raw_reasons[0]["code"],
+                       raw_reasons[0]["message"],
+                       {"blocking_reasons": raw_reasons})
+    if material_batch is not None and (
+            resolved is not None or batch_text is None):
+        # Canonical lot identity: supplier-code text and a cleared
+        # batch both become the linked lot's internal code.
+        batch_text = material_batch.internal_lot_code
+    return batch_text, effective_material_id
+
+
 @router.post("/inspections", response_model=schemas.InspectionOut, status_code=201)
 def create_inspection(body: schemas.InspectionCreate, response: Response,
                       idempotency_key: str | None = Header(default=None),
@@ -497,30 +567,16 @@ def create_inspection(body: schemas.InspectionCreate, response: Response,
                 db.rollback()  # a racing twin stored the key first
         response.headers["Location"] = f"/api/v1/inspections/{existing.id}"
         return out
-    material_batch = None
-    if body.material_batch_id:
-        from .sqm_service import raw_material_reasons
-        material_batch, raw_reasons = raw_material_reasons(
-            db, body.material_batch_id, part_id=part_rev.part_id)
-        if raw_reasons:
-            audit(db, user, "RAW_MATERIAL_BLOCKED", "material_batch",
-                  body.material_batch_id,
-                  after={"attempted_action": "CREATE_INSPECTION",
-                         "machine_id": str(machine.id),
-                         "part_id": str(part_rev.part_id),
-                         "blocking_reasons": raw_reasons})
-            db.commit()
-            raise ApiError(409, raw_reasons[0]["code"],
-                           raw_reasons[0]["message"],
-                           {"blocking_reasons": raw_reasons})
+    batch_lot, material_batch_id = _resolve_batch_pair(
+        db, user, part_id=part_rev.part_id, batch_lot=body.batch_lot,
+        material_batch_id=body.material_batch_id,
+        attempted_action="CREATE_INSPECTION", machine_id=machine.id)
     insp = models.Inspection(
         id=insp_id, machine_id=machine.id, area_id=machine.area_id,
         part_revision_id=part_rev.id, template_version_id=tv.id,
         inspector_id=user.id, status="DRAFT",
-        batch_lot=body.batch_lot or (
-            material_batch.internal_lot_code if material_batch
-            else None),
-        material_batch_id=body.material_batch_id,
+        batch_lot=batch_lot,
+        material_batch_id=material_batch_id,
         client_created_at=body.client_created_at, device_id=body.device_id)
     try:
         db.add(insp)
@@ -707,27 +763,28 @@ def patch_inspection(inspection_id: uuid.UUID, body: schemas.InspectionPatch,
     # _get_editable_draft above guarantees DRAFT-only mutation.
     _require_expected_version(body.expected_version)
     # SQM-2 lot validation BEFORE the atomic claim (a blocked lot
-    # must not bump the draft version).
-    if "material_batch_id" in body.model_fields_set \
-            and body.material_batch_id:
-        from .sqm_service import raw_material_reasons
-        _batch, raw_reasons = raw_material_reasons(
-            db, body.material_batch_id,
+    # must not bump the draft version). The batch/material pair is
+    # resolved as a unit: null-clearing one side cannot bypass the
+    # IQC gate while the other side still names the lot.
+    batch_pair = None
+    if {"batch_lot", "material_batch_id"} & body.model_fields_set:
+        batch_pair = _resolve_batch_pair(
+            db, user,
             part_id=insp.part_revision.part_id
-            if insp.part_revision else None)
-        if raw_reasons:
-            audit(db, user, "RAW_MATERIAL_BLOCKED", "material_batch",
-                  body.material_batch_id,
-                  after={"attempted_action": "UPDATE_INSPECTION",
-                         "inspection_id": str(insp.id),
-                         "blocking_reasons": raw_reasons})
-            db.commit()
-            raise ApiError(409, raw_reasons[0]["code"],
-                           raw_reasons[0]["message"],
-                           {"blocking_reasons": raw_reasons})
+            if insp.part_revision else None,
+            batch_lot=(body.batch_lot
+                       if "batch_lot" in body.model_fields_set
+                       else insp.batch_lot),
+            material_batch_id=(body.material_batch_id
+                               if "material_batch_id"
+                               in body.model_fields_set
+                               else insp.material_batch_id),
+            attempted_action="UPDATE_INSPECTION",
+            inspection_id=insp.id)
     _claim_draft_mutation(db, user, insp)  # SEC-FPA-016 atomic claim
-    for field in ("batch_lot", "material_batch_id",
-                  "surface_grade_id", "grade_note"):
+    if batch_pair is not None:
+        insp.batch_lot, insp.material_batch_id = batch_pair
+    for field in ("surface_grade_id", "grade_note"):
         if field in body.model_fields_set:
             setattr(insp, field, getattr(body, field))
     audit(db, user, "INSPECTION_UPDATED", "inspection", insp.id)

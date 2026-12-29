@@ -59,6 +59,7 @@ def intelligence_dashboard(db: Session, days: int = 7) -> dict:
                            models.Inspection.submitted_at >= since,
                            models.Inspection.submitted_at < window_end,
                            models.Inspection.status != "DRAFT",
+                           models.Inspection.inspection_kind == "FPA",
                            ~models.Inspection.id.in_(_superseded_inspection_ids(db)))
                    .group_by(models.Checkpoint.code)
                    .order_by(func.count(func.distinct(models.Inspection.id)).desc())
@@ -77,6 +78,7 @@ def intelligence_dashboard(db: Session, days: int = 7) -> dict:
                 models.Inspection.submitted_at >= since,
                 models.Inspection.submitted_at < window_end,
                 models.Inspection.status != "DRAFT",
+                models.Inspection.inspection_kind == "FPA",
                 ~models.Inspection.id.in_(_superseded_inspection_ids(db)))
         .group_by(ng_day).all())}
     alert_day = _ist_day_expr(db, im.RepeatDefectAlert.created_at)

@@ -24,7 +24,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import Field, field_validator
+from pydantic import Field, StrictBool, StrictInt, field_validator
 from sqlalchemy.orm import Session, joinedload
 
 from . import change_trigger as ct
@@ -67,6 +67,9 @@ class ProductionChangeCreate(RequestModel):
     new_process: str | None = Field(default=None, max_length=128)
     operator_name: str | None = Field(default=None, max_length=128)
     shift_name: str | None = Field(default=None, max_length=64)
+    # Batch/lot scope of the change: an approved FPA for a different
+    # batch never suppresses this change's requirement.
+    batch_lot: str | None = Field(default=None, max_length=128)
     reason: str | None = Field(default=None, max_length=2000)
     notes: str | None = Field(default=None, max_length=2000)
     occurred_at: datetime | None = None
@@ -94,48 +97,61 @@ class RequirementLink(RequestModel):
 
 
 class TriggerConfigUpdate(RequestModel):
-    rules: dict[str, dict]
-    exclusions: dict[str, list[str]] = Field(default_factory=dict)
-    minimum_conditions: dict[str, bool] = Field(default_factory=dict)
+    """Partial update: omitted rules/conditions/exclusions preserve
+    their current values (omitting PROCESS never disables it).
+    Provided flags are strictly boolean — "false"/0/1 are rejected,
+    never coerced. Merging happens in ct.update_trigger_config."""
+    rules: dict[str, dict] | None = None
+    exclusions: dict[str, list[str]] | None = None
+    minimum_conditions: dict[str, StrictBool] | None = None
     note: str | None = Field(default=None, max_length=1000)
 
     @field_validator("rules")
     @classmethod
     def _check_rules(cls, v):
+        if v is None:
+            raise ValueError("rules cannot be null; omit it to preserve")
         unknown = set(v) - set(tm.CHANGE_TYPES)
         if unknown:
             raise ValueError(f"unknown trigger types: {sorted(unknown)}")
         normalized = {}
-        for change_type in tm.CHANGE_TYPES:
-            rule = v.get(change_type) or {}
-            if not isinstance(rule, dict) or set(rule) - {"enabled"}:
-                raise ValueError(f"rule {change_type} may only contain 'enabled'")
-            normalized[change_type] = {"enabled": bool(rule.get("enabled", False))}
+        for change_type, rule in v.items():
+            if not isinstance(rule, dict) or set(rule) - {"enabled"} \
+                    or type(rule.get("enabled")) is not bool:
+                raise ValueError(
+                    f"rule {change_type} must be "
+                    "{'enabled': true|false}")
+            normalized[change_type] = {"enabled": rule["enabled"]}
         return normalized
 
     @field_validator("exclusions")
     @classmethod
     def _check_exclusions(cls, v):
+        if v is None:
+            raise ValueError("exclusions cannot be null; omit to preserve")
         unknown = set(v) - {"machine_ids", "part_ids", "area_ids"}
         if unknown:
             raise ValueError(f"unknown exclusion keys: {sorted(unknown)}")
         normalized = {}
-        for key in ("machine_ids", "part_ids", "area_ids"):
+        for key, items in v.items():
             values = []
-            for item in v.get(key, []):
-                values.append(str(uuid.UUID(str(item))))  # validates UUID shape
+            for item in items:
+                values.append(str(uuid.UUID(str(item))))
             normalized[key] = values
         return normalized
 
     @field_validator("minimum_conditions")
     @classmethod
     def _check_minimum(cls, v):
+        if v is None:
+            raise ValueError(
+                "minimum_conditions cannot be null; omit to preserve")
         allowed = {"require_reason", "suppress_duplicate_pending",
                    "suppress_if_approved_fpa_after_change"}
         unknown = set(v) - allowed
         if unknown:
             raise ValueError(f"unknown minimum conditions: {sorted(unknown)}")
-        return {key: bool(v.get(key, True)) for key in allowed}
+        return dict(v)
 
 
 # ---------------- helpers ----------------
@@ -270,7 +286,8 @@ def put_trigger_config(body: TriggerConfigUpdate,
                        user: models.User = Depends(
                            require_permission("quality_alerts:manage")),
                        db: Session = Depends(get_db)):
-    cfg = ct.update_trigger_config(db, user, body.model_dump())
+    cfg = ct.update_trigger_config(
+        db, user, body.model_dump(exclude_unset=True))
     db.commit()
     return ct.config_out(cfg)
 
@@ -432,14 +449,20 @@ def link_fpa_requirement(requirement_id: uuid.UUID, body: RequirementLink,
 
 # ---------------- Phase 1: FPA validity policy + release gate ----------------
 class ValidityPolicyUpdate(RequestModel):
-    validity_hours: int = Field(ge=1, le=24 * 30)
-    expiring_soon_minutes: int = Field(ge=0, le=24 * 60)
-    expire_on_shift_change: bool = False
-    block_on_expired: bool = True
-    block_on_missing_fpa: bool = True
-    block_on_open_requirement: bool = True
-    block_on_quarantine: bool = True
-    block_on_changeover: bool = True
+    """Partial update: omitted fields (flags included) preserve the
+    current policy. Strict types only — "12", 12.0, 1-for-true and
+    "false" are rejected, never coerced. The merged policy is
+    validated in rg.update_validity_policy (incl.
+    expiring_soon_minutes <= validity_hours * 60)."""
+    validity_hours: StrictInt | None = Field(default=None, ge=1, le=24 * 30)
+    expiring_soon_minutes: StrictInt | None = Field(
+        default=None, ge=0, le=24 * 60)
+    expire_on_shift_change: StrictBool | None = None
+    block_on_expired: StrictBool | None = None
+    block_on_missing_fpa: StrictBool | None = None
+    block_on_open_requirement: StrictBool | None = None
+    block_on_quarantine: StrictBool | None = None
+    block_on_changeover: StrictBool | None = None
     note: str | None = Field(default=None, max_length=1000)
 
 
@@ -472,7 +495,14 @@ def put_validity_policy(body: ValidityPolicyUpdate,
     """QE/QM only (fpa_validity:manage); Administrator view-only,
     Inspector cannot configure validity. Denied attempts are audited
     by require_permission before the 403."""
-    policy = rg.update_validity_policy(db, user, body.model_dump())
+    values = body.model_dump(exclude_unset=True)
+    null_fields = {k: ["cannot be null"] for k, v in values.items()
+                   if v is None and k != "note"}
+    if null_fields:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Invalid FPA validity policy",
+                       {"fields": null_fields})
+    policy = rg.update_validity_policy(db, user, values)
     db.commit()
     return rg.policy_out(policy)
 
@@ -486,11 +516,13 @@ def machine_release_gate(machine_id: uuid.UUID,
                          user: models.User = Depends(
                              require_permission("release_gate:read")),
                          db: Session = Depends(get_db)):
-    """Read-only gate state for every role (validity badge / status)."""
+    """Read-only gate state for every role (validity badge / status).
+    Summary scope may omit part/batch/revision; a deleted/inactive
+    part or non-current revision returns a BLOCKED gate (not a 422),
+    and a blank batch_lot never matches an approval."""
     _get_machine_or_404(db, machine_id)
-    part = _resolve_part(db, part_id, part_revision_id)
     result = rg.evaluate_machine_release(
-        db, machine_id, part.id if part else None, batch_lot=batch_lot,
+        db, machine_id, part_id, batch_lot=batch_lot,
         part_revision_id=part_revision_id,
         material_batch_id=material_batch_id)
     db.commit()  # persist a first-run DEMO policy row, like config GET
@@ -522,16 +554,37 @@ def machine_release_check(machine_id: uuid.UUID,
     """Production release check: QE/QM only (release_gate:release);
     Inspector cannot release and Administrator is view-only — denied
     attempts are audited by require_permission before the 403.
-    A blocked gate is audit-logged, then 409 PRODUCTION_RELEASE_BLOCKED.
-    This never approves an inspection."""
+    The FULL gate key is required: part_id + part_revision_id +
+    non-blank batch_lot. A machine/part-only check can never release
+    production (409 PRODUCTION_RELEASE_BLOCKED with
+    RELEASE_KEY_INCOMPLETE, audit-logged as blocked). A blocked gate is
+    audit-logged, then 409 PRODUCTION_RELEASE_BLOCKED. This never
+    approves an inspection."""
     machine = _get_machine_or_404(db, machine_id)
-    part = _resolve_part(db, body.part_id if body else None,
-                         body.part_revision_id if body else None)
+    part_id = body.part_id if body else None
+    part_revision_id = body.part_revision_id if body else None
+    batch_lot = body.batch_lot if body else None
+    missing = {}
+    if not part_id:
+        missing["part_id"] = ["required for release check (full gate key)"]
+    if not part_revision_id:
+        missing["part_revision_id"] = [
+            "required for release check (full gate key)"]
+    if not (batch_lot or "").strip():
+        missing["batch_lot"] = [
+            "required non-blank for release check (full gate key)"]
     result = rg.evaluate_machine_release(
-        db, machine_id, part.id if part else None,
-        batch_lot=body.batch_lot if body else None,
-        part_revision_id=body.part_revision_id if body else None,
+        db, machine_id, part_id, batch_lot=batch_lot,
+        part_revision_id=part_revision_id,
         material_batch_id=body.material_batch_id if body else None)
+    if missing:
+        result = {**result, "state": "BLOCKED", "can_release": False,
+                  "blocking_reasons": result["blocking_reasons"] + [{
+                      "code": "RELEASE_KEY_INCOMPLETE",
+                      "message": "Release check requires the full gate "
+                                 "key: part + revision + non-blank "
+                                 "batch/lot",
+                      "missing_fields": sorted(missing)}]}
     audit(db, user,
           "PRODUCTION_RELEASE_CHECK_PASSED" if result["can_release"]
           else "PRODUCTION_RELEASE_BLOCKED",
@@ -547,6 +600,11 @@ def machine_release_check(machine_id: uuid.UUID,
                  "valid_until": result["valid_until"],
                  "note": body.note if body else None})
     db.commit()
+    if missing:
+        raise ApiError(409, "PRODUCTION_RELEASE_BLOCKED",
+                       "Release check requires the full gate key: "
+                       "part_id + part_revision_id + non-blank batch_lot",
+                       {"fields": missing, "release_gate": result})
     if not result["can_release"]:
         raise ApiError(409, "PRODUCTION_RELEASE_BLOCKED",
                        "Production release is blocked by the FPA "

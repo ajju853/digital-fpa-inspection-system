@@ -61,6 +61,8 @@ export default function Containment() {
   // One client_event_id per form instance: double-tap/retry replays.
   const clientEventId = useRef(
     `mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
+  const moveEventId = useRef(
+    `mobile-move-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 
   const load = useCallback(async () => {
     try {
@@ -115,7 +117,8 @@ export default function Containment() {
     }
     setBusy(true);
     try {
-      await moveHold(moveTarget.id, moveLocation.trim());
+      await moveHold(moveTarget.id, moveLocation.trim(), undefined,
+        moveTarget.version, moveEventId.current);
       setMoveTarget(null); setMoveLocation('');
       load();
     } catch (e: any) {
@@ -229,7 +232,8 @@ export default function Containment() {
               {canMoveHold(user) ? (
                 <GhostButton title="Move to quarantine cage" icon="lock"
                   size="small"
-                  onPress={() => { setMoveTarget(h); setMoveLocation(''); }} />
+                  onPress={() => { setMoveTarget(h); setMoveLocation('');
+                    moveEventId.current = `mobile-move-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`; }} />
               ) : null}
               {canReleaseHold(user) && h.held_by === user?.id ? (
                 <Text style={{ color: C.muted, marginTop: 6,

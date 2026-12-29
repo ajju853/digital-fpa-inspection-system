@@ -278,6 +278,32 @@ async def complete_action(action_id: uuid.UUID, request: Request,
     return out
 
 
+@router.get("/ncr/actions/{action_id}/evidence",
+            responses={200: {"description": "CAPA evidence photo",
+                             "content": {"application/octet-stream": {
+                                 "schema": {"type": "string",
+                                            "format": "binary"}}}}})
+def download_action_evidence(
+        action_id: uuid.UUID,
+        user: models.User = Depends(
+            require_permission("ncr:read")),
+        db: Session = Depends(get_db)):
+    """Auth-gated (ncr:read) evidence download: the stored photo
+    key is never a public URL, and bytes are sha256-verified."""
+    action, content = svc.get_action_evidence(db, action_id)
+    ext = {"image/jpeg": "jpg", "image/png": "png",
+           "image/webp": "webp"}.get(action.evidence_content_type,
+                                     "bin")
+    return Response(
+        content=content,
+        media_type=action.evidence_content_type
+        or "application/octet-stream",
+        headers={"Content-Disposition":
+                 f'inline; filename="capa-evidence-{action.id}.{ext}"',
+                 "X-Content-Type-Options": "nosniff",
+                 "Cache-Control": "private, no-store"})
+
+
 @router.post("/ncr/actions/{action_id}/verify", response_model=dict)
 def verify_action(action_id: uuid.UUID, body: CapaVerify,
                   user: models.User = Depends(get_current_user),

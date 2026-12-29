@@ -210,10 +210,54 @@ export const addAction = (id: string, input: {
 }) => api<CapaAction>(`/ncr/${id}/actions`,
   { method: 'POST', body: input });
 
-export const completeAction = (actionId: string, note?: string) =>
-  api<CapaAction>(`/ncr/actions/${actionId}/complete`, {
+/** Backend proof rule (ncr_service.complete_action): a CORRECTIVE
+ * action can only be marked DONE with BOTH a completion note and a
+ * photo proof (JPEG/PNG/WebP, max 10 MB) — a bare "done" 422s.
+ * Existing note/evidence already on the action also satisfy it.
+ * Returns the blocking message, or null when completion may send. */
+export function completionProofError(
+  action: Pick<CapaAction, 'action_type' | 'completion_note'
+    | 'evidence_photo_key'>,
+  note: string,
+  photo: File | null,
+): string | null {
+  if (photo) {
+    if (!['image/jpeg', 'image/png', 'image/webp']
+      .includes(photo.type)) {
+      return 'Photo proof must be JPEG, PNG or WebP';
+    }
+    if (photo.size > 10 * 1024 * 1024) {
+      return 'Photo proof is too large (max 10 MB)';
+    }
+    if (photo.size === 0) return 'Photo proof file is empty';
+  }
+  if (action.action_type !== 'CORRECTIVE') return null;
+  if (!note.trim() && !(action.completion_note ?? '').trim()) {
+    return 'Corrective action requires a completion note';
+  }
+  if (!photo && !action.evidence_photo_key) {
+    return 'Corrective action requires a photo proof';
+  }
+  return null;
+}
+
+/** Complete an action. With a photo this MUST go multipart
+ * (`file` + `completion_note` form fields) — the backend rejects
+ * photo proof sent as JSON / a client-supplied key. Without a
+ * photo (non-CORRECTIVE only) plain JSON is accepted. */
+export const completeAction = (actionId: string, note?: string,
+  photo?: File | null) => {
+  if (photo) {
+    const formData = new FormData();
+    formData.append('file', photo);
+    formData.append('completion_note', note?.trim() ?? '');
+    return api<CapaAction>(`/ncr/actions/${actionId}/complete`,
+      { method: 'POST', formData });
+  }
+  return api<CapaAction>(`/ncr/actions/${actionId}/complete`, {
     method: 'POST',
     body: { completion_note: note?.trim() || null } });
+};
 
 export const verifyAction = (actionId: string,
   outcome: 'VERIFIED' | 'REJECTED', note?: string) =>

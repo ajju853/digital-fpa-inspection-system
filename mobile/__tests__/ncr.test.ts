@@ -24,9 +24,11 @@ jest.mock('../src/lib/photoVault', () => ({
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  actionTypeLabel, enqueueCompletion, removeCompletion,
-  severityLabel, type QueuedCompletion,
+  actionTypeLabel, completeActionOfflineSafe, completionProofError,
+  enqueueCompletion, removeCompletion, severityLabel,
+  type QueuedCompletion,
 } from '../src/lib/ncr';
+import { setJSON } from '../src/lib/storage';
 import {
   canCloseNcr, canManageNcr, canUpdateOwnCapa, canVerifyNcr,
   canViewNcr,
@@ -49,6 +51,41 @@ describe('ncr mobile helpers', () => {
     expect(severityLabel('CRITICAL')).toContain('full 8D');
     expect(actionTypeLabel('CORRECTIVE')).toBe('Corrective');
     expect(actionTypeLabel('CORRECTION')).toBe('Correction');
+  });
+
+  it('CORRECTIVE completion requires note + photo proof', async () => {
+    const corrective = {
+      id: 'a1', ncr_number: 'NCR-2026-0001',
+      action_type: 'CORRECTIVE', completion_note: null,
+      evidence_photo_key: null,
+    };
+    expect(completionProofError(corrective, '', null))
+      .toContain('completion note');
+    expect(completionProofError(corrective, 'fixed', null))
+      .toContain('photo proof');
+    expect(completionProofError(corrective, 'fixed',
+      'file:///proof.jpg')).toBeNull();
+    // Existing evidence on the action satisfies the backend.
+    expect(completionProofError({
+      ...corrective, completion_note: 'done',
+      evidence_photo_key: 'ncr-evidence/x.jpg',
+    }, '', null)).toBeNull();
+    // Non-CORRECTIVE: photo stays optional.
+    expect(completionProofError({
+      ...corrective, action_type: 'CORRECTION',
+    }, '', null)).toBeNull();
+    // Offline-safe path rejects BEFORE queueing a doomed sync.
+    (setJSON as jest.Mock).mockClear();
+    await expect(completeActionOfflineSafe(
+      corrective, 'fixed', null))
+      .rejects.toThrow('photo proof');
+    expect(setJSON).not.toHaveBeenCalled();
+    const root = path.join(__dirname, '..');
+    const screen = fs.readFileSync(
+      path.join(root, 'app/ncr.tsx'), 'utf8');
+    expect(screen).toContain('Attach photo proof *');
+    expect(screen).toContain('Completion note *');
+    expect(screen).toContain('completionProofError(');
   });
 
   it('offline queue dedupes by client_event_id', () => {

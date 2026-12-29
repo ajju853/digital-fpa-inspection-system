@@ -227,13 +227,13 @@ export default function IncomingInspection() {
               <td>{b.expiry_date ?? '—'}{b.expired ? ' (expired)' : ''}</td>
               <td>
                 {mode === 'pending' && canInspectIqc(user) && (
-                  <button type="button" className="btn btn-primary"
+                  <button type="button" className="btn"
                     disabled={start.isPending}
                     onClick={() => start.mutate(b)}>
                     Start IQC</button>)}
                 {b.iqc_status === 'ACCEPTED'
                   && canReleaseBatch(user) && (
-                  <button type="button" className="btn btn-primary"
+                  <button type="button" className="btn"
                     disabled={release.isPending}
                     onClick={() => release.mutate(b)}>
                     Release to production</button>)}

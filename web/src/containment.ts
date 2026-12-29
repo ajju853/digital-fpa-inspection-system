@@ -148,21 +148,28 @@ export const fetchContainmentDetail = (id: string) =>
 export const createHold = (input: CreateHoldInput) =>
   api<QuarantineRecord>('/containment', { method: 'POST', body: input });
 
+// Move/dispose require client_event_id (idempotency identity,
+// stable per form instance so a retry replays) + expected_version
+// (optimistic lock) — the backend 422s without either.
 export const moveHold = (id: string, toLocation: string,
-  remarks?: string, expectedVersion?: number) =>
+  remarks: string | undefined, expectedVersion: number,
+  clientEventId: string) =>
   api<QuarantineRecord>(`/containment/${id}/move`, {
     method: 'POST',
     body: { to_location: toLocation,
       remarks: remarks?.trim() || null,
-      expected_version: expectedVersion ?? null },
+      client_event_id: clientEventId,
+      expected_version: expectedVersion },
   });
 
 export const disposeHold = (id: string, disposition: Disposition,
-  qty: number | null, remarks: string, expectedVersion?: number) =>
+  qty: number | null, remarks: string, expectedVersion: number,
+  clientEventId: string) =>
   api<QuarantineRecord>(`/containment/${id}/dispose`, {
     method: 'POST',
     body: { disposition, qty, remarks: remarks.trim(),
-      expected_version: expectedVersion ?? null },
+      client_event_id: clientEventId,
+      expected_version: expectedVersion },
   });
 
 export const downloadHoldTag = (id: string) =>

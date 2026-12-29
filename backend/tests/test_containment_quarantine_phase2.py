@@ -139,7 +139,8 @@ def test_rbac_admin_view_only_inspector_cannot_release(client, tokens):
     for who in ("admin", "inspector01"):
         r = client.post(f"/api/v1/containment/{hold_id}/dispose",
                         headers=auth(tokens, who), json={
-                            "disposition": "SCRAP",
+                            "disposition": "SCRAP", "client_event_id": f"evt-{uuid.uuid4().hex}", 
+                            "expected_version": 1,
                             "remarks": "trying to scrap"})
         assert r.status_code == 403, (who, r.text)
     assert audit_actions(uuid.UUID(hold_id)).count(
@@ -150,7 +151,8 @@ def test_rbac_admin_view_only_inspector_cannot_release(client, tokens):
     # Admin cannot move either.
     r = client.post(f"/api/v1/containment/{hold_id}/move",
                     headers=auth(tokens, "admin"),
-                    json={"to_location": "Red Cage C1"})
+                    json={"to_location": "Red Cage C1", "client_event_id": f"evt-{uuid.uuid4().hex}", 
+                           "expected_version": 1})
     assert r.status_code == 403, r.text
 
 
@@ -161,7 +163,8 @@ def test_four_eyes_holder_cannot_release_even_as_qe(client, tokens):
     hold_id = r.json()["id"]
     r = client.post(f"/api/v1/containment/{hold_id}/dispose",
                     headers=auth(tokens, "qe01"), json={
-                        "disposition": "RELEASE",
+                        "disposition": "RELEASE", "client_event_id": f"evt-{uuid.uuid4().hex}", 
+                        "expected_version": 1,
                         "remarks": "self release attempt"})
     assert r.status_code == 403, r.text
     assert "CONTAINMENT_RELEASE_DENIED" in audit_actions(
@@ -169,11 +172,13 @@ def test_four_eyes_holder_cannot_release_even_as_qe(client, tokens):
     # A different QE/QM can release with mandatory remarks.
     r = client.post(f"/api/v1/containment/{hold_id}/dispose",
                     headers=auth(tokens, "qm01"), json={
-                        "disposition": "RELEASE", "remarks": "  "})
+                        "disposition": "RELEASE", "remarks": "  ",
+                        "client_event_id": f"evt-{uuid.uuid4().hex}", "expected_version": 1})
     assert r.status_code == 422, r.text
     r = client.post(f"/api/v1/containment/{hold_id}/dispose",
                     headers=auth(tokens, "qm01"), json={
-                        "disposition": "RELEASE",
+                        "disposition": "RELEASE", "client_event_id": f"evt-{uuid.uuid4().hex}", 
+                        "expected_version": 1,
                         "remarks": "Sorted OK, verified by QM"})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "RELEASED"
@@ -181,11 +186,13 @@ def test_four_eyes_holder_cannot_release_even_as_qe(client, tokens):
     # Terminal record cannot be disposed or moved again (409, audited).
     r = client.post(f"/api/v1/containment/{hold_id}/dispose",
                     headers=auth(tokens, "qm01"), json={
-                        "disposition": "SCRAP", "remarks": "again"})
+                        "disposition": "SCRAP", "remarks": "again",
+                        "client_event_id": f"evt-{uuid.uuid4().hex}", "expected_version": 2})
     assert r.status_code == 409, r.text
     r = client.post(f"/api/v1/containment/{hold_id}/move",
                     headers=auth(tokens, "inspector01"),
-                    json={"to_location": "Elsewhere"})
+                    json={"to_location": "Elsewhere", "client_event_id": f"evt-{uuid.uuid4().hex}", 
+                           "expected_version": 2})
     assert r.status_code == 409, r.text
 
 
@@ -199,7 +206,7 @@ def test_move_partial_release_rework_scrap_ledger_reconciles(
     r = client.post(f"/api/v1/containment/{hold_id}/move",
                     headers=auth(tokens, "inspector01"), json={
                         "to_location": "Red Cage B3",
-                        "remarks": "moved to cage",
+                        "remarks": "moved to cage", "client_event_id": f"evt-{uuid.uuid4().hex}", 
                         "expected_version": hold["version"]})
     assert r.status_code == 200, r.text
     assert r.json()["qty_remaining"] == 40
@@ -207,13 +214,14 @@ def test_move_partial_release_rework_scrap_ledger_reconciles(
     # Stale version conflicts.
     r = client.post(f"/api/v1/containment/{hold_id}/move",
                     headers=auth(tokens, "inspector01"), json={
-                        "to_location": "Red Cage B4",
+                        "to_location": "Red Cage B4", "client_event_id": f"evt-{uuid.uuid4().hex}", 
                         "expected_version": hold["version"]})
     assert r.status_code == 409, r.text
     # Partial release of sorted-OK subset.
     r = client.post(f"/api/v1/containment/{hold_id}/dispose",
                     headers=auth(tokens, "qe01"), json={
                         "disposition": "PARTIAL_RELEASE", "qty": 15,
+                        "client_event_id": f"evt-{uuid.uuid4().hex}", "expected_version": 2,
                         "remarks": "15 sorted OK"})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "PARTIAL_RELEASE"
@@ -222,12 +230,14 @@ def test_move_partial_release_rework_scrap_ledger_reconciles(
     r = client.post(f"/api/v1/containment/{hold_id}/dispose",
                     headers=auth(tokens, "qe01"), json={
                         "disposition": "PARTIAL_RELEASE", "qty": 25,
+                        "client_event_id": f"evt-{uuid.uuid4().hex}", "expected_version": 3,
                         "remarks": "all of it"})
     assert r.status_code == 422, r.text
     # Scrap the rest.
     r = client.post(f"/api/v1/containment/{hold_id}/dispose",
                     headers=auth(tokens, "qm01"), json={
                         "disposition": "SCRAP", "qty": 25,
+                        "client_event_id": f"evt-{uuid.uuid4().hex}", "expected_version": 3,
                         "remarks": "NG remainder scrapped"})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "SCRAPPED"
@@ -249,7 +259,8 @@ def test_rework_terminal_status(client, tokens):
     hold_id = r.json()["id"]
     r = client.post(f"/api/v1/containment/{hold_id}/dispose",
                     headers=auth(tokens, "qe01"), json={
-                        "disposition": "REWORK",
+                        "disposition": "REWORK", "client_event_id": f"evt-{uuid.uuid4().hex}", 
+                        "expected_version": 1,
                         "remarks": "sent for deburring rework"})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "REWORKED"
@@ -275,6 +286,7 @@ def test_idempotency_client_event_id_replay(client, tokens):
         r = client.post(f"/api/v1/containment/{hold_id}/move",
                         headers=auth(tokens, "inspector01"), json={
                             "to_location": "Red Cage D1",
+                            "expected_version": 1,
                             "client_event_id": move_event})
         assert r.status_code == 200, r.text
     detail = client.get(f"/api/v1/containment/{hold_id}",
@@ -380,7 +392,8 @@ def test_release_gate_quarantined_scoped_machine_part_batch_revision(
     # approval alone never auto-releases (hold stayed until disposed).
     r = client.post(f"/api/v1/containment/{hold_id}/dispose",
                     headers=auth(tokens, "qe01"), json={
-                        "disposition": "SCRAP",
+                        "disposition": "SCRAP", "client_event_id": f"evt-{uuid.uuid4().hex}", 
+                        "expected_version": 1,
                         "remarks": "NG lot scrapped"})
     assert r.status_code == 200, r.text
     gate = client.get(gate_url, headers=auth(tokens, "qe01")).json()
@@ -465,10 +478,395 @@ def test_open_ncr_hook_blocks_release(client, tokens):
         from app.deps import ApiError
         with pytest.raises(ApiError) as exc:
             svc.dispose_hold(db, qe, uuid.UUID(hold_id), {
-                "disposition": "RELEASE", "remarks": "release it"},
+                "disposition": "RELEASE", "remarks": "release it",
+                "client_event_id": f"evt-{uuid.uuid4().hex}",
+                "expected_version": record.version},
                 ncr_block_checker=lambda _db, _r: True)
         assert exc.value.status_code == 409
     finally:
         db.close()
     assert "CONTAINMENT_RELEASE_DENIED" in audit_actions(
         uuid.UUID(hold_id))
+
+
+# ---- GROUP B hardening: alias / replay scope / strict qty /
+# required event+version / partial status / photo_key / IQC ----
+
+def _evt():
+    return f"evt-{uuid.uuid4().hex}"
+
+
+def _move(client, tokens, who, hold_id, version, **over):
+    body = {"to_location": "Red Cage Z1", "client_event_id": _evt(),
+            "expected_version": version}
+    body.update(over)
+    return client.post(f"/api/v1/containment/{hold_id}/move",
+                       headers=auth(tokens, who), json=body), body
+
+
+def _dispose(client, tokens, who, hold_id, version, **over):
+    body = {"disposition": "RELEASE", "remarks": "disposed",
+            "client_event_id": _evt(), "expected_version": version}
+    body.update(over)
+    return client.post(f"/api/v1/containment/{hold_id}/dispose",
+                       headers=auth(tokens, who), json=body), body
+
+
+def test_qty_alias_create_and_dispose_resolve_and_conflict(client, tokens):
+    machine_id, part_id, rev_id, _ = fresh("ALIAS")
+    # Create via qty alias only (qty_initial absent/null).
+    r, _ = create(client, tokens, "inspector01", machine_id, part_id,
+                  rev_id, qty_initial=None, qty=12)
+    assert r.status_code == 201, r.text
+    assert r.json()["qty_initial"] == 12
+    hold_id = r.json()["id"]
+    # Both names agreeing is fine; conflicting names are 422.
+    r, _ = create(client, tokens, "inspector01", machine_id, part_id,
+                  rev_id, qty_initial=12, qty=12)
+    assert r.status_code == 201, r.text
+    r, _ = create(client, tokens, "inspector01", machine_id, part_id,
+                  rev_id, qty_initial=12, qty=13)
+    assert r.status_code == 422, r.text
+    # Dispose via qty_released alias only.
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 1,
+                    disposition="PARTIAL_RELEASE", qty_released=5,
+                    remarks="5 sorted ok")
+    assert r.status_code == 200, r.text
+    assert r.json()["qty_remaining"] == 7
+    # qty + qty_released agreeing works, conflicting is 422.
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 2,
+                    disposition="PARTIAL_RELEASE", qty=2, qty_released=2,
+                    remarks="2 more ok")
+    assert r.status_code == 200, r.text
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 3,
+                    disposition="PARTIAL_RELEASE", qty=2, qty_released=3,
+                    remarks="conflict")
+    assert r.status_code == 422, r.text
+    detail = client.get(f"/api/v1/containment/{hold_id}",
+                        headers=auth(tokens, "qe01")).json()
+    assert detail["qty_remaining"] == 5
+
+
+def test_qty_strict_decimal_bounds_and_unit_integers(client, tokens):
+    machine_id, part_id, rev_id, _ = fresh("STRICTQ")
+    for over in ({"qty_initial": "40"}, {"qty_initial": True},
+                 {"qty_initial": 1.5},                      # PCS fractional
+                 {"qty_initial": 2.5, "qty_unit": "BIN"},   # BIN fractional
+                 {"qty_initial": 1.2345, "qty_unit": "KG"},  # >3dp
+                 {"qty_initial": 100000000000},             # > Numeric(14,3)
+                 {"qty_initial": -5}):
+        r, _ = create(client, tokens, "inspector01", machine_id, part_id,
+                      rev_id, **over)
+        assert r.status_code == 422, (over, r.text)
+    # KG may be fractional to 3dp.
+    r, _ = create(client, tokens, "inspector01", machine_id, part_id,
+                  rev_id, qty_initial=1.234, qty_unit="KG")
+    assert r.status_code == 201, r.text
+    assert r.json()["qty_initial"] == 1.234
+    # Dispose qty is equally strict.
+    r, _ = create(client, tokens, "inspector01", machine_id, part_id,
+                  rev_id)
+    hold_id = r.json()["id"]
+    for bad_qty in ("10", True, 1.5, 1.0001):
+        r, _ = _dispose(client, tokens, "qe01", hold_id, 1,
+                        disposition="SCRAP", qty=bad_qty,
+                        remarks="bad qty")
+        assert r.status_code == 422, (bad_qty, r.text)
+
+
+def test_move_dispose_require_client_event_id_and_expected_version(
+        client, tokens):
+    machine_id, part_id, rev_id, _ = fresh("REQEV")
+    r, _ = create(client, tokens, "inspector01", machine_id, part_id,
+                  rev_id)
+    hold_id = r.json()["id"]
+    for body in ({"to_location": "Cage Q1"},
+                 {"to_location": "Cage Q1", "client_event_id": _evt()},
+                 {"to_location": "Cage Q1", "expected_version": 1},
+                 {"to_location": "Cage Q1", "client_event_id": _evt(),
+                  "expected_version": "1"},
+                 {"to_location": "Cage Q1", "client_event_id": _evt(),
+                  "expected_version": True},
+                 {"to_location": "Cage Q1", "client_event_id": _evt(),
+                  "expected_version": 0}):
+        r = client.post(f"/api/v1/containment/{hold_id}/move",
+                        headers=auth(tokens, "inspector01"), json=body)
+        assert r.status_code == 422, (body, r.text)
+    for body in ({"disposition": "SCRAP", "remarks": "x"},
+                 {"disposition": "SCRAP", "remarks": "x",
+                  "client_event_id": _evt()},
+                 {"disposition": "SCRAP", "remarks": "x",
+                  "expected_version": 1}):
+        r = client.post(f"/api/v1/containment/{hold_id}/dispose",
+                        headers=auth(tokens, "qe01"), json=body)
+        assert r.status_code == 422, (body, r.text)
+
+
+def test_movement_replay_scoped_record_action_actor_payload(
+        client, tokens):
+    machine_id, part_id, rev_id, _ = fresh("REPLAY")
+    r_a, _ = create(client, tokens, "inspector01", machine_id, part_id,
+                    rev_id)
+    r_b, _ = create(client, tokens, "inspector01", machine_id, part_id,
+                    rev_id)
+    hold_a, hold_b = r_a.json()["id"], r_b.json()["id"]
+    move_event = _evt()
+    r, _ = _move(client, tokens, "inspector01", hold_a, 1,
+                 client_event_id=move_event, remarks="to cage z1")
+    assert r.status_code == 200 and r.json()["duplicate"] is False
+    # Exact replay: duplicate success, no second movement/version bump.
+    r, _ = _move(client, tokens, "inspector01", hold_a, 1,
+                 client_event_id=move_event, remarks="to cage z1")
+    assert r.status_code == 200 and r.json()["duplicate"] is True
+    assert r.json()["version"] == 2
+    # Same event on another record / other payload / other actor: 409.
+    r, _ = _move(client, tokens, "inspector01", hold_b, 1,
+                 client_event_id=move_event, remarks="to cage z1")
+    assert r.status_code == 409, r.text
+    r, _ = _move(client, tokens, "inspector01", hold_a, 2,
+                 client_event_id=move_event, to_location="Red Cage Z2",
+                 remarks="to cage z1")
+    assert r.status_code == 409, r.text
+    r, _ = _move(client, tokens, "qe01", hold_a, 1,
+                 client_event_id=move_event, remarks="to cage z1")
+    assert r.status_code == 409, r.text
+    # A move event cannot be replayed as a disposition.
+    r, _ = _dispose(client, tokens, "qe01", hold_a, 2,
+                    client_event_id=move_event, disposition="SCRAP",
+                    remarks="to cage z1")
+    assert r.status_code == 409, r.text
+
+    # Dispose replay scope.
+    dispose_event = _evt()
+    r, _ = _dispose(client, tokens, "qe01", hold_a, 2,
+                    client_event_id=dispose_event,
+                    disposition="PARTIAL_RELEASE", qty=10,
+                    remarks="10 sorted ok")
+    assert r.status_code == 200, r.text
+    r, _ = _dispose(client, tokens, "qe01", hold_a, 2,
+                    client_event_id=dispose_event,
+                    disposition="PARTIAL_RELEASE", qty=10,
+                    remarks="10 sorted ok")
+    assert r.status_code == 200 and r.json()["duplicate"] is True
+    assert r.json()["qty_remaining"] == 30
+    for who, over in (
+            ("qm01", {}),                                  # other actor
+            ("qe01", {"qty": 11}),                         # other qty
+            ("qe01", {"remarks": "different remarks"}),    # other remarks
+            ("qe01", {"disposition": "SCRAP"})):           # other action
+        body = {"client_event_id": dispose_event,
+                "disposition": "PARTIAL_RELEASE", "qty": 10,
+                "remarks": "10 sorted ok"}
+        body.update(over)
+        r, _ = _dispose(client, tokens, who, hold_a, 3, **body)
+        assert r.status_code == 409, (who, over, r.text)
+    # Other record with the dispose event: 409, hold B untouched.
+    r, _ = _dispose(client, tokens, "qe01", hold_b, 1,
+                    client_event_id=dispose_event,
+                    disposition="PARTIAL_RELEASE", qty=10,
+                    remarks="10 sorted ok")
+    assert r.status_code == 409, r.text
+    detail_b = client.get(f"/api/v1/containment/{hold_b}",
+                          headers=auth(tokens, "qe01")).json()
+    assert detail_b["qty_remaining"] == 40
+    assert [m["movement_type"] for m in detail_b["movements"]] == \
+        ["HOLD_IN"]
+
+
+def test_dispose_replay_never_bypasses_four_eyes(client, tokens):
+    machine_id, part_id, rev_id, _ = fresh("REPLAY4")
+    r, _ = create(client, tokens, "qe01", machine_id, part_id, rev_id)
+    hold_id = r.json()["id"]
+    event = _evt()
+    r, _ = _dispose(client, tokens, "qm01", hold_id, 1,
+                    client_event_id=event, remarks="qm releases")
+    assert r.status_code == 200, r.text
+    # Holder replaying QM's exact event is still four-eyes 403,
+    # never a duplicate success.
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 1,
+                    client_event_id=event, remarks="qm releases")
+    assert r.status_code == 403, r.text
+
+
+def test_long_client_event_id_hold_in_hash_no_collision(client, tokens):
+    machine_id, part_id, rev_id, _ = fresh("LONGID")
+    prefix = "e" * 120
+    ids = []
+    for suffix in ("-AAAAAAA", "-BBBBBBB"):
+        event = prefix + suffix
+        assert len(event) == 128
+        r, _ = create(client, tokens, "inspector01", machine_id,
+                      part_id, rev_id, client_event_id=event)
+        assert r.status_code == 201, r.text
+        ids.append(r.json()["id"])
+    assert ids[0] != ids[1]
+    db = _db()
+    try:
+        from app import containment_models as cm
+        hold_ins = [m.client_event_id for m in
+                    db.query(cm.QuarantineMovement).filter(
+                        cm.QuarantineMovement.quarantine_id.in_(
+                            [uuid.UUID(i) for i in ids]),
+                        cm.QuarantineMovement.movement_type
+                        == "HOLD_IN").all()]
+        assert len(set(hold_ins)) == 2
+        assert all(h.startswith("hold-in:") and len(h) <= 128
+                   for h in hold_ins)
+    finally:
+        db.close()
+
+
+def test_partial_scrap_rework_status_stays_hold(client, tokens):
+    machine_id, part_id, rev_id, _ = fresh("PARTSTAT")
+    r, _ = create(client, tokens, "inspector01", machine_id, part_id,
+                  rev_id)
+    hold_id = r.json()["id"]
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 1,
+                    disposition="SCRAP", qty=10, remarks="10 scrapped")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "HOLD" and r.json()["is_open"] is True
+    assert r.json()["qty_remaining"] == 30
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 2,
+                    disposition="REWORK", qty=10, remarks="10 rework")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "HOLD"
+    assert r.json()["qty_remaining"] == 20
+    # A genuine partial release does report PARTIAL_RELEASE.
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 3,
+                    disposition="PARTIAL_RELEASE", qty=5,
+                    remarks="5 sorted ok")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "PARTIAL_RELEASE"
+    r, _ = _dispose(client, tokens, "qm01", hold_id, 4,
+                    disposition="SCRAP", qty=15, remarks="rest scrapped")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "SCRAPPED"
+
+
+def test_photo_key_rejects_path_traversal(client, tokens):
+    machine_id, part_id, rev_id, _ = fresh("PHOTOKEY")
+    r, _ = create(client, tokens, "inspector01", machine_id, part_id,
+                  rev_id)
+    hold_id = r.json()["id"]
+    for bad in ("../etc/passwd", "a/../../b.jpg", "/abs/photo.jpg",
+                "a\\b.jpg", "%2e%2e%2fsecret.jpg", "C:/photo.jpg",
+                "https://example.com/photo.jpg", "./photo.jpg",
+                "a//b.jpg", "photo.jpg?x=1"):
+        r, _ = _move(client, tokens, "inspector01", hold_id, 1,
+                     photo_key=bad)
+        assert r.status_code == 422, (bad, r.text)
+    r, _ = _move(client, tokens, "inspector01", hold_id, 1,
+                 photo_key="containment/2026/photo-1.jpg")
+    assert r.status_code == 200, r.text
+    detail = client.get(f"/api/v1/containment/{hold_id}",
+                        headers=auth(tokens, "qe01")).json()
+    assert detail["movements"][-1]["photo_key"] == \
+        "containment/2026/photo-1.jpg"
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 2,
+                    disposition="SCRAP", remarks="scrap",
+                    photo_key="../../secret")
+    assert r.status_code == 422, r.text
+
+
+def _iqc_hold(client, tokens, machine_id, part_id, rev_id, *,
+              batch_status=None, scar_status=None,
+              scar_link="batch"):
+    """Manual hold reclassified as an IQC_REJECT hold in the DB,
+    optionally with a material batch / SCAR in the given state."""
+    r, _ = create(client, tokens, "inspector01", machine_id, part_id,
+                  rev_id)
+    assert r.status_code == 201, r.text
+    hold_id = uuid.UUID(r.json()["id"])
+    db = _db()
+    try:
+        from app import containment_models as cm
+        from app import models
+        from app import ncr_models as nm
+        from app import sqm_models as sm
+        record = db.get(cm.QuarantineRecord, hold_id)
+        record.source_type = "IQC_REJECT"
+        qe = db.query(models.User).filter_by(username="qe01").first()
+        batch = None
+        if batch_status is not None:
+            tag = uuid.uuid4().hex[:8]
+            supplier = sm.Supplier(supplier_code=f"SUP-{tag}",
+                                   legal_name=f"Supplier {tag}")
+            db.add(supplier)
+            db.flush()
+            grn = sm.GrnReceipt(grn_number=f"GRN-{tag}",
+                                client_event_id=f"grn-{tag}",
+                                supplier_id=supplier.id,
+                                received_by=qe.id)
+            db.add(grn)
+            db.flush()
+            batch = sm.MaterialBatch(
+                internal_lot_code=f"MAT-{tag}", grn_id=grn.id,
+                supplier_id=supplier.id, part_id=part_id,
+                part_revision_id=rev_id,
+                material_category="RAW_MATERIAL",
+                supplier_batch_no=f"SUP-LOT-{tag}",
+                qty_received=Decimal("40"),
+                qty_quarantined=Decimal("40"),
+                iqc_status=batch_status)
+            db.add(batch)
+            db.flush()
+            record.material_batch_id = batch.id
+        if scar_status is not None:
+            tag = uuid.uuid4().hex[:8]
+            db.add(nm.NcrRecord(
+                ncr_number=f"SCAR-2099-{tag}",
+                client_event_id=f"scar-{tag}",
+                source_type="IQC_REJECT", ncr_kind="SUPPLIER_SCAR",
+                quarantine_id=hold_id if scar_link == "hold" else None,
+                material_batch_id=(batch.id if batch is not None
+                                   and scar_link == "batch" else None),
+                part_id=part_id, part_revision_id=rev_id,
+                severity="MAJOR", status=scar_status,
+                problem_statement="IQC rejected lot",
+                owner_id=qe.id, created_by=qe.id))
+        db.commit()
+        return str(hold_id)
+    finally:
+        db.close()
+
+
+def test_iqc_reject_hold_release_blocked_until_resolved(client, tokens):
+    machine_id, part_id, rev_id, _ = fresh("IQCBLOCK")
+    # No batch, no SCAR: release fails closed; partial scrap (not a
+    # release) stays allowed and the remainder stays on HOLD.
+    hold_id = _iqc_hold(client, tokens, machine_id, part_id, rev_id)
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 1,
+                    remarks="release it")
+    assert r.status_code == 409, r.text
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 1,
+                    disposition="PARTIAL_RELEASE", qty=5,
+                    remarks="partial release")
+    assert r.status_code == 409, r.text
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 1,
+                    disposition="SCRAP", qty=5, remarks="scrap NG part")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "HOLD"
+
+    # Rejected batch + open SCAR linked only by batch: blocked.
+    hold_id = _iqc_hold(client, tokens, machine_id, part_id, rev_id,
+                        batch_status="REJECTED", scar_status="OPEN")
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 1,
+                    remarks="release it")
+    assert r.status_code == 409, r.text
+
+    # SCAR resolved (CLOSED): release allowed even though the
+    # batch row still reads REJECTED.
+    hold_id = _iqc_hold(client, tokens, machine_id, part_id, rev_id,
+                        batch_status="REJECTED", scar_status="CLOSED")
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 1,
+                    remarks="SCAR resolved, release")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "RELEASED"
+
+    # Batch accepted at IQC: release allowed with no SCAR.
+    hold_id = _iqc_hold(client, tokens, machine_id, part_id, rev_id,
+                        batch_status="ACCEPTED")
+    r, _ = _dispose(client, tokens, "qe01", hold_id, 1,
+                    remarks="batch accepted, release")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "RELEASED"

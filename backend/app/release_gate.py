@@ -9,7 +9,8 @@ FPA for a different batch/lot or revision never releases this one.
 Validity is stamped on the approved inspection itself, which already
 carries machine/part-revision/batch-lot, so validity is scoped to
 that exact key. Machine-only evaluation (release-status table,
-machine badge) is a summary scope and is labelled as such.
+machine badge) is a summary scope and is labelled as such; the
+release-check endpoint requires the full key.
 
 Invariants:
 - Validity values are configuration, never invented factory standards:
@@ -17,35 +18,47 @@ Invariants:
   Quality confirms official values. Shift-change expiry defaults OFF.
 - valid_until is stamped only on the transition INTO APPROVED; an
   already-APPROVED inspection is never modified or auto-approved here.
-  Legacy approvals without a stamp get a read-only computed expiry.
-- QUARANTINED is wired (Phase 2) to open quarantine_records scoped
-  machine + part + batch/lot + revision; CHANGEOVER_OPEN is wired
-  (Phase 4) to open changeover_clearances (DRAFT/LINE_CLEARED/
-  SETUP_VERIFIED/BLOCKED) for the machine (+ to-part when named).
-  Clearing a changeover raises an FpaRequirement, so the gate then
-  stays FPA_REQUIRED until an approved FPA fulfils it — clearance
-  alone never releases production.
+  A CLOSED inspection that was approved before closing (stamped
+  valid_until, or a CLOSE-from-APPROVED / APPROVE review) still counts
+  until its validity expires; CLOSED from REJECTED/UNDER_REVIEW never
+  counts. Legacy approvals without a stamp get a read-only computed
+  expiry capped at submitted_at + min(current policy, policy in force
+  at submission / DEMO default), so raising the policy later never
+  resurrects an already-expired legacy approval.
+- A blank batch/lot never matches any approval (not even a blank-batch
+  approval). A deleted/inactive part or a non-current revision blocks
+  outright, as does a part/revision mismatch.
+- Free-text batch_lot that resolves to a known MaterialBatch (internal
+  lot code or supplier batch no) is treated as that material lot: the
+  IQC raw-material gate and material-scoped quarantine holds apply
+  even when material_batch_id was not supplied, so typing a rejected
+  lot code as free text cannot bypass IQC.
+- QUARANTINED covers open quarantine_records scoped to the gate key,
+  including pre-production IQC holds with machine_id NULL when they
+  match by part/batch/material. CHANGEOVER_OPEN covers open
+  changeover_clearances for the machine (+ to-part when named).
+  Quarantine/changeover lookup failures fail CLOSED (blocking), never
+  silently open. Clearing a changeover raises an FpaRequirement, so
+  the gate then stays FPA_REQUIRED until an approved FPA fulfils it —
+  clearance alone never releases production.
+- Among matching approvals the gate picks a still-valid one when any
+  exists (a newer approval with a shorter validity does not shadow an
+  older still-valid approval).
 - Only inspection_kind == 'FPA' approvals count; PATROL/CHANGEOVER
   records never satisfy (or pollute) the FPA release gate.
 - Notifications/scheduling touched by this phase use the existing
   DB-backed Notification table with dedupe keys (durable,
   restart-safe) — never in-memory-only queues. Any later-phase
   scheduler/outbox must likewise be DB-backed with dedupe.
-- Later-phase design notes (Ajju corrections, not Phase 1 scope):
-  patrol only on running machines / active shift (Phase 4);
-  quarantine must carry lot/batch traceability (Phase 2); NCR is
-  severity-based — minor = simple correction, major/critical = full
-  8D/CAPA + mandatory effectiveness verification before closure
-  (Phase 3); barcode guard must reject duplicate/unregistered and
-  revision-mismatch barcodes, not only from-part mixing.
 """
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import inspect as sa_inspect, text
+from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from . import fpa_trigger_models as tm
 from . import models
+from .deps import ApiError
 from .intelligence.common import aware
 from .schemas import utc_iso
 from .services import audit
@@ -67,6 +80,10 @@ DEMO_VALIDITY_POLICY = {
              "shift change defaults OFF (not assumed)."),
 }
 _POLICY_FIELDS = tuple(k for k in DEMO_VALIDITY_POLICY if k != "note")
+_POLICY_BOOL_FIELDS = tuple(
+    f for f in _POLICY_FIELDS if isinstance(DEMO_VALIDITY_POLICY[f], bool))
+_POLICY_INT_FIELDS = tuple(
+    f for f in _POLICY_FIELDS if f not in _POLICY_BOOL_FIELDS)
 
 DISCLAIMER = ("FPA validity / release-gate policy — the 24h validity is a "
               "DEMO SOP default only, not an official plant standard, "
@@ -97,13 +114,44 @@ def _policy_is_demo(values: dict, current: tm.FpaValidityPolicy) -> bool:
 
 
 def update_validity_policy(db: Session, user, values: dict) -> tm.FpaValidityPolicy:
+    """Create a new policy version. Partial updates preserve every
+    omitted field (flags included); explicit values are strictly typed
+    (bool is not an int, "12"/1 are not accepted for bool/int fields)
+    and expiring_soon_minutes must not exceed the validity window."""
     current = ensure_validity_policy(db)
+    merged = {f: getattr(current, f) for f in _POLICY_FIELDS}
+    fields: dict[str, list[str]] = {}
+    for field in _POLICY_FIELDS:
+        if field not in values:
+            continue
+        value = values[field]
+        if field in _POLICY_BOOL_FIELDS:
+            if type(value) is not bool:
+                fields[field] = ["must be a boolean"]
+                continue
+        else:
+            if type(value) is not int:
+                fields[field] = ["must be an integer"]
+                continue
+        merged[field] = value
+    if not fields:
+        if not 1 <= merged["validity_hours"] <= 24 * 30:
+            fields["validity_hours"] = ["must be between 1 and 720"]
+        if not 0 <= merged["expiring_soon_minutes"] <= 24 * 60:
+            fields["expiring_soon_minutes"] = ["must be between 0 and 1440"]
+        elif merged["expiring_soon_minutes"] > merged["validity_hours"] * 60:
+            fields["expiring_soon_minutes"] = [
+                "must not exceed validity_hours (expiring-soon window "
+                "cannot be longer than the validity itself)"]
+    if fields:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Invalid FPA validity policy", {"fields": fields})
+    note = values["note"] if "note" in values else current.note
     current.is_active = False
     policy = tm.FpaValidityPolicy(
         version=current.version + 1, is_active=True,
-        is_demo=_policy_is_demo(values, current),
-        note=values.get("note"), created_by=user.id,
-        **{f: values[f] for f in _POLICY_FIELDS})
+        is_demo=_policy_is_demo(merged, current),
+        note=note, created_by=user.id, **merged)
     db.add(policy)
     db.flush()
     audit(db, user, "FPA_VALIDITY_POLICY_UPDATED", "fpa_validity_policy",
@@ -143,16 +191,70 @@ def _norm_lot(value):
     return (value or "").strip().casefold()
 
 
-def _latest_approved_fpa(db: Session, machine_id, part_id,
-                         batch_lot=None, part_revision_id=None):
-    """Latest APPROVED FPA for the exact gate key. When batch/lot or
-    revision is given, only an approval for that same batch/lot /
-    revision matches — a different batch or revision never releases."""
+def resolve_material_batch(db: Session, batch_lot, part_id=None):
+    """Resolve free-text batch_lot to a known MaterialBatch.
+
+    Matches internal_lot_code or supplier_batch_no (trimmed,
+    case-insensitive), scoped to the part when one is named. Returns
+    (batch_or_None, candidates): batch is set only on an unambiguous
+    match (a unique internal-code match wins over supplier-code
+    matches); candidates lists every match so callers can fail closed
+    on ambiguity. Unknown free text (a production batch lot that is
+    not a material lot) resolves to (None, [])."""
+    wanted = _norm_lot(batch_lot)
+    if not wanted:
+        return None, []
+    from . import sqm_models as sm
+    q = db.query(sm.MaterialBatch).filter(or_(
+        func.lower(func.trim(sm.MaterialBatch.internal_lot_code)) == wanted,
+        func.lower(func.trim(sm.MaterialBatch.supplier_batch_no)) == wanted))
+    if part_id:
+        q = q.filter(sm.MaterialBatch.part_id == part_id)
+    candidates = q.order_by(sm.MaterialBatch.created_at).all()
+    if not candidates:
+        return None, []
+    internal = [c for c in candidates
+                if _norm_lot(c.internal_lot_code) == wanted]
+    if len(internal) == 1:
+        return internal[0], candidates
+    if len(candidates) == 1:
+        return candidates[0], candidates
+    return None, candidates
+
+
+def _was_approved_condition():
+    """APPROVED, or CLOSED that was approved before closing: a stamped
+    valid_until (only ever stamped on transition INTO APPROVED), a
+    CLOSE review from APPROVED, or an APPROVE review. CLOSED from
+    REJECTED/UNDER_REVIEW without any of those never counts."""
+    close_from_approved = exists().where(
+        models.QualityReview.inspection_id == models.Inspection.id,
+        models.QualityReview.action == "CLOSE",
+        models.QualityReview.from_status == "APPROVED")
+    approve_review = exists().where(
+        models.QualityReview.inspection_id == models.Inspection.id,
+        models.QualityReview.action == "APPROVE")
+    return or_(
+        models.Inspection.status == "APPROVED",
+        and_(models.Inspection.status == "CLOSED",
+             or_(models.Inspection.valid_until.isnot(None),
+                 close_from_approved, approve_review)))
+
+
+def _approved_candidates(db: Session, machine_id, part_id,
+                         batch_lot=None, part_revision_id=None,
+                         material_batch=None, blank_batch=False):
+    """Approved (or closed-was-approved) FPA candidates for the gate
+    key. A blank batch never matches; a named batch matches the same
+    batch/lot text, the same linked material lot, or the resolved
+    material lot's internal/supplier code."""
+    if blank_batch:
+        return []
     q = (db.query(models.Inspection)
          .options(joinedload(models.Inspection.part_revision)
                   .joinedload(models.PartRevision.part))
          .filter(models.Inspection.machine_id == machine_id,
-                 models.Inspection.status == "APPROVED",
+                 _was_approved_condition(),
                  models.Inspection.inspection_kind == "FPA"))
     if part_revision_id:
         q = q.filter(
@@ -165,8 +267,51 @@ def _latest_approved_fpa(db: Session, machine_id, part_id,
                       models.Inspection.created_at.desc()).all()
     if batch_lot:
         wanted = _norm_lot(batch_lot)
-        rows = [r for r in rows if _norm_lot(r.batch_lot) == wanted]
-    return rows[0] if rows else None
+        codes = {wanted}
+        if material_batch is not None:
+            codes.add(_norm_lot(material_batch.internal_lot_code))
+            codes.add(_norm_lot(material_batch.supplier_batch_no))
+
+        def matches(row):
+            if _norm_lot(row.batch_lot) and _norm_lot(row.batch_lot) in codes:
+                return True
+            return (material_batch is not None
+                    and row.material_batch_id == material_batch.id)
+        rows = [r for r in rows if matches(r)]
+    return rows
+
+
+def _legacy_cap_hours(db: Session, submitted_at, policy) -> int:
+    """Validity hours a legacy (unstamped) approval may claim: the
+    policy in force at submission, or the DEMO default when it was
+    submitted before any policy row existed. Combined with min()
+    against the current policy by the caller, a later policy increase
+    can never resurrect an expired legacy approval, while a decrease
+    still shortens it (fail-safe direction)."""
+    submitted = aware(submitted_at)
+    rows = (db.query(tm.FpaValidityPolicy)
+            .order_by(tm.FpaValidityPolicy.version).all())
+    in_force = None
+    for row in rows:
+        created = aware(row.created_at)
+        if created is not None and submitted is not None \
+                and created <= submitted:
+            in_force = row
+    if in_force is not None:
+        return in_force.validity_hours
+    return DEMO_VALIDITY_POLICY["validity_hours"]
+
+
+def _candidate_valid_until(db: Session, inspection, policy):
+    """(valid_until, source) for one approved candidate."""
+    if inspection.valid_until is not None:
+        return aware(inspection.valid_until), "stamped_on_approval"
+    if inspection.submitted_at is not None:
+        hours = min(policy.validity_hours,
+                    _legacy_cap_hours(db, inspection.submitted_at, policy))
+        return (aware(inspection.submitted_at) + timedelta(hours=hours),
+                "computed_legacy")
+    return None, None
 
 
 def _open_requirement(db: Session, machine_id, part_id,
@@ -197,43 +342,77 @@ def _shift_change_after(db: Session, machine_id, part_id, since):
     return None
 
 
-def _later_phase_block(db: Session, table_names, machine_id, part_id):
-    """Defensive probe for later-phase tables (quarantine / changeover).
+def _open_holds_for_gate(db: Session, machine_id, part_id=None,
+                         batch_lot=None, part_revision_id=None,
+                         material_batch_id=None):
+    """Open quarantine holds blocking this gate key.
 
-    Returns True only when such a table exists AND holds an open row
-    for this machine (and part, when the table is part-scoped). Absent
-    tables / unknown shapes never crash the gate.
-    """
+    A hold blocks when it matches by material lot, or when it is
+    scoped to this machine — or is a pre-production IQC hold with
+    machine_id NULL matching by part (+ batch/revision when named).
+    A hold for a different batch/revision never blocks this key."""
+    from . import containment_models as cm
+    record = cm.QuarantineRecord
+    scopes = []
+    if material_batch_id:
+        scopes.append(record.material_batch_id == material_batch_id)
+
+    def scoped(machine_clause, require_part):
+        clauses = [machine_clause]
+        if part_id:
+            clauses.append(record.part_id == part_id)
+        elif require_part:
+            return None
+        if batch_lot:
+            wanted = _norm_lot(batch_lot)
+            clauses.append(or_(
+                func.lower(func.trim(record.batch_lot)) == wanted,
+                func.lower(func.trim(record.material_lot)) == wanted,
+                func.lower(func.trim(record.supplier_lot)) == wanted))
+        if part_revision_id:
+            clauses.append(or_(
+                record.part_revision_id == part_revision_id,
+                record.part_revision_id.is_(None)))
+        return and_(*clauses)
+
+    machine_scope = scoped(record.machine_id == machine_id,
+                           require_part=False)
+    if machine_scope is not None:
+        scopes.append(machine_scope)
+    # IQC holds have no machine yet: they block via part/batch/material.
+    null_scope = scoped(record.machine_id.is_(None), require_part=True)
+    if null_scope is not None:
+        scopes.append(null_scope)
+    return (db.query(record)
+            .filter(record.status.in_(cm.OPEN_QUARANTINE_STATUSES),
+                    or_(*scopes))
+            .order_by(record.created_at).all())
+
+
+def _open_changeovers_for_gate(db: Session, machine_id, part_id=None):
+    """Open clearances blocking the release gate for this machine
+    (and to-part, when the gate key names a part)."""
+    from . import changeover_models as cm
+    query = (db.query(cm.ChangeoverClearance)
+             .filter(cm.ChangeoverClearance.machine_id == machine_id,
+                     cm.ChangeoverClearance.status.in_(
+                         cm.OPEN_CHANGEOVER_STATUSES)))
+    if part_id:
+        query = query.filter(
+            cm.ChangeoverClearance.to_part_id == part_id)
+    return query.order_by(cm.ChangeoverClearance.created_at).all()
+
+
+def _lookup_fail_closed(db: Session, fn):
+    """Run a gate lookup inside a savepoint. Returns (rows, failed):
+    any failure rolls back to the savepoint (session stays usable)
+    and reports failed=True so the caller blocks release instead of
+    treating an unverifiable quarantine/changeover state as clear."""
     try:
-        inspector = sa_inspect(db.bind)
-        existing = set(inspector.get_table_names())
+        with db.begin_nested():
+            return fn(), False
     except Exception:
-        return False
-    for table in table_names:
-        if table not in existing:
-            continue
-        try:
-            columns = {c["name"] for c in inspector.get_columns(table)}
-            if "machine_id" not in columns:
-                continue
-            clauses = ["machine_id = :machine_id"]
-            params = {"machine_id": str(machine_id)}
-            if "status" in columns:
-                clauses.append(
-                    "upper(status) IN ('OPEN','ACTIVE','PENDING','QUARANTINED',"
-                    "'IN_PROGRESS','ON_HOLD','HELD')")
-            if part_id and "part_id" in columns:
-                clauses.append("(part_id = :part_id OR part_id IS NULL)")
-                params["part_id"] = str(part_id)
-            row = db.execute(
-                text(f"SELECT 1 FROM {table} WHERE " + " AND ".join(clauses)
-                     + " LIMIT 1"), params).first()
-            if row:
-                return True
-        except Exception:
-            db.rollback()
-            continue
-    return False
+        return [], True
 
 
 def evaluate_machine_release(db: Session, machine_id, part_id=None,
@@ -242,9 +421,11 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
                              material_batch_id=None) -> dict:
     """Unified release gate keyed by machine + part + batch/lot +
     revision. Omitting part/batch/revision is the machine-summary
-    scope (table/badge); release-check should pass the full key."""
+    scope (table/badge); release-check must pass the full key."""
     now = aware(now_utc) or datetime.now(timezone.utc)
     policy = ensure_validity_policy(db)
+    batch_text = (batch_lot or "").strip() or None
+    blank_batch = batch_lot is not None and batch_text is None
     machine = (db.query(models.Machine)
                .filter(models.Machine.id == machine_id,
                        models.Machine.deleted_at.is_(None)).first())
@@ -257,36 +438,94 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
                     .first())
         if revision:
             part = revision.part
-            part_id = part.id if part else part_id
-    if part_id and part is None:
-        part = db.query(models.Part).filter(
-            models.Part.id == part_id,
-            models.Part.deleted_at.is_(None)).first()
+    if part_id and (part is None or part.id != part_id):
+        named_part = db.query(models.Part).filter(
+            models.Part.id == part_id).first()
+        if part is None:
+            part = named_part
+    effective_part_id = part.id if part else part_id
+    if revision is not None and not part_id:
+        effective_part_id = revision.part_id
 
     blocking: list[dict] = []
     warnings: list[dict] = []
-    material_batch = None
-    raw_reasons: list[dict] = []
-    if material_batch_id:
-        # SQM-2 raw-material gate: a linked lot that is unknown,
-        # not IQC ACCEPTED/RELEASED, expired or for another part
-        # blocks release outright (not policy-configurable).
-        try:
-            from .sqm_service import raw_material_reasons
-            material_batch, raw_reasons = raw_material_reasons(
-                db, material_batch_id, part_id=part_id)
-        except Exception:
-            db.rollback()
-            raw_reasons = [{
-                "code": "RAW_MATERIAL_NOT_APPROVED",
-                "message": "Material lot could not be verified; "
-                           "production release blocked",
-                "material_batch_id": str(material_batch_id)}]
 
     def reason(code, message, blocks, **extra):
         entry = {"code": code, "message": message, **extra}
         (blocking if blocks else warnings).append(entry)
         return entry
+
+    # --- part / revision identity: deleted, inactive, non-current or
+    # mismatched part keys block outright (not policy-configurable).
+    part_blocked = False
+    if part_revision_id and revision is None:
+        part_blocked = True
+        reason("PART_REVISION_NOT_FOUND",
+               "Part revision not found; production release blocked", True)
+    if part_id and part is None:
+        part_blocked = True
+        reason("PART_NOT_FOUND",
+               "Part not found; production release blocked", True)
+    if revision is not None and part_id and revision.part_id != part_id:
+        part_blocked = True
+        reason("PART_REVISION_MISMATCH",
+               "part_id does not match part_revision_id; production "
+               "release blocked", True)
+    if part is not None and (part.deleted_at is not None
+                             or not part.is_active):
+        part_blocked = True
+        reason("PART_INACTIVE",
+               f"Part {part.part_number} is deleted or inactive; "
+               "production release blocked", True)
+    if revision is not None and not revision.is_current:
+        part_blocked = True
+        reason("PART_REVISION_NOT_CURRENT",
+               f"Part revision {revision.revision_code} is not the "
+               "current revision; production release blocked", True)
+
+    # --- material lot: explicit id, or resolved from free-text
+    # batch_lot so a rejected/expired lot code cannot bypass IQC.
+    material_batch = None
+    raw_reasons: list[dict] = []
+    effective_material_id = material_batch_id
+    if batch_text:
+        resolved, candidates = resolve_material_batch(
+            db, batch_text, part_id=effective_part_id)
+        if resolved is not None:
+            if material_batch_id and resolved.id != material_batch_id:
+                raw_reasons.append({
+                    "code": "MATERIAL_BATCH_MISMATCH",
+                    "message": f"Batch/lot {batch_text} is material lot "
+                               f"{resolved.internal_lot_code}, not the "
+                               "linked material lot; production release "
+                               "blocked",
+                    "material_batch_id": str(resolved.id),
+                    "internal_lot_code": resolved.internal_lot_code})
+            elif not material_batch_id:
+                effective_material_id = resolved.id
+                material_batch = resolved
+        elif candidates and not (
+                material_batch_id
+                and any(c.id == material_batch_id for c in candidates)):
+            raw_reasons.append({
+                "code": "RAW_MATERIAL_NOT_APPROVED",
+                "message": f"Batch/lot {batch_text} matches multiple "
+                           "material lots and cannot be verified; "
+                           "production release blocked",
+                "batch_lot": batch_text})
+    if effective_material_id:
+        try:
+            from .sqm_service import raw_material_reasons
+            material_batch, found_reasons = raw_material_reasons(
+                db, effective_material_id, part_id=effective_part_id)
+            raw_reasons.extend(found_reasons)
+        except Exception:
+            db.rollback()
+            raw_reasons.append({
+                "code": "RAW_MATERIAL_NOT_APPROVED",
+                "message": "Material lot could not be verified; "
+                           "production release blocked",
+                "material_batch_id": str(effective_material_id)})
 
     approved = None
     open_quarantine = []
@@ -306,57 +545,98 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
                f"Machine {machine.code} is inactive", True)
         blocking.extend(raw_reasons)
     else:
-        # Phase 2: open HOLD/PARTIAL_RELEASE records scoped to the
-        # exact gate key (machine+part+batch+revision). A hold on a
-        # different batch/revision does not block this key; approving
-        # a new FPA never auto-releases a quarantined lot.
-        try:
-            from .containment_service import open_holds_for_gate
-            open_quarantine = open_holds_for_gate(
-                db, machine_id, part_id=part_id, batch_lot=batch_lot,
-                part_revision_id=part_revision_id)
-        except Exception:
-            db.rollback()
-            open_quarantine = []
-        quarantined = bool(open_quarantine)
-        try:
-            from .changeover_service import open_changeovers_for_gate
-            open_changeovers = open_changeovers_for_gate(
-                db, machine_id, part_id=part_id)
-        except Exception:
-            db.rollback()
-            open_changeovers = []
-        changeover_open = bool(open_changeovers)
+        open_quarantine, quarantine_failed = _lookup_fail_closed(
+            db, lambda: _open_holds_for_gate(
+                db, machine_id, part_id=effective_part_id,
+                batch_lot=batch_text,
+                part_revision_id=part_revision_id,
+                material_batch_id=effective_material_id))
+        open_changeovers, changeover_failed = _lookup_fail_closed(
+            db, lambda: _open_changeovers_for_gate(
+                db, machine_id, part_id=effective_part_id))
         open_requirement = _open_requirement(
-            db, machine_id, part_id, part_revision_id)
-        approved = _latest_approved_fpa(
-            db, machine_id, part_id, batch_lot=batch_lot,
-            part_revision_id=part_revision_id)
+            db, machine_id, effective_part_id, part_revision_id)
+        candidates = _approved_candidates(
+            db, machine_id, effective_part_id, batch_lot=batch_text,
+            part_revision_id=part_revision_id,
+            material_batch=material_batch, blank_batch=blank_batch)
+        # Pick a still-valid approval when one exists; otherwise the
+        # candidate with the latest validity (for EXPIRED reporting).
+        scored = []
+        for cand in candidates:
+            cand_until, cand_source = _candidate_valid_until(
+                db, cand, policy)
+            shift_event = None
+            if policy.expire_on_shift_change and cand.submitted_at:
+                shift_event = _shift_change_after(
+                    db, machine_id, effective_part_id,
+                    aware(cand.submitted_at))
+                if shift_event and (cand_until is None or
+                                    aware(shift_event.occurred_at)
+                                    < cand_until):
+                    cand_until = aware(shift_event.occurred_at)
+                    cand_source = "shift_change"
+            scored.append((cand, cand_until, cand_source, shift_event))
+        if scored:
+            def releasable(entry):
+                rev = entry[0].part_revision
+                part_row = rev.part if rev else None
+                return bool(rev and rev.is_current and part_row
+                            and part_row.deleted_at is None
+                            and part_row.is_active)
+            usable = [s for s in scored if releasable(s)] or scored
+            still_valid = [s for s in usable
+                           if s[1] is not None and now < s[1]]
+            pool = still_valid or usable
+            approved, valid_until, valid_until_source, shift_event = max(
+                pool, key=lambda s: (
+                    s[1] or datetime.min.replace(tzinfo=timezone.utc),
+                    aware(s[0].submitted_at)
+                    or datetime.min.replace(tzinfo=timezone.utc)))
+        else:
+            shift_event = None
         # Mismatch evidence: an approval exists for the machine/part
         # but not for this batch/lot or revision.
         mismatch = None
-        if approved is None and (batch_lot or part_revision_id):
-            other = _latest_approved_fpa(db, machine_id, part_id)
-            if other is not None:
-                if part_revision_id and other.part_revision_id != part_revision_id:
+        if approved is None and (batch_text or blank_batch
+                                 or part_revision_id):
+            others = _approved_candidates(
+                db, machine_id, effective_part_id)
+            if others:
+                other = others[0]
+                if part_revision_id and \
+                        other.part_revision_id != part_revision_id:
                     mismatch = ("REVISION_MISMATCH",
                                 "Approved FPA is for a different part "
                                 "revision; this revision needs its own FPA")
-                elif batch_lot and _norm_lot(other.batch_lot) != _norm_lot(batch_lot):
+                elif blank_batch or (
+                        batch_text
+                        and _norm_lot(other.batch_lot) != _norm_lot(batch_text)
+                        and not (material_batch is not None
+                                 and other.material_batch_id
+                                 == material_batch.id)):
                     mismatch = ("BATCH_LOT_MISMATCH",
                                 "Approved FPA is for a different batch/lot; "
                                 "this batch/lot needs its own FPA")
 
         for raw in raw_reasons:
             blocking.append(raw)
-        if quarantined:
+        if quarantine_failed:
+            reason("QUARANTINE_LOOKUP_FAILED",
+                   "Quarantine state could not be verified; production "
+                   "release blocked (fail-closed)", True)
+        elif open_quarantine:
             reason("QUARANTINED",
                    "Open quarantine hold blocks production release "
                    f"({', '.join(r.hold_tag_no for r in open_quarantine)})",
                    policy.block_on_quarantine,
                    open_quarantine_count=len(open_quarantine),
                    hold_tag_nos=[r.hold_tag_no for r in open_quarantine])
-        if changeover_open:
+        if changeover_failed:
+            reason("CHANGEOVER_LOOKUP_FAILED",
+                   "Changeover state could not be verified; production "
+                   "release blocked (fail-closed)", True)
+        elif open_changeovers:
             reason("CHANGEOVER_OPEN",
                    "A changeover clearance is open on this machine "
                    f"({', '.join(r.clearance_number for r in open_changeovers)}); "
@@ -376,44 +656,56 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
             if mismatch:
                 reason(mismatch[0], mismatch[1],
                        policy.block_on_missing_fpa,
-                       batch_lot=batch_lot,
+                       batch_lot=batch_text,
                        part_revision_id=(str(part_revision_id)
                                          if part_revision_id else None))
             reason("NO_APPROVED_FPA",
                    "No approved FPA exists for this machine"
-                   + (" and part" if part_id else "")
-                   + (f" batch/lot {batch_lot}" if batch_lot else "")
+                   + (" and part" if effective_part_id else "")
+                   + (f" batch/lot {batch_text}" if batch_text else "")
                    + (" revision" if part_revision_id else ""),
                    policy.block_on_missing_fpa)
         else:
-            if approved.valid_until is not None:
-                valid_until = aware(approved.valid_until)
-                valid_until_source = "stamped_on_approval"
-            elif approved.submitted_at is not None:
-                # Legacy approval (pre-Phase-1): read-only computed
-                # expiry; the approved record itself is never modified.
-                valid_until = aware(approved.submitted_at) + timedelta(
-                    hours=policy.validity_hours)
-                valid_until_source = "computed_legacy"
-            if policy.expire_on_shift_change and approved.submitted_at:
-                shift_event = _shift_change_after(
-                    db, machine_id, part_id, aware(approved.submitted_at))
-                if shift_event:
+            # The approved record's own part/revision must still be
+            # releasable in summary scope too (part since deleted /
+            # deactivated, revision since superseded).
+            approved_rev = approved.part_revision
+            approved_part = approved_rev.part if approved_rev else None
+            if not part_blocked and approved_part is not None and (
+                    approved_part.deleted_at is not None
+                    or not approved_part.is_active):
+                part_blocked = True
+                reason("PART_INACTIVE",
+                       f"Part {approved_part.part_number} is deleted or "
+                       "inactive; production release blocked", True)
+            elif not part_blocked and approved_rev is not None \
+                    and not approved_rev.is_current \
+                    and not part_revision_id:
+                part_blocked = True
+                reason("PART_REVISION_NOT_CURRENT",
+                       f"Approved FPA is for revision "
+                       f"{approved_rev.revision_code}, which is not the "
+                       "current revision; production release blocked",
+                       True)
+            if valid_until is None:
+                reason("FPA_VALIDITY_UNKNOWN",
+                       "Approved FPA has no validity evidence "
+                       "(no valid_until stamp or submission time); "
+                       "a new FPA is required", policy.block_on_expired)
+            elif now >= valid_until:
+                if valid_until_source == "shift_change":
                     reason("EXPIRED_SHIFT_CHANGE",
                            "FPA validity expired on shift change "
                            "(configured policy)", policy.block_on_expired,
-                           change_event_id=str(shift_event.id))
-                    if valid_until is None or aware(shift_event.occurred_at) < valid_until:
-                        valid_until = aware(shift_event.occurred_at)
-                        valid_until_source = "shift_change"
-            if valid_until is not None and now >= valid_until:
-                if not any(r["code"] == "EXPIRED_SHIFT_CHANGE"
-                           for r in blocking + warnings):
+                           change_event_id=(str(shift_event.id)
+                                            if shift_event else None),
+                           valid_until=utc_iso(valid_until))
+                else:
                     reason("FPA_EXPIRED",
                            "Approved FPA validity has expired; a new FPA "
                            "is required", policy.block_on_expired,
                            valid_until=utc_iso(valid_until))
-            elif valid_until is not None and now >= valid_until - timedelta(
+            elif now >= valid_until - timedelta(
                     minutes=policy.expiring_soon_minutes):
                 warnings.append({
                     "code": "FPA_EXPIRING_SOON",
@@ -421,8 +713,11 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
                     "valid_until": utc_iso(valid_until)})
 
         codes = {r["code"] for r in blocking + warnings}
-        if codes & {"RAW_MATERIAL_NOT_APPROVED",
-                    "RAW_MATERIAL_EXPIRED"}:
+        if part_blocked or codes & {
+                "RAW_MATERIAL_NOT_APPROVED", "RAW_MATERIAL_EXPIRED",
+                "MATERIAL_BATCH_MISMATCH", "QUARANTINE_LOOKUP_FAILED",
+                "CHANGEOVER_LOOKUP_FAILED", "SUPPLIER_NOT_APPROVED",
+                "QUARANTINE_HOLD_OPEN"}:
             state = "BLOCKED"
         elif "QUARANTINED" in codes:
             state = "QUARANTINED"
@@ -430,7 +725,8 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
             state = "CHANGEOVER_OPEN"
         elif "FPA_REQUIREMENT_OPEN" in codes or "NO_APPROVED_FPA" in codes:
             state = "FPA_REQUIRED"
-        elif codes & {"FPA_EXPIRED", "EXPIRED_SHIFT_CHANGE"}:
+        elif codes & {"FPA_EXPIRED", "EXPIRED_SHIFT_CHANGE",
+                      "FPA_VALIDITY_UNKNOWN"}:
             state = "EXPIRED"
         elif "FPA_EXPIRING_SOON" in codes:
             state = "EXPIRING_SOON"
@@ -446,11 +742,11 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
         "machine_id": str(machine_id),
         "machine_code": machine.code if machine else None,
         "machine_name": machine.name if machine else None,
-        "part_id": str(part_id) if part_id else None,
+        "part_id": str(effective_part_id) if effective_part_id else None,
         "part_number": part.part_number if part else None,
-        "batch_lot": batch_lot,
-        "material_batch_id": (str(material_batch_id)
-                              if material_batch_id else None),
+        "batch_lot": batch_text,
+        "material_batch_id": (str(effective_material_id)
+                              if effective_material_id else None),
         "internal_lot_code": (material_batch.internal_lot_code
                               if material_batch else None),
         "material_iqc_status": (material_batch.iqc_status
@@ -459,8 +755,8 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
                              if part_revision_id else None),
         "revision_code": revision.revision_code if revision else None,
         "scope": ("machine+part+batch+revision"
-                  if part_id and batch_lot and part_revision_id
-                  else "machine_summary" if not part_id
+                  if effective_part_id and batch_text and part_revision_id
+                  else "machine_summary" if not effective_part_id
                   else "machine+part"),
         "state": state,
         "can_release": not blocking,

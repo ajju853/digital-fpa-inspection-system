@@ -7,10 +7,12 @@ hash-chained audit. Denied disposition/RBAC attempts are audit-logged
 (CONTAINMENT_RELEASE_DENIED) and committed BEFORE the 403/409 is
 raised, so a probing pattern is visible even though nothing changed.
 """
+import hashlib
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, inspect as sa_inspect
@@ -31,16 +33,130 @@ _MOVEMENT_FOR = {"RELEASE": "RELEASE_OUT",
                  "REWORK": "REWORK_OUT", "SCRAP": "SCRAP_OUT"}
 
 
-def _qty(value) -> Decimal:
-    try:
+# Numeric(14, 3) columns: 11 integer digits + 3 decimal places.
+_QTY_MAX = Decimal("99999999999.999")
+_QTY_STEP = Decimal("0.001")
+
+
+def _qty(value, field="qty", unit=None) -> Decimal:
+    """Strict quantity: a real JSON number / int / Decimal only.
+
+    Booleans and numeric strings are rejected (never coerced), the
+    value must fit Numeric(14, 3) with at most 3 decimal places
+    (no silent rounding), and PCS/BIN quantities must be whole
+    numbers (only KG may be fractional)."""
+    def invalid(message):
+        return ApiError(422, "VALIDATION_ERROR", "Quantity is invalid",
+                        {"fields": {field: [message]}})
+
+    if isinstance(value, bool) or value is None \
+            or isinstance(value, str):
+        raise invalid("must be a number")
+    if isinstance(value, Decimal):
+        qty = value
+    elif isinstance(value, int):
+        qty = Decimal(value)
+    elif isinstance(value, float):
+        # repr-shortest round-trip: 1.005 stays 1.005, 1.0001 stays
+        # 1.0001 (and is then rejected for >3dp below).
         qty = Decimal(str(value))
-    except (InvalidOperation, ValueError, TypeError):
-        raise ApiError(422, "VALIDATION_ERROR", "Quantity is invalid",
-                       {"fields": {"qty": ["invalid number"]}})
-    if not qty.is_finite():
-        raise ApiError(422, "VALIDATION_ERROR", "Quantity is invalid",
-                       {"fields": {"qty": ["invalid number"]}})
-    return qty.quantize(Decimal("0.001"))
+    else:
+        raise invalid("must be a number")
+    if not qty.is_finite() or abs(qty) > _QTY_MAX:
+        raise invalid("out of range")
+    try:
+        quantized = qty.quantize(_QTY_STEP)
+    except InvalidOperation:
+        raise invalid("out of range")
+    if qty != quantized:
+        raise invalid("at most 3 decimal places")
+    if unit in ("PCS", "BIN") and qty != qty.to_integral_value():
+        raise invalid(f"must be a whole number for {unit}")
+    return quantized
+
+
+def _resolve_qty_alias(payload, primary, alias):
+    """Resolve a qty alias pair (qty_initial/qty, qty/qty_released).
+
+    Either name alone works; both present must agree exactly,
+    otherwise 422 — never silently prefer one over the other."""
+    first = payload.get(primary)
+    second = payload.get(alias)
+    if first is not None and second is not None:
+        if _qty(first, primary) != _qty(second, alias):
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                f"{primary} and {alias} conflict",
+                {"fields": {primary: [f"conflicts with {alias}"],
+                            alias: [f"conflicts with {primary}"]}})
+        return first
+    return first if first is not None else second
+
+
+def _photo_key(value):
+    """Validate a client-supplied photo object key.
+
+    Only plain relative keys (``containment/2026/abc.jpg``) are
+    accepted: no absolute paths, drive/scheme colons, backslashes,
+    ``.``/``..``/empty segments, query/fragment, whitespace/control
+    characters, or percent-encoded traversal — the key must never
+    be usable to escape the storage root downstream."""
+    if value is None:
+        return None
+    def invalid():
+        return ApiError(422, "VALIDATION_ERROR", "photo_key is invalid",
+                        {"fields": {"photo_key": ["invalid key"]}})
+    if not isinstance(value, str):
+        raise invalid()
+    key = value.strip()
+    if not key:
+        return None
+    if len(key) > 512 or key != value \
+            or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127
+                   for ch in key) \
+            or "\\" in key or ":" in key or "?" in key or "#" in key \
+            or key.startswith("/"):
+        raise invalid()
+    if any(segment in ("", ".", "..") for segment in key.split("/")):
+        raise invalid()
+    decoded = unquote(key)
+    if decoded != key and (
+            "\\" in decoded or decoded.startswith("/")
+            or any(segment in ("", ".", "..")
+                   for segment in decoded.split("/"))):
+        raise invalid()
+    return key
+
+
+def _require_event_version(payload):
+    """Move/dispose require client_event_id + expected_version:
+    idempotency identity and the optimistic-lock token are both
+    mandatory, never optional."""
+    raw_event = payload.get("client_event_id")
+    if not isinstance(raw_event, str) or not raw_event.strip():
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "client_event_id is required",
+                       {"fields": {"client_event_id": ["required"]}})
+    client_event_id = _clean(raw_event, "client_event_id",
+                             max_length=128)
+    expected = payload.get("expected_version")
+    if isinstance(expected, bool) or not isinstance(expected, int) \
+            or expected < 1:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "expected_version is required",
+                       {"fields": {"expected_version": [
+                           "required integer >= 1"]}})
+    return client_event_id, expected
+
+
+def _hold_in_event_id(client_event_id: str) -> str:
+    """HOLD_IN movement identity for a create event.
+
+    Hashing (instead of truncating the client id to fit
+    ``:hold-in``) keeps long client_event_ids that share a prefix
+    from colliding on the movement unique constraint."""
+    digest = hashlib.sha256(client_event_id.encode("utf-8")).hexdigest()
+    return f"hold-in:{digest}"
 
 
 def _num(value) -> float:
@@ -269,6 +385,9 @@ def create_hold(db: Session, user, payload: dict):
     """Returns (record, replayed). Caller commits."""
     client_event_id = _clean(payload.get("client_event_id"),
                              "client_event_id", max_length=128)
+    # qty_initial/qty alias: resolve (and 422 on conflict) before
+    # the replay check so a conflicting payload never false-succeeds.
+    raw_qty = _resolve_qty_alias(payload, "qty_initial", "qty")
     existing = (db.query(cm.QuarantineRecord)
                 .filter_by(client_event_id=client_event_id).first())
     if existing is not None:
@@ -346,15 +465,15 @@ def create_hold(db: Session, user, payload: dict):
                        "batch_lot does not match the inspection batch/lot",
                        {"fields": {"batch_lot": ["inspection mismatch"]}})
 
-    qty = _qty(payload.get("qty_initial", payload.get("qty")))
-    if qty <= 0:
-        raise ApiError(422, "VALIDATION_ERROR",
-                       "qty_initial must be greater than zero",
-                       {"fields": {"qty_initial": ["must be > 0"]}})
     qty_unit = str(payload.get("qty_unit") or "PCS").strip().upper()
     if qty_unit not in cm.QTY_UNITS:
         raise ApiError(422, "VALIDATION_ERROR", "Unknown qty_unit",
                        {"fields": {"qty_unit": ["PCS, KG or BIN"]}})
+    qty = _qty(raw_qty, "qty_initial", unit=qty_unit)
+    if qty <= 0:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "qty_initial must be greater than zero",
+                       {"fields": {"qty_initial": ["must be > 0"]}})
     location = _clean(payload.get("current_location")
                       or payload.get("location"), "current_location",
                       max_length=255)
@@ -435,7 +554,7 @@ def create_hold(db: Session, user, payload: dict):
         quarantine_id=record.id, movement_type="HOLD_IN",
         qty_delta=qty, qty_after=qty, from_location=None,
         to_location=location, remarks=reason,
-        client_event_id=f"{client_event_id[:119]}:hold-in",
+        client_event_id=_hold_in_event_id(client_event_id),
         performed_by=user.id))
     db.flush()
     audit(db, user, "QUARANTINE_CREATED", "quarantine_record", record.id,
@@ -465,31 +584,61 @@ def _movement_replay(db: Session, client_event_id):
             .filter_by(client_event_id=client_event_id).first())
 
 
+def _check_movement_replay(db, user, record, client_event_id, action,
+                           movement_type, payload_matches):
+    """Scoped idempotent replay.
+
+    A known client_event_id is a duplicate success ONLY for the
+    exact same record + action (movement type) + actor + payload
+    it originally recorded. Any mismatch is a 409 (audited via
+    deny) before any false success — reusing an event id on
+    another hold, for another disposition, by another person, or
+    with different qty/location/remarks/photo never replays.
+    Returns True when this request is an exact replay."""
+    movement = _movement_replay(db, client_event_id)
+    if movement is None:
+        return False
+    if movement.quarantine_id != record.id \
+            or movement.movement_type != movement_type \
+            or movement.performed_by != user.id \
+            or not payload_matches(movement):
+        deny(db, user, action, record.id, "client_event_mismatch",
+             409, "CONFLICT",
+             "client_event_id was already used for a different "
+             "record, action, actor or payload")
+    return True
+
+
 def move_hold(db: Session, user, record_id, payload: dict):
     record = get_record(db, record_id)
-    client_event_id = _clean(payload.get("client_event_id"),
-                             "client_event_id", required=False,
-                             max_length=128)
-    if _movement_replay(db, client_event_id) is not None:
+    client_event_id, expected = _require_event_version(payload)
+    to_location = _clean(payload.get("to_location")
+                         or payload.get("current_location"),
+                         "to_location", required=False, max_length=255)
+    remarks = _clean(payload.get("remarks"), "remarks", required=False)
+    photo_key = _photo_key(payload.get("photo_key"))
+    if _check_movement_replay(
+            db, user, record, client_event_id, "MOVE", "MOVE_LOCATION",
+            lambda m: m.to_location == to_location
+            and m.remarks == remarks and m.photo_key == photo_key):
         return record, True
     if record.status not in cm.OPEN_QUARANTINE_STATUSES:
         deny(db, user, "MOVE", record.id, "record_closed", 409,
              "CONFLICT",
              f"Hold {record.hold_tag_no} is {record.status}; "
              "it cannot be moved")
-    expected = payload.get("expected_version")
-    if expected is not None and int(expected) != record.version:
+    if expected != record.version:
         deny(db, user, "MOVE", record.id, "version_conflict", 409,
              "CONFLICT", "Record changed since it was loaded; reload",
              {"current_version": record.version})
-    to_location = _clean(payload.get("to_location")
-                         or payload.get("current_location"),
-                         "to_location", max_length=255)
+    if not to_location:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "to_location is required",
+                       {"fields": {"to_location": ["required"]}})
     if to_location.casefold() == record.current_location.casefold():
         raise ApiError(422, "VALIDATION_ERROR",
                        "to_location is the current location",
                        {"fields": {"to_location": ["unchanged"]}})
-    remarks = _clean(payload.get("remarks"), "remarks", required=False)
     from_location = record.current_location
     record.current_location = to_location
     record.version += 1
@@ -497,9 +646,23 @@ def move_hold(db: Session, user, record_id, payload: dict):
         quarantine_id=record.id, movement_type="MOVE_LOCATION",
         qty_delta=Decimal("0"), qty_after=Decimal(str(record.qty_remaining)),
         from_location=from_location, to_location=to_location,
-        remarks=remarks, photo_key=payload.get("photo_key"),
+        remarks=remarks, photo_key=photo_key,
         client_event_id=client_event_id, performed_by=user.id))
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        # Concurrent identical move won the unique constraint:
+        # roll back our copy and answer as scoped replay / 409.
+        db.rollback()
+        record = get_record(db, record_id)
+        if _check_movement_replay(
+                db, user, record, client_event_id, "MOVE",
+                "MOVE_LOCATION",
+                lambda m: m.to_location == to_location
+                and m.remarks == remarks and m.photo_key == photo_key):
+            return record, True
+        raise ApiError(409, "CONFLICT",
+                       "Concurrent move conflict; reload and retry")
     audit(db, user, "QUARANTINE_MOVED", "quarantine_record", record.id,
           before={"current_location": from_location},
           after={"current_location": to_location,
@@ -523,6 +686,38 @@ def open_ncr_blocks(db: Session, record: cm.QuarantineRecord) -> bool:
     return db.query(query.exists()).scalar() is True
 
 
+def iqc_reject_release_blocked(db: Session,
+                               record: cm.QuarantineRecord) -> bool:
+    """IQC_REJECT holds must not be RELEASEd back to production
+    while the lot is still rejected: release is allowed only once
+    the material batch has been accepted/released at IQC, or a
+    linked SCAR (by hold, by ncr_id, or by material batch — a
+    batch-issued SCAR may carry no quarantine link) is CLOSED
+    with no other SCAR still OPEN. No batch and no resolved SCAR
+    fails closed. REWORK/SCRAP are not releases and stay allowed,
+    mirroring the open-NCR policy."""
+    if getattr(record, "source_type", None) != "IQC_REJECT":
+        return False
+    from . import ncr_models as nm
+    from . import sqm_models as sm
+    if record.material_batch_id:
+        batch = db.get(sm.MaterialBatch, record.material_batch_id)
+        if batch is not None and batch.iqc_status in (
+                "ACCEPTED", "RELEASED"):
+            return False
+    scar_link = (nm.NcrRecord.quarantine_id == record.id)
+    if record.ncr_id:
+        scar_link = scar_link | (nm.NcrRecord.id == record.ncr_id)
+    if record.material_batch_id:
+        scar_link = scar_link | (
+            nm.NcrRecord.material_batch_id == record.material_batch_id)
+    statuses = [row[0] for row in db.query(nm.NcrRecord.status).filter(
+        nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR", scar_link).all()]
+    if "CLOSED" in statuses and "OPEN" not in statuses:
+        return False
+    return True
+
+
 def dispose_hold(db: Session, user, record_id, payload: dict,
                  ncr_block_checker=None):
     record = get_record(db, record_id)
@@ -531,41 +726,62 @@ def dispose_hold(db: Session, user, record_id, payload: dict,
         raise ApiError(422, "VALIDATION_ERROR", "Unknown disposition",
                        {"fields": {"disposition": [
                            "RELEASE, PARTIAL_RELEASE, REWORK or SCRAP"]}})
-    client_event_id = _clean(payload.get("client_event_id"),
-                             "client_event_id", required=False,
-                             max_length=128)
-    if _movement_replay(db, client_event_id) is not None:
-        return record, True
+    client_event_id, expected = _require_event_version(payload)
     # Four-eyes first: the holder can never dispose their own hold,
-    # whatever their role. Denied attempts are audited before 403.
+    # whatever their role — including by replaying somebody else's
+    # recorded disposition event. Denied attempts are audited
+    # before the 403.
     if record.held_by == user.id:
         deny(db, user, disposition, record.id, "four_eyes_holder", 403,
              "FORBIDDEN",
              "Four-eyes: the person who created this hold cannot "
              "release, rework or scrap it")
+    # qty/qty_released alias: either name, both must agree (422).
+    raw_qty = _resolve_qty_alias(payload, "qty", "qty_released")
+    remarks = str(payload.get("remarks") or "").strip()
+    to_location = _clean(payload.get("to_location"), "to_location",
+                         required=False, max_length=255)
+    photo_key = _photo_key(payload.get("photo_key"))
+
+    def _payload_matches(movement):
+        if movement.remarks != (remarks or None) \
+                or movement.to_location != to_location \
+                or movement.photo_key != photo_key:
+            return False
+        if raw_qty is None:
+            # "Dispose everything remaining" originally: the ledger
+            # row must have drained the hold to zero.
+            return Decimal(str(movement.qty_after)) == 0
+        try:
+            qty = _qty(raw_qty, "qty", unit=record.qty_unit)
+        except ApiError:
+            return False
+        return Decimal(str(movement.qty_delta)) == -qty
+
+    if _check_movement_replay(
+            db, user, record, client_event_id, disposition,
+            _MOVEMENT_FOR[disposition], _payload_matches):
+        return record, True
     if record.status not in cm.OPEN_QUARANTINE_STATUSES:
         deny(db, user, disposition, record.id, "record_closed", 409,
              "CONFLICT",
              f"Hold {record.hold_tag_no} is already {record.status}")
-    expected = payload.get("expected_version")
-    if expected is not None and int(expected) != record.version:
+    if expected != record.version:
         deny(db, user, disposition, record.id, "version_conflict", 409,
              "CONFLICT", "Record changed since it was loaded; reload",
              {"current_version": record.version})
-    remarks = str(payload.get("remarks") or "").strip()
     if not remarks:
         deny(db, user, disposition, record.id, "remarks_missing", 422,
              "VALIDATION_ERROR",
              "Disposition remarks are mandatory",
              {"fields": {"remarks": ["required"]}})
     remaining = Decimal(str(record.qty_remaining))
-    raw_qty = payload.get("qty", payload.get("qty_released"))
     if disposition == "PARTIAL_RELEASE":
         if raw_qty is None:
             raise ApiError(422, "VALIDATION_ERROR",
                            "qty is required for PARTIAL_RELEASE",
                            {"fields": {"qty": ["required"]}})
-        qty = _qty(raw_qty)
+        qty = _qty(raw_qty, "qty", unit=record.qty_unit)
         if qty <= 0 or qty >= remaining:
             deny(db, user, disposition, record.id,
                  "partial_qty_invalid", 422, "VALIDATION_ERROR",
@@ -573,13 +789,20 @@ def dispose_hold(db: Session, user, record_id, payload: dict,
                  "less than qty_remaining (use RELEASE for the rest)",
                  {"fields": {"qty": ["must be < qty_remaining"]}})
     else:
-        qty = _qty(raw_qty) if raw_qty is not None else remaining
+        qty = (_qty(raw_qty, "qty", unit=record.qty_unit)
+               if raw_qty is not None else remaining)
         if qty <= 0 or qty > remaining:
             deny(db, user, disposition, record.id, "qty_invalid", 422,
                  "VALIDATION_ERROR",
                  "qty must be greater than zero and no more than "
                  "qty_remaining",
                  {"fields": {"qty": ["out of range"]}})
+    if disposition in ("RELEASE", "PARTIAL_RELEASE") \
+            and iqc_reject_release_blocked(db, record):
+        deny(db, user, disposition, record.id, "iqc_reject_unresolved",
+             409, "CONFLICT",
+             "IQC-rejected lot cannot be released until the batch "
+             "is accepted or its SCAR is resolved")
     checker = ncr_block_checker or open_ncr_blocks
     if disposition in ("RELEASE", "PARTIAL_RELEASE") \
             and checker(db, record):
@@ -597,19 +820,42 @@ def dispose_hold(db: Session, user, record_id, payload: dict,
         record.status = _TERMINAL[disposition]
         record.released_by = user.id
         record.released_at = datetime.now(timezone.utc)
-    else:
+    elif disposition in ("RELEASE", "PARTIAL_RELEASE"):
         record.status = "PARTIAL_RELEASE"
+    else:
+        # Partial SCRAP/REWORK: the remainder is still quarantined
+        # material on hold — never PARTIAL_RELEASE (nothing was
+        # released). HOLD is the existing open enum, so no
+        # migration is needed.
+        record.status = "HOLD"
     db.add(cm.QuarantineMovement(
         quarantine_id=record.id,
         movement_type=_MOVEMENT_FOR[disposition],
         qty_delta=-qty, qty_after=record.qty_remaining,
         from_location=record.current_location,
-        to_location=_clean(payload.get("to_location"), "to_location",
-                           required=False, max_length=255),
-        remarks=remarks, photo_key=payload.get("photo_key"),
+        to_location=to_location,
+        remarks=remarks, photo_key=photo_key,
         client_event_id=client_event_id, performed_by=user.id,
         verified_by=user.id))
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        # Concurrent identical disposition won the unique
+        # constraint: roll back our copy, answer scoped replay/409.
+        db.rollback()
+        record = get_record(db, record_id)
+        if record.held_by == user.id:
+            deny(db, user, disposition, record.id, "four_eyes_holder",
+                 403, "FORBIDDEN",
+                 "Four-eyes: the person who created this hold cannot "
+                 "release, rework or scrap it")
+        if _check_movement_replay(
+                db, user, record, client_event_id, disposition,
+                _MOVEMENT_FOR[disposition], _payload_matches):
+            return record, True
+        raise ApiError(409, "CONFLICT",
+                       "Concurrent disposition conflict; reload "
+                       "and retry")
     audit(db, user, "QUARANTINE_DISPOSED", "quarantine_record", record.id,
           before=before,
           after={"hold_tag_no": record.hold_tag_no,
@@ -617,7 +863,6 @@ def dispose_hold(db: Session, user, record_id, payload: dict,
                  "qty_remaining": _num(record.qty_remaining),
                  "status": record.status, "remarks": remarks})
     return _load(db, record.id), False
-
 
 def open_holds_for_gate(db: Session, machine_id, part_id=None,
                         batch_lot=None, part_revision_id=None):

@@ -104,6 +104,7 @@ def _scope_inspections(db: Session, *, machine_id=None, part_id=None,
          .filter(models.Inspection.submitted_at.isnot(None),
                  models.Inspection.submitted_at >= window_start,
                  models.Inspection.status != "DRAFT",
+                 models.Inspection.inspection_kind == "FPA",
                  ~models.Inspection.id.in_(_superseded_inspection_ids(db))))
     if machine_id:
         q = q.filter(models.Inspection.machine_id == machine_id)

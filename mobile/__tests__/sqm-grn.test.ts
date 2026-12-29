@@ -69,6 +69,10 @@ describe('GRN form helpers', () => {
     expect(receivingBlocked(
       { ...base, approval_status: 'INACTIVE' })).toBe(true);
     expect(receivingBlocked(
+      { ...base, approval_status: 'PROBATION' })).toBe(true);
+    expect(receivingBlocked(
+      { ...base, approval_status: 'CONDITIONAL' })).toBe(false);
+    expect(receivingBlocked(
       { ...base, approval_status: 'APPROVED' })).toBe(false);
     expect(receivingBlocked(null)).toBe(false);
   });

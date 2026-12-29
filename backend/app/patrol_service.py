@@ -25,6 +25,7 @@ import threading
 import uuid
 from datetime import datetime, time, timedelta, timezone
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -37,6 +38,25 @@ from .schemas import utc_iso
 from .services import audit, notify_role
 
 LAZY_SYNC_THROTTLE_SECONDS = 60
+# Outbox poison guard: a row that keeps failing (or whose target role
+# has no active recipient) is terminally FAILED after this many
+# dispatch attempts instead of being retried forever / head-of-line
+# blocking newer alerts.
+MAX_OUTBOX_ATTEMPTS = 5
+MAX_DISPATCH_BATCH = 200
+# Sync / read bounds: transitions and reconciliation only scan a
+# bounded date window (never the whole patrol history), oldest
+# first, capped per run so a huge backlog drains over successive
+# syncs instead of one unbounded query.
+SYNC_LOOKBACK_DAYS = 7
+SYNC_LOOKAHEAD_DAYS = 2
+SYNC_SLOT_LIMIT = 1000
+MY_DUE_DEFAULT_LIMIT = 200
+MY_DUE_MAX_LIMIT = 500
+# Bounded scan behind the capped item list (one shift/day scope;
+# generous enough that counts stay exact at the 15-min minimum
+# interval for a plant-sized machine count).
+MY_DUE_SCAN_LIMIT = 5000
 
 
 def deny(db: Session, user, action: str, slot_id, reason: str,
@@ -84,6 +104,11 @@ def _validate_shifts(shifts) -> list[dict]:
                        {"fields": {"shifts": ["required"]}})
     out = []
     names = set()
+    # Minute-of-day intervals on a 24h clock; overnight shifts wrap
+    # and are split so overlap with early-morning shifts is caught.
+    # Adjacent shifts (end == next start, the demo A/B/C roster) are
+    # not an overlap.
+    occupied: list[tuple[int, int, str]] = []
     for raw in shifts:
         if not isinstance(raw, dict):
             raise ApiError(422, "VALIDATION_ERROR", "Invalid shift",
@@ -92,19 +117,38 @@ def _validate_shifts(shifts) -> list[dict]:
         start = str(raw.get("start") or "").strip()
         end = str(raw.get("end") or "").strip()
         try:
-            _parse_hhmm(start)
-            _parse_hhmm(end)
+            start_t = _parse_hhmm(start)
+            end_t = _parse_hhmm(end)
         except Exception:
             raise ApiError(
                 422, "VALIDATION_ERROR",
                 "Shift start/end must be HH:MM (IST)",
                 {"fields": {"shifts": ["start/end must be HH:MM"]}})
-        if not name or name in names or start == end:
+        if not name or len(name) > 64 or name in names \
+                or start_t == end_t:
             raise ApiError(422, "VALIDATION_ERROR",
                            "Shift names must be unique and start != end",
                            {"fields": {"shifts": ["invalid shift"]}})
+        start_min = start_t.hour * 60 + start_t.minute
+        end_min = end_t.hour * 60 + end_t.minute
+        spans = ([(start_min, end_min)] if end_min > start_min
+                 else [(start_min, 1440), (0, end_min)])
+        for span_start, span_end in spans:
+            if span_start == span_end:
+                continue
+            for other_start, other_end, other_name in occupied:
+                if span_start < other_end and other_start < span_end:
+                    raise ApiError(
+                        422, "VALIDATION_ERROR",
+                        f"Shift {name!r} overlaps shift "
+                        f"{other_name!r}",
+                        {"fields": {"shifts": [
+                            f"overlaps {other_name}"]}})
+        occupied.extend((s, e, name) for s, e in spans if s != e)
         names.add(name)
-        out.append({"name": name[:64], "start": start, "end": end})
+        out.append({"name": name,
+                    "start": start_t.strftime("%H:%M"),
+                    "end": end_t.strftime("%H:%M")})
     return out
 
 
@@ -142,6 +186,36 @@ def update_config(db: Session, user, values: dict) -> pm.PatrolConfig:
                 raise ApiError(422, "VALIDATION_ERROR",
                                f"{label} must contain UUIDs",
                                {"fields": {label: ["invalid uuid"]}})
+    # Dedupe (order-preserving) and verify every referenced area /
+    # machine actually exists — a typo'd UUID must not silently
+    # disable patrol for a whole area or exclude nothing.
+    enabled = list(dict.fromkeys(enabled))
+    excluded = list(dict.fromkeys(excluded))
+    if enabled:
+        found = {str(row_id) for (row_id,) in db.query(
+            models.ProductionArea.id).filter(
+                models.ProductionArea.id.in_(
+                    [uuid.UUID(x) for x in enabled])).all()}
+        missing = [x for x in enabled if x not in found]
+        if missing:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "enabled_area_ids contains unknown production area(s)",
+                {"fields": {"enabled_area_ids": [
+                    f"unknown area: {x}" for x in missing]}})
+    if excluded:
+        found = {str(row_id) for (row_id,) in db.query(
+            models.Machine.id).filter(
+                models.Machine.id.in_(
+                    [uuid.UUID(x) for x in excluded]),
+                models.Machine.deleted_at.is_(None)).all()}
+        missing = [x for x in excluded if x not in found]
+        if missing:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "excluded_machine_ids contains unknown machine(s)",
+                {"fields": {"excluded_machine_ids": [
+                    f"unknown machine: {x}" for x in missing]}})
     new_values = {
         "interval_minutes": interval, "grace_minutes": grace,
         "reminder_before_minutes": reminder, "shifts_json": shifts,
@@ -243,32 +317,100 @@ def _enqueue(db: Session, slot: pm.PatrolSchedule, kind: str,
     return True
 
 
+def _role_recipient_count(db: Session, role_code: str) -> int:
+    return (db.query(models.User.id)
+            .join(models.UserRole,
+                  models.UserRole.user_id == models.User.id)
+            .join(models.Role, models.Role.id == models.UserRole.role_id)
+            .filter(models.Role.code == role_code,
+                    models.User.is_active.is_(True)).count())
+
+
+def _outbox_still_relevant(db: Session, row) -> str | None:
+    """Reason string when the alert no longer applies (slot was
+    auto-cancelled / completed / already started), else None."""
+    slot = db.get(pm.PatrolSchedule, row.slot_id)
+    if slot is None:
+        return "slot_missing"
+    if row.kind in ("DUE", "REMINDER"):
+        if slot.status not in ("UPCOMING", "DUE"):
+            return f"slot_no_longer_open:{slot.status}"
+    elif row.kind == "MISSED" and slot.status != "MISSED":
+        return f"slot_no_longer_missed:{slot.status}"
+    return None
+
+
 def dispatch_outbox(db: Session, limit: int = 200) -> int:
     """Dispatch PENDING outbox rows as role notifications.
 
+    Rows are processed oldest-first (created_at, id) and each in its
+    own SAVEPOINT: a poison row rolls back only its own partial
+    notifications, never earlier rows or the caller's transaction,
+    and never blocks later rows in the same batch. A row is marked
+    SENT only when its target role has at least one active
+    recipient; failures / no-recipient rows stay PENDING for retry
+    until MAX_OUTBOX_ATTEMPTS, then terminally FAILED.
     notify_role dedupes per user on the outbox key, so a crash
     between notify and marking SENT still cannot double-send.
     """
+    limit = max(1, min(int(limit or MAX_DISPATCH_BATCH),
+                       MAX_DISPATCH_BATCH))
     rows = (db.query(pm.PatrolNotificationOutbox)
             .filter_by(status="PENDING")
-            .order_by(pm.PatrolNotificationOutbox.created_at)
+            .order_by(pm.PatrolNotificationOutbox.created_at,
+                      pm.PatrolNotificationOutbox.id)
             .limit(limit).all())
     sent = 0
     for row in rows:
+        row_id = row.id
+        if (row.attempts or 0) >= MAX_OUTBOX_ATTEMPTS:
+            row.status = "FAILED"
+            row.last_error = (row.last_error
+                              or "max_attempts_exceeded")[:500]
+            db.flush()
+            continue
+        stale = _outbox_still_relevant(db, row)
+        if stale is not None:
+            row.status = "FAILED"
+            row.attempts = (row.attempts or 0) + 1
+            row.last_error = stale[:500]
+            db.flush()
+            continue
+        if _role_recipient_count(db, row.target_role) == 0:
+            # Nobody to alert: never claim SENT. Retry on later
+            # sweeps (a user may be activated) up to the cap.
+            row.attempts = (row.attempts or 0) + 1
+            row.last_error = f"no_recipients:{row.target_role}"[:500]
+            if row.attempts >= MAX_OUTBOX_ATTEMPTS:
+                row.status = "FAILED"
+            db.flush()
+            continue
         try:
-            notify_role(db, row.target_role, f"PATROL_{row.kind}",
-                        row.title, row.body,
-                        entity_type="patrol_schedule",
-                        entity_id=row.slot_id,
-                        dedupe_prefix=row.dedupe_key)
-            row.status = "SENT"
-            row.attempts += 1
-            row.sent_at = datetime.now(timezone.utc)
-            row.last_error = None
+            with db.begin_nested():
+                notify_role(db, row.target_role, f"PATROL_{row.kind}",
+                            row.title, row.body,
+                            entity_type="patrol_schedule",
+                            entity_id=row.slot_id,
+                            dedupe_prefix=row.dedupe_key)
+                row.status = "SENT"
+                row.attempts = (row.attempts or 0) + 1
+                row.sent_at = datetime.now(timezone.utc)
+                row.last_error = None
+                db.flush()
             sent += 1
-        except Exception as exc:  # keep PENDING for the next sweep
-            row.attempts += 1
+        except Exception as exc:
+            # The savepoint rollback undid any partial notifications
+            # from this row and expired ORM state; re-fetch the row
+            # before recording the failed attempt in the outer
+            # transaction.
+            row = db.get(pm.PatrolNotificationOutbox, row_id)
+            if row is None or row.status != "PENDING":
+                continue
+            row.attempts = (row.attempts or 0) + 1
             row.last_error = str(exc)[:500]
+            if row.attempts >= MAX_OUTBOX_ATTEMPTS:
+                row.status = "FAILED"
+            db.flush()
     db.flush()
     return sent
 
@@ -284,19 +426,84 @@ def _slot_label(slot: pm.PatrolSchedule) -> str:
             f"({slot.shift_name})")
 
 
+def _final_patrol_verdict(db: Session, inspection) -> str | None:
+    """'COMPLETED_OK' / 'COMPLETED_NG' only on a FINAL verdict.
+
+    A submitted patrol that is UNDER_REVIEW / SUBMITTED / PENDING, or
+    auto-REJECTED on an NG checkpoint but not yet QE-confirmed, has
+    no final verdict yet: QE may still approve it (directly from
+    REJECTED, or after ESCALATE), so marking COMPLETED_NG at submit
+    time is premature. Final NG = REJECTED with a REJECT_CONFIRM
+    disposition, or CLOSED whose last disposition / checkpoint
+    record is NG. Final OK = APPROVED, or CLOSED after APPROVE /
+    with no NG checkpoint.
+    """
+    if inspection is None or inspection.submitted_at is None:
+        return None
+    if inspection.status == "APPROVED":
+        return "COMPLETED_OK"
+    if inspection.status not in ("REJECTED", "CLOSED"):
+        return None
+    dispositions = [action for (action,) in (
+        db.query(models.QualityReview.action)
+        .filter_by(inspection_id=inspection.id)
+        .filter(models.QualityReview.action.notin_(
+            ("COMMENT", "REQUEST_REVISION")))
+        .order_by(models.QualityReview.created_at.desc(),
+                  models.QualityReview.id.desc()).all())]
+    for action in dispositions:
+        if action == "REJECT_CONFIRM":
+            return "COMPLETED_NG"
+        if action == "APPROVE":
+            return "COMPLETED_OK"
+        if action == "ESCALATE":
+            break  # re-review opened; no final verdict from history
+    if inspection.status == "REJECTED":
+        return None  # auto-rejected, awaiting QE confirmation
+    # CLOSED is terminal even without a disposition (closed from
+    # UNDER_REVIEW / unconfirmed REJECTED): the checkpoint record
+    # is the final verdict.
+    has_ng = (db.query(models.InspectionCheckpoint.id)
+              .filter_by(inspection_id=inspection.id, verdict="NG")
+              .first())
+    return "COMPLETED_NG" if has_ng else "COMPLETED_OK"
+
+
 def _transition(db: Session, slot: pm.PatrolSchedule, now: datetime,
-                config: pm.PatrolConfig, stats: dict) -> None:
-    """Advance one slot's status + enqueue due/reminder/missed."""
-    if slot.status in ("SKIPPED", "COMPLETED_OK", "COMPLETED_NG"):
+                config: pm.PatrolConfig, stats: dict,
+                reminder_minutes: int | None = None) -> None:
+    """Advance one slot's status + enqueue due/reminder/missed.
+
+    reminder_minutes is the slot's own config-version snapshot (the
+    grace deadline is already snapshotted in slot.grace_end at
+    generation), so a later config edit never retroactively moves
+    an existing slot's reminder/grace.
+    """
+    if slot.status == "SKIPPED":
         return
     inspection = slot.inspection
-    if inspection is not None and inspection.submitted_at is not None:
-        slot.status = ("COMPLETED_OK"
-                       if inspection.status in ("APPROVED", "CLOSED")
-                       else "COMPLETED_NG")
-        slot.completed_at = aware(inspection.submitted_at)
+    verdict = _final_patrol_verdict(db, inspection)
+    if verdict is not None:
+        if slot.status != verdict:
+            slot.status = verdict
+            slot.completed_at = aware(inspection.submitted_at)
+            slot.version += 1
+            stats["completed"] += 1
+        return
+    if slot.status in ("COMPLETED_OK", "COMPLETED_NG"):
+        # Premature completion (e.g. COMPLETED_NG stamped at submit
+        # before QE review): heal back to IN_PROGRESS until a final
+        # verdict exists.
+        slot.status = "IN_PROGRESS"
+        slot.completed_at = None
         slot.version += 1
-        stats["completed"] += 1
+    if inspection is not None and inspection.submitted_at is not None:
+        # Submitted and awaiting final verdict: the patrol was done,
+        # so it is never MISSED while review is pending, even past
+        # the grace deadline.
+        if slot.status != "IN_PROGRESS":
+            slot.status = "IN_PROGRESS"
+            slot.version += 1
         return
     window_start = aware(slot.window_start)
     window_end = aware(slot.window_end)
@@ -341,7 +548,9 @@ def _transition(db: Session, slot: pm.PatrolSchedule, now: datetime,
                          "shift_name": slot.shift_name,
                          "window_start": utc_iso(window_start)})
         reminder_at = window_end - timedelta(
-            minutes=config.reminder_before_minutes)
+            minutes=(config.reminder_before_minutes
+                     if reminder_minutes is None
+                     else reminder_minutes))
         if now >= reminder_at and slot.reminded_at is None:
             if _enqueue(db, slot, "REMINDER", "INSPECTOR",
                         f"Patrol closing soon: {_slot_label(slot)}",
@@ -354,6 +563,38 @@ def _transition(db: Session, slot: pm.PatrolSchedule, now: datetime,
             slot.version += 1
 
 
+def _auto_cancel(db: Session, slot, reason: str, now: datetime,
+                 stats: dict) -> None:
+    """Cancel (SKIPPED) an unstarted slot that is no longer owed:
+    machine idle/off/maintenance/excluded, or superseded by a
+    config interval/shift change. Never becomes MISSED."""
+    previous = slot.status
+    slot.status = "SKIPPED"
+    slot.skip_reason = f"auto_cancelled:{reason}"[:2000]
+    slot.skipped_by = None
+    slot.skipped_at = now
+    slot.version += 1
+    stats["cancelled"] = stats.get("cancelled", 0) + 1
+    audit(db, None, "PATROL_SLOT_AUTO_CANCELLED", "patrol_schedule",
+          slot.id,
+          before={"status": previous},
+          after={"machine_id": str(slot.machine_id),
+                 "shift_name": slot.shift_name,
+                 "window_start": utc_iso(aware(slot.window_start)),
+                 "reason": reason})
+
+
+def _cancel_still_justified(slot, now: datetime, effective_at) -> bool:
+    """Cancel if the slot has not reached its missed deadline yet,
+    or it provably became un-owed before that deadline (so a late
+    sync must not retroactively mark it MISSED). A slot whose
+    deadline passed while it was still owed stays MISSED."""
+    grace_end = aware(slot.grace_end)
+    if grace_end > now:
+        return True
+    return bool(effective_at and aware(effective_at) < grace_end)
+
+
 def sync_patrol_slots(db: Session, now_utc: datetime | None = None,
                       force: bool = False, source: str = "lazy",
                       dispatch: bool = True) -> dict:
@@ -363,6 +604,15 @@ def sync_patrol_slots(db: Session, now_utc: datetime | None = None,
     row (one sync per LAZY_SYNC_THROTTLE_SECONDS across processes /
     restarts); force=True (running-status change, start/skip,
     background sweep, tests) always syncs.
+
+    Reconciliation, before generation: unstarted slots for machines
+    that are no longer RUNNING / eligible (idle, off, maintenance,
+    unknown, excluded, area disabled, inactive) and slots superseded
+    by an interval/shift config change (window no longer in the
+    active shift tiling) are auto-cancelled (SKIPPED), never MISSED.
+    IN_PROGRESS slots are never auto-cancelled. The slot scan is
+    date-bounded (SYNC_LOOKBACK_DAYS..SYNC_LOOKAHEAD_DAYS) and
+    row-capped, oldest first.
     """
     now = aware(now_utc) or datetime.now(timezone.utc)
     config = ensure_config(db)
@@ -372,7 +622,7 @@ def sync_patrol_slots(db: Session, now_utc: datetime | None = None,
         db.add(state)
         db.flush()
     stats = {"generated": 0, "due": 0, "missed": 0, "completed": 0,
-             "dispatched": 0, "throttled": False,
+             "cancelled": 0, "dispatched": 0, "throttled": False,
              "active_shift": None, "running_machines": 0}
     if (not force and state.last_sync_at is not None
             and now - aware(state.last_sync_at)
@@ -383,38 +633,155 @@ def sync_patrol_slots(db: Session, now_utc: datetime | None = None,
         return stats
 
     active = active_shift(config, now)
+    windows = []
+    shift = shift_start = shift_end = None
     if active is not None:
         shift, shift_start, shift_end = active
         stats["active_shift"] = shift["name"]
         windows = shift_windows(shift_start, shift_end,
                                 config.interval_minutes)
-        enabled_areas = {str(x) for x in
-                         (config.enabled_area_ids or [])}
-        excluded = {str(x) for x in
-                    (config.excluded_machine_ids or [])}
-        running = (db.query(pm.MachineRunningState)
-                   .options(joinedload(pm.MachineRunningState.machine))
-                   .filter_by(status="RUNNING").all())
-        for run_state in running:
+    window_set = set(windows)
+    enabled_areas = {str(x) for x in (config.enabled_area_ids or [])}
+    excluded = {str(x) for x in (config.excluded_machine_ids or [])}
+
+    # Bounded candidate scan (reconcile + transition), oldest first.
+    lower = now - timedelta(days=SYNC_LOOKBACK_DAYS)
+    upper = now + timedelta(days=SYNC_LOOKAHEAD_DAYS)
+    candidates = (db.query(pm.PatrolSchedule)
+                  .options(joinedload(pm.PatrolSchedule.machine),
+                           joinedload(pm.PatrolSchedule.inspection))
+                  .filter(pm.PatrolSchedule.status.in_(
+                      ("UPCOMING", "DUE", "IN_PROGRESS", "MISSED",
+                       "COMPLETED_OK", "COMPLETED_NG")),
+                      pm.PatrolSchedule.window_start >= lower,
+                      pm.PatrolSchedule.window_start <= upper)
+                  .order_by(pm.PatrolSchedule.window_start,
+                            pm.PatrolSchedule.id)
+                  .limit(SYNC_SLOT_LIMIT).all())
+
+    run_states = {row.machine_id: row for row in
+                  db.query(pm.MachineRunningState)
+                  .options(joinedload(
+                      pm.MachineRunningState.machine)).all()}
+
+    def ineligibility(machine):
+        """(reason, effective_at) or None when patrol is owed."""
+        if machine is None or machine.deleted_at is not None \
+                or not machine.is_active:
+            return ("machine_inactive",
+                    aware(machine.updated_at) if machine else None)
+        if str(machine.id) in excluded:
+            return ("machine_excluded", aware(config.created_at))
+        if enabled_areas and str(machine.area_id) not in enabled_areas:
+            return ("area_not_enabled", aware(config.created_at))
+        run_state = run_states.get(machine.id)
+        if run_state is None:
+            return ("running_unknown", None)
+        if run_state.status != "RUNNING":
+            return (f"machine_not_running:{run_state.status}",
+                    aware(run_state.updated_at))
+        return None
+
+    # --- reconcile: cancel unstarted slots no longer owed ---
+    for slot in candidates:
+        if slot.inspection_id is not None or slot.status not in (
+                "UPCOMING", "DUE", "MISSED"):
+            continue
+        machine = slot.machine
+        reason = None
+        effective_at = None
+        ineligible = ineligibility(machine)
+        if ineligible is not None:
+            reason, effective_at = ineligible
+        elif slot.config_version is not None \
+                and slot.config_version != config.version:
+            # Superseded tiling: interval/shift changed since this
+            # slot was generated. (Manual slots with no config
+            # version are left alone.)
+            window = (aware(slot.window_start),
+                      aware(slot.window_end))
+            if active is not None:
+                overlaps_shift = (window[0] < shift_end
+                                  and window[1] > shift_start)
+                if overlaps_shift and window not in window_set:
+                    reason = "config_interval_or_shift_changed"
+                    effective_at = aware(config.created_at)
+                elif window in window_set \
+                        and slot.shift_name != shift["name"]:
+                    slot.shift_name = shift["name"]
+            elif slot.status == "UPCOMING" and window[0] > now:
+                # No active shift and a future slot from a previous
+                # policy: its shift no longer exists as configured.
+                reason = "no_active_shift"
+                effective_at = aware(config.created_at)
+        if reason and _cancel_still_justified(slot, now, effective_at):
+            _auto_cancel(db, slot, reason, now, stats)
+        elif machine is not None and slot.area_id != machine.area_id \
+                and slot.status in ("UPCOMING", "DUE"):
+            slot.area_id = machine.area_id  # machine moved area
+    db.flush()
+
+    # --- generation: RUNNING + eligible machines, active shift ---
+    generated_slots = []
+    if active is not None:
+        for run_state in run_states.values():
+            if run_state.status != "RUNNING":
+                continue
             machine = run_state.machine
-            if (machine is None or not machine.is_active
-                    or machine.deleted_at is not None
-                    or str(machine.id) in excluded
-                    or (enabled_areas
-                        and str(machine.area_id) not in enabled_areas)):
+            if ineligibility(machine) is not None:
                 continue
             stats["running_machines"] += 1
-            running_since = aware(run_state.running_since)
+            # running_since NULL (legacy/corrupt RUNNING row) is
+            # fail-closed: treat the machine as confirmed running
+            # only from now, so past windows are never retroactively
+            # generated/MISSED; the current window is still due.
+            running_since = aware(run_state.running_since) or now
             for window_start, window_end in windows:
-                # Windows that ended before the machine was confirmed
-                # running are never retroactively due/missed.
-                if running_since and window_end <= running_since:
+                if window_end <= running_since:
                     continue
-                exists = (db.query(pm.PatrolSchedule.id)
-                          .filter_by(machine_id=machine.id,
-                                     window_start=window_start)
-                          .first())
-                if exists:
+                # No overlapping duplicate work: a window already
+                # covered by an in-progress/completed patrol (e.g.
+                # started under the previous interval tiling) is
+                # not generated again.
+                overlap = (db.query(pm.PatrolSchedule.id)
+                           .filter(
+                               pm.PatrolSchedule.machine_id
+                               == machine.id,
+                               pm.PatrolSchedule.status.in_(
+                                   ("IN_PROGRESS", "COMPLETED_OK",
+                                    "COMPLETED_NG")),
+                               pm.PatrolSchedule.window_start
+                               < window_end,
+                               pm.PatrolSchedule.window_end
+                               > window_start)
+                           .first())
+                if overlap:
+                    continue
+                existing = (db.query(pm.PatrolSchedule)
+                            .filter_by(machine_id=machine.id,
+                                       window_start=window_start)
+                            .first())
+                if existing is not None:
+                    # Revive an auto-cancelled slot when the machine
+                    # is running/eligible again under this tiling;
+                    # a manual QE/QM skip is never revived.
+                    if (existing.status == "SKIPPED"
+                            and existing.inspection_id is None
+                            and (existing.skip_reason or "")
+                            .startswith("auto_cancelled:")
+                            and aware(existing.grace_end) > now):
+                        existing.status = "UPCOMING"
+                        existing.window_end = window_end
+                        existing.grace_end = window_end + timedelta(
+                            minutes=config.grace_minutes)
+                        existing.shift_name = shift["name"]
+                        existing.area_id = machine.area_id
+                        existing.config_version = config.version
+                        existing.skip_reason = None
+                        existing.skipped_by = None
+                        existing.skipped_at = None
+                        existing.version += 1
+                        generated_slots.append(existing)
                     continue
                 slot = pm.PatrolSchedule(
                     machine_id=machine.id, area_id=machine.area_id,
@@ -429,17 +796,29 @@ def sync_patrol_slots(db: Session, now_utc: datetime | None = None,
                         db.add(slot)
                         db.flush()
                     stats["generated"] += 1
+                    generated_slots.append(slot)
                 except IntegrityError:
                     continue  # concurrent sync won the unique key
 
-    open_slots = (db.query(pm.PatrolSchedule)
-                  .options(joinedload(pm.PatrolSchedule.machine),
-                           joinedload(pm.PatrolSchedule.inspection))
-                  .filter(pm.PatrolSchedule.status.in_(
-                      ("UPCOMING", "DUE", "IN_PROGRESS", "MISSED")))
-                  .all())
-    for slot in open_slots:
-        _transition(db, slot, now, config, stats)
+    # --- transition (reminder from each slot's config snapshot) ---
+    to_transition = {slot.id: slot for slot in candidates
+                     if slot.status != "SKIPPED"}
+    for slot in generated_slots:
+        to_transition[slot.id] = slot
+    versions = {slot.config_version for slot in to_transition.values()
+                if slot.config_version is not None}
+    reminder_by_version = {}
+    if versions:
+        reminder_by_version = {
+            row.version: row.reminder_before_minutes
+            for row in db.query(pm.PatrolConfig).filter(
+                pm.PatrolConfig.version.in_(versions)).all()}
+    for slot in sorted(to_transition.values(),
+                       key=lambda s: (aware(s.window_start),
+                                      str(s.id))):
+        _transition(db, slot, now, config, stats,
+                    reminder_minutes=reminder_by_version.get(
+                        slot.config_version))
     db.flush()
     if dispatch:
         stats["dispatched"] = dispatch_outbox(db)
@@ -510,6 +889,7 @@ def slot_out(slot: pm.PatrolSchedule, running_status=None) -> dict:
         "skip_reason": slot.skip_reason,
         "skipped_by": str(slot.skipped_by) if slot.skipped_by else None,
         "running_status": running_status,
+        "config_version": slot.config_version,
         "version": slot.version,
         "created_at": utc_iso(aware(slot.created_at)),
         "updated_at": utc_iso(aware(slot.updated_at)),
@@ -524,22 +904,49 @@ def running_status_map(db: Session) -> dict:
 def _refresh_completions(db: Session) -> None:
     """Derive COMPLETED_OK/NG from linked inspections even when the
     lazy sync is throttled, so the board reflects a just-submitted
-    patrol immediately (generation/alerts stay throttled)."""
+    patrol immediately (generation/alerts stay throttled). Bounded
+    to the same date window as sync; also heals premature
+    COMPLETED_NG slots whose inspection has no final verdict yet."""
     config = ensure_config(db)
     now = datetime.now(timezone.utc)
-    stats = {"generated": 0, "due": 0, "missed": 0, "completed": 0}
+    stats = {"generated": 0, "due": 0, "missed": 0, "completed": 0,
+             "cancelled": 0}
     slots = (db.query(pm.PatrolSchedule)
              .options(joinedload(pm.PatrolSchedule.machine),
                       joinedload(pm.PatrolSchedule.inspection))
              .filter(pm.PatrolSchedule.status.in_(
-                 ("IN_PROGRESS", "MISSED")),
-                 pm.PatrolSchedule.inspection_id.isnot(None))
-             .all())
+                 ("IN_PROGRESS", "MISSED", "COMPLETED_OK",
+                  "COMPLETED_NG")),
+                 pm.PatrolSchedule.inspection_id.isnot(None),
+                 pm.PatrolSchedule.window_start
+                 >= now - timedelta(days=SYNC_LOOKBACK_DAYS),
+                 pm.PatrolSchedule.window_start
+                 <= now + timedelta(days=SYNC_LOOKAHEAD_DAYS))
+             .order_by(pm.PatrolSchedule.window_start,
+                       pm.PatrolSchedule.id)
+             .limit(SYNC_SLOT_LIMIT).all())
     for slot in slots:
         if (slot.inspection is not None
                 and slot.inspection.submitted_at is not None):
             _transition(db, slot, now, config, stats)
     db.flush()
+
+
+def _patrol_scope(config: pm.PatrolConfig, now: datetime):
+    """The ONE scope every missed/due count uses: the active shift
+    instance when a shift is active, otherwise the current IST
+    calendar day. Board summary, my-due and the TV missed counts
+    (total and per-machine) all derive from this, so they can never
+    disagree (previously per-machine was all-time and my-due was
+    unbounded when no shift was active)."""
+    active = active_shift(config, now)
+    if active is not None:
+        return active[1], active[2], active
+    day_start = datetime.combine(today_ist(now), time.min,
+                                 tzinfo=PLANT_TZ)
+    return (day_start.astimezone(timezone.utc),
+            (day_start + timedelta(days=1)).astimezone(timezone.utc),
+            None)
 
 
 def board(db: Session, now_utc: datetime | None = None) -> dict:
@@ -549,7 +956,7 @@ def board(db: Session, now_utc: datetime | None = None) -> dict:
     _refresh_completions(db)
     db.commit()
     config = ensure_config(db)
-    active = active_shift(config, now)
+    scope_start, scope_end, active = _patrol_scope(config, now)
     machines = (db.query(models.Machine)
                 .options(joinedload(models.Machine.area))
                 .filter(models.Machine.deleted_at.is_(None))
@@ -569,15 +976,28 @@ def board(db: Session, now_utc: datetime | None = None) -> dict:
                 f"{w_start.astimezone(PLANT_TZ):%H:%M}–"
                 f"{w_end.astimezone(PLANT_TZ):%H:%M}"),
         } for w_start, w_end in windows]
-        slots = (db.query(pm.PatrolSchedule)
-                 .options(joinedload(pm.PatrolSchedule.machine),
-                          joinedload(pm.PatrolSchedule.area))
-                 .filter(pm.PatrolSchedule.window_start >= shift_start,
-                         pm.PatrolSchedule.window_start < shift_end)
-                 .order_by(pm.PatrolSchedule.window_start).all())
-        for slot in slots:
-            slots_by_machine.setdefault(slot.machine_id, []).append(slot)
-            summary[slot.status] = summary.get(slot.status, 0) + 1
+    slots = (db.query(pm.PatrolSchedule)
+             .options(joinedload(pm.PatrolSchedule.machine),
+                      joinedload(pm.PatrolSchedule.area))
+             .filter(pm.PatrolSchedule.window_start >= scope_start,
+                     pm.PatrolSchedule.window_start < scope_end)
+             .order_by(pm.PatrolSchedule.window_start,
+                       pm.PatrolSchedule.id)
+             .limit(SYNC_SLOT_LIMIT).all())
+    for slot in slots:
+        slots_by_machine.setdefault(slot.machine_id, []).append(slot)
+    # Summary from an aggregate over the whole scope, not the
+    # (capped) slot list, so missed/due counts stay exact and
+    # consistent with TV/my-due even at short intervals.
+    for status, count in (db.query(pm.PatrolSchedule.status,
+                                   func.count())
+                          .filter(
+                              pm.PatrolSchedule.window_start
+                              >= scope_start,
+                              pm.PatrolSchedule.window_start
+                              < scope_end)
+                          .group_by(pm.PatrolSchedule.status).all()):
+        summary[status] = int(count)
     decided = (summary["COMPLETED_OK"] + summary["COMPLETED_NG"]
                + summary["MISSED"])
     compliance = (round((summary["COMPLETED_OK"]
@@ -603,6 +1023,8 @@ def board(db: Session, now_utc: datetime | None = None) -> dict:
                           "start": utc_iso(active[1]),
                           "end": utc_iso(active[2])}
                          if active else None),
+        "scope_start": utc_iso(scope_start),
+        "scope_end": utc_iso(scope_end),
         "columns": columns, "machines": rows, "summary": summary,
         "due_count": summary["DUE"] + summary["IN_PROGRESS"],
         "missed_count": summary["MISSED"],
@@ -612,68 +1034,107 @@ def board(db: Session, now_utc: datetime | None = None) -> dict:
     }
 
 
-def my_due(db: Session, user) -> dict:
-    """Inspector due/overdue/upcoming list for the active shift."""
-    now = datetime.now(timezone.utc)
+def my_due(db: Session, user, limit: int = MY_DUE_DEFAULT_LIMIT,
+           now_utc: datetime | None = None) -> dict:
+    """Inspector due/overdue/upcoming list, bounded.
+
+    Scope is _patrol_scope (active shift, else current IST day) —
+    never all history. Items are capped at `limit` (clamped to
+    MY_DUE_MAX_LIMIT) while counts are computed over the full scope
+    and `truncated` flags a capped list. Unstarted DUE/UPCOMING
+    slots for machines no longer running/eligible are excluded even
+    if the lazy sync was throttled; IN_PROGRESS (finish it) and
+    MISSED (history) slots stay visible.
+    """
+    now = aware(now_utc) or datetime.now(timezone.utc)
+    limit = max(1, min(int(limit or MY_DUE_DEFAULT_LIMIT),
+                       MY_DUE_MAX_LIMIT))
     sync_patrol_slots(db, now_utc=now, source="my-due")
     _refresh_completions(db)
     db.commit()
     config = ensure_config(db)
-    active = active_shift(config, now)
-    query = (db.query(pm.PatrolSchedule)
-             .options(joinedload(pm.PatrolSchedule.machine),
-                      joinedload(pm.PatrolSchedule.area))
-             .filter(pm.PatrolSchedule.status.in_(
-                 ("DUE", "IN_PROGRESS", "MISSED", "UPCOMING"))))
-    if active is not None:
-        query = query.filter(
-            pm.PatrolSchedule.window_start >= active[1],
-            pm.PatrolSchedule.window_start < active[2])
-    slots = query.order_by(pm.PatrolSchedule.window_start,
-                           pm.PatrolSchedule.machine_id).all()
+    scope_start, scope_end, active = _patrol_scope(config, now)
+    enabled_areas = {str(x) for x in (config.enabled_area_ids or [])}
+    excluded = {str(x) for x in (config.excluded_machine_ids or [])}
     running = running_status_map(db)
+    machines = {m.id: m for m in db.query(models.Machine).filter(
+        models.Machine.deleted_at.is_(None)).all()}
+
+    def visible(slot) -> bool:
+        if slot.status in ("IN_PROGRESS", "MISSED"):
+            return True
+        machine = machines.get(slot.machine_id)
+        return bool(
+            machine is not None and machine.is_active
+            and running.get(slot.machine_id) == "RUNNING"
+            and str(slot.machine_id) not in excluded
+            and (not enabled_areas
+                 or str(machine.area_id) in enabled_areas))
+
+    scoped = (db.query(pm.PatrolSchedule)
+              .options(joinedload(pm.PatrolSchedule.machine),
+                       joinedload(pm.PatrolSchedule.area))
+              .filter(pm.PatrolSchedule.status.in_(
+                  ("DUE", "IN_PROGRESS", "MISSED", "UPCOMING")),
+                  pm.PatrolSchedule.window_start >= scope_start,
+                  pm.PatrolSchedule.window_start < scope_end)
+              .order_by(pm.PatrolSchedule.window_start,
+                        pm.PatrolSchedule.machine_id,
+                        pm.PatrolSchedule.id)
+              .limit(MY_DUE_SCAN_LIMIT).all())
+    visible_slots = [s for s in scoped if visible(s)]
     items = [slot_out(s, running.get(s.machine_id, "UNKNOWN"))
-             for s in slots]
+             for s in visible_slots[:limit]]
     return {
         "items": items,
-        "due_count": sum(1 for s in slots
+        "due_count": sum(1 for s in visible_slots
                          if s.status in ("DUE", "IN_PROGRESS")),
-        "missed_count": sum(1 for s in slots if s.status == "MISSED"),
-        "upcoming_count": sum(1 for s in slots
+        "missed_count": sum(1 for s in visible_slots
+                            if s.status == "MISSED"),
+        "upcoming_count": sum(1 for s in visible_slots
                               if s.status == "UPCOMING"),
+        "total_count": len(visible_slots),
+        "limit": limit,
+        "truncated": len(visible_slots) > len(items),
+        "scope_start": utc_iso(scope_start),
+        "scope_end": utc_iso(scope_end),
         "active_shift": active[0]["name"] if active else None,
         "config": config_out(config),
         "disclaimer": pm.DISCLAIMER,
     }
 
 
-def patrol_missed_count(db: Session) -> int:
-    """PII-free missed count for the TV wallboard (today IST)."""
+def _missed_query(db: Session, now: datetime):
+    config = ensure_config(db)
+    scope_start, scope_end, _active = _patrol_scope(config, now)
+    return (db.query(pm.PatrolSchedule)
+            .filter_by(status="MISSED")
+            .filter(pm.PatrolSchedule.window_start >= scope_start,
+                    pm.PatrolSchedule.window_start < scope_end))
+
+
+def patrol_missed_count(db: Session,
+                        now_utc: datetime | None = None) -> int:
+    """PII-free missed count for the TV wallboard, in _patrol_scope
+    (active shift, else current IST day) — same scope as board,
+    my-due and patrol_missed_by_machine."""
     try:
-        sync_patrol_slots(db, source="tv")
+        sync_patrol_slots(db, now_utc=now_utc, source="tv")
         db.commit()
     except Exception:
         db.rollback()
-    config = ensure_config(db)
-    now = datetime.now(timezone.utc)
-    active = active_shift(config, now)
-    query = db.query(pm.PatrolSchedule).filter_by(status="MISSED")
-    if active is not None:
-        query = query.filter(
-            pm.PatrolSchedule.window_start >= active[1],
-            pm.PatrolSchedule.window_start < active[2])
-    else:
-        day_start = datetime.combine(today_ist(now), time.min,
-                                     tzinfo=PLANT_TZ)
-        query = query.filter(
-            pm.PatrolSchedule.window_start
-            >= day_start.astimezone(timezone.utc))
-    return query.count()
+    now = aware(now_utc) or datetime.now(timezone.utc)
+    return _missed_query(db, now).count()
 
 
-def patrol_missed_by_machine(db: Session) -> dict:
-    rows = (db.query(pm.PatrolSchedule.machine_id)
-            .filter_by(status="MISSED").all())
+def patrol_missed_by_machine(db: Session,
+                             now_utc: datetime | None = None) -> dict:
+    """Per-machine missed counts in the same _patrol_scope as
+    patrol_missed_count (previously all-time, so the TV total and
+    per-machine badges disagreed)."""
+    now = aware(now_utc) or datetime.now(timezone.utc)
+    rows = (_missed_query(db, now)
+            .with_entities(pm.PatrolSchedule.machine_id).all())
     out: dict = {}
     for (machine_id,) in rows:
         out[machine_id] = out.get(machine_id, 0) + 1
@@ -719,11 +1180,14 @@ def set_running_status(db: Session, user, machine_id, status: str,
           before={"status": previous},
           after={"machine_id": str(machine.id),
                  "machine_code": machine.code, "status": status})
-    # A newly-running machine gets its due slots immediately.
-    sync_patrol_slots(db, force=True, source="running-status")
+    # A newly-running machine gets its due slots immediately; a
+    # machine leaving RUNNING has its unstarted slots auto-cancelled
+    # by the same sync (never MISSED).
+    stats = sync_patrol_slots(db, force=True, source="running-status")
     return {"machine_id": str(machine.id),
             "machine_code": machine.code, "status": row.status,
             "running_since": utc_iso(aware(row.running_since)),
+            "cancelled_slots": stats.get("cancelled", 0),
             "version": row.version}
 
 

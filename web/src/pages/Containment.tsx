@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, downloadBlob } from '../api';
@@ -42,6 +42,10 @@ export default function Containment() {
   const [creating, setCreating] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [moveFor, setMoveFor] = useState<QuarantineRecord | null>(null);
+  // One client_event_id per move/dispose form instance: a retry of
+  // the same submission replays idempotently on the backend.
+  const moveEventId = useRef(newEventId());
+  const disposeEventId = useRef(newEventId());
   const [disposeFor, setDisposeFor] = useState<QuarantineRecord | null>(null);
   const [form, setForm] = useState({
     machine_id: '', part_id: '', batch_lot: '', qty_initial: '',
@@ -98,7 +102,7 @@ export default function Containment() {
   });
   const move = useMutation({
     mutationFn: () => moveHold(moveFor!.id, moveForm.to_location.trim(),
-      moveForm.remarks, moveFor!.version),
+      moveForm.remarks, moveFor!.version, moveEventId.current),
     onSuccess: () => {
       toast('success', 'Hold moved'); setMoveFor(null); invalidate();
     },
@@ -108,7 +112,8 @@ export default function Containment() {
     mutationFn: () => disposeHold(disposeFor!.id,
       disposeForm.disposition,
       disposeForm.qty.trim() === '' ? null : Number(disposeForm.qty),
-      disposeForm.remarks, disposeFor!.version),
+      disposeForm.remarks, disposeFor!.version,
+      disposeEventId.current),
     onSuccess: (r) => {
       toast('success', `${r.hold_tag_no}: ${statusLabel(r.status)}`);
       setDisposeFor(null); invalidate();
@@ -248,6 +253,7 @@ export default function Containment() {
                       <button type="button" className="btn btn-sm"
                         onClick={() => {
                           setMoveForm({ to_location: '', remarks: '' });
+                          moveEventId.current = newEventId();
                           setMoveFor(r);
                         }}>Move</button>)}
                     {canDisposeRecord(user?.id, r, releaseAllowed) && (
@@ -255,6 +261,7 @@ export default function Containment() {
                         onClick={() => {
                           setDisposeForm({ disposition: 'RELEASE',
                             qty: '', remarks: '' });
+                          disposeEventId.current = newEventId();
                           setDisposeFor(r);
                         }}>Dispose</button>)}
                     {r.is_open && releaseAllowed
