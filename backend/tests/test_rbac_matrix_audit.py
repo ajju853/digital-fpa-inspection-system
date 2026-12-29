@@ -258,7 +258,12 @@ EXPECTED_GRANTS = {
         "golden_samples:read", "gauges:read", "dashboard:read",
         "inspections:create", "inspections:read", "inspections:update",
         "inspections:submit", "inspections:delete", "photos:upload",
-        "repeat_defect_warning:read"},
+        "repeat_defect_warning:read", "release_gate:read",
+        "containment:read", "containment:create", "containment:move",
+        "ncr:read", "ncr:update_own",
+        "patrol:read", "patrol:run",
+        "changeover:read", "changeover:create",
+        "sqm:read", "iqc:inspect"},
     "QUALITY_ENGINEER": {
         "machines:read", "parts:read", "templates:read", "checkpoints:read",
         "grades:read", "golden_samples:read",
@@ -269,7 +274,15 @@ EXPECTED_GRANTS = {
         "quality_alerts:read", "machine_health:read", "shift_handover:read",
         "quality_alerts:manage", "machine_health:manage",
         "shift_handover:manage", "intelligence:configure",
-        "repeat_defect_warning:read", "gauges:read", "gauges:manage"},
+        "repeat_defect_warning:read", "gauges:read", "gauges:manage",
+        "release_gate:read", "release_gate:release", "fpa_validity:manage",
+        "containment:read", "containment:create", "containment:move",
+        "containment:release",
+        "ncr:read", "ncr:manage", "ncr:update_own", "ncr:verify",
+        "patrol:read", "patrol:run", "patrol:skip",
+        "changeover:read", "changeover:create", "changeover:clear",
+        "sqm:read", "sqm:manage", "iqc:receive", "iqc:inspect",
+        "iqc:release", "sqm:reports", "sqm:scar_manage"},
     "QUALITY_MANAGER": {
         "users:read", "machines:read", "parts:read",
         "templates:read", "templates:manage", "templates:publish",
@@ -284,7 +297,17 @@ EXPECTED_GRANTS = {
         "quality_alerts:read", "machine_health:read", "shift_handover:read",
         "quality_alerts:manage", "machine_health:manage",
         "shift_handover:manage", "intelligence:configure",
-        "repeat_defect_warning:read", "gauges:read", "gauges:manage"},
+        "repeat_defect_warning:read", "gauges:read", "gauges:manage",
+        "release_gate:read", "release_gate:release", "fpa_validity:manage",
+        "containment:read", "containment:create", "containment:move",
+        "containment:release",
+        "ncr:read", "ncr:manage", "ncr:update_own", "ncr:verify",
+        "ncr:close",
+        "patrol:read", "patrol:run", "patrol:skip", "patrol:config",
+        "changeover:read", "changeover:create", "changeover:clear",
+        "sqm:read", "sqm:manage", "sqm:approve_vendor", "iqc:receive",
+        "iqc:inspect", "iqc:release", "sqm:reports",
+        "sqm:scorecard_config", "sqm:scar_manage", "sqm:scar_close"},
     "ADMINISTRATOR": {
         "users:read", "users:manage", "machines:read", "machines:manage",
         "parts:read", "parts:manage", "templates:read", "checkpoints:read",
@@ -295,7 +318,14 @@ EXPECTED_GRANTS = {
         "reports:read", "reports:generate", "dashboard:read", "audit:read",
         "settings:read", "settings:manage", "notifications:read_all",
         "quality_alerts:read", "machine_health:read", "shift_handover:read",
-        "repeat_defect_warning:read", "gauges:read", "gauges:manage"},
+        "repeat_defect_warning:read", "gauges:read", "gauges:manage",
+        "release_gate:read", "containment:read", "ncr:read",
+        "patrol:read", "changeover:read", "sqm:read",
+        "sqm:reports"},
+    # SQM store receiving: GRN/lots + release ACCEPTED only;
+    # no IQC inspect, no vendor approval.
+    "STORE_RECEIVER": {"sqm:read", "iqc:receive", "iqc:release",
+                       "parts:read"},
 }
 
 
@@ -312,8 +342,12 @@ def test_seeded_roles_enumerate_exact_matrix(client, tokens):
     live = {row["code"]: set(row["permissions"]) for row in r.json()}
     assert live == EXPECTED_GRANTS
     for username, code in ((INSPECTOR, "INSPECTOR"), (QE, "QUALITY_ENGINEER"),
-                           (QM, "QUALITY_MANAGER"), (ADMIN, "ADMINISTRATOR")):
-        me = client.get("/api/v1/auth/me", headers=auth(tokens, username))
+                           (QM, "QUALITY_MANAGER"), (ADMIN, "ADMINISTRATOR"),
+                           ("store01", "STORE_RECEIVER")):
+        headers = (auth(tokens, username) if username in tokens else
+                   {"Authorization":
+                    f"Bearer {login(client, username)['access_token']}"})
+        me = client.get("/api/v1/auth/me", headers=headers)
         assert set(me.json()["permissions"]) == EXPECTED_GRANTS[code], username
 
 

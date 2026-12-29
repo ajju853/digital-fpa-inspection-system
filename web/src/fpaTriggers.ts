@@ -7,11 +7,12 @@ import { api, qs } from './api';
 // official factory standards. The warning never blocks an inspection and
 // never pre-marks a checkpoint NG; recording a change never approves FPA.
 
-export type ChangeType = 'MOULD' | 'MATERIAL' | 'OPERATOR' | 'SHIFT' | 'OTHER';
-export const CHANGE_TYPES: ChangeType[] = ['MOULD', 'MATERIAL', 'OPERATOR', 'SHIFT', 'OTHER'];
+export type ChangeType = 'MOULD' | 'MATERIAL' | 'OPERATOR' | 'SHIFT' | 'PROCESS' | 'OTHER';
+export const CHANGE_TYPES: ChangeType[] = ['MOULD', 'MATERIAL', 'OPERATOR', 'SHIFT', 'PROCESS', 'OTHER'];
 export const CHANGE_TYPE_LABEL: Record<ChangeType, string> = {
   MOULD: 'Mould change', MATERIAL: 'Material change',
-  OPERATOR: 'Operator change', SHIFT: 'Shift change', OTHER: 'Other change',
+  OPERATOR: 'Operator change', SHIFT: 'Shift change',
+  PROCESS: 'Process change', OTHER: 'Other change',
 };
 
 export interface PreviousNgCheckpoint {
@@ -66,6 +67,7 @@ export interface ProductionChangeInput {
   previous_material?: string; new_material?: string;
   previous_operator?: string; new_operator?: string;
   previous_shift?: string; new_shift?: string;
+  previous_process?: string; new_process?: string;
   operator_name?: string; shift_name?: string; reason?: string; notes?: string;
 }
 
@@ -116,11 +118,12 @@ export function requirementStatusLabel(status?: string | null): string {
 
 const NEW_VALUE: Partial<Record<ChangeType, keyof ProductionChangeInput>> = {
   MOULD: 'new_mould', MATERIAL: 'new_material',
-  OPERATOR: 'new_operator', SHIFT: 'new_shift',
+  OPERATOR: 'new_operator', SHIFT: 'new_shift', PROCESS: 'new_process',
 };
 const PREV_VALUE: Partial<Record<ChangeType, keyof ProductionChangeInput>> = {
   MOULD: 'previous_mould', MATERIAL: 'previous_material',
   OPERATOR: 'previous_operator', SHIFT: 'previous_shift',
+  PROCESS: 'previous_process',
 };
 
 export function validateProductionChange(
@@ -192,4 +195,82 @@ export const fpaTriggersApi = {
         minimum_conditions: cfg.minimum_conditions, note: cfg.note,
       },
     }),
+  validityPolicy: () => api<ValidityPolicy>('/fpa-triggers/validity-policy'),
+  saveValidityPolicy: (policy: ValidityPolicy) =>
+    api<ValidityPolicy>('/fpa-triggers/validity-policy', {
+      method: 'PUT',
+      body: {
+        validity_hours: policy.validity_hours,
+        expiring_soon_minutes: policy.expiring_soon_minutes,
+        expire_on_shift_change: policy.expire_on_shift_change,
+        block_on_expired: policy.block_on_expired,
+        block_on_missing_fpa: policy.block_on_missing_fpa,
+        block_on_open_requirement: policy.block_on_open_requirement,
+        block_on_quarantine: policy.block_on_quarantine,
+        block_on_changeover: policy.block_on_changeover,
+        note: policy.note,
+      },
+    }),
+  releaseStatus: () =>
+    api<{ data: ReleaseGate[]; policy: ValidityPolicy }>(
+      '/fpa-triggers/release-status'),
+  releaseGate: (machineId: string, partId?: string) =>
+    api<ReleaseGate>(`/machines/${machineId}/release-gate${qs({ part_id: partId })}`),
+  releaseCheck: (machineId: string, partId?: string) =>
+    api<ReleaseGate>(`/machines/${machineId}/release-check`, {
+      method: 'POST', body: { part_id: partId ?? null },
+    }),
 };
+
+/* ---------------- Phase 1: FPA validity + release gate ---------------- */
+
+export type ReleaseGateState = 'VALID' | 'EXPIRING_SOON' | 'EXPIRED'
+  | 'FPA_REQUIRED' | 'QUARANTINED' | 'CHANGEOVER_OPEN' | 'BLOCKED';
+
+export interface ValidityPolicy {
+  version: number; is_demo: boolean;
+  validity_hours: number; expiring_soon_minutes: number;
+  expire_on_shift_change: boolean;
+  block_on_expired: boolean; block_on_missing_fpa: boolean;
+  block_on_open_requirement: boolean; block_on_quarantine: boolean;
+  block_on_changeover: boolean;
+  note: string | null; disclaimer: string;
+}
+export interface ReleaseGate {
+  machine_id: string; machine_code: string | null;
+  machine_name: string | null; part_id: string | null;
+  part_number: string | null;
+  batch_lot?: string | null; part_revision_id?: string | null;
+  revision_code?: string | null; scope?: string;
+  state: ReleaseGateState;
+  can_release: boolean;
+  blocking_reasons: { code: string; message: string }[];
+  warnings: { code: string; message: string }[];
+  approved_inspection_number: string | null;
+  valid_until: string | null; minutes_remaining: number | null;
+  policy_version: number; policy_is_demo: boolean;
+  disclaimer: string | null; evaluated_at: string;
+}
+
+export function releaseGateLabel(state?: string | null): string {
+  switch ((state || '').toUpperCase()) {
+    case 'VALID': return 'FPA valid';
+    case 'EXPIRING_SOON': return 'FPA expiring soon';
+    case 'EXPIRED': return 'FPA expired';
+    case 'FPA_REQUIRED': return 'FPA required';
+    case 'QUARANTINED': return 'Quarantined';
+    case 'CHANGEOVER_OPEN': return 'Changeover open';
+    case 'BLOCKED': return 'Release blocked';
+    default: return 'Release status unknown';
+  }
+}
+export function releaseGatePill(state?: string | null): string {
+  switch ((state || '').toUpperCase()) {
+    case 'VALID': return 'pill-ok';
+    case 'EXPIRING_SOON': return 'pill-warn';
+    case 'EXPIRED': case 'FPA_REQUIRED':
+    case 'QUARANTINED': case 'CHANGEOVER_OPEN':
+    case 'BLOCKED': return 'pill-ng';
+    default: return 'pill-muted';
+  }
+}

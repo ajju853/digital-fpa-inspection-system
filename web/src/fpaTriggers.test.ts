@@ -87,3 +87,32 @@ describe('production change helpers', () => {
       .toContain('already recorded');
   });
 });
+
+describe('Phase 1 validity + release gate helpers', () => {
+  it('PROCESS is a change type requiring a new process value', async () => {
+    const { CHANGE_TYPES, validateProductionChange: validate } =
+      await import('./fpaTriggers');
+    expect(CHANGE_TYPES).toContain('PROCESS');
+    expect(validate({
+      machine_id: 'm-1', change_types: ['PROCESS'],
+      previous_process: 'P1', new_process: 'p1', reason: 'r',
+    }).new_process).toContain('same as previous');
+    expect(validate({
+      machine_id: 'm-1', change_types: ['PROCESS'],
+      previous_process: 'P1', new_process: 'P2', reason: 'r',
+    })).toEqual({});
+  });
+
+  it('release gate labels and pills', async () => {
+    const { releaseGateLabel, releaseGatePill } = await import('./fpaTriggers');
+    expect(releaseGateLabel('VALID')).toBe('FPA valid');
+    expect(releaseGateLabel('EXPIRING_SOON')).toBe('FPA expiring soon');
+    expect(releaseGateLabel('EXPIRED')).toBe('FPA expired');
+    expect(releaseGateLabel('FPA_REQUIRED')).toBe('FPA required');
+    expect(releaseGateLabel('QUARANTINED')).toBe('Quarantined');
+    expect(releaseGateLabel('CHANGEOVER_OPEN')).toBe('Changeover open');
+    expect(releaseGatePill('VALID')).toBe('pill-ok');
+    expect(releaseGatePill('EXPIRED')).toBe('pill-ng');
+    expect(releaseGatePill('EXPIRING_SOON')).toBe('pill-warn');
+  });
+});

@@ -21,6 +21,8 @@ export interface TvMachine {
     updated_at: string | null;
   } | null;
   open_repeat_defect_alerts: number;
+  quarantine_holds_count?: number;
+  patrol_missed_count?: number;
 }
 
 /** Inspection-level first-pass (dashboard formula): approved without

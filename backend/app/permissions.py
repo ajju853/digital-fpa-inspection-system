@@ -58,6 +58,52 @@ PERMISSIONS = [
     # Gauge Calibration Tracker: read for every role (select + status),
     # manage (register/renew/certificates/reports) QE + QM + Administrator.
     "gauges:read", "gauges:manage",
+    # Phase 1 FPA validity + unified release gate: read for every role
+    # (validity badge / release status), release check + validity-policy
+    # manage QE/QM only. Administrator is view-only (never release,
+    # never quality approve); Inspector can view but cannot release.
+    "release_gate:read", "release_gate:release", "fpa_validity:manage",
+    # Phase 2 Containment/Quarantine: read every role (Admin view-only);
+    # create/move Inspector/QE/QM; release/scrap/rework QE/QM only with
+    # four-eyes holder != releaser (Inspector + Admin never release).
+    "containment:read", "containment:create", "containment:move",
+    "containment:release",
+    # Phase 3 NCR + 8D/CAPA (severity-based): read every role (Admin
+    # view-only, never verify/close); manage QE/QM; update_own
+    # Inspector/QE/QM complete own assigned CAPA action; verify
+    # QE/QM four-eyes; close QM only (Inspector cannot close).
+    "ncr:read", "ncr:manage", "ncr:update_own", "ncr:verify",
+    "ncr:close",
+    # Phase 4 Patrol (2-hourly) + Changeover Clearance: patrol read
+    # every role (Admin view-only); run (mark running / start slot)
+    # Inspector/QE/QM; skip QE/QM (Inspector never skips); config QM
+    # only. Changeover read every role; create (start/scan/checks/
+    # photos) Inspector/QE/QM; clear/block QE/QM four-eyes
+    # (Inspector cannot clear, Admin view-only).
+    "patrol:read", "patrol:run", "patrol:skip", "patrol:config",
+    "changeover:read", "changeover:create", "changeover:clear",
+    # SQM Phase 1 (internal-only V1, no external supplier login):
+    # sqm:read every internal role (Admin view-only quality);
+    # sqm:manage QE/QM (supplier master + ASL); sqm:approve_vendor
+    # QM only (vendor status + GRN waiver — Inspector/QE/Admin
+    # never approve/block); iqc:receive STORE_RECEIVER/QE/QM create
+    # GRN/lots only (receiver != IQC inspector in SQM-2, receiver
+    # cannot approve vendors; Inspector views GRNs, never receives).
+    "sqm:read", "sqm:manage", "sqm:approve_vendor", "iqc:receive",
+    # SQM Phase 2 IQC: iqc:inspect Inspector/QE/QM run IQC (never
+    # the GRN receiver — segregation enforced server-side, audited;
+    # Store + Admin cannot inspect). iqc:release QE/QM + Store
+    # issue ACCEPTED lots only (blueprint p.7: Store ACCEPTED ONLY;
+    # Inspector never releases, Admin view-only). A hold/rejected/
+    # expired lot is 409 for everyone.
+    "iqc:inspect", "iqc:release",
+    # SQM Phase 3 scorecard/SCAR/reports: sqm:reports QE/QM/Admin
+    # (Admin view-only, never quality-approve; Inspector/Store no
+    # vendor reports); sqm:scorecard_config QM only (weights/tiers);
+    # sqm:scar_manage QE/QM issue + log supplier reply + monitoring;
+    # sqm:scar_close QM only (Inspector/Admin never close a SCAR).
+    "sqm:reports", "sqm:scorecard_config", "sqm:scar_manage",
+    "sqm:scar_close",
 ]
 
 _QI_READ = ["quality_alerts:read", "machine_health:read",
@@ -75,7 +121,12 @@ ROLES = {
         "grades:read", "golden_samples:read", "gauges:read",
         "dashboard:read",  # View
         *_INSPECTION_WORK,  # own records only (object-level rule)
-        "repeat_defect_warning:read",
+        "repeat_defect_warning:read", "release_gate:read",
+        "containment:read", "containment:create", "containment:move",
+        "ncr:read", "ncr:update_own",
+        "patrol:read", "patrol:run",
+        "changeover:read", "changeover:create",
+        "sqm:read", "iqc:inspect",  # IQC own lots; never receive/release/approve vendor
     ]),
     "QUALITY_ENGINEER": ("Quality Engineer", [
         "machines:read", "parts:read",  # View
@@ -86,6 +137,16 @@ ROLES = {
         "audit:read",  # View
         *_QI_READ, *_QI_MANAGE, "repeat_defect_warning:read",
         "gauges:read", "gauges:manage",
+        "release_gate:read", "release_gate:release", "fpa_validity:manage",
+        "containment:read", "containment:create", "containment:move",
+        "containment:release",
+        "ncr:read", "ncr:manage", "ncr:update_own", "ncr:verify",
+        "patrol:read", "patrol:run", "patrol:skip",
+        "changeover:read", "changeover:create", "changeover:clear",
+        "sqm:read", "sqm:manage", "iqc:receive", "iqc:inspect",
+        "iqc:release", "sqm:reports", "sqm:scar_manage",
+        # no sqm:approve_vendor / scorecard_config / scar_close:
+        # QE views vendor status + reports, QM decides/closes
     ]),
     "QUALITY_MANAGER": ("Quality Manager", [
         "users:read",  # View
@@ -99,6 +160,16 @@ ROLES = {
         "audit:read", "settings:read",  # settings View
         *_QI_READ, *_QI_MANAGE, "repeat_defect_warning:read",
         "gauges:read", "gauges:manage",
+        "release_gate:read", "release_gate:release", "fpa_validity:manage",
+        "containment:read", "containment:create", "containment:move",
+        "containment:release",
+        "ncr:read", "ncr:manage", "ncr:update_own", "ncr:verify",
+        "ncr:close",
+        "patrol:read", "patrol:run", "patrol:skip", "patrol:config",
+        "changeover:read", "changeover:create", "changeover:clear",
+        "sqm:read", "sqm:manage", "sqm:approve_vendor", "iqc:receive",
+        "iqc:inspect", "iqc:release", "sqm:reports",
+        "sqm:scorecard_config", "sqm:scar_manage", "sqm:scar_close",
     ]),
     # Explicit list (never all-permissions): system administration +
     # view-only quality surfaces. No quality approval/create/submit,
@@ -118,5 +189,20 @@ ROLES = {
         "notifications:read_all",
         *_QI_READ, "repeat_defect_warning:read",  # QI View only
         "gauges:read", "gauges:manage",
+        "release_gate:read",  # view-only: never release / validity manage
+        "containment:read",  # view-only: never create/move/release/scrap
+        "ncr:read",  # view-only: never manage/verify/close an NCR
+        "patrol:read",  # view-only: never run/skip/configure patrol
+        "changeover:read",  # view-only: never create/clear/block
+        "sqm:read",  # view-only quality: never manage/approve/receive
+        "sqm:reports",  # vendor reports view only; no config/SCAR close
+    ]),
+    # SQM Phase 1 store receiving: a lightweight dedicated role
+    # (architecture supports it cleanly — roles are seeded data).
+    # Creates GRN/lots only: no IQC decision, no vendor approval,
+    # no inspection/dashboard access. parts:read is the operational
+    # GRN-form part select only.
+    "STORE_RECEIVER": ("Store Receiver", [
+        "sqm:read", "iqc:receive", "iqc:release", "parts:read",  # release ACCEPTED only; never IQC
     ]),
 }

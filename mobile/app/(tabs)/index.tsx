@@ -18,7 +18,7 @@ import { pendingCount } from '../../src/lib/outbox';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateIST, formatDateShortIST } from '../../src/lib/dates';
 import { formatDateWithYearIST, formatRoles, greetingDisplayName, greetingIST } from '../../src/lib/format';
-import { canViewReviewQueue, isAdminOnly } from '../../src/lib/roles';
+import { canInspectIqc, canReceiveGrn, canViewSqmReports, canViewChangeover, canViewNcr, canViewPatrol, canViewReviewQueue, isAdminOnly } from '../../src/lib/roles';
 import { KEYS, getJSON, setJSON } from '../../src/lib/storage';
 import { cleanMachineName, compactDraftLabel, draftLabel } from '../../src/lib/draftLabel';
 import { useTheme } from '../../src/lib/themeContext';
@@ -83,6 +83,8 @@ export default function Home() {
   // failed, in which case the badge is omitted rather than guessed.
   const [reviewCount, setReviewCount] = useState<string | null>(null);
   const [shopFloor, setShopFloor] = useState<ShopFloorArea[] | null>(null);
+  // Patrol due/missed counts (Phase 4); null = unknown, badge omitted.
+  const [patrolDue, setPatrolDue] = useState<{ due: number; missed: number } | null>(null);
   const inFlight = useRef<{ queueView: boolean; promise: Promise<void> } | null>(null);
   const load = useCallback(() => {
     // Focus + pull-to-refresh can race: share one in-flight load instead
@@ -102,6 +104,12 @@ export default function Home() {
         })
         .catch(() => setReviewCount(null));
     } else setReviewCount(null);
+    if (canViewPatrol(user)) {
+      api<any>('/patrol/my-due')
+        .then((d) => setPatrolDue(typeof d?.due_count === 'number'
+          ? { due: d.due_count, missed: d.missed_count ?? 0 } : null))
+        .catch(() => setPatrolDue(null));
+    } else setPatrolDue(null);
     api<any>('/dashboard/shop-floor')
       .then((d) => setShopFloor(Array.isArray(d?.areas) ? d.areas : null))
       .catch(() => setShopFloor(null));
@@ -120,7 +128,7 @@ export default function Home() {
     const clear = () => { if (inFlight.current?.promise === promise) inFlight.current = null; };
     void promise.then(clear, clear);
     return promise;
-  }, [queueView, setOnline]);
+  }, [queueView, setOnline, user]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   // Derived data is memoized on its real inputs: secondary feeds
   // (reviewCount/shopFloor) and loading toggles re-render Home several
@@ -353,6 +361,83 @@ export default function Home() {
               <Icon name="chevronRight" size={20} color={C.faint} />
             </Card>
           ) : null}
+          {canViewNcr(user) ? (
+            <Card accessibilityLabel="NCR CAPA actions"
+              onPress={() => router.push('/ncr')}
+              style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
+              <IconTile name="clipboard" size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21, includeFontPadding: false }}>NCR / CAPA actions</Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18, includeFontPadding: false }}>My assigned actions · photo proof · offline-safe</Text>
+              </View>
+              <Icon name="chevronRight" size={20} color={C.faint} />
+            </Card>
+          ) : null}
+          {canViewPatrol(user) ? (
+            <Card accessibilityLabel={patrolDue != null ? `Patrol inspection, ${patrolDue.due} due, ${patrolDue.missed} missed` : 'Patrol inspection'}
+              onPress={() => router.push('/patrol')}
+              style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
+              <IconTile name="clock" size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21, includeFontPadding: false }}>Patrol inspection</Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18, includeFontPadding: false }}>{patrolDue != null ? `${patrolDue.due} patrols due${patrolDue.missed ? ` · ${patrolDue.missed} missed` : ''}` : '2-hourly checks on running machines'}</Text>
+              </View>
+              {patrolDue != null && patrolDue.due > 0 ? (
+                <View style={{ flexShrink: 0, backgroundColor: C.amberBg, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
+                  <Text style={{ color: C.amberDark, fontSize: 13, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{patrolDue.due}</Text>
+                </View>
+              ) : null}
+              <Icon name="chevronRight" size={20} color={C.faint} />
+            </Card>
+          ) : null}
+          {canViewChangeover(user) ? (
+            <Card accessibilityLabel="Changeover clearance"
+              onPress={() => router.push('/changeover')}
+              style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
+              <IconTile name="change4m" size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21, includeFontPadding: false }}>Changeover clearance</Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18, includeFontPadding: false }}>Anti-mix barcode guard · four-eyes sign-off</Text>
+              </View>
+              <Icon name="chevronRight" size={20} color={C.faint} />
+            </Card>
+          ) : null}
+          {canReceiveGrn(user) ? (
+            <Card accessibilityLabel="Receive GRN material"
+              onPress={() => router.push('/grn-receive')}
+              style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
+              <IconTile name="part" size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21, includeFontPadding: false }}>Receive GRN</Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18, includeFontPadding: false }}>Supplier material · lot pending IQC</Text>
+              </View>
+              <Icon name="chevronRight" size={20} color={C.faint} />
+            </Card>
+          ) : null}
+          {canInspectIqc(user) ? (
+            <Card accessibilityLabel="Incoming inspection IQC"
+              onPress={() => router.push('/iqc')}
+              style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
+              <IconTile name="checkCircle" size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21, includeFontPadding: false }}>Incoming IQC</Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18, includeFontPadding: false }}>Scan lot QR · checklist · verdict</Text>
+              </View>
+              <Icon name="chevronRight" size={20} color={C.faint} />
+            </Card>
+          ) : null}
+          {canViewSqmReports(user) ? (
+            <Card accessibilityLabel="Supplier scorecard and SCARs"
+              onPress={() => router.push('/supplier-scorecard')}
+              style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
+              <IconTile name="analytics" size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21, includeFontPadding: false }}>Supplier scorecard</Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18, includeFontPadding: false }}>Tier · PPM · open SCARs</Text>
+              </View>
+              <Icon name="chevronRight" size={20} color={C.faint} />
+            </Card>
+          ) : null}
           <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.1, marginTop: S.md }}>TODAY</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={`View drafts and sync. ${today.length} started today, ${doneToday} done, ${drafts.length} drafts on this device, ${queued} pending sync`}
             onPress={() => router.push('/offline-drafts')}
@@ -366,6 +451,18 @@ export default function Home() {
               ))}
             </View>
           </Pressable>
+          {canInspectIqc(user) ? (
+            <Card accessibilityLabel="Incoming inspection IQC"
+              onPress={() => router.push('/iqc')}
+              style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
+              <IconTile name="checkCircle" size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21, includeFontPadding: false }}>Incoming IQC</Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18, includeFontPadding: false }}>Scan lot QR · checklist · verdict</Text>
+              </View>
+              <Icon name="chevronRight" size={20} color={C.faint} />
+            </Card>
+          ) : null}
           <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.1, textTransform: 'uppercase', marginTop: S.lg, marginBottom: S.sm }}>Production areas</Text>
           {loading && !areas.length ? <><Skeleton height={72} /><Skeleton height={72} /></> :
             areas.length ? <View style={{ gap: S.sm }}>
@@ -410,7 +507,19 @@ export default function Home() {
               when Recent is empty/short. */}
           <View style={{ height: 8 }} />
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm, marginTop: S.lg, marginBottom: S.sm }}>
-            <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.1, textTransform: 'uppercase', flex: 1 }}>Recent inspections</Text>
+            {canInspectIqc(user) ? (
+            <Card accessibilityLabel="Incoming inspection IQC"
+              onPress={() => router.push('/iqc')}
+              style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
+              <IconTile name="checkCircle" size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21, includeFontPadding: false }}>Incoming IQC</Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18, includeFontPadding: false }}>Scan lot QR · checklist · verdict</Text>
+              </View>
+              <Icon name="chevronRight" size={20} color={C.faint} />
+            </Card>
+          ) : null}
+          <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.1, textTransform: 'uppercase', flex: 1 }}>Recent inspections</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="See all inspections in History" hitSlop={8}
               onPress={() => router.push('/(tabs)/history')}
               style={({ pressed }) => ({ minHeight: 32, paddingHorizontal: 12, borderRadius: 999, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0, opacity: pressed ? 0.8 : 1 })}>

@@ -180,7 +180,8 @@ def assert_cursor_page(body, ctx="cursor page"):
 
 USER_KEYS = {"id", "username", "full_name", "email", "employee_id",
              "is_active", "must_change_password", "roles", "permissions"}
-ROLES = {"INSPECTOR", "QUALITY_ENGINEER", "QUALITY_MANAGER", "ADMINISTRATOR"}
+ROLES = {"INSPECTOR", "QUALITY_ENGINEER", "QUALITY_MANAGER", "ADMINISTRATOR",
+         "STORE_RECEIVER"}
 INSPECTION_STATUSES = {"DRAFT", "PENDING", "SUBMITTED", "APPROVED",
                        "REJECTED", "UNDER_REVIEW", "CLOSED"}
 
@@ -364,7 +365,9 @@ INSPECTION_KEYS = {
     "id", "inspection_number", "status", "version", "revision_number",
     "machine_id", "area_id", "part_revision_id", "template_version_id",
     "inspector_id", "surface_grade_id", "grade_note", "batch_lot",
-    "status_reasons", "submitted_at", "closed_at", "created_at",
+    "material_batch_id", "internal_lot_code",
+    "status_reasons", "submitted_at", "valid_until", "inspection_kind",
+    "closed_at", "created_at",
     "updated_at",
     "machine", "part", "inspector", "machine_name", "inspector_name",
     "area_name", "surface_grade", "grade_code", "grade_label",
@@ -392,6 +395,8 @@ def assert_inspection_out(i, ctx="inspection"):
         assert isinstance(reason.get("code"), str) and reason["code"]
         assert isinstance(reason.get("message"), str)
     assert i["submitted_at"] is None or _iso_ok(i["submitted_at"])
+    assert i["valid_until"] is None or _iso_ok(i["valid_until"])
+    assert i["inspection_kind"] in {"FPA", "PATROL", "CHANGEOVER"}
     assert_iso(i["created_at"], f"{ctx}.created_at")
     assert_iso(i["updated_at"], f"{ctx}.updated_at")
     if i["machine"] is not None:
@@ -588,6 +593,7 @@ def test_openapi_every_route_documents_2xx_schema():
               "/api/v1/imports/templates/{entity}",
               "/api/v1/imports/{job_id}/errors.xlsx",
               "/api/v1/qr-labels/machines/{machine_id}/label.pdf",
+              "/api/v1/containment/{record_id}/tag-pdf",
               "/api/v1/surface-grades/{grade_id}/reference-photos/{photo_id}"}
     problems = []
     for path, item in app.openapi()["paths"].items():
@@ -708,6 +714,15 @@ FORBIDDEN_CASES = [
     ("GET", "/api/v1/audit-logs/verify-chain", "inspector01"),
     ("GET", "/api/v1/settings", "qe01"),
     ("PATCH", "/api/v1/settings/{key}", "qm01"),  # QM: settings:read only
+    # SQM-3: reports QE/QM/Admin, config QM only, SCAR close QM only.
+    ("GET", "/api/v1/sqm/suppliers/reports", "inspector01"),
+    ("GET", "/api/v1/sqm/reports/S1", "inspector01"),
+    ("POST", "/api/v1/sqm/scorecard-config", "qe01"),
+    ("POST", "/api/v1/sqm/scorecard-config", "admin"),
+    ("POST", "/api/v1/sqm/scars", "inspector01"),
+    ("POST", "/api/v1/sqm/scars/{scar_id}/close", "inspector01"),
+    ("POST", "/api/v1/sqm/scars/{scar_id}/close", "admin"),
+    ("POST", "/api/v1/sqm/scars/{scar_id}/supplier-response", "admin"),
 ]
 
 
@@ -3070,9 +3085,16 @@ def test_shop_floor_tv_shape(client, tokens):
         "inspection_status_counts", "inspection_total", "first_pass",
         "areas", "machines_under_inspection", "recent_ng_checkpoints",
         "repeat_defect_machines", "expired_gauge_alerts",
-        "pending_change_triggered_fpa"}, "shop-floor")
+        "pending_change_triggered_fpa", "quarantine_holds_count",
+        "patrol_missed_count", "iqc_pending_count",
+        "iqc_rejected_today"},
+        "shop-floor")
     assert_iso(body["server_timestamp"], "shop-floor.server_timestamp")
     assert_int(body["machine_total"], "shop-floor.machine_total")
+    assert_int(body["quarantine_holds_count"],
+               "shop-floor.quarantine_holds_count")
+    assert_int(body["patrol_missed_count"],
+               "shop-floor.patrol_missed_count")
     assert body["machine_total"] >= 41
     assert sum(body["machine_status_counts"].values()) == body["machine_total"]
     assert all(isinstance(v, int) and not isinstance(v, bool)
@@ -3121,7 +3143,10 @@ def test_shop_floor_tv_public_shape_no_login(client):
         "inspection_status_counts", "inspection_total", "first_pass",
         "areas", "machines_under_inspection", "recent_ng_checkpoints",
         "repeat_defect_machines", "expired_gauge_alerts",
-        "pending_change_triggered_fpa"}, "shop-floor public")
+        "pending_change_triggered_fpa", "quarantine_holds_count",
+        "patrol_missed_count", "iqc_pending_count",
+        "iqc_rejected_today"},
+        "shop-floor public")
     assert_iso(body["server_timestamp"], "public.server_timestamp")
     assert sum(body["machine_status_counts"].values()) == \
         body["machine_total"]
@@ -3460,3 +3485,1104 @@ def test_qr_labels_shape(client, tokens):
     assert mine, "label generations for the contract machine not in history"
     assert mine[0]["generated_by_username"] == "admin"
     assert mine[0]["count"] == 1
+
+
+# ============================================================ Phase 1 validity + release gate
+@contract_case("GET", "/api/v1/fpa-triggers/validity-policy")
+@contract_case("PUT", "/api/v1/fpa-triggers/validity-policy")
+@contract_case("GET", "/api/v1/machines/{machine_id}/release-gate")
+@contract_case("POST", "/api/v1/machines/{machine_id}/release-check")
+@contract_case("GET", "/api/v1/fpa-triggers/release-status")
+def test_validity_policy_and_release_gate_shape(client, tokens):
+    policy = assert_ok(client.get("/api/v1/fpa-triggers/validity-policy",
+                                  headers=auth(tokens, "qe01"))).json()
+    assert_keys(policy, {"version", "is_demo", "validity_hours",
+                         "expiring_soon_minutes", "expire_on_shift_change",
+                         "block_on_expired", "block_on_missing_fpa",
+                         "block_on_open_requirement", "block_on_quarantine",
+                         "block_on_changeover", "note", "disclaimer"},
+                "validity policy")
+    assert_int(policy["validity_hours"], "policy.validity_hours")
+    assert_bool(policy["is_demo"], "policy.is_demo")
+    # Round-trip unchanged values so gate behaviour is unchanged.
+    body = {k: policy[k] for k in (
+        "validity_hours", "expiring_soon_minutes", "expire_on_shift_change",
+        "block_on_expired", "block_on_missing_fpa",
+        "block_on_open_requirement", "block_on_quarantine",
+        "block_on_changeover", "note")}
+    updated = assert_ok(client.put("/api/v1/fpa-triggers/validity-policy",
+                                   headers=auth(tokens, "qe01"),
+                                   json=body)).json()
+    assert_keys(updated, set(policy.keys()), "PUT validity policy")
+
+    machines = assert_ok(client.get(
+        "/api/v1/machines?page_size=1&is_active=true",
+        headers=auth(tokens, "qe01"))).json()["data"]
+    machine_id = machines[0]["id"]
+    gate_keys = {"machine_id", "machine_code", "machine_name", "part_id",
+                 "part_number", "batch_lot", "material_batch_id",
+                 "internal_lot_code", "material_iqc_status",
+                 "part_revision_id",
+                 "revision_code", "scope", "state", "can_release",
+                 "blocking_reasons", "warnings", "approved_inspection_id",
+                 "approved_inspection_number", "approved_at", "valid_until",
+                 "valid_until_source", "minutes_remaining",
+                 "open_requirement_id", "open_quarantine_count",
+                 "active_changeover_id", "open_changeover_count",
+                 "policy_version", "policy_is_demo",
+                 "disclaimer", "evaluated_at"}
+    gate = assert_ok(client.get(
+        f"/api/v1/machines/{machine_id}/release-gate",
+        headers=auth(tokens, "inspector01"))).json()
+    assert_keys(gate, gate_keys, "release gate")
+    assert gate["state"] in {"VALID", "EXPIRING_SOON", "EXPIRED",
+                             "FPA_REQUIRED", "QUARANTINED",
+                             "CHANGEOVER_OPEN", "BLOCKED"}
+    assert_bool(gate["can_release"], "gate.can_release")
+    assert isinstance(gate["blocking_reasons"], list)
+
+    status = assert_ok(client.get("/api/v1/fpa-triggers/release-status",
+                                  headers=auth(tokens, "admin"))).json()
+    assert_keys(status, {"data", "policy"}, "release status")
+    assert isinstance(status["data"], list) and status["data"]
+    assert_keys(status["data"][0], gate_keys, "release status row")
+
+    # Release-check success shape needs a releasable machine: seed an
+    # approved FPA (synthetic, test DB) on a fresh machine/part.
+    import uuid as _uuid
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    from app import models as _models
+    from app.database import SessionLocal as _Session
+    db = _Session()
+    try:
+        area = db.query(_models.ProductionArea).first()
+        machine = _models.Machine(
+            area_id=area.id, code=f"RG-{_uuid.uuid4().hex[:8]}",
+            name="Release gate contract machine")
+        part = _models.Part(part_number=f"RG-P-{_uuid.uuid4().hex[:8]}",
+                            name="Release gate contract part")
+        db.add_all([machine, part])
+        db.flush()
+        revision = _models.PartRevision(part_id=part.id, revision_code="A",
+                                        is_current=True)
+        template = (db.query(_models.InspectionTemplateVersion)
+                    .filter_by(status="PUBLISHED").first())
+        inspector = db.query(_models.User).filter_by(
+            username="inspector01").first()
+        db.add(revision)
+        db.flush()
+        now = _dt.now(_tz.utc)
+        db.add(_models.Inspection(
+            machine_id=machine.id, area_id=area.id,
+            part_revision_id=revision.id, template_version_id=template.id,
+            inspector_id=inspector.id, status="APPROVED",
+            submitted_at=now - _td(hours=1),
+            valid_until=now + _td(hours=10), batch_lot="LOT-CONTRACT",
+            inspection_number=f"RG-{_uuid.uuid4().hex[:10]}"))
+        db.commit()
+        fresh_machine_id, fresh_part_id, fresh_revision_id = (
+            str(machine.id), str(part.id), str(revision.id))
+    finally:
+        db.close()
+    checked = assert_ok(client.post(
+        f"/api/v1/machines/{fresh_machine_id}/release-check",
+        headers=auth(tokens, "qe01"),
+        json={"part_id": fresh_part_id,
+              "part_revision_id": fresh_revision_id,
+              "batch_lot": "LOT-CONTRACT"})).json()
+    assert_keys(checked, gate_keys, "release check")
+    assert checked["state"] == "VALID" and checked["can_release"] is True
+
+
+# ============================================================ Phase 2 containment
+@contract_case("POST", "/api/v1/containment")
+@contract_case("GET", "/api/v1/containment")
+@contract_case("GET", "/api/v1/containment/{record_id}")
+@contract_case("POST", "/api/v1/containment/{record_id}/move")
+@contract_case("POST", "/api/v1/containment/{record_id}/dispose")
+@contract_case("GET", "/api/v1/containment/{record_id}/tag-pdf")
+def test_containment_shape(client, tokens):
+    machines = assert_ok(client.get(
+        "/api/v1/machines?page_size=1&is_active=true",
+        headers=auth(tokens, "inspector01"))).json()["data"]
+    parts = assert_ok(client.get(
+        "/api/v1/parts?page_size=1",
+        headers=auth(tokens, "inspector01"))).json()["data"]
+    assert machines and parts
+    revision_id = (parts[0].get("revisions") or [{}])[0].get("id")
+    created = client.post("/api/v1/containment",
+                          headers=auth(tokens, "inspector01"), json={
+                              "client_event_id": f"ct-{uuid.uuid4().hex}",
+                              "machine_id": machines[0]["id"],
+                              "part_id": parts[0]["id"],
+                              "part_revision_id": revision_id,
+                              "batch_lot": "LOT-CONTRACT-P2",
+                              "qty_initial": 10, "qty_unit": "PCS",
+                              "current_location": "Red Cage CT",
+                              "reason": "contract NG lot"})
+    assert created.status_code == 201, created.text
+    hold = created.json()
+    hold_keys = {"id", "hold_tag_no", "client_event_id", "inspection_id",
+                 "inspection_number", "ncr_id", "machine_id",
+                 "material_batch_id", "source_type",
+                 "machine_code", "machine_name", "area_id", "area_code",
+                 "part_id", "part_number", "part_revision_id",
+                 "revision_code", "batch_lot", "material_lot",
+                 "supplier_lot", "internal_barcode", "external_barcode",
+                 "bin_card_barcode", "qty_initial", "qty_remaining",
+                 "qty_unit", "status", "is_open", "current_location",
+                 "reason", "held_by", "held_by_name", "released_by",
+                 "released_by_name", "released_at", "release_remarks",
+                 "disposition", "age_hours", "aging_over_24h", "version",
+                 "created_at", "updated_at", "duplicate"}
+    assert_keys(hold, hold_keys, "containment create")
+    assert_uuid(hold["id"], "containment.id")
+    assert hold["hold_tag_no"].startswith("HLD-")
+    assert_number(hold["qty_remaining"], "containment.qty_remaining")
+
+    listing = assert_ok(client.get(
+        f"/api/v1/containment?machine_id={machines[0]['id']}",
+        headers=auth(tokens, "admin"))).json()
+    assert_keys(listing, {"data", "total", "page", "page_size", "summary"},
+                "containment list")
+    assert_keys(listing["summary"],
+                {"open_holds", "qty_held", "aging_over_24h",
+                 "released_7d"}, "containment summary")
+
+    detail = assert_ok(client.get(f"/api/v1/containment/{hold['id']}",
+                                  headers=auth(tokens, "qe01"))).json()
+    assert_keys(detail, (hold_keys - {"duplicate"}) | {"movements"},
+                "containment detail")
+    assert detail["movements"][0]["movement_type"] == "HOLD_IN"
+
+    moved = assert_ok(client.post(
+        f"/api/v1/containment/{hold['id']}/move",
+        headers=auth(tokens, "inspector01"),
+        json={"to_location": "Red Cage CT2"})).json()
+    assert_keys(moved, hold_keys, "containment move")
+    assert moved["current_location"] == "Red Cage CT2"
+
+    disposed = assert_ok(client.post(
+        f"/api/v1/containment/{hold['id']}/dispose",
+        headers=auth(tokens, "qe01"),
+        json={"disposition": "SCRAP", "remarks": "contract scrap"})).json()
+    assert_keys(disposed, hold_keys, "containment dispose")
+    assert disposed["status"] == "SCRAPPED"
+
+    tag = assert_ok(client.get(f"/api/v1/containment/{hold['id']}/tag-pdf",
+                               headers=auth(tokens, "admin")))
+    assert tag.headers["content-type"].startswith("application/pdf")
+    assert tag.content.startswith(b"%PDF")
+
+
+# ============================================================ Phase 3 NCR/8D/CAPA
+@contract_case("POST", "/api/v1/ncr")
+@contract_case("GET", "/api/v1/ncr")
+@contract_case("GET", "/api/v1/ncr/my-actions")
+@contract_case("GET", "/api/v1/ncr/assignees")
+@contract_case("GET", "/api/v1/ncr/{record_id}")
+@contract_case("PATCH", "/api/v1/ncr/{record_id}/stage")
+@contract_case("PATCH", "/api/v1/ncr/{record_id}/severity")
+@contract_case("PUT", "/api/v1/ncr/{record_id}/five-whys")
+@contract_case("POST", "/api/v1/ncr/{record_id}/actions")
+@contract_case("POST", "/api/v1/ncr/actions/{action_id}/complete")
+@contract_case("POST", "/api/v1/ncr/actions/{action_id}/verify")
+@contract_case("POST", "/api/v1/ncr/{record_id}/effectiveness")
+@contract_case("POST", "/api/v1/ncr/{record_id}/close")
+def test_ncr_shape(client, tokens):
+    machines = assert_ok(client.get(
+        "/api/v1/machines?page_size=1&is_active=true",
+        headers=auth(tokens, "qe01"))).json()["data"]
+    parts = assert_ok(client.get(
+        "/api/v1/parts?page_size=1",
+        headers=auth(tokens, "qe01"))).json()["data"]
+    assert machines and parts
+    revision_id = (parts[0].get("revisions") or [{}])[0].get("id")
+    created = client.post("/api/v1/ncr", headers=auth(tokens, "qe01"),
+                          json={
+                              "client_event_id": f"ct-{uuid.uuid4().hex}",
+                              "machine_id": machines[0]["id"],
+                              "part_id": parts[0]["id"],
+                              "part_revision_id": revision_id,
+                              "severity": "MINOR",
+                              "problem_statement": "contract minor NG"})
+    assert created.status_code == 201, created.text
+    ncr = created.json()
+    ncr_keys = {"id", "ncr_number", "client_event_id", "source_type",
+                "inspection_id", "inspection_number", "quarantine_id",
+                "hold_tag_no", "alert_id", "machine_id", "machine_code",
+                "machine_name", "area_id", "area_code", "part_id",
+                "part_number", "part_revision_id", "revision_code",
+                "severity", "requires_full_8d", "status", "is_open",
+                "current_stage", "stage_label", "problem_statement",
+                "containment_summary", "preventive_summary",
+                "team_user_ids", "owner_id", "owner_name", "created_by",
+                "creator_name", "due_date", "is_overdue",
+                "effectiveness_status", "effectiveness_note",
+                "effectiveness_checked_by",
+                "effectiveness_checked_by_name",
+                "effectiveness_checked_at", "effectiveness_due_date",
+                "closed_by", "closed_by_name", "closed_at",
+                "closure_note", "version", "created_at", "updated_at",
+                "ncr_kind", "is_scar", "scar_discipline", "supplier_id",
+                "supplier_code", "supplier_name", "material_batch_id",
+                "internal_lot_code", "supplier_batch_no",
+                "iqc_inspection_id", "defect_category",
+                "supplier_response_due_at", "supplier_response_summary",
+                "supplier_response_received_at",
+                "supplier_response_logged_by",
+                "supplier_response_overdue",
+                "effectiveness_clean_lots_required",
+                "effectiveness_clean_lots_count",
+                "effectiveness_started_at", "reopened_count"}
+    detail_keys = ncr_keys | {"five_whys", "actions", "close_blockers",
+                              "can_close"}
+    assert_keys(ncr, detail_keys | {"duplicate"}, "ncr create")
+    assert_uuid(ncr["id"], "ncr.id")
+    assert ncr["ncr_number"].startswith("NCR-")
+    assert ncr["requires_full_8d"] is False
+
+    listing = assert_ok(client.get(
+        f"/api/v1/ncr?machine_id={machines[0]['id']}",
+        headers=auth(tokens, "admin"))).json()
+    assert_keys(listing, {"data", "total", "page", "page_size",
+                          "summary"}, "ncr list")
+    assert_keys(listing["summary"],
+                {"open_ncrs", "open_major_critical", "open_minor",
+                 "overdue_capas", "avg_closure_days",
+                 "repeat_root_causes"}, "ncr summary")
+
+    detail = assert_ok(client.get(f"/api/v1/ncr/{ncr['id']}",
+                                  headers=auth(tokens, "qe01"))).json()
+    assert_keys(detail, detail_keys, "ncr detail")
+
+    staged = assert_ok(client.patch(
+        f"/api/v1/ncr/{ncr['id']}/stage", headers=auth(tokens, "qe01"),
+        json={"stage": "D2"})).json()
+    assert_keys(staged, detail_keys, "ncr stage")
+
+    escalated = assert_ok(client.patch(
+        f"/api/v1/ncr/{ncr['id']}/severity",
+        headers=auth(tokens, "qe01"),
+        json={"severity": "MAJOR", "reason": "contract"})).json()
+    assert_keys(escalated, detail_keys, "ncr severity")
+    assert escalated["requires_full_8d"] is True
+
+    whys = assert_ok(client.put(
+        f"/api/v1/ncr/{ncr['id']}/five-whys",
+        headers=auth(tokens, "qe01"), json={"five_whys": [
+            {"level": i, "answer": f"cause {i}"}
+            for i in (1, 2, 3)]})).json()
+    assert_keys(whys, detail_keys, "ncr five-whys")
+    assert len(whys["five_whys"]) == 3
+
+    inspector_id = tokens["inspector01"]["user"]["id"]
+    action = client.post(f"/api/v1/ncr/{ncr['id']}/actions",
+                         headers=auth(tokens, "qe01"), json={
+                             "action_type": "CORRECTIVE",
+                             "description": "contract corrective",
+                             "owner_id": inspector_id})
+    assert action.status_code == 201, action.text
+    action = action.json()
+    action_keys = {"id", "ncr_id", "ncr_number", "action_type",
+                   "description", "owner_id", "owner_name", "due_date",
+                   "status", "is_overdue", "completion_note",
+                   "evidence_photo_key", "evidence_content_type",
+                   "evidence_sha256", "evidence_size_bytes",
+                   "completed_by", "completed_at", "verified_by",
+                   "verified_by_name", "verified_at",
+                   "verification_note", "version", "created_at",
+                   "updated_at"}
+    assert_keys(action, action_keys, "capa action create")
+
+    assignees = assert_ok(client.get(
+        "/api/v1/ncr/assignees", headers=auth(tokens, "qe01"))).json()
+    assert_keys(assignees, {"data", "total"}, "ncr assignees")
+    assert assignees["total"] >= 4
+    assert_keys(assignees["data"][0],
+                {"id", "full_name", "username", "roles"},
+                "ncr assignee")
+
+    mine = assert_ok(client.get(
+        "/api/v1/ncr/my-actions",
+        headers=auth(tokens, "inspector01"))).json()
+    assert_keys(mine, {"data", "total"}, "ncr my-actions")
+    assert any(a["id"] == action["id"] for a in mine["data"])
+
+    done = assert_ok(client.post(
+        f"/api/v1/ncr/actions/{action['id']}/complete",
+        headers=auth(tokens, "inspector01"),
+        json={"completion_note": "done"})).json()
+    assert_keys(done, action_keys | {"duplicate"}, "capa complete")
+
+    verified = assert_ok(client.post(
+        f"/api/v1/ncr/actions/{action['id']}/verify",
+        headers=auth(tokens, "qm01"),
+        json={"outcome": "VERIFIED"})).json()
+    assert_keys(verified, action_keys, "capa verify")
+
+    eff = assert_ok(client.post(
+        f"/api/v1/ncr/{ncr['id']}/effectiveness",
+        headers=auth(tokens, "qm01"),
+        json={"result": "PASS", "note": "contract pass"})).json()
+    assert_keys(eff, detail_keys, "ncr effectiveness")
+
+    # Walk the remaining 8D stages (D2 -> D8) with gates satisfied.
+    for target, extra in (("D3", {}),
+                          ("D4", {"containment_summary": "held"}),
+                          ("D5", {}), ("D6", {}), ("D7", {}),
+                          ("D8", {"preventive_summary": "CP updated"})):
+        staged = assert_ok(client.patch(
+            f"/api/v1/ncr/{ncr['id']}/stage",
+            headers=auth(tokens, "qe01"),
+            json={"stage": target, **extra})).json()
+    assert staged["current_stage"] == "D8"
+    assert staged["can_close"] is True
+
+    closed = assert_ok(client.post(
+        f"/api/v1/ncr/{ncr['id']}/close", headers=auth(tokens, "qm01"),
+        json={"closure_note": "contract closed"})).json()
+    assert_keys(closed, detail_keys, "ncr close")
+    assert closed["status"] == "CLOSED"
+
+
+# ============================================================ Phase 4 patrol + changeover
+@contract_case("GET", "/api/v1/patrol/board")
+@contract_case("GET", "/api/v1/patrol/my-due")
+@contract_case("GET", "/api/v1/patrol/config")
+@contract_case("PUT", "/api/v1/patrol/config")
+@contract_case("PUT", "/api/v1/patrol/machines/{machine_id}/running-status")
+@contract_case("POST", "/api/v1/patrol/{slot_id}/start")
+@contract_case("POST", "/api/v1/patrol/{slot_id}/skip")
+def test_patrol_shape(client, tokens):
+    from tests.conftest import PNG_1PX  # noqa: F401  (parity import)
+    machines = assert_ok(client.get(
+        "/api/v1/machines?page_size=1&is_active=true",
+        headers=auth(tokens, "qe01"))).json()["data"]
+    parts = assert_ok(client.get(
+        "/api/v1/parts?page_size=1",
+        headers=auth(tokens, "qe01"))).json()["data"]
+    assert machines and parts
+    revision_id = (parts[0].get("revisions") or [{}])[0].get("id")
+
+    config = assert_ok(client.get(
+        "/api/v1/patrol/config",
+        headers=auth(tokens, "inspector01"))).json()
+    assert_keys(config, {"version", "is_demo", "interval_minutes",
+                         "grace_minutes", "reminder_before_minutes",
+                         "shifts", "enabled_area_ids",
+                         "excluded_machine_ids", "note", "disclaimer"},
+                "patrol config")
+    updated = assert_ok(client.put(
+        "/api/v1/patrol/config", headers=auth(tokens, "qm01"),
+        json={"interval_minutes": config["interval_minutes"],
+              "grace_minutes": config["grace_minutes"],
+              "reminder_before_minutes":
+                  config["reminder_before_minutes"]})).json()
+    assert_keys(updated, set(config.keys()), "PUT patrol config")
+
+    running = assert_ok(client.put(
+        f"/api/v1/patrol/machines/{machines[0]['id']}/running-status",
+        headers=auth(tokens, "inspector01"),
+        json={"status": "RUNNING"})).json()
+    assert_keys(running, {"machine_id", "machine_code", "status",
+                          "running_since", "version"},
+                "running status")
+    assert running["status"] == "RUNNING"
+
+    board = assert_ok(client.get(
+        "/api/v1/patrol/board",
+        headers=auth(tokens, "admin"))).json()
+    assert_keys(board, {"config", "active_shift", "columns",
+                        "machines", "summary", "due_count",
+                        "missed_count", "compliance_rate",
+                        "disclaimer", "generated_at"}, "patrol board")
+    row = next(m for m in board["machines"]
+               if m["machine_id"] == machines[0]["id"])
+    assert row["running_status"] == "RUNNING"
+    slot_keys = {"id", "machine_id", "machine_code", "machine_name",
+                 "area_id", "area_code", "shift_name", "window_start",
+                 "window_end", "grace_end", "window_label_ist",
+                 "status", "inspection_id", "started_by", "started_at",
+                 "completed_at", "skip_reason", "skipped_by",
+                 "running_status", "version", "created_at",
+                 "updated_at"}
+    due = [s for s in row["slots"] if s["status"] == "DUE"]
+    assert due, row
+    assert_keys(due[0], slot_keys, "patrol slot")
+
+    mine = assert_ok(client.get(
+        "/api/v1/patrol/my-due",
+        headers=auth(tokens, "inspector01"))).json()
+    assert_keys(mine, {"items", "due_count", "missed_count",
+                       "upcoming_count", "active_shift", "config",
+                       "disclaimer"}, "patrol my-due")
+    assert mine["due_count"] >= 1
+
+    started = client.post(
+        f"/api/v1/patrol/{due[0]['id']}/start",
+        headers=auth(tokens, "inspector01"),
+        json={"part_revision_id": revision_id})
+    assert started.status_code in (200, 201), started.text
+    started = started.json()
+    assert_keys(started, slot_keys | {"duplicate"}, "patrol start")
+    assert started["status"] == "IN_PROGRESS"
+    assert_uuid(started["inspection_id"], "patrol.inspection_id")
+
+    upcoming = [s for s in row["slots"] if s["status"] == "UPCOMING"]
+    if upcoming:
+        skipped = assert_ok(client.post(
+            f"/api/v1/patrol/{upcoming[0]['id']}/skip",
+            headers=auth(tokens, "qe01"),
+            json={"reason": "contract skip"})).json()
+        assert_keys(skipped, slot_keys, "patrol skip")
+        assert skipped["status"] == "SKIPPED"
+    else:
+        # No upcoming window left in this shift: skipping the
+        # in-progress slot is a contract-shaped 409.
+        denied = client.post(
+            f"/api/v1/patrol/{due[0]['id']}/skip",
+            headers=auth(tokens, "qe01"),
+            json={"reason": "contract skip"})
+        assert denied.status_code == 409, denied.text
+
+
+@contract_case("POST", "/api/v1/changeovers")
+@contract_case("GET", "/api/v1/changeovers")
+@contract_case("GET", "/api/v1/changeovers/{record_id}")
+@contract_case("POST", "/api/v1/changeovers/{record_id}/verify-barcode")
+@contract_case("PATCH", "/api/v1/changeovers/{record_id}/checks")
+@contract_case("POST", "/api/v1/changeovers/{record_id}/photos")
+@contract_case("POST", "/api/v1/changeovers/{record_id}/clear")
+@contract_case("POST", "/api/v1/changeovers/{record_id}/block")
+@contract_case("POST", "/api/v1/changeovers/{record_id}/unblock")
+@contract_case("POST", "/api/v1/changeovers/{record_id}/cancel")
+def test_changeover_shape(client, tokens):
+    from tests.conftest import PNG_1PX
+    machines = assert_ok(client.get(
+        "/api/v1/machines?page_size=2&is_active=true",
+        headers=auth(tokens, "qe01"))).json()["data"]
+    parts = assert_ok(client.get(
+        "/api/v1/parts?page_size=5",
+        headers=auth(tokens, "qe01"))).json()["data"]
+    usable = [p for p in parts if p.get("revisions")]
+    assert machines and len(usable) >= 2
+    from_part, to_part = usable[0], usable[1]
+    created = client.post("/api/v1/changeovers",
+                          headers=auth(tokens, "inspector01"), json={
+                              "client_event_id":
+                                  f"ct-{uuid.uuid4().hex}",
+                              "machine_id": machines[0]["id"],
+                              "from_part_id": from_part["id"],
+                              "from_part_rev_id":
+                                  from_part["revisions"][0]["id"],
+                              "to_part_id": to_part["id"],
+                              "to_part_rev_id":
+                                  to_part["revisions"][0]["id"]})
+    assert created.status_code == 201, created.text
+    record = created.json()
+    record_keys = {"id", "clearance_number", "machine_id",
+                   "machine_code", "machine_name", "area_id",
+                   "area_code", "from_part_id", "from_part_number",
+                   "from_revision_code", "to_part_id",
+                   "to_part_number", "to_part_rev_id",
+                   "to_revision_code", "change_event_id",
+                   "fpa_requirement_id", "linked_fpa_id", "status",
+                   "is_open", "checks", "check_labels",
+                   "missing_checks", "checks_remarks",
+                   "scanned_new_barcode", "barcode_match_ok",
+                   "requested_by", "verified_by", "verified_at",
+                   "block_reason", "clear_blockers", "can_clear",
+                   "photos", "version", "created_at", "updated_at"}
+    assert_keys(record, record_keys | {"duplicate"},
+                "changeover create")
+    assert record["clearance_number"].startswith("CO-")
+
+    listing = assert_ok(client.get(
+        "/api/v1/changeovers", headers=auth(tokens, "admin"))).json()
+    assert_keys(listing, {"data", "total", "page", "page_size",
+                          "summary"}, "changeover list")
+    assert_keys(listing["summary"], {"open", "blocked"},
+                "changeover summary")
+
+    detail = assert_ok(client.get(
+        f"/api/v1/changeovers/{record['id']}",
+        headers=auth(tokens, "qe01"))).json()
+    assert_keys(detail, record_keys, "changeover detail")
+
+    barcode = (f"{to_part['part_number']}|"
+               f"{to_part['revisions'][0]['revision_code']}")
+    verified = assert_ok(client.post(
+        f"/api/v1/changeovers/{record['id']}/verify-barcode",
+        headers=auth(tokens, "inspector01"),
+        json={"barcode": barcode})).json()
+    assert_keys(verified, record_keys, "changeover verify-barcode")
+    assert verified["barcode_match_ok"] is True
+
+    checked = assert_ok(client.patch(
+        f"/api/v1/changeovers/{record['id']}/checks",
+        headers=auth(tokens, "inspector01"), json={
+            "old_stock_removed": True, "bins_labels_purged": True,
+            "mould_tool_verified": True, "material_verified": True,
+            "poka_yoke_checked": True})).json()
+    assert_keys(checked, record_keys, "changeover checks")
+    assert checked["status"] == "SETUP_VERIFIED"
+
+    for kind in ("EMPTY_LINE", "NEW_LABEL"):
+        photo = client.post(
+            f"/api/v1/changeovers/{record['id']}/photos",
+            headers=auth(tokens, "inspector01"),
+            data={"photo_kind": kind},
+            files={"file": (f"{kind.lower()}.png",
+                            io.BytesIO(PNG_1PX), "image/png")})
+        assert photo.status_code == 201, photo.text
+        assert_keys(photo.json(), record_keys, "changeover photo")
+
+    cleared = assert_ok(client.post(
+        f"/api/v1/changeovers/{record['id']}/clear",
+        headers=auth(tokens, "qe01"), json={})).json()
+    assert_keys(cleared, record_keys, "changeover clear")
+    assert cleared["status"] == "CLEARED"
+    assert cleared["fpa_requirement_id"]
+
+    # Block / unblock / cancel shapes on a second clearance.
+    second = client.post("/api/v1/changeovers",
+                         headers=auth(tokens, "inspector01"), json={
+                             "client_event_id":
+                                 f"ct-{uuid.uuid4().hex}",
+                             "machine_id": machines[-1]["id"],
+                             "from_part_id": from_part["id"],
+                             "from_part_rev_id":
+                                 from_part["revisions"][0]["id"],
+                             "to_part_id": to_part["id"],
+                             "to_part_rev_id":
+                                 to_part["revisions"][0]["id"]})
+    assert second.status_code == 201, second.text
+    second = second.json()
+    blocked = assert_ok(client.post(
+        f"/api/v1/changeovers/{second['id']}/block",
+        headers=auth(tokens, "qe01"),
+        json={"reason": "contract block"})).json()
+    assert_keys(blocked, record_keys, "changeover block")
+    assert blocked["status"] == "BLOCKED"
+    unblocked = assert_ok(client.post(
+        f"/api/v1/changeovers/{second['id']}/unblock",
+        headers=auth(tokens, "qm01"), json={})).json()
+    assert_keys(unblocked, record_keys, "changeover unblock")
+    cancelled = assert_ok(client.post(
+        f"/api/v1/changeovers/{second['id']}/cancel",
+        headers=auth(tokens, "inspector01"),
+        json={"reason": "contract cancel"})).json()
+    assert_keys(cancelled, record_keys, "changeover cancel")
+    assert cancelled["status"] == "CANCELLED"
+
+
+# ============================================================ SQM Phase 1
+@contract_case("GET", "/api/v1/sqm/suppliers")
+@contract_case("POST", "/api/v1/sqm/suppliers")
+@contract_case("GET", "/api/v1/sqm/suppliers/{supplier_id}")
+@contract_case("PATCH", "/api/v1/sqm/suppliers/{supplier_id}")
+@contract_case("DELETE", "/api/v1/sqm/suppliers/{supplier_id}")
+@contract_case("POST", "/api/v1/sqm/suppliers/{supplier_id}/status")
+@contract_case("GET", "/api/v1/sqm/suppliers/{supplier_id}/materials")
+@contract_case("POST", "/api/v1/sqm/suppliers/{supplier_id}/materials")
+@contract_case("DELETE",
+               "/api/v1/sqm/suppliers/{supplier_id}/materials/{material_id}")
+@contract_case("GET", "/api/v1/sqm/materials/{part_id}/suppliers")
+@contract_case("POST", "/api/v1/sqm/grn")
+@contract_case("GET", "/api/v1/sqm/grn")
+@contract_case("GET", "/api/v1/sqm/grn/{grn_id}")
+@contract_case("POST", "/api/v1/sqm/grn/{grn_id}/coa")
+@contract_case("GET", "/api/v1/sqm/grn/{grn_id}/coa")
+@contract_case("GET", "/api/v1/sqm/batches")
+@contract_case("GET", "/api/v1/sqm/batches/{batch_id}")
+@contract_case("GET", "/api/v1/sqm/batches/{batch_id}/label-pdf")
+def test_sqm_shape(client, tokens):
+    from tests.conftest import PNG_1PX, login
+    store = login(client, "store01")
+    store_h = {"Authorization": f"Bearer {store['access_token']}"}
+    supplier_keys = {
+        "id", "supplier_code", "legal_name", "contact_person", "email",
+        "phone", "address", "gst_or_tax_id", "approval_status",
+        "quality_tier", "cached_score", "score_label",
+        "external_portal_enabled", "approved_by", "approved_at",
+        "status_remarks", "materials_count", "open_lots", "last_grn_at",
+        "version", "deleted_at", "created_at", "updated_at"}
+    supplier = assert_ok(client.post(
+        "/api/v1/sqm/suppliers", headers=auth(tokens, "qe01"),
+        json={"legal_name": "Contract Vendor"}), 201).json()
+    assert_keys(supplier, supplier_keys, "supplier create")
+    assert supplier["approval_status"] == "PROBATION"
+    assert supplier["cached_score"] is None
+
+    listed = assert_ok(client.get(
+        "/api/v1/sqm/suppliers", headers=auth(tokens, "admin"))).json()
+    assert_keys(listed, {"data", "total", "page", "page_size"},
+                "supplier list")
+    assert any(s["id"] == supplier["id"] for s in listed["data"])
+
+    patched = assert_ok(client.patch(
+        f"/api/v1/sqm/suppliers/{supplier['id']}",
+        headers=auth(tokens, "qe01"),
+        json={"version": supplier["version"],
+              "phone": "+91-9000000001"})).json()
+    assert_keys(patched, supplier_keys, "supplier patch")
+
+    approved = assert_ok(client.post(
+        f"/api/v1/sqm/suppliers/{supplier['id']}/status",
+        headers=auth(tokens, "qm01"),
+        json={"approval_status": "APPROVED",
+              "remarks": "contract approval",
+              "version": patched["version"]})).json()
+    assert_keys(approved, supplier_keys, "supplier status")
+    assert approved["approval_status"] == "APPROVED"
+
+    parts = assert_ok(client.get(
+        "/api/v1/parts?page_size=1",
+        headers=auth(tokens, "qe01"))).json()["data"]
+    assert parts
+    material_keys = {
+        "id", "supplier_id", "supplier_code", "supplier_name",
+        "supplier_status", "part_id", "part_number", "part_name",
+        "part_revision_id", "revision_code", "material_category",
+        "supplier_part_code", "inspection_mode", "iqc_template_id",
+        "is_primary", "approval_status", "valid_until", "expired",
+        "version", "created_at", "updated_at"}
+    material = assert_ok(client.post(
+        f"/api/v1/sqm/suppliers/{supplier['id']}/materials",
+        headers=auth(tokens, "qe01"),
+        json={"part_id": parts[0]["id"],
+              "material_category": "RAW_MATERIAL",
+              "approval_status": "APPROVED"}), 201).json()
+    assert_keys(material, material_keys, "ASL create")
+
+    materials = assert_ok(client.get(
+        f"/api/v1/sqm/suppliers/{supplier['id']}/materials",
+        headers=auth(tokens, "inspector01"))).json()
+    assert_keys(materials, {"data", "total"}, "ASL list")
+    assert materials["total"] == 1
+
+    lookup = assert_ok(client.get(
+        f"/api/v1/sqm/materials/{parts[0]['id']}/suppliers",
+        headers=store_h)).json()
+    assert_keys(lookup, {"data", "total"}, "part suppliers lookup")
+    assert lookup["data"][0]["supplier_id"] == supplier["id"]
+
+    detail = assert_ok(client.get(
+        f"/api/v1/sqm/suppliers/{supplier['id']}",
+        headers=auth(tokens, "qe01"))).json()
+    assert_keys(detail, supplier_keys | {
+        "materials", "recent_lots", "scorecard", "scorecard_label",
+        "open_scars"}, "supplier detail")
+    # SQM-3: QE holds sqm:reports, so detail carries the real scorecard.
+    # This supplier has zero decided lots yet — honest No Data, never fake.
+    assert detail["scorecard"]["supplier_id"] == supplier["id"]
+    assert detail["scorecard"]["decided_lots"] == 0
+    assert detail["scorecard"]["composite_score"] is None
+    assert detail["scorecard"]["score_label"] == "No Data"
+    assert detail["scorecard"]["tier"] == "UNRATED"
+    assert detail["scorecard_label"] == "No Data"
+    assert detail["open_scars"] == 0
+
+    grn = assert_ok(client.post(
+        "/api/v1/sqm/grn", headers=store_h, json={
+            "client_event_id": f"ct-{uuid.uuid4().hex}",
+            "supplier_id": supplier["id"],
+            "lines": [{"part_id": parts[0]["id"],
+                       "material_category": "RAW_MATERIAL",
+                       "supplier_batch_no": "CT-BATCH-1",
+                       "qty_received": 10, "unit": "KG"}]}), 201).json()
+    grn_keys = {
+        "id", "grn_number", "client_event_id", "supplier_id",
+        "supplier_code", "supplier_name", "received_by", "received_at",
+        "invoice_no", "po_no", "status", "remarks", "waiver_reason",
+        "waiver_by", "waiver_at", "coa", "version", "created_at",
+        "updated_at", "batches", "duplicate"}
+    assert_keys(grn, grn_keys, "GRN create")
+    batch = grn["batches"][0]
+    batch_keys = {
+        "id", "internal_lot_code", "grn_id", "grn_number",
+        "supplier_id", "supplier_code", "supplier_name",
+        "supplier_material_id", "part_id", "part_number", "part_name",
+        "part_revision_id", "revision_code", "material_category",
+        "supplier_batch_no", "qty_received", "qty_available",
+        "qty_quarantined", "qty_consumed", "qty_returned", "unit",
+        "mfg_date", "expiry_date", "storage_bin", "iqc_status",
+        "inspection_mode", "expired", "coa_present",
+        "received_by", "version", "created_at", "updated_at"}
+    assert_keys(batch, batch_keys, "GRN batch")
+    assert batch["iqc_status"] == "PENDING_IQC"
+
+    grns = assert_ok(client.get(
+        "/api/v1/sqm/grn", headers=auth(tokens, "inspector01"))).json()
+    assert_keys(grns, {"data", "total", "page", "page_size"}, "GRN list")
+    one = assert_ok(client.get(
+        f"/api/v1/sqm/grn/{grn['id']}",
+        headers=auth(tokens, "qe01"))).json()
+    assert_keys(one, grn_keys - {"duplicate"}, "GRN detail")
+
+    coa = assert_ok(client.post(
+        f"/api/v1/sqm/grn/{grn['id']}/coa", headers=store_h,
+        files={"file": ("coa.png", PNG_1PX, "image/png")})).json()
+    assert coa["coa"]["content_type"] == "image/png"
+    download = assert_ok(client.get(
+        f"/api/v1/sqm/grn/{grn['id']}/coa",
+        headers=auth(tokens, "inspector01")))
+    assert download.content == PNG_1PX
+
+    batches = assert_ok(client.get(
+        "/api/v1/sqm/batches", headers=store_h)).json()
+    assert_keys(batches, {"data", "total", "page", "page_size"},
+                "batch list")
+    single = assert_ok(client.get(
+        f"/api/v1/sqm/batches/{batch['id']}",
+        headers=auth(tokens, "admin"))).json()
+    assert_keys(single, batch_keys, "batch detail")
+
+    label = assert_ok(client.get(
+        f"/api/v1/sqm/batches/{batch['id']}/label-pdf",
+        headers=store_h))
+    assert label.content.startswith(b"%PDF")
+    assert batch["internal_lot_code"].encode() in label.content
+
+    suspended = assert_ok(client.delete(
+        f"/api/v1/sqm/suppliers/{supplier['id']}/materials/"
+        f"{material['id']}", headers=auth(tokens, "qe01"))).json()
+    assert_keys(suspended, material_keys, "ASL suspend")
+    assert suspended["approval_status"] == "SUSPENDED"
+
+    deleted = assert_ok(client.delete(
+        f"/api/v1/sqm/suppliers/{supplier['id']}",
+        headers=auth(tokens, "qe01"))).json()
+    assert_keys(deleted, supplier_keys, "supplier soft delete")
+    assert deleted["deleted_at"] is not None
+
+
+# ============================================================ SQM Phase 2
+@contract_case("POST", "/api/v1/sqm/iqc")
+@contract_case("GET", "/api/v1/sqm/iqc")
+@contract_case("GET", "/api/v1/sqm/iqc/{iqc_id}")
+@contract_case("PUT", "/api/v1/sqm/iqc/{iqc_id}/results")
+@contract_case("POST", "/api/v1/sqm/iqc/{iqc_id}/photos")
+@contract_case("GET", "/api/v1/sqm/iqc/{iqc_id}/photos/{photo_id}")
+@contract_case("POST", "/api/v1/sqm/iqc/{iqc_id}/submit")
+@contract_case("POST", "/api/v1/sqm/batches/{batch_id}/release")
+def test_sqm_iqc_shape(client, tokens):
+    from tests.conftest import PNG_1PX, login
+    store = login(client, "store01")
+    store_h = {"Authorization": f"Bearer {store['access_token']}"}
+    supplier = assert_ok(client.post(
+        "/api/v1/sqm/suppliers", headers=auth(tokens, "qe01"),
+        json={"legal_name": "Contract IQC Vendor"}), 201).json()
+    assert_ok(client.post(
+        f"/api/v1/sqm/suppliers/{supplier['id']}/status",
+        headers=auth(tokens, "qm01"),
+        json={"approval_status": "APPROVED", "remarks": "ok",
+              "version": supplier["version"]}))
+    part = assert_ok(client.post(
+        "/api/v1/parts", headers=auth(tokens, "admin"),
+        json={"part_number": f"CT-IQC-{uuid.uuid4().hex[:8]}",
+              "name": "Contract IQC part"}), 201).json()
+    assert_ok(client.post(
+        f"/api/v1/sqm/suppliers/{supplier['id']}/materials",
+        headers=auth(tokens, "qe01"),
+        json={"part_id": part["id"],
+              "material_category": "RAW_MATERIAL",
+              "inspection_mode": "NORMAL",
+              "approval_status": "APPROVED"}), 201)
+    grn = assert_ok(client.post(
+        "/api/v1/sqm/grn", headers=store_h, json={
+            "client_event_id": f"ct-{uuid.uuid4().hex}",
+            "supplier_id": supplier["id"],
+            "lines": [{"part_id": part["id"],
+                       "material_category": "RAW_MATERIAL",
+                       "supplier_batch_no": "CT-IQC-BATCH",
+                       "qty_received": 50, "unit": "KG"}]}), 201).json()
+    batch = grn["batches"][0]
+    iqc_keys = {
+        "id", "iqc_number", "client_event_id", "batch_id",
+        "internal_lot_code", "supplier_batch_no", "grn_id",
+        "grn_number", "coa_present", "supplier_id", "supplier_code",
+        "supplier_name", "part_id", "part_number", "part_name",
+        "inspector_id", "inspector_name", "received_by",
+        "inspection_mode", "sample_qty", "inspected_qty",
+        "rejected_qty", "unit", "verdict", "decision_reasons",
+        "decided_by", "decided_at", "quarantine_id", "scar_id",
+        "draft_scar_prompt", "remarks", "batch_iqc_status",
+        "version", "created_at", "updated_at", "results", "photos",
+        "batch"}
+    iqc = assert_ok(client.post(
+        "/api/v1/sqm/iqc", headers=auth(tokens, "inspector01"),
+        json={"batch_id": batch["id"], "sample_qty": 5}), 201).json()
+    assert_keys(iqc, iqc_keys | {"duplicate"}, "IQC create")
+    assert iqc["verdict"] == "DRAFT"
+    assert iqc["iqc_number"].startswith("IQC-")
+
+    listed = assert_ok(client.get(
+        "/api/v1/sqm/iqc?verdict=DRAFT&page_size=200",
+        headers=auth(tokens, "admin"))).json()
+    assert_keys(listed, {"data", "total", "page", "page_size"},
+                "IQC list")
+    assert any(i["id"] == iqc["id"] for i in listed["data"])
+    assert_keys(listed["data"][0],
+                iqc_keys - {"results", "photos", "batch"}, "IQC row")
+
+    updated = assert_ok(client.put(
+        f"/api/v1/sqm/iqc/{iqc['id']}/results",
+        headers=auth(tokens, "inspector01"),
+        json={"results": [{"check_label": "Visual",
+                           "is_mandatory": True, "verdict": "OK"}],
+              "sample_qty": 5, "inspected_qty": 5,
+              "rejected_qty": 0})).json()
+    assert_keys(updated, iqc_keys, "IQC results")
+    assert_keys(updated["results"][0], {
+        "id", "check_label", "is_mandatory", "spec_min", "spec_max",
+        "unit", "measured_value", "verdict", "remark", "sort_order"},
+        "IQC result row")
+
+    photo = assert_ok(client.post(
+        f"/api/v1/sqm/iqc/{iqc['id']}/photos",
+        headers=auth(tokens, "inspector01"),
+        data={"kind": "PACKAGING"},
+        files={"file": ("pack.png", PNG_1PX, "image/png")}), 201).json()
+    assert_keys(photo, {"id", "kind", "file_name", "content_type",
+                        "size_bytes", "sha256", "uploaded_by",
+                        "created_at"}, "IQC photo")
+    download = assert_ok(client.get(
+        f"/api/v1/sqm/iqc/{iqc['id']}/photos/{photo['id']}",
+        headers=auth(tokens, "qe01")))
+    assert download.content == PNG_1PX
+
+    submitted = assert_ok(client.post(
+        f"/api/v1/sqm/iqc/{iqc['id']}/submit",
+        headers=auth(tokens, "inspector01"), json={})).json()
+    assert_keys(submitted, iqc_keys | {"duplicate"}, "IQC submit")
+    assert submitted["verdict"] == "ACCEPTED"
+    assert submitted["decided_at"] is not None
+
+    detail = assert_ok(client.get(
+        f"/api/v1/sqm/iqc/{iqc['id']}",
+        headers=auth(tokens, "admin"))).json()
+    assert_keys(detail, iqc_keys, "IQC detail")
+
+    released = assert_ok(client.post(
+        f"/api/v1/sqm/batches/{batch['id']}/release",
+        headers=auth(tokens, "qe01"), json={})).json()
+    assert released["iqc_status"] == "RELEASED"
+    assert released["qty_available"] == 50
+    assert released["qty_quarantined"] == 0
+
+
+# ============================================================ SQM Phase 3
+@contract_case("GET", "/api/v1/sqm/suppliers/reports")
+@contract_case("GET", "/api/v1/sqm/scorecard-config")
+@contract_case("POST", "/api/v1/sqm/scorecard-config")
+@contract_case("GET", "/api/v1/sqm/suppliers/{supplier_id}/scorecard")
+@contract_case("POST",
+               "/api/v1/sqm/suppliers/{supplier_id}/scorecard/recompute")
+@contract_case("GET", "/api/v1/sqm/suppliers/{supplier_id}/report-pdf")
+@contract_case("POST", "/api/v1/sqm/scars")
+@contract_case("GET", "/api/v1/sqm/scars")
+@contract_case("POST", "/api/v1/sqm/scars/overdue-sweep")
+@contract_case("GET", "/api/v1/sqm/scars/{scar_id}")
+@contract_case("POST", "/api/v1/sqm/scars/{scar_id}/supplier-response")
+@contract_case("POST",
+               "/api/v1/sqm/scars/{scar_id}/effectiveness/monitoring")
+@contract_case("POST", "/api/v1/sqm/scars/{scar_id}/close")
+@contract_case("GET", "/api/v1/sqm/scars/{scar_id}/pdf")
+@contract_case("GET", "/api/v1/sqm/reports")
+@contract_case("GET", "/api/v1/sqm/reports/{code}")
+@contract_case("GET", "/api/v1/sqm/reports/{code}/export")
+@contract_case("GET", "/api/v1/sqm/traceability")
+@contract_case("GET", "/api/v1/sqm/dashboard-summary")
+def test_sqm_phase3_shape(client, tokens):
+    from tests.conftest import login
+    store = login(client, "store01")
+    store_h = {"Authorization": f"Bearer {store['access_token']}"}
+    supplier = assert_ok(client.post(
+        "/api/v1/sqm/suppliers", headers=auth(tokens, "qe01"),
+        json={"legal_name": "Contract SCAR Vendor"}), 201).json()
+    assert_ok(client.post(
+        f"/api/v1/sqm/suppliers/{supplier['id']}/status",
+        headers=auth(tokens, "qm01"),
+        json={"approval_status": "APPROVED", "remarks": "ok",
+              "version": supplier["version"]}))
+    part = assert_ok(client.post(
+        "/api/v1/parts", headers=auth(tokens, "admin"),
+        json={"part_number": f"CT-SCAR-{uuid.uuid4().hex[:8]}",
+              "name": "Contract SCAR part"}), 201).json()
+    assert_ok(client.post(
+        f"/api/v1/sqm/suppliers/{supplier['id']}/materials",
+        headers=auth(tokens, "qe01"),
+        json={"part_id": part["id"],
+              "material_category": "RAW_MATERIAL",
+              "inspection_mode": "NORMAL",
+              "approval_status": "APPROVED"}), 201)
+
+    def lot_and_iqc(batch_no, verdict_ok):
+        grn = assert_ok(client.post(
+            "/api/v1/sqm/grn", headers=store_h, json={
+                "client_event_id": f"ct-{uuid.uuid4().hex}",
+                "supplier_id": supplier["id"],
+                "lines": [{"part_id": part["id"],
+                           "material_category": "RAW_MATERIAL",
+                           "supplier_batch_no": batch_no,
+                           "qty_received": 100, "unit": "NOS"}]}),
+            201).json()
+        batch = grn["batches"][0]
+        iqc = assert_ok(client.post(
+            "/api/v1/sqm/iqc", headers=auth(tokens, "inspector01"),
+            json={"batch_id": batch["id"], "sample_qty": 10}),
+            201).json()
+        assert_ok(client.put(
+            f"/api/v1/sqm/iqc/{iqc['id']}/results",
+            headers=auth(tokens, "inspector01"), json={
+                "results": [{"check_label": "Width",
+                             "is_mandatory": True,
+                             "verdict": "OK" if verdict_ok else "NG"}],
+                "sample_qty": 10, "inspected_qty": 10,
+                "rejected_qty": 0 if verdict_ok else 2}))
+        submitted = assert_ok(client.post(
+            f"/api/v1/sqm/iqc/{iqc['id']}/submit",
+            headers=auth(tokens, "inspector01"), json={})).json()
+        return batch, submitted
+
+    batch, rejected = lot_and_iqc("CT-SCAR-BAD", False)
+    assert rejected["verdict"] == "REJECTED"
+    assert rejected["draft_scar_prompt"] is True
+
+    scar = assert_ok(client.post(
+        "/api/v1/sqm/scars", headers=auth(tokens, "qe01"), json={
+            "iqc_id": rejected["id"],
+            "client_event_id": f"ct-scar-{uuid.uuid4().hex}"}),
+        201).json()
+    assert scar["ncr_kind"] == "SUPPLIER_SCAR"
+    assert scar["ncr_number"].startswith("SCAR-")
+    assert scar["machine_id"] is None
+    assert scar["supplier_id"] == supplier["id"]
+    assert scar["effectiveness_clean_lots_required"] == 3
+
+    listed = assert_ok(client.get(
+        "/api/v1/sqm/scars", headers=auth(tokens, "admin"))).json()
+    assert_keys(listed, {"data", "total", "page", "page_size",
+                         "summary"}, "SCAR list")
+    assert any(r["id"] == scar["id"] for r in listed["data"])
+    detail = assert_ok(client.get(
+        f"/api/v1/sqm/scars/{scar['id']}",
+        headers=auth(tokens, "qe01"))).json()
+    assert detail["close_blockers"]
+
+    sweep = assert_ok(client.post(
+        "/api/v1/sqm/scars/overdue-sweep",
+        headers=auth(tokens, "qe01"), json={})).json()
+    assert_keys(sweep, {"overdue_scars", "enqueued", "dispatched"},
+                "overdue sweep")
+
+    responded = assert_ok(client.post(
+        f"/api/v1/sqm/scars/{scar['id']}/supplier-response",
+        headers=auth(tokens, "qe01"), json={
+            "supplier_response_summary":
+                "Supplier: die wear; die replaced."})).json()
+    assert responded["supplier_response_received_at"] is not None
+
+    # Verified correction (owner QE, verifier QM: four-eyes), then
+    # monitoring starts; 3 clean lots verify effectiveness.
+    action = assert_ok(client.post(
+        f"/api/v1/ncr/{scar['id']}/actions",
+        headers=auth(tokens, "qe01"), json={
+            "action_type": "CORRECTION",
+            "description": "Replace worn die"}), 201).json()
+    assert_ok(client.post(
+        f"/api/v1/ncr/actions/{action['id']}/complete",
+        headers=auth(tokens, "qe01"),
+        json={"completion_note": "done"}))
+    assert_ok(client.post(
+        f"/api/v1/ncr/actions/{action['id']}/verify",
+        headers=auth(tokens, "qm01"), json={"outcome": "VERIFIED"}))
+    monitoring = assert_ok(client.post(
+        f"/api/v1/sqm/scars/{scar['id']}/effectiveness/monitoring",
+        headers=auth(tokens, "qe01"), json={})).json()
+    assert monitoring["effectiveness_status"] == "MONITORING"
+    for i in range(3):
+        lot_and_iqc(f"CT-SCAR-CLEAN-{i}", True)
+    detail = assert_ok(client.get(
+        f"/api/v1/sqm/scars/{scar['id']}",
+        headers=auth(tokens, "qm01"))).json()
+    assert detail["effectiveness_clean_lots_count"] == 3
+    assert detail["effectiveness_status"] == "PASS"
+    closed = assert_ok(client.post(
+        f"/api/v1/sqm/scars/{scar['id']}/close",
+        headers=auth(tokens, "qm01"),
+        json={"closure_note": "effective"})).json()
+    assert closed["status"] == "CLOSED"
+
+    pdf = assert_ok(client.get(
+        f"/api/v1/sqm/scars/{scar['id']}/pdf",
+        headers=auth(tokens, "qe01")))
+    assert pdf.content.startswith(b"%PDF")
+
+    card = assert_ok(client.get(
+        f"/api/v1/sqm/suppliers/{supplier['id']}/scorecard",
+        headers=auth(tokens, "qe01"))).json()
+    assert card["decided_lots"] == 4
+    assert card["composite_score"] is None  # below min 5: No Data
+    assert card["score_label"] == "No Data"
+    recomputed = assert_ok(client.post(
+        f"/api/v1/sqm/suppliers/{supplier['id']}"
+        "/scorecard/recompute",
+        headers=auth(tokens, "qe01"), json={})).json()
+    assert recomputed["supplier_id"] == supplier["id"]
+    summary = assert_ok(client.get(
+        "/api/v1/sqm/suppliers/reports",
+        headers=auth(tokens, "admin"))).json()
+    assert_keys(summary, {"data", "total", "tier_distribution",
+                          "config"}, "scorecard summary")
+    supplier_pdf = assert_ok(client.get(
+        f"/api/v1/sqm/suppliers/{supplier['id']}/report-pdf",
+        headers=auth(tokens, "admin")))
+    assert supplier_pdf.content.startswith(b"%PDF")
+
+    config = assert_ok(client.get(
+        "/api/v1/sqm/scorecard-config",
+        headers=auth(tokens, "qe01"))).json()
+    assert config["active"]["is_demo"] in (True, False)
+    created = assert_ok(client.post(
+        "/api/v1/sqm/scorecard-config",
+        headers=auth(tokens, "qm01"), json={
+            "acceptance_weight": 60, "scar_timeliness_weight": 25,
+            "repeat_penalty_weight": 15}), 201).json()
+    assert created["version_no"] > config["active"]["version_no"]
+
+    catalog = assert_ok(client.get(
+        "/api/v1/sqm/reports",
+        headers=auth(tokens, "qe01"))).json()
+    assert [r["code"] for r in catalog["data"]] == [
+        "S1", "S2", "S3", "S4"]
+    for code in ("S1", "S2", "S3", "S4"):
+        report = assert_ok(client.get(
+            f"/api/v1/sqm/reports/{code}",
+            headers=auth(tokens, "qe01"))).json()
+        assert_keys(report, {"code", "title", "generated_at",
+                             "config_version", "config_is_demo",
+                             "disclaimer", "columns", "rows",
+                             "summary"}, f"report {code}")
+        csv_resp = assert_ok(client.get(
+            f"/api/v1/sqm/reports/{code}/export?format=csv",
+            headers=auth(tokens, "admin")))
+        assert "text/csv" in csv_resp.headers["content-type"]
+        pdf_resp = assert_ok(client.get(
+            f"/api/v1/sqm/reports/{code}/export?format=pdf",
+            headers=auth(tokens, "admin")))
+        assert pdf_resp.content.startswith(b"%PDF")
+
+    tree = assert_ok(client.get(
+        "/api/v1/sqm/traceability?batch_no=CT-SCAR-BAD",
+        headers=auth(tokens, "qe01"))).json()
+    assert tree["matches"] == 1
+    assert tree["trees"][0]["supplier"]["id"] == supplier["id"]
+    assert tree["trees"][0]["scars"]
+    dash = assert_ok(client.get(
+        "/api/v1/sqm/dashboard-summary",
+        headers=auth(tokens, "qe01"))).json()
+    assert "iqc_pending_count" in dash
+    assert "open_scars" in dash

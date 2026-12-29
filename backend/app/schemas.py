@@ -416,6 +416,9 @@ class InspectionCreate(RequestModel):
     machine_id: uuid.UUID
     part_revision_id: uuid.UUID
     batch_lot: str | None = None
+    # SQM-2: active material lot (scan/pick internal_lot_code);
+    # unapproved/expired/wrong-part lot -> 409, audited.
+    material_batch_id: uuid.UUID | None = None
     client_created_at: datetime | None = None
     device_id: str | None = None
 
@@ -429,6 +432,7 @@ class InspectionPatch(RequestModel):
     # Presence is significant (model_fields_set, FPA-QA-006): an explicit
     # null clears the field on a DRAFT; omitting it leaves it unchanged.
     batch_lot: str | None = None
+    material_batch_id: uuid.UUID | None = None
     surface_grade_id: uuid.UUID | None = None
     grade_note: str | None = None
     # SEC-FPA-003: required by the handler before any mutation —
@@ -518,8 +522,13 @@ class InspectionOut(BaseModel):
     surface_grade_id: uuid.UUID | None = None
     grade_note: str | None = None
     batch_lot: str | None = None
+    material_batch_id: uuid.UUID | None = None
+    internal_lot_code: str | None = None
     status_reasons: list = []
     submitted_at: UtcDateTime | None = None
+    # Phase 1: FPA validity stamp (on approval) + inspection kind.
+    valid_until: UtcDateTime | None = None
+    inspection_kind: str = "FPA"
     closed_at: UtcDateTime | None = None
     created_at: UtcDateTime
     updated_at: UtcDateTime

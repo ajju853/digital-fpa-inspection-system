@@ -21,7 +21,11 @@ const inspector = mk(['INSPECTOR'], [
   'golden_samples:read', 'gauges:read', 'dashboard:read',
   'inspections:create', 'inspections:read', 'inspections:update',
   'inspections:submit', 'inspections:delete', 'photos:upload',
-  'repeat_defect_warning:read',
+  'repeat_defect_warning:read', 'release_gate:read',
+  'containment:read', 'containment:create', 'containment:move',
+  'ncr:read', 'ncr:update_own',
+  'patrol:read', 'patrol:run', 'changeover:read', 'changeover:create',
+  'sqm:read', 'iqc:inspect',
 ]);
 const qe = mk(['QUALITY_ENGINEER'], [
   'machines:read', 'parts:read', 'templates:read', 'checkpoints:read',
@@ -33,6 +37,14 @@ const qe = mk(['QUALITY_ENGINEER'], [
   'machine_health:read', 'machine_health:manage', 'shift_handover:read',
   'shift_handover:manage', 'intelligence:configure',
   'repeat_defect_warning:read', 'gauges:read', 'gauges:manage',
+  'release_gate:read', 'release_gate:release', 'fpa_validity:manage',
+  'containment:read', 'containment:create', 'containment:move',
+  'containment:release',
+  'ncr:read', 'ncr:manage', 'ncr:update_own', 'ncr:verify',
+  'patrol:read', 'patrol:run', 'patrol:skip',
+  'changeover:read', 'changeover:create', 'changeover:clear',
+  'sqm:read', 'sqm:manage', 'iqc:receive', 'iqc:inspect',
+  'iqc:release', 'sqm:reports', 'sqm:scar_manage',
 ]);
 const qm = mk(['QUALITY_MANAGER'], [
   'users:read', 'machines:read', 'parts:read', 'templates:read',
@@ -46,6 +58,15 @@ const qm = mk(['QUALITY_MANAGER'], [
   'quality_alerts:manage', 'machine_health:read', 'machine_health:manage',
   'shift_handover:read', 'shift_handover:manage', 'intelligence:configure',
   'repeat_defect_warning:read', 'gauges:read', 'gauges:manage',
+  'release_gate:read', 'release_gate:release', 'fpa_validity:manage',
+  'containment:read', 'containment:create', 'containment:move',
+  'containment:release',
+  'ncr:read', 'ncr:manage', 'ncr:update_own', 'ncr:verify', 'ncr:close',
+  'patrol:read', 'patrol:run', 'patrol:skip', 'patrol:config',
+  'changeover:read', 'changeover:create', 'changeover:clear',
+  'sqm:read', 'sqm:manage', 'sqm:approve_vendor', 'iqc:receive',
+  'iqc:inspect', 'iqc:release', 'sqm:reports',
+  'sqm:scorecard_config', 'sqm:scar_manage', 'sqm:scar_close',
 ]);
 const admin = mk(['ADMINISTRATOR'], [
   'users:read', 'users:manage', 'machines:read', 'machines:manage',
@@ -56,6 +77,8 @@ const admin = mk(['ADMINISTRATOR'], [
   'audit:read', 'settings:read', 'settings:manage', 'notifications:read_all',
   'quality_alerts:read', 'machine_health:read', 'shift_handover:read',
   'repeat_defect_warning:read', 'gauges:read', 'gauges:manage',
+  'release_gate:read', 'containment:read', 'ncr:read',
+  'patrol:read', 'changeover:read', 'sqm:read', 'sqm:reports',
 ]);
 const visible = (u: User) => NAV.filter((n) => n.visible(u)).map((n) => n.to);
 
@@ -73,7 +96,7 @@ describe('permission helpers', () => {
     expect(isInspectorOnly(inspector)).toBe(true);
     expect(isInspectorOnly(qe)).toBe(false);
     expect(visible(inspector)).toEqual(
-      ['/dashboard', '/inspections', '/golden-samples', '/notifications']);
+      ['/dashboard', '/inspections', '/containment', '/ncr', '/patrol', '/changeover', '/suppliers', '/iqc', '/golden-samples', '/notifications']);
     expect(canViewIntelligence(inspector)).toBe(false);
     expect(canViewGrades(inspector)).toBe(false); // grades:read is operational only
     expect(canViewGoldenSamples(inspector)).toBe(true);

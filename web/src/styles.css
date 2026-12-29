@@ -1924,3 +1924,13 @@ textarea[id^="cp-instruction-"],textarea[id^="cp-criteria-"]{
    resolve to the offline bundled font, not a system fallback.
    ============================================================ */
 :root[data-theme="daylight"] .shell .setting-key{color:#3F6212}
+
+/* Phase 3 printable 8D sheet: hidden on screen, sole content in print */
+.print-sheet{display:none}
+@media print{
+  .shell,.modal-backdrop{display:none!important}
+  .print-sheet{display:block;color:#000;background:#fff;font-size:12px}
+  .print-sheet h1{font-size:20px;color:#000}
+  .print-sheet table{width:100%;border-collapse:collapse}
+  .print-sheet th,.print-sheet td{border:1px solid #999;padding:4px 6px;text-align:left;color:#000}
+}

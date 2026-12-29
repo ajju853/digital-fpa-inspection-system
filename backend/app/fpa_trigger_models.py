@@ -33,7 +33,7 @@ def _now():
     return datetime.now(timezone.utc)
 
 
-CHANGE_TYPES = ("MOULD", "MATERIAL", "OPERATOR", "SHIFT", "OTHER")
+CHANGE_TYPES = ("MOULD", "MATERIAL", "OPERATOR", "SHIFT", "PROCESS", "OTHER")
 REQUIREMENT_STATUSES = ("PENDING", "CONFIRMED", "FULFILLED", "WAIVED")
 OPEN_REQUIREMENT_STATUSES = ("PENDING", "CONFIRMED")
 
@@ -96,6 +96,8 @@ class ProductionChangeEvent(Base, TimestampMixin):
     new_operator: Mapped[str | None] = mapped_column(String(128), nullable=True)
     previous_shift: Mapped[str | None] = mapped_column(String(64), nullable=True)
     new_shift: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    previous_process: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    new_process: Mapped[str | None] = mapped_column(String(128), nullable=True)
     operator_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     shift_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -160,3 +162,28 @@ class FpaRequirement(Base, TimestampMixin):
     part = relationship("Part")
     part_revision = relationship("PartRevision")
     linked_inspection = relationship("Inspection", foreign_keys=[linked_inspection_id])
+
+
+class FpaValidityPolicy(Base, TimestampMixin):
+    """Versioned FPA validity + release-gate policy (Phase 1).
+
+    Exactly one row is active; updating creates a new version (history
+    preserved), mirroring ChangeTriggerConfig. Shipped defaults are
+    proposed/DEMO (is_demo=True) until Quality confirms official values:
+    24h validity, 60min expiring-soon window, no expiry on shift change.
+    """
+    __tablename__ = "fpa_validity_policies"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
+    version: Mapped[int] = mapped_column(Integer, unique=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    validity_hours: Mapped[int] = mapped_column(Integer, default=24, nullable=False)
+    expiring_soon_minutes: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    expire_on_shift_change: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    block_on_expired: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    block_on_missing_fpa: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    block_on_open_requirement: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    block_on_quarantine: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    block_on_changeover: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)

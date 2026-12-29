@@ -24,7 +24,8 @@ PUBLIC_PATHS = {"/api/v1/health", "/api/v1/ready", "/api/v1/auth/login",
                 "/api/v1/dashboard/shop-floor/public"}
 BINARY_PATHS = {"/api/v1/machines/{machine_id}/qr-label.pdf",
                 "/api/v1/photos/{photo_id}/content",
-                "/api/v1/reports/exports/{export_id}/download"}
+                "/api/v1/reports/exports/{export_id}/download",
+                "/api/v1/containment/{record_id}/tag-pdf"}
 HTTP_METHODS = ("get", "post", "put", "patch", "delete")
 
 
@@ -103,7 +104,8 @@ def test_permission_registry_matches_seed(client, tokens):
     assert sorted(p["code"] for p in perms) == sorted(PERMISSIONS)
     roles = client.get("/api/v1/roles", headers=auth(tokens, "admin")).json()
     assert sorted(r["code"] for r in roles) == [
-        "ADMINISTRATOR", "INSPECTOR", "QUALITY_ENGINEER", "QUALITY_MANAGER"]
+        "ADMINISTRATOR", "INSPECTOR", "QUALITY_ENGINEER",
+        "QUALITY_MANAGER", "STORE_RECEIVER"]
     # Separation of duties (QA-01): Administrator must not hold review.
     admin_role = next(r for r in roles if r["code"] == "ADMINISTRATOR")
     assert "inspections:review" not in admin_role["permissions"]

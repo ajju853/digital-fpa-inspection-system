@@ -246,7 +246,15 @@ export default function ShopFloorTv() {
                       : statusIcon(m.display_status)} size={13} />}
                 {tileLabel(m.display_status)}
                 {m.open_repeat_defect_alerts > 0 && (
-                  <em>↻ ×{m.open_repeat_defect_alerts}</em>
+                  <em><Icon name="sync" size={11} />{' ×'}{m.open_repeat_defect_alerts}</em>
+                )}
+                {(m.quarantine_holds_count ?? 0) > 0 && (
+                  <em><Icon name="x" size={11} /> HOLD
+                    {' ×'}{m.quarantine_holds_count}</em>
+                )}
+                {(m.patrol_missed_count ?? 0) > 0 && (
+                  <em><Icon name="clock" size={11} /> PATROL
+                    {' ×'}{m.patrol_missed_count}</em>
                 )}
               </span>
             </div>

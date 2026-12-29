@@ -27,6 +27,8 @@ export interface DraftPhoto { uri: string; photo_type: string; checkpoint_id?: s
 export interface Draft {
   localId: string; ownerId?: string; serverId?: string; version?: number; machine?: Machine;
   part?: Part; revision?: PartRevision; batchLot: string;
+  /** SQM-2 active material lot linked at FPA start (genealogy). */
+  materialBatchId?: string | null; internalLotCode?: string | null;
   barcodes: BarcodeEntry[]; checkpoints: Checkpoint[]; results: Record<string, CheckpointResult>;
   gradeId?: string;
   photoUris: DraftPhoto[];

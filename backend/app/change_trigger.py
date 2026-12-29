@@ -38,6 +38,7 @@ DEMO_TRIGGER_CONFIG = {
         "MATERIAL": {"enabled": True},
         "OPERATOR": {"enabled": True},
         "SHIFT": {"enabled": False},
+        "PROCESS": {"enabled": True},
         "OTHER": {"enabled": False},
     },
     "exclusions": {"machine_ids": [], "part_ids": [], "area_ids": []},
@@ -47,7 +48,7 @@ DEMO_TRIGGER_CONFIG = {
         "suppress_if_approved_fpa_after_change": True,
     },
     "note": ("DEMO proposed trigger rules — Quality must confirm official rules. "
-             "Shift-change trigger defaults OFF (not assumed)."),
+             "Shift-change trigger defaults OFF (not assumed). Process-change trigger defaults ON as a proposed rule."),
 }
 
 
@@ -97,10 +98,21 @@ def update_trigger_config(db: Session, user, values: dict) -> tm.ChangeTriggerCo
     return cfg
 
 
+def effective_rules(cfg: tm.ChangeTriggerConfig) -> dict:
+    """Stored rules merged over DEMO defaults so a config version saved
+    before a change type existed (e.g. PROCESS) still evaluates with the
+    proposed default for that type instead of silently never firing."""
+    merged = {k: dict(v) for k, v in DEMO_TRIGGER_CONFIG["rules"].items()}
+    for key, value in (cfg.rules or {}).items():
+        if isinstance(value, dict):
+            merged[key] = {"enabled": bool(value.get("enabled", False))}
+    return merged
+
+
 def config_out(cfg: tm.ChangeTriggerConfig) -> dict:
     return {
         "version": cfg.version, "is_demo": cfg.is_demo,
-        "rules": cfg.rules or {}, "exclusions": cfg.exclusions or {},
+        "rules": effective_rules(cfg), "exclusions": cfg.exclusions or {},
         "minimum_conditions": cfg.minimum_conditions or {},
         "note": cfg.note,
         "disclaimer": ("Configured trigger rules — proposed/DEMO defaults are not "
@@ -131,6 +143,8 @@ def change_event_out(event: tm.ProductionChangeEvent) -> dict:
         "previous_operator": event.previous_operator,
         "new_operator": event.new_operator,
         "previous_shift": event.previous_shift, "new_shift": event.new_shift,
+        "previous_process": event.previous_process,
+        "new_process": event.new_process,
         "operator_name": event.operator_name, "shift_name": event.shift_name,
         "reason": event.reason, "notes": event.notes,
         "changed_by": str(event.changed_by),
@@ -226,10 +240,12 @@ def get_requirement(db: Session, requirement_id: uuid.UUID):
 _NEW_VALUE_FIELD = {
     "MOULD": "new_mould", "MATERIAL": "new_material",
     "OPERATOR": "new_operator", "SHIFT": "new_shift",
+    "PROCESS": "new_process",
 }
 _PREV_VALUE_FIELD = {
     "MOULD": "previous_mould", "MATERIAL": "previous_material",
     "OPERATOR": "previous_operator", "SHIFT": "previous_shift",
+    "PROCESS": "previous_process",
 }
 
 
@@ -268,6 +284,7 @@ def _approved_fpa_after(db: Session, event: tm.ProductionChangeEvent):
     q = (db.query(models.Inspection)
          .filter(models.Inspection.machine_id == event.machine_id,
                  models.Inspection.status == "APPROVED",
+                 models.Inspection.inspection_kind == "FPA",
                  models.Inspection.submitted_at.isnot(None),
                  models.Inspection.submitted_at >= aware(event.occurred_at)))
     if event.part_id:
@@ -300,7 +317,7 @@ def evaluate_and_raise(db: Session, user, event: tm.ProductionChangeEvent,
     in-app, and freezes the evaluation on the event. Returns the
     requirement or None (with the reason recorded in event.evaluation).
     """
-    rules = cfg.rules or {}
+    rules = effective_rules(cfg)
     exclusions = cfg.exclusions or {}
     minimum = cfg.minimum_conditions or {}
     matched = [t for t in (event.change_types or [])
@@ -401,7 +418,7 @@ def record_change(db: Session, user, data: dict) -> tuple[tm.ProductionChangeEve
             != [str(t).upper() for t in (data.get("change_types") or [])]
             or any(_norm(getattr(existing, f)) != _norm(data.get(f))
                    for f in ("new_mould", "new_material", "new_operator",
-                             "new_shift"))
+                             "new_shift", "new_process"))
             or (str(existing.part_id) if existing.part_id else None)
             != (str(data["part_id"]) if data.get("part_id") else None))
         if mismatched:
@@ -461,6 +478,8 @@ def record_change(db: Session, user, data: dict) -> tuple[tm.ProductionChangeEve
         previous_operator=data.get("previous_operator"),
         new_operator=data.get("new_operator"),
         previous_shift=data.get("previous_shift"), new_shift=data.get("new_shift"),
+        previous_process=data.get("previous_process"),
+        new_process=data.get("new_process"),
         operator_name=data.get("operator_name"), shift_name=data.get("shift_name"),
         reason=data.get("reason"), notes=data.get("notes"),
         changed_by=user.id, occurred_at=occurred_at)
@@ -532,6 +551,11 @@ def link_inspection(db: Session, user, requirement: tm.FpaRequirement,
             raise ApiError(422, "VALIDATION_ERROR",
                            "Inspection part does not match the requirement",
                            {"fields": {"inspection_id": ["part mismatch"]}})
+    if (getattr(inspection, "inspection_kind", "FPA") or "FPA") != "FPA":
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Only an FPA-kind inspection can fulfil an FPA "
+                       "requirement (PATROL/CHANGEOVER never fulfil)",
+                       {"fields": {"inspection_id": ["not FPA kind"]}})
     if inspection.status == "REJECTED":
         # A rejected first piece does not satisfy the requirement:
         # production is not approved, so the FPA queue item must stay

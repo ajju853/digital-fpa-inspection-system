@@ -321,6 +321,7 @@ class ReferencePhoto(Base, TimestampMixin):
 
 # ---------------- Inspections ----------------
 INSPECTION_STATUSES = ("DRAFT", "PENDING", "SUBMITTED", "APPROVED", "REJECTED", "UNDER_REVIEW", "CLOSED")
+INSPECTION_KINDS = ("FPA", "PATROL", "CHANGEOVER")
 
 
 class Inspection(Base, TimestampMixin):
@@ -356,10 +357,25 @@ class Inspection(Base, TimestampMixin):
     surface_grade_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("surface_grades.id"), nullable=True)
     grade_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     batch_lot: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # SQM-2 genealogy: active material lot linked at FPA start
+    # (Supplier -> GRN -> Batch -> IQC -> FPA). Nullable: legacy /
+    # no-lot inspections stay valid; when set, the lot must be
+    # IQC ACCEPTED/RELEASED and unexpired (409 otherwise).
+    material_batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("material_batches.id"), nullable=True, index=True)
     status_reasons: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     status_inputs_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     rule_set_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Phase 1: FPA validity + inspection kind. valid_until is stamped
+    # only on the transition INTO APPROVED (submit auto-approve or QE
+    # review APPROVE); an already-APPROVED record is never modified.
+    # inspection_kind separates FPA from later PATROL/CHANGEOVER records
+    # so first-pass KPIs count FPA only.
+    valid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    inspection_kind: Mapped[str] = mapped_column(
+        Enum("FPA", "PATROL", "CHANGEOVER", name="inspection_kind"),
+        default="FPA", server_default="FPA", nullable=False)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     client_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     device_id: Mapped[str | None] = mapped_column(String(128), nullable=True)

@@ -164,3 +164,35 @@ describe('production change form logic', () => {
     ]);
   });
 });
+
+describe('Phase 1 validity + release gate (mobile)', () => {
+  it('PROCESS change type validates new process value', () => {
+    const { CHANGE_TYPES, validateProductionChange } =
+      require('../src/lib/fpaTriggers');
+    expect(CHANGE_TYPES).toContain('PROCESS');
+    expect(validateProductionChange({
+      machine_id: 'm-1', change_types: ['PROCESS'],
+      previous_process: 'P1', new_process: 'p1', reason: 'r',
+    }).new_process).toContain('same as previous');
+    expect(validateProductionChange({
+      machine_id: 'm-1', change_types: ['PROCESS'],
+      previous_process: 'P1', new_process: 'P2', reason: 'r',
+    })).toEqual({});
+  });
+
+  it('release gate badge copy', () => {
+    const { releaseGateBadgeText, releaseGateLabel } =
+      require('../src/lib/fpaTriggers');
+    expect(releaseGateLabel('FPA_REQUIRED')).toBe('FPA required');
+    expect(releaseGateBadgeText({
+      state: 'VALID', minutes_remaining: 605,
+    })).toBe('FPA valid · 10h left');
+    expect(releaseGateBadgeText({
+      state: 'EXPIRING_SOON', minutes_remaining: 30,
+    })).toBe('FPA expiring soon · 30m left');
+    expect(releaseGateBadgeText({
+      state: 'EXPIRED', minutes_remaining: -5,
+    })).toBe('FPA expired');
+    expect(releaseGateBadgeText(null)).toBe('');
+  });
+});

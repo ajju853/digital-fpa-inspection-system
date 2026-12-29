@@ -1,0 +1,680 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { keepPreviousData, useMutation, useQuery, useQueryClient }
+  from '@tanstack/react-query';
+import { api, downloadBlob } from '../api';
+import { useAuth } from '../auth';
+import {
+  canCloseNcr, canManageNcr, canUpdateOwnCapa, canVerifyNcr,
+} from '../permissions';
+import {
+  EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows,
+  errText, fmtDate, useToast,
+} from '../ui';
+import {
+  SEVERITIES, STAGES, STAGE_LABELS, addAction, advanceStage,
+  canVerifyAction, closeNcr, completeAction, createNcr,
+  disciplineNote, escalateSeverity, fetchAssignees, fetchNcr,
+  fetchNcrs, ncrCsv, nextStage, putFiveWhys, recordEffectiveness,
+  severityLabel, severityPillClass, validateCreateNcr, verifyAction,
+  type ActionType, type NcrRecord, type Severity,
+} from '../ncr';
+
+interface MachineRow { id: string; code: string; name: string }
+interface PartRow { id: string; part_number: string; name: string }
+
+const STATUS_FILTERS = ['ALL', 'OPEN', 'CLOSED'] as const;
+
+function newEventId(): string {
+  return globalThis.crypto?.randomUUID?.()
+    ?? `evt-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+export default function NcrCapa() {
+  const { user } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [status, setStatus] = useState<string>('OPEN');
+  const [severity, setSeverity] = useState<string>('ALL');
+  const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  const prefillInspection = searchParams.get('inspection_id');
+  const prefillQuarantine = searchParams.get('quarantine_id');
+  const [creating, setCreating] = useState(
+    !!(prefillInspection || prefillQuarantine));
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [form, setForm] = useState({
+    machine_id: '', part_id: '', severity: 'MAJOR' as Severity,
+    problem_statement: searchParams.get('problem') ?? '',
+    owner_id: '', due_date: '',
+  });
+
+  const list = useQuery({
+    queryKey: ['ncr', status, severity, search.trim()],
+    queryFn: () => fetchNcrs({
+      status: status === 'ALL' ? undefined : status,
+      severity: severity === 'ALL' ? undefined : severity,
+      q: search.trim() || undefined,
+    }),
+    placeholderData: keepPreviousData,
+  });
+  const detail = useQuery({
+    queryKey: ['ncr-detail', detailId],
+    queryFn: () => fetchNcr(detailId!),
+    enabled: !!detailId,
+  });
+  const machines = useQuery({
+    queryKey: ['ncr-machines'],
+    queryFn: () => api<{ data: MachineRow[] }>(
+      '/machines?page_size=200&is_active=true'),
+    enabled: creating,
+  });
+  const parts = useQuery({
+    queryKey: ['ncr-parts'],
+    queryFn: () => api<{ data: PartRow[] }>('/parts?page_size=200'),
+    enabled: creating || !!detailId,
+  });
+  const assignees = useQuery({
+    queryKey: ['ncr-assignees'],
+    queryFn: fetchAssignees,
+    enabled: canManageNcr(user) && (creating || !!detailId),
+  });
+
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['ncr'] });
+    qc.invalidateQueries({ queryKey: ['ncr-detail'] });
+  };
+  const run = useMutation({
+    mutationFn: (fn: () => Promise<unknown>) => fn(),
+    onSuccess: () => { invalidate(); },
+    onError: (e) => toast('error', errText(e)),
+  });
+  const act = (fn: () => Promise<unknown>, ok: string) =>
+    run.mutateAsync(fn).then(() => toast('success', ok)).catch(() => {});
+
+  const create = useMutation({
+    mutationFn: () => createNcr({
+      client_event_id: newEventId(),
+      inspection_id: prefillInspection,
+      quarantine_id: prefillQuarantine,
+      machine_id: form.machine_id || null,
+      part_id: form.part_id || null,
+      severity: form.severity,
+      problem_statement: form.problem_statement.trim(),
+      owner_id: form.owner_id || null,
+      due_date: form.due_date || null,
+    }),
+    onSuccess: (r) => {
+      toast('success', `${r.ncr_number} raised — `
+        + disciplineNote(r.severity));
+      setCreating(false); invalidate(); setDetailId(r.id);
+    },
+    onError: (e) => toast('error', errText(e)),
+  });
+  const submitCreate = (e: FormEvent) => {
+    e.preventDefault();
+    const errors = validateCreateNcr({
+      ...form,
+      // Linked inspection/hold prefills machine+part server-side.
+      machine_id: form.machine_id
+        || (prefillInspection || prefillQuarantine ? 'linked' : ''),
+      part_id: form.part_id
+        || (prefillInspection || prefillQuarantine ? 'linked' : ''),
+    });
+    const first = Object.values(errors)[0];
+    if (first) { toast('error', first); return; }
+    create.mutate();
+  };
+  const exportCsv = () => {
+    const rows = list.data?.data ?? [];
+    downloadBlob(new Blob(['\ufeff', ncrCsv(rows)],
+      { type: 'text/csv;charset=utf-8' }), 'ncr-register.csv');
+  };
+
+  const summary = list.data?.summary;
+  const rows = list.data?.data ?? [];
+  const d = detail.data;
+
+  return (
+    <>
+      <PageHead title="NCR / 8D CAPA"
+        sub="Minor = correction only · Major/Critical = full 8D + 5-Why + effectiveness gate"
+        actions={(
+          <>
+            <button type="button" className="btn" onClick={exportCsv}>
+              <Icon name="download" size={15} /> CSV export
+            </button>
+            {canManageNcr(user) && (
+              <button type="button" className="btn btn-primary"
+                onClick={() => setCreating(true)}>
+                <Icon name="plus" size={15} /> Raise NCR
+              </button>)}
+          </>)} />
+
+      <div className="kpi-grid">
+        {[
+          ['Open NCRs', summary?.open_ncrs, 'clipboardList'],
+          ['Major / Critical open', summary?.open_major_critical,
+            'alertTriangle'],
+          ['Minor open', summary?.open_minor, 'pencil'],
+          ['Overdue CAPAs', summary?.overdue_capas, 'clock'],
+          ['Avg closure days', summary?.avg_closure_days, 'checkCircle'],
+        ].map(([label, value, icon]) => (
+          <div className="kpi" key={label as string}>
+            <div className="kpi-icon">
+              <Icon name={icon as string} size={20} /></div>
+            <div className="kpi-label">{label}</div>
+            <div className="kpi-value num">{value ?? '—'}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="toolbar">
+        <div className="chip-row" role="tablist" aria-label="NCR status">
+          {STATUS_FILTERS.map((s) => (
+            <button type="button" key={s} role="tab"
+              aria-selected={status === s}
+              className={`chip ${status === s ? 'active' : ''}`}
+              onClick={() => setStatus(s)}>
+              {s === 'ALL' ? 'All' : s === 'OPEN' ? 'Open' : 'Closed'}
+            </button>
+          ))}
+        </div>
+        <div className="chip-row" role="tablist" aria-label="Severity">
+          {['ALL', ...SEVERITIES].map((s) => (
+            <button type="button" key={s} role="tab"
+              aria-selected={severity === s}
+              className={`chip ${severity === s ? 'active' : ''}`}
+              onClick={() => setSeverity(s)}>
+              {s === 'ALL' ? 'All severities' : severityLabel(s)}
+            </button>
+          ))}
+        </div>
+        <div className="search-box grow"
+          style={{ maxWidth: 320, marginLeft: 'auto' }}>
+          <input className="input" placeholder="Search NCR no, problem…"
+            aria-label="Search NCRs" value={search}
+            onChange={(e) => setSearch(e.target.value)} />
+        </div>
+      </div>
+
+      {list.isLoading ? <SkeletonRows rows={6} />
+        : list.isError ? <ErrorState error={list.error}
+            onRetry={() => list.refetch()} />
+        : rows.length === 0 ? (
+          <EmptyState icon="clipboardList" title="No NCRs"
+            hint="Non-conformance reports for this filter appear here." />)
+        : (
+          <div className="table-wrap"><table style={{ minWidth: 1080 }}>
+            <thead><tr>
+              <th>NCR</th><th>Severity</th><th>Stage</th>
+              <th>Machine / Part</th><th>Problem</th><th>Owner</th>
+              <th>Effectiveness</th><th>Status</th>
+              <th aria-label="Actions" />
+            </tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td className="td-main mono">{r.ncr_number}
+                    {r.hold_tag_no && (
+                      <div className="td-sub mono">{r.hold_tag_no}</div>)}
+                  </td>
+                  <td><span className={`pill ${severityPillClass(r.severity)}`}>
+                    <i className="pill-dot" />{severityLabel(r.severity)}
+                    </span></td>
+                  <td className="mono">{r.requires_full_8d
+                    ? `${r.current_stage} · ${r.stage_label ?? ''}`
+                    : 'Correction'}</td>
+                  <td><span className="mono">{r.machine_code ?? '—'}</span>
+                    <div className="td-sub mono">{r.part_number ?? '—'}
+                      {r.revision_code
+                        ? ` · Rev ${r.revision_code}` : ''}</div></td>
+                  <td>{r.problem_statement}
+                    {r.is_overdue && (
+                      <span className="pill pill-warn"
+                        style={{ marginLeft: 6 }}>
+                        <i className="pill-dot" />Overdue</span>)}</td>
+                  <td>{r.owner_name ?? '—'}
+                    <div className="td-sub">{fmtDate(r.created_at)}</div></td>
+                  <td className="mono">{r.requires_full_8d
+                    ? r.effectiveness_status : 'Not required'}</td>
+                  <td>{r.status}</td>
+                  <td><div className="row-actions">
+                    <button type="button" className="btn btn-sm"
+                      onClick={() => setDetailId(r.id)}>
+                      {r.requires_full_8d ? '8D' : 'Correction'}
+                    </button>
+                  </div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        )}
+
+      {creating && (
+        <Modal title="Raise NCR" onClose={() => setCreating(false)}>
+          <form onSubmit={submitCreate}>
+            <div className="form-grid">
+              <div className="field"><label htmlFor="ncr-machine">Machine</label>
+                <select id="ncr-machine" className="input"
+                  value={form.machine_id}
+                  onChange={(e) => setForm({ ...form, machine_id: e.target.value })}>
+                  <option value="">Select machine…</option>
+                  {(machines.data?.data ?? []).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.code} — {m.name}</option>))}
+                </select></div>
+              <div className="field"><label htmlFor="ncr-part">Part</label>
+                <select id="ncr-part" className="input" value={form.part_id}
+                  onChange={(e) => setForm({ ...form, part_id: e.target.value })}>
+                  <option value="">Select part…</option>
+                  {(parts.data?.data ?? []).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.part_number} — {p.name}</option>))}
+                </select></div>
+              <div className="field"><label htmlFor="ncr-severity">Severity</label>
+                <select id="ncr-severity" className="input"
+                  value={form.severity}
+                  onChange={(e) => setForm({
+                    ...form, severity: e.target.value as Severity })}>
+                  {SEVERITIES.map((s) => (
+                    <option key={s} value={s}>{severityLabel(s)}</option>))}
+                </select>
+                <span className="hint">{disciplineNote(form.severity)}</span>
+              </div>
+              <div className="field"><label htmlFor="ncr-owner">Owner</label>
+                <select id="ncr-owner" className="input" value={form.owner_id}
+                  onChange={(e) => setForm({ ...form, owner_id: e.target.value })}>
+                  <option value="">Me</option>
+                  {(assignees.data?.data ?? []).map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.full_name} ({a.roles.join(', ')})</option>))}
+                </select></div>
+              <div className="field"><label htmlFor="ncr-due">Due date</label>
+                <input id="ncr-due" className="input" type="date"
+                  value={form.due_date}
+                  onChange={(e) => setForm({ ...form, due_date: e.target.value })} />
+              </div>
+              <div className="field full">
+                <label htmlFor="ncr-problem">Problem statement</label>
+                <textarea id="ncr-problem" className="input" maxLength={4000}
+                  value={form.problem_statement}
+                  onChange={(e) => setForm({
+                    ...form, problem_statement: e.target.value })} />
+              </div>
+            </div>
+            <div className="row-actions" style={{ marginTop: 16 }}>
+              <button type="submit" className="btn btn-primary"
+                disabled={create.isPending}>Raise NCR</button>
+              <button type="button" className="btn"
+                onClick={() => setCreating(false)}>Cancel</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {detailId && (
+        <Modal title={d ? `${d.ncr_number} — ${severityLabel(d.severity)}`
+          : 'NCR detail'} onClose={() => setDetailId(null)} wide>
+          {detail.isLoading ? <SkeletonRows rows={4} />
+            : detail.isError ? <ErrorState error={detail.error}
+                onRetry={() => detail.refetch()} />
+            : d ? (
+              <NcrDetail record={d} userId={user?.id ?? null}
+                manage={canManageNcr(user)}
+                verify={canVerifyNcr(user)}
+                close={canCloseNcr(user)}
+                updateOwn={canUpdateOwnCapa(user)}
+                assignees={assignees.data?.data ?? []}
+                busy={run.isPending} act={act} />
+            ) : null}
+        </Modal>
+      )}
+
+      {d && <PrintSheet record={d} />}
+    </>
+  );
+}
+
+function NcrDetail({ record: d, userId, manage, verify, close,
+  updateOwn, assignees, busy, act }: {
+  record: NcrRecord; userId: string | null; manage: boolean;
+  verify: boolean; close: boolean; updateOwn: boolean;
+  assignees: { id: string; full_name: string; roles: string[] }[];
+  busy: boolean;
+  act: (fn: () => Promise<unknown>, ok: string) => void;
+}) {
+  const [containment, setContainment] = useState(
+    d.containment_summary ?? '');
+  const [preventive, setPreventive] = useState(
+    d.preventive_summary ?? '');
+  const [whys, setWhys] = useState<string[]>(() => {
+    const rows = ['', '', '', '', ''];
+    (d.five_whys ?? []).forEach((w) => { rows[w.level - 1] = w.answer; });
+    return rows;
+  });
+  const [actionForm, setActionForm] = useState({
+    action_type: (d.requires_full_8d ? 'CORRECTIVE'
+      : 'CORRECTION') as ActionType,
+    description: '', owner_id: '', due_date: '',
+  });
+  const [effNote, setEffNote] = useState('');
+  useEffect(() => {
+    setContainment(d.containment_summary ?? '');
+    setPreventive(d.preventive_summary ?? '');
+  }, [d.id, d.containment_summary, d.preventive_summary]);
+
+  const open = d.status === 'OPEN';
+  const next = nextStage(d);
+  const stageIdx = STAGES.indexOf(
+    d.current_stage as typeof STAGES[number]);
+
+  return (
+    <div>
+      <p className="small muted" style={{ marginTop: 0 }}>
+        {disciplineNote(d.severity)} · {d.machine_code ?? '—'} ·{' '}
+        {d.part_number ?? '—'}
+        {d.hold_tag_no ? ` · Hold ${d.hold_tag_no}` : ''}
+        {d.inspection_number ? ` · ${d.inspection_number}` : ''}
+        {' '}· Owner {d.owner_name ?? '—'} · {d.status}
+      </p>
+      <p><strong>Problem:</strong> {d.problem_statement}</p>
+
+      {d.requires_full_8d && (
+        <div className="chip-row" aria-label="8D stepper"
+          style={{ flexWrap: 'wrap', margin: '12px 0' }}>
+          {STAGES.map((s, i) => (
+            <span key={s}
+              className={`chip ${i === stageIdx ? 'active' : ''}`}
+              aria-current={i === stageIdx ? 'step' : undefined}
+              style={i < stageIdx ? { opacity: 0.75 } : undefined}>
+              {s} {STAGE_LABELS[s]}{i < stageIdx ? ' (done)' : ''}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {open && manage && (
+        <div className="form-grid">
+          <div className="field full">
+            <label htmlFor="ncr-containment">D3 containment summary</label>
+            <textarea id="ncr-containment" className="input"
+              maxLength={4000} value={containment}
+              onChange={(e) => setContainment(e.target.value)} />
+          </div>
+          <div className="field full">
+            <label htmlFor="ncr-preventive">
+              D7 preventive note (CP/SOP update)</label>
+            <textarea id="ncr-preventive" className="input"
+              maxLength={4000} value={preventive}
+              onChange={(e) => setPreventive(e.target.value)} />
+          </div>
+        </div>
+      )}
+      {open && manage && (
+        <div className="row-actions" style={{ margin: '10px 0' }}>
+          {d.requires_full_8d && next && (
+            <button type="button" className="btn btn-primary"
+              disabled={busy}
+              onClick={() => act(() => advanceStage(d.id, next, {
+                containment_summary: containment.trim() || null,
+                preventive_summary: preventive.trim() || null,
+                expected_version: d.version,
+              }), `Advanced to ${next} ${STAGE_LABELS[next]}`)}>
+              Advance to {next} {STAGE_LABELS[next]}
+            </button>)}
+          {d.severity !== 'CRITICAL' && (
+            <button type="button" className="btn" disabled={busy}
+              onClick={() => act(() => escalateSeverity(d.id,
+                d.severity === 'MINOR' ? 'MAJOR' : 'CRITICAL',
+                'Escalated from web portal'), 'Severity escalated')}>
+              Escalate to {d.severity === 'MINOR'
+                ? 'Major' : 'Critical'}
+            </button>)}
+          <button type="button" className="btn"
+            onClick={() => window.print()}>
+            <Icon name="download" size={14} /> Print 8D
+          </button>
+        </div>
+      )}
+
+      {d.requires_full_8d && (
+        <>
+          <h3>5-Why root cause (min 3)</h3>
+          {whys.map((answer, i) => (
+            <div className="field" key={i} style={{ marginBottom: 8 }}>
+              <label htmlFor={`why-${i + 1}`}>Why {i + 1}?</label>
+              <input id={`why-${i + 1}`} className="input"
+                maxLength={4000} value={answer}
+                disabled={!open || !manage}
+                onChange={(e) => setWhys(whys.map(
+                  (w, j) => (j === i ? e.target.value : w)))} />
+            </div>
+          ))}
+          {open && manage && (
+            <button type="button" className="btn" disabled={busy}
+              onClick={() => act(() => putFiveWhys(d.id,
+                whys.map((answer, i) => ({
+                  level: i + 1, answer: answer.trim(),
+                  is_root_cause: i === whys.filter(
+                    (w) => w.trim()).length - 1,
+                })).filter((w) => w.answer)), '5-Why saved')}>
+              Save 5-Why
+            </button>)}
+        </>
+      )}
+
+      <h3>CAPA actions</h3>
+      {(d.actions ?? []).length === 0
+        ? <p className="small muted">No actions yet.</p>
+        : (
+          <div className="table-wrap"><table style={{ minWidth: 760 }}>
+            <thead><tr><th>Type</th><th>Action</th><th>Owner</th>
+              <th>Due</th><th>Status</th><th aria-label="Actions" /></tr>
+            </thead>
+            <tbody>
+              {(d.actions ?? []).map((a) => (
+                <tr key={a.id}>
+                  <td className="mono">{a.action_type}</td>
+                  <td>{a.description}
+                    {a.evidence_photo_key && (
+                      <div className="td-sub mono">
+                        Photo proof · {a.evidence_sha256?.slice(0, 12)}…
+                      </div>)}
+                    {a.completion_note && (
+                      <div className="td-sub">{a.completion_note}</div>)}
+                  </td>
+                  <td>{a.owner_name ?? '—'}</td>
+                  <td className="mono">{a.due_date ?? '—'}
+                    {a.is_overdue && (
+                      <span className="pill pill-warn"
+                        style={{ marginLeft: 6 }}>
+                        <i className="pill-dot" />Overdue</span>)}</td>
+                  <td>{a.status}
+                    {a.verified_by_name && (
+                      <div className="td-sub">
+                        by {a.verified_by_name}</div>)}</td>
+                  <td><div className="row-actions">
+                    {open && updateOwn && a.owner_id === userId
+                      && a.status !== 'DONE'
+                      && a.status !== 'VERIFIED' && (
+                      <button type="button" className="btn btn-sm"
+                        disabled={busy}
+                        onClick={() => act(
+                          () => completeAction(a.id), 'Marked done')}>
+                        Mark done</button>)}
+                    {open && canVerifyAction(userId, a, verify) && (
+                      <>
+                        <button type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={busy}
+                          onClick={() => act(() => verifyAction(
+                            a.id, 'VERIFIED'), 'Action verified')}>
+                          Verify</button>
+                        <button type="button" className="btn btn-sm"
+                          disabled={busy}
+                          onClick={() => act(() => verifyAction(
+                            a.id, 'REJECTED', 'Rejected on web'),
+                          'Sent back to owner')}>
+                          Reject</button>
+                      </>)}
+                    {open && verify && a.status === 'DONE'
+                      && a.owner_id === userId && (
+                      <span className="small muted">
+                        Four-eyes: another QE/QM verifies</span>)}
+                  </div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        )}
+
+      {open && manage && (
+        <form style={{ marginTop: 12 }} onSubmit={(e) => {
+          e.preventDefault();
+          if (!actionForm.description.trim()) return;
+          act(() => addAction(d.id, {
+            action_type: actionForm.action_type,
+            description: actionForm.description.trim(),
+            owner_id: actionForm.owner_id || null,
+            due_date: actionForm.due_date || null,
+          }), 'Action added');
+          setActionForm({ ...actionForm, description: '' });
+        }}>
+          <div className="form-grid">
+            <div className="field"><label htmlFor="capa-type">Type</label>
+              <select id="capa-type" className="input"
+                value={actionForm.action_type}
+                onChange={(e) => setActionForm({
+                  ...actionForm,
+                  action_type: e.target.value as ActionType })}>
+                {(['CONTAINMENT', 'CORRECTION', 'CORRECTIVE',
+                  'PREVENTIVE'] as ActionType[]).map((t) => (
+                  <option key={t} value={t}>{t}</option>))}
+              </select></div>
+            <div className="field"><label htmlFor="capa-owner">Owner</label>
+              <select id="capa-owner" className="input"
+                value={actionForm.owner_id}
+                onChange={(e) => setActionForm({
+                  ...actionForm, owner_id: e.target.value })}>
+                <option value="">Me</option>
+                {assignees.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.full_name} ({a.roles.join(', ')})</option>))}
+              </select></div>
+            <div className="field"><label htmlFor="capa-due">Due</label>
+              <input id="capa-due" className="input" type="date"
+                value={actionForm.due_date}
+                onChange={(e) => setActionForm({
+                  ...actionForm, due_date: e.target.value })} /></div>
+            <div className="field full">
+              <label htmlFor="capa-desc">Description</label>
+              <input id="capa-desc" className="input" maxLength={4000}
+                value={actionForm.description}
+                onChange={(e) => setActionForm({
+                  ...actionForm, description: e.target.value })} />
+            </div>
+          </div>
+          <button type="submit" className="btn" disabled={busy}
+            style={{ marginTop: 10 }}>
+            <Icon name="plus" size={14} /> Add action</button>
+        </form>
+      )}
+
+      {d.requires_full_8d && (
+        <>
+          <h3>Effectiveness check — {d.effectiveness_status}</h3>
+          {d.effectiveness_note && (
+            <p className="small">{d.effectiveness_note}
+              {d.effectiveness_checked_by_name
+                ? ` — ${d.effectiveness_checked_by_name}` : ''}</p>)}
+          {open && verify && d.owner_id !== userId && (
+            <div className="row-actions">
+              <input className="input" style={{ flex: 1 }}
+                aria-label="Effectiveness note" maxLength={4000}
+                placeholder="Evidence: shifts / qty checked, result…"
+                value={effNote}
+                onChange={(e) => setEffNote(e.target.value)} />
+              <button type="button" className="btn btn-primary"
+                disabled={busy || !effNote.trim()}
+                onClick={() => act(() => recordEffectiveness(
+                  d.id, 'PASS', effNote), 'Effectiveness PASS')}>
+                Pass</button>
+              <button type="button" className="btn"
+                disabled={busy || !effNote.trim()}
+                onClick={() => act(() => recordEffectiveness(
+                  d.id, 'FAIL', effNote),
+                'Effectiveness FAIL — back to D5')}>
+                Fail</button>
+            </div>)}
+          {open && verify && d.owner_id === userId && (
+            <p className="small muted">
+              Four-eyes: another QE/QM records effectiveness.</p>)}
+        </>
+      )}
+
+      <h3>Closure</h3>
+      {(d.close_blockers ?? []).length > 0 ? (
+        <ul className="small">
+          {(d.close_blockers ?? []).map((b) => <li key={b}>{b}</li>)}
+        </ul>
+      ) : <p className="small">All severity gates met.</p>}
+      {open && close && (
+        <button type="button" className="btn btn-primary"
+          disabled={busy || !d.can_close}
+          onClick={() => act(() => closeNcr(d.id), 'NCR closed')}>
+          Close {d.ncr_number} (QM sign-off)
+        </button>)}
+      {open && !close && (
+        <p className="small muted">
+          Closure is Quality Manager sign-off only.</p>)}
+      {!open && (
+        <p className="small muted">Closed by {d.closed_by_name ?? '—'}
+          {d.closed_at ? ` · ${fmtDate(d.closed_at)}` : ''}
+          {d.closure_note ? ` · ${d.closure_note}` : ''}</p>)}
+    </div>
+  );
+}
+
+function PrintSheet({ record: d }: { record: NcrRecord }) {
+  return (
+    <div className="print-sheet" aria-hidden="true">
+      <h1>{d.ncr_number} — 8D Report ({severityLabel(d.severity)})</h1>
+      <p>{disciplineNote(d.severity)}</p>
+      <table><tbody>
+        <tr><th>Machine / Part</th>
+          <td>{d.machine_code ?? '—'} / {d.part_number ?? '—'}
+            {d.revision_code ? ` Rev ${d.revision_code}` : ''}</td>
+          <th>Status / Stage</th>
+          <td>{d.status} / {d.current_stage} {d.stage_label ?? ''}</td></tr>
+        <tr><th>Problem (D2)</th><td colSpan={3}>{d.problem_statement}</td></tr>
+        <tr><th>Containment (D3)</th>
+          <td colSpan={3}>{d.containment_summary ?? '—'}
+            {d.hold_tag_no ? ` Hold ${d.hold_tag_no}` : ''}</td></tr>
+        <tr><th>Preventive (D7)</th>
+          <td colSpan={3}>{d.preventive_summary ?? '—'}</td></tr>
+        <tr><th>Effectiveness (D6)</th>
+          <td colSpan={3}>{d.effectiveness_status}
+            {d.effectiveness_note ? ` — ${d.effectiveness_note}` : ''}
+          </td></tr>
+      </tbody></table>
+      <h2>5-Why (D4)</h2>
+      <table><tbody>
+        {(d.five_whys ?? []).map((w) => (
+          <tr key={w.id}><th>Why {w.level}</th><td>{w.answer}
+            {w.is_root_cause ? ' (root cause)' : ''}</td></tr>))}
+      </tbody></table>
+      <h2>CAPA actions (D5)</h2>
+      <table><thead><tr><th>Type</th><th>Action</th><th>Owner</th>
+        <th>Due</th><th>Status</th></tr></thead>
+        <tbody>
+          {(d.actions ?? []).map((a) => (
+            <tr key={a.id}><td>{a.action_type}</td>
+              <td>{a.description}</td><td>{a.owner_name ?? '—'}</td>
+              <td>{a.due_date ?? '—'}</td><td>{a.status}</td></tr>))}
+        </tbody></table>
+      <p>Owner {d.owner_name ?? '—'} · Closed by{' '}
+        {d.closed_by_name ?? '—'} {d.closed_at ?? ''}</p>
+    </div>
+  );
+}

@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session, joinedload
 from . import change_trigger as ct
 from . import fpa_trigger_models as tm
 from . import models
+from . import release_gate as rg
 from .database import get_db
 from .deps import ApiError, require_permission, user_permissions
 from .repeat_defect_warning import (repeat_defect_warning, save_warning_config,
@@ -53,7 +54,7 @@ class ProductionChangeCreate(RequestModel):
     machine_id: uuid.UUID
     part_id: uuid.UUID | None = None
     part_revision_id: uuid.UUID | None = None
-    change_types: list[str] = Field(min_length=1, max_length=5)
+    change_types: list[str] = Field(min_length=1, max_length=6)
     previous_mould: str | None = Field(default=None, max_length=128)
     new_mould: str | None = Field(default=None, max_length=128)
     previous_material: str | None = Field(default=None, max_length=128)
@@ -62,6 +63,8 @@ class ProductionChangeCreate(RequestModel):
     new_operator: str | None = Field(default=None, max_length=128)
     previous_shift: str | None = Field(default=None, max_length=64)
     new_shift: str | None = Field(default=None, max_length=64)
+    previous_process: str | None = Field(default=None, max_length=128)
+    new_process: str | None = Field(default=None, max_length=128)
     operator_name: str | None = Field(default=None, max_length=128)
     shift_name: str | None = Field(default=None, max_length=64)
     reason: str | None = Field(default=None, max_length=2000)
@@ -425,3 +428,127 @@ def link_fpa_requirement(requirement_id: uuid.UUID, body: RequirementLink,
     linked = ct.get_requirement(db, requirement_id)
     return ct.requirement_out(
         linked, can_see_change_reason=_can_see_change_reason(user, linked))
+
+
+# ---------------- Phase 1: FPA validity policy + release gate ----------------
+class ValidityPolicyUpdate(RequestModel):
+    validity_hours: int = Field(ge=1, le=24 * 30)
+    expiring_soon_minutes: int = Field(ge=0, le=24 * 60)
+    expire_on_shift_change: bool = False
+    block_on_expired: bool = True
+    block_on_missing_fpa: bool = True
+    block_on_open_requirement: bool = True
+    block_on_quarantine: bool = True
+    block_on_changeover: bool = True
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class ReleaseCheckRequest(RequestModel):
+    # Release-gate key: machine (path) + part + batch/lot + revision.
+    part_id: uuid.UUID | None = None
+    part_revision_id: uuid.UUID | None = None
+    batch_lot: str | None = Field(default=None, max_length=128)
+    # SQM-2: linked material lot; unapproved/expired lot blocks
+    # with RAW_MATERIAL_NOT_APPROVED / RAW_MATERIAL_EXPIRED.
+    material_batch_id: uuid.UUID | None = None
+    note: str | None = Field(default=None, max_length=1000)
+
+
+@router.get("/fpa-triggers/validity-policy", response_model=dict)
+def get_validity_policy(user: models.User = Depends(
+        require_permission("quality_alerts:read")),
+        db: Session = Depends(get_db)):
+    """QE/QM/Admin view (Admin view-only)."""
+    policy = rg.ensure_validity_policy(db)
+    db.commit()
+    return rg.policy_out(policy)
+
+
+@router.put("/fpa-triggers/validity-policy", response_model=dict)
+def put_validity_policy(body: ValidityPolicyUpdate,
+                        user: models.User = Depends(
+                            require_permission("fpa_validity:manage")),
+                        db: Session = Depends(get_db)):
+    """QE/QM only (fpa_validity:manage); Administrator view-only,
+    Inspector cannot configure validity. Denied attempts are audited
+    by require_permission before the 403."""
+    policy = rg.update_validity_policy(db, user, body.model_dump())
+    db.commit()
+    return rg.policy_out(policy)
+
+
+@router.get("/machines/{machine_id}/release-gate", response_model=dict)
+def machine_release_gate(machine_id: uuid.UUID,
+                         part_id: uuid.UUID | None = None,
+                         part_revision_id: uuid.UUID | None = None,
+                         batch_lot: str | None = None,
+                         material_batch_id: uuid.UUID | None = None,
+                         user: models.User = Depends(
+                             require_permission("release_gate:read")),
+                         db: Session = Depends(get_db)):
+    """Read-only gate state for every role (validity badge / status)."""
+    _get_machine_or_404(db, machine_id)
+    part = _resolve_part(db, part_id, part_revision_id)
+    result = rg.evaluate_machine_release(
+        db, machine_id, part.id if part else None, batch_lot=batch_lot,
+        part_revision_id=part_revision_id,
+        material_batch_id=material_batch_id)
+    db.commit()  # persist a first-run DEMO policy row, like config GET
+    return result
+
+
+@router.get("/fpa-triggers/release-status", response_model=dict)
+def release_status(user: models.User = Depends(
+        require_permission("release_gate:read")),
+        db: Session = Depends(get_db)):
+    """Release Status table: gate state for every active machine
+    (machine scope, no part) in one call instead of N gate calls."""
+    machines = (db.query(models.Machine)
+                .filter(models.Machine.is_active.is_(True),
+                        models.Machine.deleted_at.is_(None))
+                .order_by(models.Machine.code).all())
+    rows = [rg.evaluate_machine_release(db, m.id) for m in machines]
+    policy = rg.ensure_validity_policy(db)
+    db.commit()
+    return {"data": rows, "policy": rg.policy_out(policy)}
+
+
+@router.post("/machines/{machine_id}/release-check", response_model=dict)
+def machine_release_check(machine_id: uuid.UUID,
+                          body: ReleaseCheckRequest | None = None,
+                          user: models.User = Depends(
+                              require_permission("release_gate:release")),
+                          db: Session = Depends(get_db)):
+    """Production release check: QE/QM only (release_gate:release);
+    Inspector cannot release and Administrator is view-only — denied
+    attempts are audited by require_permission before the 403.
+    A blocked gate is audit-logged, then 409 PRODUCTION_RELEASE_BLOCKED.
+    This never approves an inspection."""
+    machine = _get_machine_or_404(db, machine_id)
+    part = _resolve_part(db, body.part_id if body else None,
+                         body.part_revision_id if body else None)
+    result = rg.evaluate_machine_release(
+        db, machine_id, part.id if part else None,
+        batch_lot=body.batch_lot if body else None,
+        part_revision_id=body.part_revision_id if body else None,
+        material_batch_id=body.material_batch_id if body else None)
+    audit(db, user,
+          "PRODUCTION_RELEASE_CHECK_PASSED" if result["can_release"]
+          else "PRODUCTION_RELEASE_BLOCKED",
+          "machine", machine.id,
+          after={"state": result["state"],
+                 "can_release": result["can_release"],
+                 "part_id": result["part_id"],
+                 "batch_lot": result["batch_lot"],
+                 "part_revision_id": result["part_revision_id"],
+                 "material_batch_id": result.get("material_batch_id"),
+                 "internal_lot_code": result.get("internal_lot_code"),
+                 "blocking_reasons": result["blocking_reasons"],
+                 "valid_until": result["valid_until"],
+                 "note": body.note if body else None})
+    db.commit()
+    if not result["can_release"]:
+        raise ApiError(409, "PRODUCTION_RELEASE_BLOCKED",
+                       "Production release is blocked by the FPA "
+                       "release gate", {"release_gate": result})
+    return result

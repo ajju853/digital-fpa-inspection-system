@@ -60,6 +60,7 @@ DEMO_USERS = [
     ("inspector01", "Demo Inspector", "INSPECTOR"),
     ("qe01", "Demo Quality Engineer", "QUALITY_ENGINEER"),
     ("qm01", "Demo Quality Manager", "QUALITY_MANAGER"),
+    ("store01", "Demo Store Receiver", "STORE_RECEIVER"),
 ]
 
 
@@ -292,6 +293,19 @@ def seed(db: Session, demo_users: bool | None = None,
                 created["users"] += 1
                 u.roles.append(roles[role_code])
             # Existing user: never silently re-grant a seeded role.
+
+    # SQM-3: demo scorecard config v1 (is_demo, QM SOP disclaimer).
+    # Idempotent: only when no config exists at all; QM versions
+    # created later are never overwritten by re-seed.
+    try:
+        from . import sqm_models as _sm
+        if not db.query(_sm.SupplierScorecardConfig).first():
+            db.add(_sm.SupplierScorecardConfig(
+                version_no=1, is_active=True, is_demo=True))
+            db.flush()
+    except Exception:
+        db.rollback()
+        raise
 
     db.commit()
     return created

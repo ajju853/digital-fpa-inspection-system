@@ -297,3 +297,134 @@ def generate_labels_pdf(db: Session, user, machine_ids=None,
                  "machine_codes": [m.code for m in machines]})
     db.commit()
     return pdf, machines
+
+
+def render_hold_tag_pdf(record: dict) -> bytes:
+    """Print-ready red Quarantine Hold Tag (A6, Phase 2).
+
+    Reuses the shared QR renderer (_draw_qr). The QR payload is the
+    opaque containment deep link (/containment/{id}) plus the hold
+    tag number — no user names, remarks or other PII on the sticker.
+    """
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A6, pageCompression=0)
+    hold_tag = str(record.get("hold_tag_no") or "")
+    c.setTitle(f"FPA Quarantine Hold Tag {hold_tag}")
+    page_w, page_h = A6
+    # Red HOLD banner (safety semantics: NG/hold is always red + X).
+    c.setFillColorRGB(0.85, 0.08, 0.08)
+    c.rect(0, page_h - 22 * mm, page_w, 22 * mm, stroke=0, fill=1)
+    c.setFillColorRGB(1, 1, 1)
+    c.setFont("Helvetica-Bold", 20)
+    c.drawCentredString(page_w / 2, page_h - 14 * mm, "X  QUARANTINE HOLD")
+    c.setFont("Helvetica-Bold", 11)
+    c.drawCentredString(page_w / 2, page_h - 19.5 * mm,
+                        "DO NOT USE - DO NOT DISPATCH")
+    c.setFillColorRGB(0.08, 0.1, 0.14)
+    c.setFont("Helvetica-Bold", 18)
+    c.drawCentredString(page_w / 2, page_h - 32 * mm, hold_tag)
+    lines = [
+        f"Status: {record.get('status') or ''}",
+        f"Machine: {record.get('machine_code') or ''}",
+        f"Part: {record.get('part_number') or ''}"
+        + (f" Rev {record.get('revision_code')}"
+           if record.get("revision_code") else ""),
+        f"Batch/Lot: {record.get('batch_lot') or ''}",
+        f"Qty held: {record.get('qty_remaining')} "
+        f"{record.get('qty_unit') or ''} of "
+        f"{record.get('qty_initial')}",
+        f"Location: {record.get('current_location') or ''}",
+    ]
+    c.setFont("Helvetica", 10.5)
+    y = page_h - 40 * mm
+    for line in lines:
+        for wrapped in simpleSplit(line, "Helvetica", 10.5,
+                                   page_w - 16 * mm):
+            c.drawCentredString(page_w / 2, y, wrapped)
+            y -= 5 * mm
+    payload = f"/containment/{record.get('id')}"
+    qr_size = 42 * mm
+    _draw_qr(c, payload, (page_w - qr_size) / 2, y - qr_size - 2 * mm,
+             qr_size)
+    c.setFont("Courier", 7)
+    c.setFillColorRGB(0.35, 0.38, 0.42)
+    c.drawCentredString(page_w / 2, y - qr_size - 7 * mm, payload)
+    c.setFont("Helvetica-Bold", 9)
+    c.setFillColorRGB(0.85, 0.08, 0.08)
+    c.drawCentredString(
+        page_w / 2, 10 * mm,
+        "Release only by QE/QM other than holder (four-eyes)")
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def render_lot_label_pdf(batch: dict) -> bytes:
+    """Print-ready material lot label (A6, SQM Phase 1).
+
+    Reuses the shared QR renderer (_draw_qr). The QR payload is the
+    internal lot code deep link (/sqm/batches/{id}) plus the printed
+    MAT-YYYY-XXXX code — SQM-2 IQC scans it to open the lot. No
+    contact/PO/GST data on the sticker; supplier + part + supplier
+    batch are the traceability minimum a store label needs. A
+    PENDING_IQC lot is unmistakably amber/red-flagged DO NOT USE.
+    """
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A6, pageCompression=0)
+    lot = str(batch.get("internal_lot_code") or "")
+    c.setTitle(f"FPA Material Lot {lot}")
+    page_w, page_h = A6
+    iqc_status = str(batch.get("iqc_status") or "")
+    if iqc_status == "PENDING_IQC":
+        banner, sub, rgb = ("PENDING IQC", "DO NOT USE - AWAITING IQC",
+                            (0.85, 0.45, 0.0))
+    elif iqc_status in ("REJECTED", "ON_HOLD", "EXPIRED"):
+        banner, sub, rgb = (f"IQC {iqc_status}",
+                            "DO NOT USE - DO NOT DISPATCH",
+                            (0.85, 0.08, 0.08))
+    else:
+        banner, sub, rgb = (f"IQC {iqc_status or 'UNKNOWN'}",
+                            "Verify status in system before use",
+                            (0.08, 0.35, 0.12))
+    c.setFillColorRGB(*rgb)
+    c.rect(0, page_h - 22 * mm, page_w, 22 * mm, stroke=0, fill=1)
+    c.setFillColorRGB(1, 1, 1)
+    c.setFont("Helvetica-Bold", 18)
+    c.drawCentredString(page_w / 2, page_h - 14 * mm, banner)
+    c.setFont("Helvetica-Bold", 10.5)
+    c.drawCentredString(page_w / 2, page_h - 19.5 * mm, sub)
+    c.setFillColorRGB(0.08, 0.1, 0.14)
+    c.setFont("Helvetica-Bold", 18)
+    c.drawCentredString(page_w / 2, page_h - 32 * mm, lot)
+    lines = [
+        f"GRN: {batch.get('grn_number') or ''}",
+        f"Supplier: {batch.get('supplier_code') or ''} "
+        f"{batch.get('supplier_name') or ''}",
+        f"Part: {batch.get('part_number') or ''}"
+        + (f" Rev {batch.get('revision_code')}"
+           if batch.get("revision_code") else ""),
+        f"Supplier batch: {batch.get('supplier_batch_no') or ''}",
+        f"Qty: {batch.get('qty_received')} "
+        f"{batch.get('unit') or ''} (quarantined "
+        f"{batch.get('qty_quarantined')})",
+        f"Bin: {batch.get('storage_bin') or '-'}",
+    ]
+    if batch.get("expiry_date"):
+        lines.append(f"Expiry: {batch.get('expiry_date')}")
+    c.setFont("Helvetica", 10.5)
+    y = page_h - 40 * mm
+    for line in lines:
+        for wrapped in simpleSplit(line, "Helvetica", 10.5,
+                                   page_w - 16 * mm):
+            c.drawCentredString(page_w / 2, y, wrapped)
+            y -= 5 * mm
+    payload = f"/sqm/batches/{batch.get('id')}"
+    qr_size = 38 * mm
+    _draw_qr(c, payload, (page_w - qr_size) / 2, y - qr_size - 2 * mm,
+             qr_size)
+    c.setFont("Courier", 7)
+    c.setFillColorRGB(0.35, 0.38, 0.42)
+    c.drawCentredString(page_w / 2, y - qr_size - 7 * mm, lot)
+    c.showPage()
+    c.save()
+    return buf.getvalue()

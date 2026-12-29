@@ -55,12 +55,12 @@ describe('back POP guard: native header back goes through goBackOrHome', () => {
     expect(layout).toContain('name="success" options={{ headerShown: false, gestureEnabled: false }}');
     expect(layout).toContain('name="rejection" options={{ headerShown: false, gestureEnabled: false }}');
   });
-  it('every route file is registered or a tab/redirect (37 route files)', () => {
+  it('every route file is registered or a tab/redirect (44 route files — +supplier-scorecard SQM-3)', () => {
     const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true })
       .flatMap((e) => e.isDirectory() ? walk(path.join(dir, e.name))
         : e.name.endsWith('.tsx') && e.name !== '_layout.tsx' ? [path.join(dir, e.name)] : []);
     const routes = walk(path.join(__dirname, '..', 'app'));
-    expect(routes.length).toBe(37);
+    expect(routes.length).toBe(44);
   });
 });
 

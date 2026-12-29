@@ -497,10 +497,30 @@ def create_inspection(body: schemas.InspectionCreate, response: Response,
                 db.rollback()  # a racing twin stored the key first
         response.headers["Location"] = f"/api/v1/inspections/{existing.id}"
         return out
+    material_batch = None
+    if body.material_batch_id:
+        from .sqm_service import raw_material_reasons
+        material_batch, raw_reasons = raw_material_reasons(
+            db, body.material_batch_id, part_id=part_rev.part_id)
+        if raw_reasons:
+            audit(db, user, "RAW_MATERIAL_BLOCKED", "material_batch",
+                  body.material_batch_id,
+                  after={"attempted_action": "CREATE_INSPECTION",
+                         "machine_id": str(machine.id),
+                         "part_id": str(part_rev.part_id),
+                         "blocking_reasons": raw_reasons})
+            db.commit()
+            raise ApiError(409, raw_reasons[0]["code"],
+                           raw_reasons[0]["message"],
+                           {"blocking_reasons": raw_reasons})
     insp = models.Inspection(
         id=insp_id, machine_id=machine.id, area_id=machine.area_id,
         part_revision_id=part_rev.id, template_version_id=tv.id,
-        inspector_id=user.id, status="DRAFT", batch_lot=body.batch_lot,
+        inspector_id=user.id, status="DRAFT",
+        batch_lot=body.batch_lot or (
+            material_batch.internal_lot_code if material_batch
+            else None),
+        material_batch_id=body.material_batch_id,
         client_created_at=body.client_created_at, device_id=body.device_id)
     try:
         db.add(insp)
@@ -686,8 +706,28 @@ def patch_inspection(inspection_id: uuid.UUID, body: schemas.InspectionPatch,
     # Explicit null clears (FPA-QA-006); omitted fields are untouched.
     # _get_editable_draft above guarantees DRAFT-only mutation.
     _require_expected_version(body.expected_version)
+    # SQM-2 lot validation BEFORE the atomic claim (a blocked lot
+    # must not bump the draft version).
+    if "material_batch_id" in body.model_fields_set \
+            and body.material_batch_id:
+        from .sqm_service import raw_material_reasons
+        _batch, raw_reasons = raw_material_reasons(
+            db, body.material_batch_id,
+            part_id=insp.part_revision.part_id
+            if insp.part_revision else None)
+        if raw_reasons:
+            audit(db, user, "RAW_MATERIAL_BLOCKED", "material_batch",
+                  body.material_batch_id,
+                  after={"attempted_action": "UPDATE_INSPECTION",
+                         "inspection_id": str(insp.id),
+                         "blocking_reasons": raw_reasons})
+            db.commit()
+            raise ApiError(409, raw_reasons[0]["code"],
+                           raw_reasons[0]["message"],
+                           {"blocking_reasons": raw_reasons})
     _claim_draft_mutation(db, user, insp)  # SEC-FPA-016 atomic claim
-    for field in ("batch_lot", "surface_grade_id", "grade_note"):
+    for field in ("batch_lot", "material_batch_id",
+                  "surface_grade_id", "grade_note"):
         if field in body.model_fields_set:
             setattr(insp, field, getattr(body, field))
     audit(db, user, "INSPECTION_UPDATED", "inspection", insp.id)
@@ -1131,6 +1171,10 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
     insp.status_inputs_hash = inputs_hash(cp_inputs, barcode_inputs, grade_code,
                                           insp.rule_set_version)
     insp.submitted_at = utcnow()
+    if insp.status == "APPROVED":
+        # Phase 1: transition INTO APPROVED stamps FPA validity.
+        from .release_gate import stamp_valid_until
+        stamp_valid_until(db, insp, approved_at=insp.submitted_at)
     # Version already bumped by the atomic DRAFT claim above.
     audit(db, user, "INSPECTION_SUBMITTED", "inspection", insp.id,
           after={"status": insp.status, "inspection_number": insp.inspection_number,
@@ -1862,6 +1906,7 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
             part_revision_id=insp.part_revision_id,
             template_version_id=insp.template_version_id,
             inspector_id=insp.inspector_id, status="DRAFT",
+            inspection_kind=getattr(insp, "inspection_kind", None) or "FPA",
             surface_grade_id=insp.surface_grade_id, batch_lot=insp.batch_lot,
             revision_number=max([insp.revision_number, *prior_numbers]) + 1)
         db.add(new_insp)
@@ -1929,6 +1974,11 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
         to_status = from_status
     else:
         insp.status = to_status
+        if action == "APPROVE" and to_status == "APPROVED":
+            # Phase 1: transition INTO APPROVED stamps FPA validity;
+            # an already-APPROVED record is never re-stamped/modified.
+            from .release_gate import stamp_valid_until
+            stamp_valid_until(db, insp)
         if to_status == "CLOSED":
             insp.closed_at = utcnow()
         # Version already bumped by the atomic claim above.

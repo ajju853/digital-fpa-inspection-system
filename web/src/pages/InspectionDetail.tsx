@@ -3,9 +3,10 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiBlob } from '../api';
 import { useAuth } from '../auth';
-import { canReviewInspections } from '../permissions';
+import { canCreateHold, canManageNcr, canReviewInspections } from '../permissions';
+import { createHold, validateCreateHold } from '../containment';
 import {
-  EmptyState, ErrorState, Icon, SkeletonRows, StatusPill, VerdictPill,
+  EmptyState, ErrorState, Icon, Modal, SkeletonRows, StatusPill, VerdictPill,
   errText, fmtDate, inspectionRefLabel, titleCase, useToast,
 } from '../ui';
 import type { CursorPage, Inspection, InspectionPhoto } from '../types';
@@ -69,6 +70,10 @@ export default function InspectionDetail() {
   const [tab, setTab] = useState<'checkpoints' | 'barcodes' | 'photos' | 'history'>('checkpoints');
   const [comment, setComment] = useState('');
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [holdOpen, setHoldOpen] = useState(false);
+  const [holdForm, setHoldForm] = useState({
+    qty_initial: '', qty_unit: 'PCS', current_location: '', reason: '',
+  });
 
   // Auto-next reuses this component for the next record: reset the
   // evidence tab/comment and scroll to the top so the reviewer does
@@ -152,6 +157,26 @@ export default function InspectionDetail() {
     .map((x: string) => x.trim())
     .filter(Boolean))];
 
+  const hold = useMutation({
+    mutationFn: () => createHold({
+      client_event_id: globalThis.crypto?.randomUUID?.()
+        ?? `evt-${Date.now()}`,
+      inspection_id: r.id,
+      qty_initial: Number(holdForm.qty_initial),
+      qty_unit: holdForm.qty_unit,
+      current_location: holdForm.current_location.trim(),
+      reason: holdForm.reason.trim(),
+    }),
+    onSuccess: (created) => {
+      toast('success',
+        `Quarantine hold ${created.hold_tag_no} created for batch/lot ${created.batch_lot}`);
+      setHoldOpen(false);
+      qc.invalidateQueries({ queryKey: ['containment'] });
+      navigate('/containment');
+    },
+    onError: (e) => toast('error', errText(e)),
+  });
+
   function act(action: string) {
     const commentError = reviewCommentError(action, comment);
     if (commentError) { toast('error', commentError); return; }
@@ -180,6 +205,30 @@ export default function InspectionDetail() {
             : statusExplanation(r.status, { ok: okCount, ng: ngCount, total: enabledCps.length })}
         </div>
       </div>
+
+      {r.status === 'REJECTED' && (
+        <div className="banner banner-ng" role="alert" style={{ marginBottom: 20 }}>
+          <Icon name="shield" size={18} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <b>Rejected lot must be contained.</b>{' '}
+            Place batch/lot <span className="mono">{r.batch_lot ?? '—'}</span> on
+            quarantine hold so it cannot reach production or dispatch.
+            Approving a new FPA never auto-releases a held lot.
+          </div>
+          {canCreateHold(user) && (
+            <button type="button" className="btn btn-primary"
+              onClick={() => setHoldOpen(true)}>
+              <Icon name="shield" size={15} /> Create quarantine hold
+            </button>)}
+          {canManageNcr(user) && (
+            <button type="button" className="btn"
+              onClick={() => navigate(
+                `/ncr?inspection_id=${r.id}&problem=${encodeURIComponent(
+                  `Rejected FPA ${r.inspection_number ?? r.id}`)}`)}>
+              <Icon name="clipboardList" size={15} /> Raise NCR
+            </button>)}
+        </div>
+      )}
 
       <div className="card" style={{ marginBottom: 20 }}>
         <div className="meta-grid">
@@ -318,6 +367,59 @@ export default function InspectionDetail() {
           </div>
         </div>
       </div>
+      {holdOpen && (
+        <Modal title="Create quarantine hold" onClose={() => setHoldOpen(false)}>
+          <form onSubmit={(e) => {
+            e.preventDefault();
+            const errors = validateCreateHold({
+              client_event_id: 'x', inspection_id: r.id,
+              qty_initial: Number(holdForm.qty_initial),
+              qty_unit: holdForm.qty_unit,
+              current_location: holdForm.current_location,
+              reason: holdForm.reason,
+            });
+            const first = Object.values(errors)[0];
+            if (first) { toast('error', first); return; }
+            hold.mutate();
+          }}>
+            <p className="small muted" style={{ marginTop: 0 }}>
+              Prefilled from this inspection: {r.machine?.code} ·{' '}
+              {r.part?.part_number} · batch/lot{' '}
+              <span className="mono">{r.batch_lot ?? '—'}</span>
+            </p>
+            <div className="field"><label htmlFor="detail-hold-qty">Quantity held</label>
+              <input id="detail-hold-qty" className="input" type="number"
+                min="0" step="any" value={holdForm.qty_initial}
+                onChange={(e) => setHoldForm(
+                  { ...holdForm, qty_initial: e.target.value })} /></div>
+            <div className="field"><label htmlFor="detail-hold-unit">Unit</label>
+              <select id="detail-hold-unit" className="input"
+                value={holdForm.qty_unit}
+                onChange={(e) => setHoldForm(
+                  { ...holdForm, qty_unit: e.target.value })}>
+                <option>PCS</option><option>KG</option><option>BIN</option>
+              </select></div>
+            <div className="field"><label htmlFor="detail-hold-location">
+              Quarantine location</label>
+              <input id="detail-hold-location" className="input" maxLength={255}
+                placeholder="e.g. Red Cage B2"
+                value={holdForm.current_location}
+                onChange={(e) => setHoldForm(
+                  { ...holdForm, current_location: e.target.value })} /></div>
+            <div className="field"><label htmlFor="detail-hold-reason">Reason</label>
+              <textarea id="detail-hold-reason" className="input" maxLength={2000}
+                value={holdForm.reason}
+                onChange={(e) => setHoldForm(
+                  { ...holdForm, reason: e.target.value })} /></div>
+            <div className="row-actions" style={{ marginTop: 16 }}>
+              <button type="submit" className="btn btn-primary"
+                disabled={hold.isPending}>Place on hold</button>
+              <button type="button" className="btn"
+                onClick={() => setHoldOpen(false)}>Cancel</button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </>
   );
 }
