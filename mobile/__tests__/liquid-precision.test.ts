@@ -149,7 +149,11 @@ describe('component contracts (source)', () => {
     expect(layout).toContain('color={C.onPrimary}'); // black QR glyph on the lime orb
     expect(layout).toContain('backdropFilter');
     expect(layout).toContain('headerShown: false');
-    expect(layout).toContain('title: titles[t.name]');
+    expect(layout).toContain('title: t(TITLE_KEYS[tab.name])');
+    expect(layout).toContain('tabBarLabel: t(LABEL_KEYS[tab.name])');
+    // Short Alerts tab label vs full Notifications screen title (i18n keys).
+    expect(layout).toContain("notifications: 'tabs.alerts'");
+    expect(layout).toContain("notifications: 'tabs.notifications'");
     expect(layout).toContain('tabBarBadge: unread');
     expect(layout).toContain('/notifications/unread-count');
     expect(layout).toContain('CentreScanButton');

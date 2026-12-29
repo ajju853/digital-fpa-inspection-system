@@ -16,9 +16,10 @@ import { PASSWORD_MIN_LENGTH, passwordRules, PasswordRule } from '../src/lib/pas
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage, validateServerUrl } from '../src/lib/validate';
 import { LOCALE_OPTIONS, Locale, translate } from '../src/i18n';
+import type { TranslationKey, Translator } from '../src/i18n';
 import { useLogoutFlow } from '../src/components/useLogoutFlow';
 import { PendingSyncError, pendingSyncMessage } from '../src/lib/pendingSync';
-import { keyboardBehavior } from '../src/lib/layout';
+import { WEB_NO_OUTLINE, keyboardBehavior } from '../src/lib/layout';
 import { useTheme } from '../src/lib/themeContext';
 
 const LANG_LABEL: Record<string, string> = { en: 'EN', hi: 'हिन्दी', mr: 'मराठी' };
@@ -44,9 +45,9 @@ function GroupLabel({ children }: { children: string }) {
 }
 
 /** Dark pill field inside a charcoal group; optional eye + live rules. */
-const DarkField = memo(function DarkField({ label, error, secure, rules, mono, hideLabel, isDaylight, ...props }: {
+const DarkField = memo(function DarkField({ label, error, secure, rules, mono, hideLabel, isDaylight, t, ...props }: {
   isDaylight?: boolean; // memo-buster: palette C is mutated in place on theme switch
-  label: string; error?: string; secure?: boolean; rules?: PasswordRule[]; mono?: boolean; hideLabel?: boolean;
+  label: string; error?: string; secure?: boolean; rules?: PasswordRule[]; mono?: boolean; hideLabel?: boolean; t: Translator;
 } & Record<string, any>) {
   void isDaylight;
   const [show, setShow] = useState(false);
@@ -68,11 +69,11 @@ const DarkField = memo(function DarkField({ label, error, secure, rules, mono, h
           secureTextEntry={secure ? !show : undefined} autoCapitalize="none" autoCorrect={false}
           onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
           onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
-          style={{ flex: 1, minWidth: 0, color: C.text, fontSize: mono ? 13 : 15.5, fontFamily: mono ? FONT.mono : undefined, paddingVertical: 12, backgroundColor: 'transparent', includeFontPadding: false }}
+          style={[{ flex: 1, minWidth: 0, color: C.text, fontSize: mono ? 13 : 15.5, fontFamily: mono ? FONT.mono : undefined, paddingVertical: 12, backgroundColor: 'transparent', includeFontPadding: false }, WEB_NO_OUTLINE]}
           {...props} />
         {secure ? (
           <Pressable accessibilityRole="button"
-            accessibilityLabel={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+            accessibilityLabel={show ? t('shared.hideField', { label: label.toLowerCase() }) : t('shared.showField', { label: label.toLowerCase() })}
             accessibilityState={{ selected: show }}
             onPress={() => setShow(!show)} hitSlop={4}
             style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
@@ -84,11 +85,11 @@ const DarkField = memo(function DarkField({ label, error, secure, rules, mono, h
         <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 6, lineHeight: 18 }}>{error}</Text>
       ) : null}
       {rules?.length ? (
-        <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel="Password rules">
+        <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel={t('shared.passwordRules')}>
           {rules.map((r) => (
             <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
               <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? C.ok : C.muted} />
-              <Text style={{ color: r.met ? C.text : C.muted, fontSize: 13, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 18 }}>{r.label}</Text>
+              <Text style={{ color: r.met ? C.text : C.muted, fontSize: 13, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 18 }}>{r.id === 'length' ? t('shared.pwRuleLength', { min: PASSWORD_MIN_LENGTH }) : r.id === 'different' ? t('shared.pwRuleDifferent') : r.id === 'match' ? t('shared.pwRuleMatch') : r.label}</Text>
             </View>
           ))}
         </View>
@@ -126,42 +127,45 @@ const LimeCta = memo(function LimeCta({ title, icon, onPress, loading, disabled,
 });
 
 
-const APPEARANCE_OPTIONS = [['obsidian', 'Obsidian', 'Obsidian (dark)'], ['daylight', 'Daylight', 'Daylight (bright areas)']] as const;
-const NAV_ROWS: { icon: IconName; label: string; href: string }[] = [
-  { icon: 'wifiOff', label: 'Offline drafts & sync', href: '/offline-drafts' },
-  { icon: 'grade', label: 'Surface grade refs', href: '/grades' },
+const APPEARANCE_OPTIONS: [string, TranslationKey, TranslationKey][] = [
+  ['obsidian', 'settings.obsidian', 'settings.obsidianA11y'],
+  ['daylight', 'settings.daylight', 'settings.daylightA11y'],
+];
+const NAV_ROWS: { icon: IconName; labelKey: TranslationKey; href: string }[] = [
+  { icon: 'wifiOff', labelKey: 'shared.offlineDraftsSync', href: '/offline-drafts' },
+  { icon: 'grade', labelKey: 'settings.surfaceGradeRefs', href: '/grades' },
 ];
 
 /** Memoized sections: typing in the server/password fields re-renders
  * Settings, but these subtrees (segmented controls, nav rows) skip
  * re-render while their primitive props are unchanged. */
-const AppearanceGroup = memo(function AppearanceGroup({ themeMode, isDaylight, onSelect }: {
-  themeMode: string; isDaylight: boolean; onSelect: (m: 'obsidian' | 'daylight') => void;
+const AppearanceGroup = memo(function AppearanceGroup({ themeMode, isDaylight, onSelect, t }: {
+  themeMode: string; isDaylight: boolean; onSelect: (m: 'obsidian' | 'daylight') => void; t: Translator;
 }) {
   return (
     <Group>
-      <GroupLabel>Appearance</GroupLabel>
-      <Text style={{ color: C.muted, fontSize: 12, marginBottom: 10 }}>This device only · saved automatically</Text>
+      <GroupLabel>{t('settings.appearance')}</GroupLabel>
+      <Text style={{ color: C.muted, fontSize: 12, marginBottom: 10 }}>{t('settings.appearanceNote')}</Text>
       <View style={{ flexDirection: 'row', backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 3 }}
-        accessibilityRole="radiogroup" accessibilityLabel="Appearance">
-        {APPEARANCE_OPTIONS.map(([value, label, a11yLabel]) => {
+        accessibilityRole="radiogroup" accessibilityLabel={t('settings.appearance')}>
+        {APPEARANCE_OPTIONS.map(([value, labelKey, a11yKey]) => {
           const selected = themeMode === value;
           return (
-            <Pressable key={value} accessibilityRole="radio" accessibilityLabel={a11yLabel}
-              accessibilityState={{ selected }} onPress={() => onSelect(value)} hitSlop={4}
+            <Pressable key={value} accessibilityRole="radio" accessibilityLabel={t(a11yKey)}
+              accessibilityState={{ selected }} onPress={() => onSelect(value as 'obsidian' | 'daylight')} hitSlop={4}
               style={({ pressed }) => ({
                 flex: 1, minHeight: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5,
                 paddingHorizontal: 6, backgroundColor: selected ? (isDaylight ? '#121412' : C.white) : 'transparent',
                 opacity: pressed && !selected ? 0.6 : 1,
               })}>
               {selected ? <Icon name="check" size={13} color={isDaylight ? '#FFFFFF' : '#121412'} /> : null}
-              <Text numberOfLines={1} style={{ color: selected ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontWeight: selected ? '700' : '600', fontSize: 13.5, textAlign: 'center', includeFontPadding: false }}>{label}</Text>
+              <Text numberOfLines={1} style={{ color: selected ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontWeight: selected ? '700' : '600', fontSize: 13.5, textAlign: 'center', includeFontPadding: false }}>{t(labelKey)}</Text>
             </Pressable>
           );
         })}
       </View>
       <Text style={{ color: C.muted, fontSize: 12, marginTop: 10, lineHeight: 17 }}>
-        Daylight raises contrast for bright offices and shop-floor glare. Status colours (green OK · red NG · amber review · grey draft) mean the same in both.
+        {t('settings.daylightNote')}
       </Text>
     </Group>
   );
@@ -203,20 +207,20 @@ const LanguageGroup = memo(function LanguageGroup({ title, note, lang, isDayligh
   );
 });
 
-const NavRows = memo(function NavRows({ isDaylight, onNavigate }: {
-  isDaylight: boolean; onNavigate: (href: string) => void;
+const NavRows = memo(function NavRows({ isDaylight, onNavigate, t }: {
+  isDaylight: boolean; onNavigate: (href: string) => void; t: Translator;
 }) {
   void isDaylight; // memo-buster (see DarkField)
   return (
     <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 24, paddingHorizontal: 18, paddingVertical: 4, marginTop: S.md }}>
-      {NAV_ROWS.map(({ icon, label, href }, i) => (
-        <Pressable key={href} accessibilityRole="button" accessibilityLabel={label} onPress={() => onNavigate(href)}
+      {NAV_ROWS.map(({ icon, labelKey, href }, i) => (
+        <Pressable key={href} accessibilityRole="button" accessibilityLabel={t(labelKey)} onPress={() => onNavigate(href)}
           style={({ pressed }) => ({
             flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 50, paddingVertical: 6,
             opacity: pressed ? 0.7 : 1, borderTopWidth: i ? 1 : 0, borderTopColor: C.border,
           })}>
           <Icon name={icon} size={22} color={C.neutralIcon} />
-          <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 15.5, flex: 1, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{label}</Text>
+          <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 15.5, flex: 1, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{t(labelKey)}</Text>
           <Icon name="chevronRight" size={20} color={C.muted} />
         </Pressable>
       ))}
@@ -243,8 +247,8 @@ export default function Settings() {
       // Changing server forces a logout that wipes local data (and, when
       // logged out, would strand a previous session's unsynced work on
       // the wrong server) — never destroy/orphan it via a settings edit.
-      return showAlert('Unsynced work on this device',
-        `${pendingSyncMessage(pendingSync)}\n\nSync or discard it (Profile → Log out) before changing the server.`);
+      return showAlert(t('settings.unsyncedTitle'),
+        t('settings.unsyncedBody', { message: pendingSyncMessage(pendingSync) }));
     }
     const apply = async () => {
       try {
@@ -256,12 +260,12 @@ export default function Settings() {
         if (user && previous !== v.value) await logout();
         await setBase(v.value);
         if (user && previous !== v.value) {
-          showAlert('Server changed', 'You have been logged out. Sign in on the new server.', [{ text: 'OK', onPress: () => router.replace('/login') }]);
-        } else showAlert('Server saved', `API base: ${v.value}`);
+          showAlert(t('settings.serverChanged'), t('settings.serverChangedBody'), [{ text: 'OK', onPress: () => router.replace('/login') }]);
+        } else showAlert(t('settings.serverSaved'), t('settings.apiBase', { url: v.value }));
       } catch (e) {
-        showAlert('Server not changed', e instanceof PendingSyncError
-          ? `You are still signed in on the current server.\n\n${e.message}\n\nSync or discard it (Profile → Log out) before changing the server.`
-          : safeErrorMessage(e, 'Could not change the server. Please try again.'));
+        showAlert(t('settings.serverNotChanged'), e instanceof PendingSyncError
+          ? t('settings.stillSignedIn', { message: e.message })
+          : safeErrorMessage(e, t('settings.serverChangeFailed')));
       }
     };
     if (previous === v.value) return apply();
@@ -271,21 +275,19 @@ export default function Settings() {
     // confirmation naming both hosts; never apply it silently.
     const hostOf = (u: string) => { try { return new URL(u).host; } catch { return u; } };
     return showAlert(
-      'Change server?',
-      `Current: ${hostOf(previous)}\nNew: ${hostOf(v.value)}\n\n`
-      + (user
-        ? 'You will be logged out and must sign in again on the new server.'
-        : 'Your next sign-in username and password will be sent to the new server. '
-          + 'Only continue if your IT / Quality team gave you this address.'),
+      t('settings.changeServerQ'),
+      user
+        ? t('settings.changeServerBodyUser', { current: hostOf(previous), next: hostOf(v.value) })
+        : t('settings.changeServerBodyGuest', { current: hostOf(previous), next: hostOf(v.value) }),
       [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Change server', style: 'destructive', onPress: () => { void apply(); } },
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t('settings.changeServer'), style: 'destructive', onPress: () => { void apply(); } },
       ]);
-  }, [url, user, pendingSync, logout, router]);
+  }, [url, user, pendingSync, logout, router, t]);
   const changePassword = useCallback(async () => {
-    if (!cur) return showAlert('Current password required', 'Enter your current password to change it.');
-    if (next.length < PASSWORD_MIN_LENGTH || next.length > 128) return showAlert('Weak password', `New password must be ${PASSWORD_MIN_LENGTH}–128 characters.`);
-    if (next === cur) return showAlert('Weak password', 'New password must be different from the current password.');
+    if (!cur) return showAlert(t('settings.currentPasswordRequiredTitle'), t('settings.currentPasswordRequiredBody'));
+    if (next.length < PASSWORD_MIN_LENGTH || next.length > 128) return showAlert(t('settings.weakPassword'), t('shared.newPasswordLength', { min: PASSWORD_MIN_LENGTH }));
+    if (next === cur) return showAlert(t('settings.weakPassword'), t('shared.newPasswordDifferent'));
     setBusy(true);
     try {
       await api('/auth/change-password', { method: 'POST', body: { current_password: cur, new_password: next } });
@@ -296,24 +298,24 @@ export default function Settings() {
       try {
         if (!user?.username) throw new Error('no username');
         await login(user.username, changedTo);
-        showAlert('Done', 'Password changed.');
+        showAlert(t('common.done'), t('settings.passwordChanged'));
       } catch {
-        showAlert('Password changed', 'Automatic sign-in failed. Tap Log out below, then sign in with your new password.');
+        showAlert(t('settings.passwordChangedTitle'), t('settings.autoSignInFailed'));
       }
     } catch (e: any) {
       const fieldMsg = e?.details?.fields?.new_password?.[0];
-      showAlert('Could not change password',
+      showAlert(t('settings.couldNotChange'),
         typeof fieldMsg === 'string' ? fieldMsg.replace(/^Value error,\s*/i, '')
-        : e?.status === 401 || e?.status === 403 || e?.status === 422 ? 'Current password is incorrect.'
+        : e?.status === 401 || e?.status === 403 || e?.status === 422 ? t('shared.currentPasswordIncorrect')
         : safeErrorMessage(e));
     }
     finally { setBusy(false); }
-  }, [cur, next, user, login]);
+  }, [cur, next, user, login, t]);
   const rules = useMemo(() => passwordRules(next, cur), [next, cur]);
   return (
-    <Screen><ScreenHeader title="Settings" /><KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)} style={{ flex: 1 }}><ScrollView contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.md }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets>
+    <Screen><ScreenHeader title={t('settings.title')} /><KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)} style={{ flex: 1 }}><ScrollView contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.md }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets>
       {/* Appearance — per-device Obsidian / Daylight */}
-      <AppearanceGroup themeMode={themeMode} isDaylight={isDaylight} onSelect={onSelectTheme} />
+      <AppearanceGroup themeMode={themeMode} isDaylight={isDaylight} onSelect={onSelectTheme} t={t} />
 
       {/* Language — obsidian-active segmented */}
       <LanguageGroup title={t('language.title')} note={`${t('language.note')} ${t('language.reviewNote')}`}
@@ -321,51 +323,47 @@ export default function Settings() {
 
       {/* Server API base */}
       <Group style={{ marginTop: S.md }}>
-        <GroupLabel>Server API base</GroupLabel>
-        <DarkField label="API base URL" mono hideLabel isDaylight={isDaylight} value={url} onChangeText={setUrl} error={urlError}
+        <GroupLabel>{t('settings.serverApiBase')}</GroupLabel>
+        <DarkField t={t} label={t('settings.apiBaseUrl')} mono hideLabel isDaylight={isDaylight} value={url} onChangeText={setUrl} error={urlError}
           placeholder={DEFAULT_BASE} returnKeyType="done" onSubmitEditing={saveUrl} />
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: S.md }}>
-          <Text style={{ color: C.muted, fontSize: 11.5, flex: 1 }}>HTTPS required in production</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={devHelpOpen ? 'Hide setup help' : 'Show setup help'}
+          <Text style={{ color: C.muted, fontSize: 11.5, flex: 1 }}>{t('settings.httpsRequired')}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={devHelpOpen ? t('settings.hideSetupHelp') : t('settings.showSetupHelp')}
             accessibilityState={{ expanded: devHelpOpen }} onPress={() => setDevHelpOpen(!devHelpOpen)} hitSlop={6}
             style={({ pressed }) => ({ backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, opacity: pressed ? 0.65 : 1 })}>
-            <Text style={{ color: C.text, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{devHelpOpen ? 'Hide help \u25b4' : 'Setup help \u25be'}</Text>
+            <Text style={{ color: C.text, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{devHelpOpen ? t('settings.hideHelp') : t('settings.setupHelp')}</Text>
           </Pressable>
         </View>
         {devHelpOpen ? (
         <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 19, marginBottom: S.md }}>
-          Default (dev): {DEFAULT_BASE}. Production must use HTTPS — plain HTTP is rejected. Development builds only:
-          {' '}http://localhost:8000/api/v1, Android emulator http://10.0.2.2:8000/api/v1, or a LAN dev server.
-          {' '}Backend running on your Windows PC: use http://127.0.0.1:8000/api/v1 only with USB
-          {' '}adb reverse (127.0.0.1 on a physical phone is the phone itself) — otherwise enter the
-          {' '}PC's LAN IP, e.g. http://192.168.1.20:8000/api/v1, on the same Wi-Fi.
+          {t('settings.devHelp', { base: DEFAULT_BASE })}
         </Text>
         ) : null}
-        <LimeCta title="Save Server URL" icon="check" onPress={saveUrl} isDaylight={isDaylight} />
+        <LimeCta title={t('settings.saveServerUrl')} icon="check" onPress={saveUrl} isDaylight={isDaylight} />
       </Group>
 
       {/* Grouped navigation rows (signed-in only: both need auth) */}
-      {user ? <NavRows isDaylight={isDaylight} onNavigate={onNavigate} /> : null}
+      {user ? <NavRows isDaylight={isDaylight} onNavigate={onNavigate} t={t} /> : null}
 
       {user ? (
         <Group style={{ marginTop: S.md }}>
-          <GroupLabel>Change password</GroupLabel>
-          <DarkField label="Current password" secure isDaylight={isDaylight} value={cur} onChangeText={setCur} placeholder="••••••••"
+          <GroupLabel>{t('settings.changePassword')}</GroupLabel>
+          <DarkField t={t} label={t('shared.currentPassword')} secure isDaylight={isDaylight} value={cur} onChangeText={setCur} placeholder="••••••••"
             autoComplete="current-password" textContentType="password" returnKeyType="next" />
-          <DarkField label="New password" secure isDaylight={isDaylight} value={next} onChangeText={setNext} placeholder="Min 12 characters"
+          <DarkField t={t} label={t('shared.newPassword')} secure isDaylight={isDaylight} value={next} onChangeText={setNext} placeholder={t('shared.minChars', { min: PASSWORD_MIN_LENGTH })}
             autoComplete="new-password" textContentType="newPassword" returnKeyType="go" onSubmitEditing={changePassword}
             rules={rules} />
-          <LimeCta title="Change password" icon="lock" onPress={changePassword} loading={busy} disabled={!cur || !next} isDaylight={isDaylight} />
+          <LimeCta title={t('settings.changePassword')} icon="lock" onPress={changePassword} loading={busy} disabled={!cur || !next} isDaylight={isDaylight} />
         </Group>
       ) : null}
 
       <Group style={{ marginTop: S.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 }}>
           <Icon name="lock" size={21} color={C.neutralIcon} />
-          <Text accessibilityRole="header" style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 15.5, flex: 1 }}>Security</Text>
+          <Text accessibilityRole="header" style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 15.5, flex: 1 }}>{t('shared.security')}</Text>
         </View>
         <Text style={{ color: C.muted, lineHeight: 20, fontSize: 14 }}>
-          Tokens are stored only in the device secure enclave (Keychain/Keystore). Logout clears tokens, drafts and sync queue from this device.
+          {t('settings.securityNote')}
         </Text>
       </Group>
 
@@ -375,7 +373,7 @@ export default function Settings() {
           at the end of the scroll. */}
       <StickyFooter>
       {user ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Log out and clear local data" onPress={confirmLogout} hitSlop={4}
+        <Pressable accessibilityRole="button" accessibilityLabel={t('settings.logoutClearA11y')} onPress={confirmLogout} hitSlop={4}
           style={({ pressed }) => ({
             minHeight: 46, borderRadius: 999, borderWidth: 1.5, borderColor: C.ng, backgroundColor: isDaylight ? 'rgba(217,45,32,0.06)' : 'transparent',
             flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
@@ -383,14 +381,14 @@ export default function Settings() {
           })}>
           <Icon name="logout" size={20} color={C.ng} />
           <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: C.ngDark, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }}>
-            Log out &amp; clear device
+            {t('settings.logoutClear')}
           </Text>
         </Pressable>
       ) : (
-        <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" onPress={() => goBackOrHome(router, '/login')}
+        <Pressable accessibilityRole="button" accessibilityLabel={t('shared.backToSignIn')} onPress={() => goBackOrHome(router, '/login')}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, paddingHorizontal: 4, alignSelf: 'flex-start', opacity: pressed ? 0.65 : 1 })}>
           <Icon name="arrowLeft" size={19} color={C.neutralIcon} />
-          <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600' }}>Back to sign in</Text>
+          <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600' }}>{t('shared.backToSignIn')}</Text>
         </Pressable>
       )}
       </StickyFooter>

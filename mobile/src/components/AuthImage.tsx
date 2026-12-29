@@ -10,6 +10,9 @@ import { tokens } from '../lib/storage';
 import { AuthImageSource, imagePropsEqual, serverImageSource } from '../lib/authImage';
 import { Icon } from './icons';
 import { C, FONT } from '../theme';
+import { useApp } from '../lib/store';
+import { makeTranslator } from '../i18n';
+const EN_T = makeTranslator('en');
 
 export function ImagePlaceholder({ style, label, loading }: {
   style?: ImageProps['style']; label: string; loading?: boolean;
@@ -20,8 +23,12 @@ export function ImagePlaceholder({ style, label, loading }: {
         alignItems: 'center', justifyContent: 'center', gap: 6, padding: 8,
         backgroundColor: C.card2, overflow: 'hidden',
       }]}>
-      {loading ? <ActivityIndicator color={C.muted} />
-        : <Icon name="image" size={22} color={C.muted} />}
+      {loading ? (
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: '72%', gap: 5 }}>
+          <View style={{ height: 7, borderRadius: 4, backgroundColor: C.surfaceMuted }} />
+          <View style={{ height: 7, width: '62%', borderRadius: 4, backgroundColor: C.surfaceMuted }} />
+        </View>
+      ) : <Icon name="image" size={22} color={C.muted} />}
       <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', textAlign: 'center', lineHeight: 14 }}
         numberOfLines={2}>{label}</Text>
     </View>
@@ -50,6 +57,7 @@ function resolveCreds(): Promise<{ base: string; token: string | null }> {
 function AuthImageInner(
   { uri, ...props }: { uri: string } & Omit<ImageProps, 'source'>,
 ) {
+  const t = useApp()?.t ?? EN_T;
   const [source, setSource] = useState<AuthImageSource | null>(null);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -65,10 +73,10 @@ function AuthImageInner(
     return () => { live = false; };
   }, [uri]);
   if (failed || (resolved && !source)) {
-    return <ImagePlaceholder style={props.style} label="Photo unavailable" />;
+    return <ImagePlaceholder style={props.style} label={t('img.photoUnavailable')} />;
   }
   if (!source) {
-    return <ImagePlaceholder style={props.style} label="Loading photo…" loading />;
+    return <ImagePlaceholder style={props.style} label={t('img.loadingPhoto')} loading />;
   }
   return (
     <View style={props.style as any}>
@@ -85,7 +93,7 @@ function AuthImageInner(
         onError={() => setFailed(true)} />
       {!loaded ? (
         <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
-          <ImagePlaceholder style={{ flex: 1 }} label="Loading photo…" loading />
+          <ImagePlaceholder style={{ flex: 1 }} label={t('img.loadingPhoto')} loading />
         </View>
       ) : null}
     </View>

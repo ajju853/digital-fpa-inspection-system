@@ -47,15 +47,19 @@ describe('machineFpaSummary — non-zero buckets only', () => {
 describe('machines.tsx polish wiring', () => {
   const s = read('app/machines.tsx');
   it('header stations pill + summary row + honest footer note', () => {
-    expect(s).toContain('stations');
-    expect(s).toContain('machineFpaSummary(filtered, latestByMachine)');
-    expect(s).toContain('Amber dot: Station names awaiting plant confirmation.');
+    expect(s).toContain("t('machines.stations', { count: filtered.length })");
+    // Localized summary buckets (same counting as machineFpaSummary,
+    // unit-tested above; unknown statuses keep their canonical token).
+    for (const bucket of ['summaryApproved', 'summaryRejected', 'summaryReview', 'summaryDraft', 'summaryNoRecent']) {
+      expect(s).toContain(`t('machines.${bucket}', { count: counts.`);
+    }
+    expect(s).toContain("t('machines.amberDotNote')");
     expect(s).not.toContain('[PLANT TO CONFIRM NAME]');
   });
   it('sleeker CTA, zone tile, neutral pill, chevron', () => {
     expect(s).toContain('minHeight: 48, borderRadius: 999, backgroundColor: C.primary');
     expect(s).toContain('areaIcon({ code: item.area?.code ?? item.code');
-    expect(s).toContain("'No recent FPA' : 'Unavailable'");
+    expect(s).toContain("statusKnown ? t('machines.noRecentFpa') : t('machines.unavailable')");
     expect(s).toContain('name="chevronRight"');
     expect(s).toContain('cleanMachineDisplayName(m.name)'); // precomputed into searchIndex
   });

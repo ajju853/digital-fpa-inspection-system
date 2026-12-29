@@ -39,8 +39,13 @@ describe('memoized leaf components carry a theme/locale generation key', () => {
 
   it('StatusPill keeps its useTheme mode source and labels once', () => {
     expect(ui).toContain('const { mode } = useTheme();');
-    expect(ui).toContain('const label = statusLabel(status);');
+    // Label resolved once into `label`: localized for known status
+    // codes, verbatim statusLabel() fallback for unknown enums.
+    expect(ui).toContain('const label = !code ?');
+    expect(ui).toContain('statusLabelI18n(lang, code)');
+    expect(ui).toContain(': statusLabel(status);');
     expect(ui).not.toContain('statusLabel(status)}</Text>');
+    expect(ui).not.toContain('statusLabelI18n(lang, code)}</Text>');
   });
 });
 

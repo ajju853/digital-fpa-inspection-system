@@ -42,9 +42,9 @@ describe('tab clearance + headers', () => {
     const g = read('app/grades.tsx');
     expect(g).toContain('width: 38, height: 38, borderRadius: 12');
     expect(g).toContain('paddingTop: insets.top + 8');
-    expect(g).toContain('accessibilityLabel="Go back"');
+    expect(g).toContain("accessibilityLabel={t('flow.goBack')}");
     expect(read('src/components/ui.tsx')).toContain('insets.top + 8');
-    expect(read('src/components/ui.tsx')).toContain('accessibilityLabel="Go back"');
+    expect(read('src/components/ui.tsx')).toContain("accessibilityLabel={t('ui.goBack')}");
   });
 });
 
@@ -74,23 +74,26 @@ describe('sticky footers + truthful counts', () => {
   it('review count uses backend total else shown label; evidence pills present', () => {
     const s = read('app/(tabs)/pending.tsx');
     expect(s).toContain('d?.total');
-    expect(s).toContain('shown');
+    expect(s).toContain("t('pending.shownMoreA11y', { count: items.length })");
     expect(s).toContain('EVIDENCE_SLOTS.map');
   });
   it('hub has one filter row + TODAY; offline separates queued/drafts with missing pills', () => {
     const hub = read('app/(tabs)/index.tsx');
     expect(hub).not.toContain('PILLS');
-    expect(hub).toContain('>TODAY</Text>');
+    expect(hub).toContain("{t('home.today')}</Text>");
     const off = read('app/offline-drafts.tsx');
-    expect(off).toContain('Queued for sync (');
-    expect(off).toContain('not queued');
-    expect(off).toContain('Missing: {m}');
+    expect(off).toContain("t('offline.queuedHeader', { count: queuedDrafts.length })");
+    expect(off).toContain("t('offline.draftsHeader', { count: plainDrafts.length })");
+    expect(off).toContain("t('offline.missingChip', { item: missingText(m, t) })");
   });
   it('barcode verify has visible Edit label + pencil; dev URL consistent', () => {
     const s = read('app/barcode-verify.tsx');
-    expect(s).toContain('>Edit</Text>');
+    expect(s).toContain("{t('barcodeVerify.edit')}</Text>");
     expect(s).toContain('name="pencil"');
-    expect(read('app/settings.tsx')).toContain('192.168.1.20');
-    expect(read('app/settings.tsx')).not.toContain('192.168.1.10');
+    // Dev-server help copy (incl. the example LAN IP) lives in the
+    // i18n fragment now; settings renders it via t().
+    expect(read('app/settings.tsx')).toContain("t('settings.devHelp', { base: DEFAULT_BASE })");
+    expect(read('src/i18n/fragments/core.ts')).toContain('192.168.1.20');
+    expect(read('src/i18n/fragments/core.ts')).not.toContain('192.168.1.10');
   });
 });

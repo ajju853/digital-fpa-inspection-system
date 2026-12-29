@@ -18,21 +18,21 @@ describe('login industrial redesign', () => {
     expect(icons).toContain('server: [ // Server');
     expect(login).toContain('minHeight: 34');
     expect(login).toContain('hitSlop={7}');
-    expect(login).toContain("lineHeight: 16, paddingVertical: 2, includeFontPadding: false }}>SERVER");
+    expect(login).toContain("lineHeight: 16, paddingVertical: 2, includeFontPadding: false }}>{t('login.server')}");
   });
   it('one-line hero, eyebrow, subtitle', () => {
-    expect(login).toContain('OPERATOR &amp; QUALITY SIGN-IN');
+    expect(login).toContain("t('login.eyebrow')"); // OPERATOR & QUALITY SIGN-IN
     expect(login).toContain('fontSize: isNarrow ? 26 : 28');
     expect(login).toContain("isDaylight ? '#65A30D' : '#DCFF00'");
-    expect(login).toContain('Role &amp; permissions load from server.');
+    expect(login).toContain("t('login.roleFromServer')");
     expect(login).not.toContain('Welcome{');
   });
   it('theme-native card: dark Obsidian, white Daylight, no white slab', () => {
     expect(login).toContain("card: '#181B18'");
     expect(login).toContain("card: '#FFFFFF'");
     expect(login).toContain("inputIdleBg: '#101210'");
-    expect(login).toContain('SHIFT ACCESS');
-    expect(login).toContain('OFFLINE VAULT');
+    expect(login).toContain("t('login.shiftAccess')");
+    expect(login).toContain("t('login.offlineVault')");
     expect(login).not.toContain('C.nested');
     expect(login).not.toContain('#F2F7E4');
   });
@@ -50,8 +50,8 @@ describe('login industrial redesign', () => {
     expect(login).toContain('const pwRef = useRef<TextInput>(null);');
     expect(login).toContain('onSubmitEditing={() => pwRef.current?.focus()}');
     expect(login).toContain('blurOnSubmit={false}');
-    expect(login).toContain('NEXT ↵');
-    expect(login).toContain('Min ${PASSWORD_MIN_LENGTH} characters');
+    expect(login).toContain("t('login.nextHint')"); // NEXT ↵ chip
+    expect(login).toContain("t('shared.minChars', { min: PASSWORD_MIN_LENGTH })");
     expect(login).not.toContain('tap eye to view');
   });
   it('machined CTA, g descender clip fix', () => {
@@ -94,7 +94,7 @@ describe('login industrial redesign', () => {
     expect(login).toContain("router.replace('/(tabs)')");
     expect(login).toContain("router.push('/settings')");
     expect(login).toContain("router.push('/forgot-password')");
-    expect(login).toContain('accessibilityLabel="Sign in"');
+    expect(login).toContain("accessibilityLabel={t('login.signIn')}");
     expect(login).toContain('accessibilityRole="header"');
     expect(login).toContain('keyboardShouldPersistTaps="handled"');
   });

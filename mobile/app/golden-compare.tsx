@@ -59,7 +59,7 @@ function Stepper({ label, value, onMinus, onPlus, minusLabel, plusLabel }: {
 }
 
 export default function GoldenCompare() {
-  const { draft, setDraft } = useApp();
+  const { draft, setDraft, t } = useApp();
   const router = useRouter();
   const [perm, requestPerm] = useCameraPermissions();
   const cam = useRef<CameraViewType>(null);
@@ -84,10 +84,10 @@ export default function GoldenCompare() {
       setSelectedId(r.data[0]?.id ?? null);
     } catch (e: any) {
       setError(isNetworkError(e)
-        ? 'Cannot reach the server to load the approved golden sample.'
+        ? t('golden.loadError')
         : safeErrorMessage(e));
     }
-  }, [draft?.part?.id, draft?.revision?.id]);
+  }, [draft?.part?.id, draft?.revision?.id, t]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -124,17 +124,17 @@ export default function GoldenCompare() {
   }, []);
 
   if (!draft) {
-    return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="inspections" title="No active inspection"
-      actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>;
+    return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="inspections" title={t('checklist.noActive')}
+      actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
   }
   if (!draft.part || !draft.revision) {
-    return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="part" title="Select part and revision first"
-      hint="The golden sample is matched to the part number and revision of this inspection."
-      actionTitle="Back" onAction={() => goBackOrHome(router)} /></Screen>;
+    return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="part" title={t('golden.selectPartRevision')}
+      hint={t('golden.selectPartRevisionHint')}
+      actionTitle={t('common.back')} onAction={() => goBackOrHome(router)} /></Screen>;
   }
 
   const uploadEvidence = async (args: { uri: string; goldenSampleId: string; overlay: any }) => {
-    if (!draft.serverId) throw new Error('Inspection is not created on the server yet. Go online and retry.');
+    if (!draft.serverId) throw new Error(t('golden.notOnServerError'));
     const base = await getBase();
     const token = await tokens.getAccess();
     const form = new FormData();
@@ -147,7 +147,7 @@ export default function GoldenCompare() {
       body: form,
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data?.error?.message || 'Evidence upload failed. Please retry.');
+    if (!res.ok) throw new Error(data?.error?.message || t('golden.uploadFailed'));
     return data;
   };
 
@@ -180,13 +180,13 @@ export default function GoldenCompare() {
           }],
           updatedAt: Date.now(),
         });
-        showAlert('Evidence saved',
-          `Original photo saved against golden sample revision ${result.goldenRevisionNumber} (${sample.view_label}).`);
+        showAlert(t('golden.evidenceSaved'),
+          t('golden.evidenceSavedBody', { revision: result.goldenRevisionNumber, view: sample.view_label }));
         capturedRef.current = null; // vaulted + source deleted above
         setCapturedUri(null);
       }
     } catch (e: any) {
-      showAlert('Upload pending', safeErrorMessage(e));
+      showAlert(t('golden.uploadPending'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
 
@@ -199,27 +199,25 @@ export default function GoldenCompare() {
           {draft.machine ? ` · ${draft.machine.code || draft.machine.name}` : ''}
         </Text>
         <Card style={{ backgroundColor: C.card }}>
-          <Text style={{ color: C.amberDark, fontFamily: FONT.medium, fontWeight: '500', fontSize: 11, letterSpacing: 1.2 }}>VISUAL AID ONLY</Text>
-          <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', marginTop: 4 }}>Golden sample comparison</Text>
+          <Text style={{ color: C.amberDark, fontFamily: FONT.medium, fontWeight: '500', fontSize: 11, letterSpacing: 1.2 }}>{t('golden.visualAid')}</Text>
+          <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', marginTop: 4 }}>{t('golden.title')}</Text>
           <Text style={{ color: C.muted, marginTop: 4 }}>
-            Align the part with the approved master photo by eye. This does not
-            detect defects, measure dimensions, or decide pass/fail — your
-            checkpoint verdicts do that.
+            {t('golden.visualAidBody')}
           </Text>
         </Card>
 
         {error ? <ErrorBox message={error} onRetry={load} />
           : samples === null ? <Skeleton height={220} />
           : samples.length === 0 ? (
-            <EmptyState icon="goldenSample" title="No approved golden sample"
-              hint="Quality has not approved a master photo for this part revision yet. Continue with normal evidence photos."
-              actionTitle="Back to camera" onAction={() => goBackOrHome(router)} />
+            <EmptyState icon="goldenSample" title={t('golden.noSample')}
+              hint={t('golden.noSampleHint')}
+              actionTitle={t('golden.backToCamera')} onAction={() => goBackOrHome(router)} />
           ) : sample ? (
             <>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm }}>
                 {samples.map((s) => (
                   <Pressable key={s.id} accessibilityRole="button"
-                    accessibilityLabel={`View ${s.view_label}, golden revision ${s.revision_number}`}
+                    accessibilityLabel={t('golden.viewSampleA11y', { view: s.view_label, revision: s.revision_number })}
                     accessibilityState={{ selected: s.id === sample.id }}
                     onPress={() => { setSelectedId(s.id); replaceCaptured(null); }}
                     style={{
@@ -229,14 +227,13 @@ export default function GoldenCompare() {
                       backgroundColor: s.id === sample.id ? C.primary : C.card,
                     }}>
                     <Text style={{ color: s.id === sample.id ? C.onPrimary : C.text, fontFamily: FONT.heading, fontWeight: '700', flexShrink: 1, lineHeight: 20 }} numberOfLines={2}>
-                      {s.view_label} · GS rev {s.revision_number}
+                      {t('golden.gsRev', { view: s.view_label, revision: s.revision_number })}
                     </Text>
                   </Pressable>
                 ))}
               </View>
               <Text style={{ color: C.muted, lineHeight: 20 }}>
-                Approved by {sample.approved_by_name || 'Quality'}
-                {sample.effective_date ? ` · effective ${formatDateIST(sample.effective_date)}` : ''}
+                {t('golden.approvedBy', { name: sample.approved_by_name || t('golden.qualityFallback'), effective: sample.effective_date ? t('golden.effectiveSuffix', { date: formatDateIST(sample.effective_date) }) : '' })}
                 {sample.reference_description ? `\n${sample.reference_description}` : ''}
               </Text>
 
@@ -246,31 +243,31 @@ export default function GoldenCompare() {
                   <View style={{ flexDirection: 'row', gap: S.sm }}>
                     <View style={{ flex: 1, borderWidth: 2, borderColor: C.primaryDeep, borderRadius: R.card, backgroundColor: C.card, padding: 8 }}>
                       <View style={{ alignSelf: 'flex-start', backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
-                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>GOLDEN</Text>
+                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>{t('golden.goldenBadge')}</Text>
                       </View>
                       {refSource ? <Image source={refSource} resizeMode="contain" resizeMethod="resize" fadeDuration={0} onError={() => setRefSource(null)}
-                        accessibilityLabel={`Golden sample — ${sample.view_label} rev ${sample.revision_number}`}
+                        accessibilityLabel={t('golden.sampleA11y', { view: sample.view_label, revision: sample.revision_number })}
                         style={{ height: 220, borderRadius: 16, backgroundColor: C.obsidian }} />
-                        : <ImagePlaceholder style={{ height: 220, borderRadius: 16 }} label="Golden photo unavailable" />}
+                        : <ImagePlaceholder style={{ height: 220, borderRadius: 16 }} label={t('golden.photoUnavailable')} />}
                       <Text style={{ color: C.muted, fontSize: 12, marginTop: 8, lineHeight: 17 }} numberOfLines={2}>
-                        Approved master · {sample.view_label} rev {sample.revision_number}
+                        {t('golden.approvedMaster', { view: sample.view_label, revision: sample.revision_number })}
                       </Text>
                     </View>
                     <View style={{ flex: 1, borderWidth: 1, borderColor: C.border, borderRadius: R.card, backgroundColor: C.card, padding: 8 }}>
                       <View style={{ alignSelf: 'flex-start', backgroundColor: C.nested, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
-                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onNested, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>LIVE</Text>
+                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onNested, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>{t('golden.liveBadge')}</Text>
                       </View>
                       <Image source={{ uri: capturedUri }} resizeMode="contain" resizeMethod="resize" fadeDuration={0}
-                        accessibilityLabel="Captured photo (original, unmodified)"
+                        accessibilityLabel={t('golden.capturedPhoto')}
                         style={{ height: 220, borderRadius: 16, backgroundColor: C.obsidian }} />
                       <Text style={{ color: C.muted, fontSize: 12, marginTop: 8, lineHeight: 17 }} numberOfLines={2}>
-                        Captured photo (original, unmodified)
+                        {t('golden.capturedPhoto')}
                       </Text>
                     </View>
                   </View>
-                  <PrimaryButton title={busy ? 'Saving…' : 'Use photo as evidence'} icon="check"
+                  <PrimaryButton title={busy ? t('golden.saving') : t('golden.useAsEvidence')} icon="check"
                     onPress={accept} loading={busy} />
-                  <GhostButton title="Retake" icon="camera" onPress={() => replaceCaptured(null)} />
+                  <GhostButton title={t('golden.retake')} icon="camera" onPress={() => replaceCaptured(null)} />
                 </View>
               ) : native && perm?.granted ? (
                 <View style={{ gap: S.sm }}>
@@ -284,65 +281,65 @@ export default function GoldenCompare() {
                       ) : null}
                     </CameraView>
                     <View pointerEvents="none" style={{ position: 'absolute', top: 14, left: 14, backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
-                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>GOLDEN</Text>
+                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>{t('golden.goldenBadge')}</Text>
                     </View>
                     <View pointerEvents="none" style={{ position: 'absolute', top: 14, right: 14, backgroundColor: C.nested, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
-                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.onNested, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>LIVE</Text>
+                      <Text maxFontSizeMultiplier={1.3} style={{ color: C.onNested, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>{t('golden.liveBadge')}</Text>
                     </View>
                   </View>
                   <Card style={{ gap: S.sm, backgroundColor: C.card }}>
-                    <Stepper label="Reference opacity" value={`${overlay.opacityPercent}%`}
-                      minusLabel="Decrease reference opacity" plusLabel="Increase reference opacity"
+                    <Stepper label={t('golden.opacity')} value={`${overlay.opacityPercent}%`}
+                      minusLabel={t('golden.opacityMinus')} plusLabel={t('golden.opacityPlus')}
                       onMinus={() => dispatch({ type: 'adjustOpacity', delta: -10 })}
                       onPlus={() => dispatch({ type: 'adjustOpacity', delta: 10 })} />
-                    <Stepper label="Reference zoom" value={`${overlay.zoom.toFixed(2)}×`}
-                      minusLabel="Zoom reference out" plusLabel="Zoom reference in"
+                    <Stepper label={t('golden.zoom')} value={`${overlay.zoom.toFixed(2)}×`}
+                      minusLabel={t('golden.zoomOut')} plusLabel={t('golden.zoomIn')}
                       onMinus={() => dispatch({ type: 'adjustZoom', delta: -0.1 })}
                       onPlus={() => dispatch({ type: 'adjustZoom', delta: 0.1 })} />
-                    <Stepper label="Rotation" value={`${overlay.rotationDeg}°`}
-                      minusLabel="Rotate reference left" plusLabel="Rotate reference right"
+                    <Stepper label={t('golden.rotation')} value={`${overlay.rotationDeg}°`}
+                      minusLabel={t('golden.rotateLeft')} plusLabel={t('golden.rotateRight')}
                       onMinus={() => dispatch({ type: 'rotate', deltaDeg: -5 })}
                       onPlus={() => dispatch({ type: 'rotate', deltaDeg: 5 })} />
-                    <Stepper label="Move left / right" value={`${overlay.offsetX}`}
-                      minusLabel="Move reference left" plusLabel="Move reference right"
+                    <Stepper label={t('golden.moveLeftRight')} value={`${overlay.offsetX}`}
+                      minusLabel={t('golden.moveLeft')} plusLabel={t('golden.moveRight')}
                       onMinus={() => dispatch({ type: 'move', dx: -10, dy: 0 })}
                       onPlus={() => dispatch({ type: 'move', dx: 10, dy: 0 })} />
-                    <Stepper label="Move up / down" value={`${overlay.offsetY}`}
-                      minusLabel="Move reference up" plusLabel="Move reference down"
+                    <Stepper label={t('golden.moveUpDown')} value={`${overlay.offsetY}`}
+                      minusLabel={t('golden.moveUp')} plusLabel={t('golden.moveDown')}
                       onMinus={() => dispatch({ type: 'move', dx: 0, dy: -10 })}
                       onPlus={() => dispatch({ type: 'move', dx: 0, dy: 10 })} />
                     <View style={{ alignSelf: 'flex-start' }}>
-                      <GhostButton size="small" title="Reset alignment" icon="sync"
+                      <GhostButton size="small" title={t('golden.resetAlignment')} icon="sync"
                         onPress={() => dispatch({ type: 'reset' })} />
                     </View>
                   </Card>
-                  <PrimaryButton title="Capture photo" icon="camera" onPress={shoot} />
+                  <PrimaryButton title={t('camera.capture')} icon="camera" onPress={shoot} />
                 </View>
               ) : (
                 <View style={{ gap: S.sm }}>
                   {refSource ? (
                     <View style={{ borderWidth: 2, borderColor: C.primaryDeep, borderRadius: R.card, backgroundColor: C.card, padding: 8 }}>
                       <View style={{ alignSelf: 'flex-start', backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
-                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>GOLDEN</Text>
+                        <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>{t('golden.goldenBadge')}</Text>
                       </View>
                       <Image source={refSource} resizeMode="contain" resizeMethod="resize" fadeDuration={0} onError={() => setRefSource(null)}
-                        accessibilityLabel={`Golden sample — ${sample.view_label} rev ${sample.revision_number}`}
+                        accessibilityLabel={t('golden.sampleA11y', { view: sample.view_label, revision: sample.revision_number })}
                         style={{ height: 300, borderRadius: 16, backgroundColor: C.obsidian }} />
                     </View>
                   ) : null}
                   <Text style={{ color: C.muted }}>
                     {native
-                      ? 'Camera permission is needed for the live overlay.'
-                      : 'Live overlay works in the mobile app. On web, compare with the reference above and pick the captured photo.'}
+                      ? t('golden.cameraPermissionOverlay')
+                      : t('golden.webOverlayNote')}
                   </Text>
                   {native && !perm?.granted
-                    ? <PrimaryButton title="Allow camera" icon="camera" onPress={requestPerm} />
-                    : <PrimaryButton title="Pick captured photo" icon="image" onPress={pick} />}
+                    ? <PrimaryButton title={t('camera.allow')} icon="camera" onPress={requestPerm} />
+                    : <PrimaryButton title={t('golden.pickCaptured')} icon="image" onPress={pick} />}
                 </View>
               )}
             </>
           ) : null}
-        <View style={{ alignSelf: 'flex-start' }}><GhostButton size="small" title="Back" icon="arrowLeft" onPress={() => goBackOrHome(router)} /></View>
+        <View style={{ alignSelf: 'flex-start' }}><GhostButton size="small" title={t('common.back')} icon="arrowLeft" onPress={() => goBackOrHome(router)} /></View>
       </ScrollView>
     </Screen>
   );

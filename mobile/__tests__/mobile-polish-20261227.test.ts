@@ -19,8 +19,10 @@ describe('alerts naming not duplicated', () => {
   it('tab label is short Alerts (Notifications truncates at 320-390pt); screen title stays Notifications', () => {
     expect(BOTTOM_TABS.map((t) => t.title)).toContain('Alerts');
     expect(BOTTOM_TABS.map((t) => t.title)).not.toContain('Notifications');
-    expect(read('app/(tabs)/notifications.tsx')).toContain('>Notifications</Text>');
-    expect(read('app/alerts.tsx')).toContain('title="Repeat-defect alerts"');
+    expect(read('app/(tabs)/notifications.tsx')).toContain("{t('tabs.notifications')}</Text>");
+    expect(read('app/alerts.tsx')).toContain("title={t('alerts.title')}");
+    // Localized short tab label key (Alerts) in the tab layout.
+    expect(read('app/(tabs)/_layout.tsx')).toContain("notifications: 'tabs.alerts'");
   });
 });
 
@@ -28,11 +30,13 @@ describe('home ring labelled + area legend', () => {
   const home = read('app/(tabs)/index.tsx');
   it('ring shows done/total with DONE TODAY label', () => {
     expect(home).toContain('{doneToday}/{today.length}');
-    expect(home).toContain('>TODAY</Text>');
+    expect(home).toContain("{t('home.today')}</Text>"); // TODAY ring label
   });
   it('area counts carry Approved/Pending/Rejected legend', () => {
-    expect(home).toContain("'Approved', health.approved");
-    expect(read('app/areas.tsx')).toContain("'Rejected', health.rejected");
+    expect(home).toContain("['ok', 'status.APPROVED', health.approved]");
+    expect(home).toContain("['amber', 'status.PENDING', health.pending]");
+    expect(home).toContain("['ng', 'status.REJECTED', health.rejected]");
+    expect(read('app/areas.tsx')).toContain("t('status.REJECTED'), health.rejected");
   });
 });
 
@@ -50,7 +54,7 @@ describe('single scan route, offline, no jsQR/CDN', () => {
       expect(s).not.toMatch(/jsQR|cdn\.|unpkg|jsdelivr/i);
     }
     // Manual entry is the offline fallback in the scanner.
-    expect(read('src/components/scanner.tsx')).toContain('Enter code manually');
+    expect(read('src/components/scanner.tsx')).toContain("t('scanner.enterManually')");
     // expo-camera (whose web build loads a QR decoder from a CDN at
     // module load) is imported only by the native camera wrapper;
     // web resolves the stub and never bundles it.
@@ -62,7 +66,7 @@ describe('single scan route, offline, no jsQR/CDN', () => {
   });
   it('scan tab has no back arrow; hidden pending tab does', () => {
     expect(read('app/(tabs)/scan.tsx')).not.toContain('arrowLeft');
-    expect(read('app/(tabs)/pending.tsx')).toContain('accessibilityLabel="Go back"');
+    expect(read('app/(tabs)/pending.tsx')).toContain("accessibilityLabel={t('pending.goBack')}");
   });
 });
 
@@ -72,12 +76,12 @@ describe('history chips + review filter', () => {
     expect(h).toContain('<ScrollView horizontal');
     expect(h).toContain('height: 36');
     expect(h).not.toContain('flex: 1, minHeight: 48');
-    expect(h).toContain('Search FPA, machine or part');
+    expect(h).toContain("placeholder={t('history.searchPlaceholder')}");
     expect(h).not.toContain('Draft · ${draftLabel');
   });
   it('Review includes pending + submitted, empty state is filter-aware', () => {
     expect(h).toContain("'UNDER_REVIEW,SUBMITTED,PENDING'");
-    expect(h).toContain('actionTitle="Show all"');
+    expect(h).toContain("actionTitle={t('shared.showAll')}");
   });
 });
 
@@ -95,10 +99,10 @@ describe('error and empty never double-render', () => {
 
 describe('image placeholder/error + checkpoint grades', () => {
   it('Auth/Vault images render labelled placeholder on failure', () => {
-    expect(read('src/components/AuthImage.tsx')).toContain('Photo unavailable');
+    expect(read('src/components/AuthImage.tsx')).toContain("label={t('img.photoUnavailable')}");
     expect(read('src/components/AuthImage.tsx')).toContain('onError');
     expect(read('src/components/VaultImage.tsx')).toContain('ImagePlaceholder');
-    expect(read('app/golden-compare.tsx')).toContain('Golden photo unavailable');
+    expect(read('app/golden-compare.tsx')).toContain("label={t('golden.photoUnavailable')}");
   });
   it('checkpoint grades show loading/error, not fake not-configured', () => {
     const s = read('app/checkpoint/[id].tsx');
@@ -128,6 +132,7 @@ describe('badge contrast + hi/mr overflow', () => {
   });
   it('card/menu titles wrap instead of truncating to one line', () => {
     expect(read('app/(tabs)/profile.tsx')).toContain('numberOfLines={2} ellipsizeMode="tail">{label}');
-    expect(read('app/settings.tsx')).toContain('numberOfLines={2} ellipsizeMode="tail">{label}');
+    // Settings rows carry i18n labelKeys, rendered through t().
+    expect(read('app/settings.tsx')).toContain('numberOfLines={2} ellipsizeMode="tail">{t(labelKey)}');
   });
 });

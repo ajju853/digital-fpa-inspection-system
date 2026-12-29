@@ -51,7 +51,7 @@ const SplashBackdrop = React.memo(function SplashBackdrop({ isDaylight }: { isDa
 });
 
 export default function Splash() {
-  const { ready, user } = useApp(); const router = useRouter(); const { isDaylight } = useTheme();
+  const { ready, user, t } = useApp(); const router = useRouter(); const { isDaylight } = useTheme();
   const insets = useSafeAreaInsets();
   const fill = useRef(new Animated.Value(0)).current;
   // Route the moment boot state is known — no artificial splash hold.
@@ -84,14 +84,14 @@ export default function Splash() {
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
           <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: isDaylight ? '#121412' : '#DCFF00' }} />
-          <Text maxFontSizeMultiplier={1.3} style={{ color: meta, fontSize: 10.5, fontFamily: FONT.monoSemibold, letterSpacing: 1.6, lineHeight: 14, includeFontPadding: false }}>PLANT OPS</Text>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: meta, fontSize: 10.5, fontFamily: FONT.monoSemibold, letterSpacing: 1.6, lineHeight: 14, includeFontPadding: false }}>{t('splash.plantOps')}</Text>
         </View>
         <Text maxFontSizeMultiplier={1.3} style={{ color: meta, fontSize: 10.5, fontFamily: FONT.mono, letterSpacing: 1.6, lineHeight: 14, includeFontPadding: false }}>IST · UTC+05:30</Text>
       </View>
 
       {/* Center brand lockup */}
       <View style={{ alignItems: 'center' }}>
-        <View accessible accessibilityLabel="Digital FPA Inspection logo"
+        <View accessible accessibilityLabel={t('shared.logoA11y')}
           style={{
             width: 102, height: 102, borderRadius: 28,
             backgroundColor: isDaylight ? '#FFFFFF' : '#141714',
@@ -110,13 +110,13 @@ export default function Splash() {
           Digital FPA<Text style={{ color: isDaylight ? '#5C7200' : '#DCFF00', lineHeight: 40, includeFontPadding: false }}>.</Text>
         </Text>
         <Text maxFontSizeMultiplier={1.3} style={{ color: muted, fontSize: 10.5, fontFamily: FONT.monoSemibold, letterSpacing: 2.6, marginTop: 8, textAlign: 'center', lineHeight: 14, includeFontPadding: false }}>
-          INSPECTION SYSTEM
+          {t('splash.inspectionSystem')}
         </Text>
         <Text maxFontSizeMultiplier={1.3} style={{ color: muted, marginTop: 14, fontSize: 14, textAlign: 'center', lineHeight: 20, maxWidth: 280, includeFontPadding: false }}>
-          First Piece Approval · Traceable{'\n'}&amp; offline-ready
+          {t('splash.tagline')}
         </Text>
         {/* Honest boot indicator */}
-        <View accessible accessibilityLabel="Loading" style={{ marginTop: 34, alignItems: 'center' }}>
+        <View accessible accessibilityLabel={t('splash.loading')} style={{ marginTop: 34, alignItems: 'center' }}>
           <View style={{ width: 150, height: 3, borderRadius: 999, backgroundColor: isDaylight ? '#E2E5DF' : '#1F241F', overflow: 'hidden' }}>
             <Animated.View style={{
               height: 3, borderRadius: 999, backgroundColor: '#DCFF00',
@@ -124,7 +124,7 @@ export default function Splash() {
             }} />
           </View>
           <Text maxFontSizeMultiplier={1.3} style={{ color: meta, fontSize: 11, fontFamily: FONT.mono, letterSpacing: 0.6, marginTop: 12, lineHeight: 15, includeFontPadding: false }}>
-            Checking secure session…
+            {t('splash.checkingSession')}
           </Text>
         </View>
       </View>
@@ -139,11 +139,11 @@ export default function Splash() {
         }}>
           <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#4ADE80' }} />
           <Text maxFontSizeMultiplier={1.3} style={{ color: text, fontSize: 12, fontFamily: FONT.monoSemibold, letterSpacing: 0.6, lineHeight: 16, includeFontPadding: false }}>
-            v1.0 · IST Plant Mode
+            {t('splash.plantMode')}
           </Text>
         </View>
         <Text maxFontSizeMultiplier={1.3} style={{ color: meta, fontSize: 11.5, marginTop: 10, lineHeight: 15, includeFontPadding: false }}>
-          Encrypted vault · Role-based access
+          {t('splash.vault')}
         </Text>
       </View>
     </View>

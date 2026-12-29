@@ -60,35 +60,51 @@ describe('SQM Phase 3 mobile mirror', () => {
 describe('supplier scorecard polish', () => {
   const s = fs.readFileSync(
     path.join(__dirname, '..', 'app/supplier-scorecard.tsx'), 'utf8');
+  // English wording lives in the sqm i18n fragment; screen uses t('key').
+  const sqmEn = fs.readFileSync(
+    path.join(__dirname, '..', 'src/i18n/fragments/sqm.ts'), 'utf8');
   it('shared industrial header: 38 back, title/subtitle, VIEW pill', () => {
     expect(s).toContain('width: 38, height: 38, borderRadius: 12');
     expect(s).toContain('hitSlop={6}');
-    expect(s).toContain('Supplier scorecard');
-    expect(s).toContain('Vendor performance · decided IQC lots only');
-    expect(s).toContain('>VIEW</Text>');
+    expect(s).toContain("t('scorecard.title')");
+    expect(sqmEn).toContain('"scorecard.title": "Supplier scorecard"');
+    expect(s).toContain("t('scorecard.subtitleDecided')");
+    expect(sqmEn).toContain('"scorecard.subtitleDecided": "Vendor performance · decided IQC lots only"');
+    expect(s).toContain("t('scorecard.viewPill')");
+    expect(sqmEn).toContain('"scorecard.viewPill": "VIEW"');
     expect(s).not.toContain('ScreenHeader');
   });
   it('obsidian 4-col hero counted from cards, CRITICAL red', () => {
-    expect(s).toContain("label: 'VENDORS', value: rows.length");
-    expect(s).toContain("label: 'TIER A/B'");
+    expect(s).toContain("{ label: t('scorecard.vendors'), value: rows.length");
+    expect(sqmEn).toContain('"scorecard.vendors": "VENDORS"');
+    expect(s).toContain("label: t('scorecard.tierAB')");
+    expect(sqmEn).toContain('"scorecard.tierAB": "TIER A/B"');
     expect(s).toContain("c.tier === 'A' || c.tier === 'B'");
-    expect(s).toContain("label: 'CRITICAL'");
+    expect(s).toContain("label: t('scorecard.critical')");
+    expect(sqmEn).toContain('"scorecard.critical": "CRITICAL"');
     expect(s).toContain("color: '#FF7A70'");
-    expect(s).toContain("label: 'UNRATED'");
+    expect(s).toContain("label: t('scorecard.unrated')");
+    expect(sqmEn).toContain('"scorecard.unrated": "UNRATED"');
     expect(s).toContain("isDaylight ? '#121412' : '#171A17'");
   });
   it('DEMO thresholds badge + exact No Data strip, no fake scores', () => {
-    expect(s).toContain('DEMO thresholds');
+    expect(s).toContain("t('scorecard.demoThresholds')");
+    expect(sqmEn).toContain('"scorecard.demoThresholds": "DEMO thresholds"');
     expect(s).toContain('rows.some((c) => c.config_is_demo)');
-    expect(s).toContain(
-      'Decided IQC lots only · No Data = below minimum lots');
-    expect(s).toContain('Score {c.score_label}');
+    expect(s).toContain("t('scorecard.noDataStrip')");
+    expect(sqmEn).toContain(
+      '"scorecard.noDataStrip": "Decided IQC lots only · No Data = below minimum lots"');
+    expect(s).toContain("t('scorecard.scoreLine'");
+    expect(sqmEn).toContain('"scorecard.scoreLine": "Score {score} · {lots} decided lots"');
     expect(s).not.toContain('composite_score');
   });
   it('framed empties: 0 Open SCARs, read-only', () => {
-    expect(s).toContain('title="0 Open SCARs"');
-    expect(s).toContain('READ-ONLY · VIEW MODE');
-    expect(s).toContain('No suppliers yet');
+    expect(s).toContain("title={t('scorecard.noScars')}");
+    expect(sqmEn).toContain('"scorecard.noScars": "0 Open SCARs"');
+    expect(s).toContain("t('scorecard.readOnlyPill')");
+    expect(sqmEn).toContain('"scorecard.readOnlyPill": "READ-ONLY · VIEW MODE"');
+    expect(s).toContain("t('scorecard.noSuppliers')");
+    expect(sqmEn).toContain('"scorecard.noSuppliers": "No suppliers yet"');
   });
   it('tier pills A green B lime C amber CRITICAL red UNRATED grey', () => {
     expect(s).toContain('bg: C.okBg, border: C.ok, fg: C.okDark');
@@ -99,10 +115,14 @@ describe('supplier scorecard polish', () => {
     expect(s).toContain('bg: C.slateBg, border: C.border, fg: C.muted');
   });
   it('metric row Accept/Reject/PPM/SCAR on-time via fmtMetric', () => {
-    expect(s).toContain("{ label: 'Accept', value: fmtMetric(c.acceptance_rate) }");
-    expect(s).toContain("{ label: 'Reject', value: fmtMetric(c.rejection_rate) }");
-    expect(s).toContain("{ label: 'PPM', value: fmtMetric(c.defect_ppm, '') }");
-    expect(s).toContain("label: 'SCAR on-time'");
+    expect(s).toContain("{ label: t('scorecard.metricAccept'), value: fmtMetric(c.acceptance_rate) }");
+    expect(sqmEn).toContain('"scorecard.metricAccept": "Accept"');
+    expect(s).toContain("{ label: t('scorecard.metricReject'), value: fmtMetric(c.rejection_rate) }");
+    expect(sqmEn).toContain('"scorecard.metricReject": "Reject"');
+    expect(s).toContain("{ label: t('scorecard.metricPpm'), value: fmtMetric(c.defect_ppm, '') }");
+    expect(sqmEn).toContain('"scorecard.metricPpm": "PPM"');
+    expect(s).toContain("label: t('scorecard.metricScarOnTime')");
+    expect(sqmEn).toContain('"scorecard.metricScarOnTime": "SCAR on-time"');
     expect(s).toContain('value: fmtMetric(c.on_time_scar_pct)');
   });
 });

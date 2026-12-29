@@ -89,8 +89,13 @@ describe('SEC-FPA-001: production HTTPS-only server URL', () => {
   it('settings host change (incl. pre-login) needs explicit confirmation; cleartext off', () => {
     const settings = fs.readFileSync(
       path.join(__dirname, '../app/settings.tsx'), 'utf8');
-    expect(settings).toContain('Change server?');
-    expect(settings).toContain('Your next sign-in username and password will be sent');
+    expect(settings).toContain("t('settings.changeServerQ')");
+    expect(settings).toContain("t('settings.changeServerBodyGuest'");
+    expect(settings).toContain("t('settings.changeServerBodyUser'");
+    const coreEn = fs.readFileSync(
+      path.join(__dirname, '../src/i18n/fragments/core.ts'), 'utf8');
+    expect(coreEn).toContain('"settings.changeServerQ": "Change server?"');
+    expect(coreEn).toContain('Your next sign-in username and password will be sent to the new server');
     const appJson = JSON.parse(fs.readFileSync(
       path.join(__dirname, '../app.json'), 'utf8'));
     expect(appJson.expo.android.usesCleartextTraffic).toBe(false);

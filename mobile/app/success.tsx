@@ -20,7 +20,7 @@ export default function Success() {
   const number = safeParamText(params.number, 64);
   const status = validResultStatus(params.status);
   const reasons = safeParamText(params.reasons, 500);
-  const router = useRouter(); const { setDraft } = useApp(); const { isDaylight } = useTheme(); const insets = useSafeAreaInsets();
+  const router = useRouter(); const { setDraft, t } = useApp(); const { isDaylight } = useTheme(); const insets = useSafeAreaInsets();
   const scale = useRef(new Animated.Value(0.4)).current;
   useEffect(() => { Animated.spring(scale, { toValue: 1, friction: 5, useNativeDriver: true }).start(); }, [scale]);
   const st = (status || '').toUpperCase();
@@ -29,29 +29,29 @@ export default function Success() {
   return (
     <><StatusBar style={isDaylight ? 'dark' : 'light'} /><View style={{ flex: 1, backgroundColor: C.bg }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1, padding: S.lg, paddingTop: insets.top + S.xl, paddingBottom: insets.bottom + S.xl, justifyContent: 'center', alignItems: 'center' }}>
-      <Animated.View accessible accessibilityLabel={approved ? 'Approved' : underReview ? 'Under review' : 'Submitted'}
+      <Animated.View accessible accessibilityLabel={approved ? t('status.APPROVED') : underReview ? t('status.UNDER_REVIEW') : t('status.SUBMITTED')}
         style={{ width: 104, height: 104, borderRadius: 32, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', transform: [{ scale }] }}>
         <Icon name={approved || underReview ? 'check' : 'clock'} size={52} color={C.onPrimary} />
       </Animated.View>
-      <Text style={{ color: C.text, fontSize: 28, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, lineHeight: 37, marginTop: S.lg, textAlign: 'center' }}>{approved ? 'Inspection approved' : underReview ? 'Inspection Submitted' : 'Inspection submitted'}</Text>
+      <Text style={{ color: C.text, fontSize: 28, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, lineHeight: 37, marginTop: S.lg, textAlign: 'center' }}>{approved ? t('success.approvedTitle') : underReview ? t('success.submittedTitleReview') : t('success.submittedTitle')}</Text>
       <View style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
         <StatusPill status={status || 'UNKNOWN'} />
         {number ? <Text style={{ color: C.muted, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{number}</Text> : null}
       </View>
       <Card style={{ marginTop: S.lg, alignSelf: 'stretch' }}>
-        <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1 }}>REFERENCE NUMBER</Text>
+        <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1 }}>{t('success.referenceNumber')}</Text>
         <Text style={{ color: C.text, fontSize: 20, fontFamily: FONT.heading, fontWeight: '700', marginTop: 4, lineHeight: 25, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{number || '—'}</Text>
         <Text style={{ color: C.muted, marginTop: 8, lineHeight: 20 }}>
           {reasons || (approved
-            ? 'Server calculated the final status: approved.'
+            ? t('success.approvedNote')
             : underReview
-              ? 'Server decision: routed for Quality Engineer review before final sign-off.'
-              : 'Submitted. The final status is calculated by the server — check History for the confirmed result.')}
+              ? t('success.underReviewNote')
+              : t('success.submittedNote'))}
         </Text>
       </Card>
       <View style={{ alignSelf: 'stretch', gap: S.sm, marginTop: S.lg }}>
-        <PrimaryButton title="Start next inspection" icon="qr" onPress={() => { setDraft(null); router.replace('/(tabs)/scan'); }} />
-        <GhostButton title="Go home" icon="home" onPress={() => { setDraft(null); router.replace('/(tabs)'); }} />
+        <PrimaryButton title={t('success.startNext')} icon="qr" onPress={() => { setDraft(null); router.replace('/(tabs)/scan'); }} />
+        <GhostButton title={t('checklist.goHome')} icon="home" onPress={() => { setDraft(null); router.replace('/(tabs)'); }} />
       </View>
       </ScrollView>
     </View></>

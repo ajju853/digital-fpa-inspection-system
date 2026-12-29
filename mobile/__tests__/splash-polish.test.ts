@@ -4,6 +4,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'app/index.tsx'), 'utf8');
+// English wording lives in the core i18n fragment; splash uses t('key').
+const coreEn = fs.readFileSync(
+  path.join(__dirname, '..', 'src/i18n/fragments/core.ts'), 'utf8');
 
 describe('splash polish', () => {
   it('routing unchanged: immediate replace, no artificial hold', () => {
@@ -12,9 +15,11 @@ describe('splash polish', () => {
   });
 
   it('keeps accessibility labels', () => {
-    expect(src).toContain('accessibilityLabel="Digital FPA Inspection logo"');
+    expect(src).toContain("accessibilityLabel={t('shared.logoA11y')}");
+    expect(coreEn).toContain('"shared.logoA11y": "Digital FPA Inspection logo"');
     expect(src).toContain('accessibilityRole="header"');
-    expect(src).toContain('accessibilityLabel="Loading"');
+    expect(src).toContain("accessibilityLabel={t('splash.loading')}");
+    expect(coreEn).toContain('"splash.loading": "Loading"');
   });
 
   it('machined bezel, zero drop shadow / elevation', () => {
@@ -25,7 +30,8 @@ describe('splash polish', () => {
   });
 
   it('honest boot indicator replaces carousel dots', () => {
-    expect(src).toContain('Checking secure session…');
+    expect(src).toContain("t('splash.checkingSession')");
+    expect(coreEn).toContain('"splash.checkingSession": "Checking secure session…"');
     expect(src).toContain('width: 150, height: 3');
   });
 
@@ -35,7 +41,9 @@ describe('splash polish', () => {
     expect(src).toContain('insets.bottom + 20');
     expect(src).toContain("'#0C0E0C'");
     expect(src).toContain("'#F4F5F0'");
-    expect(src).toContain('PLANT OPS');
-    expect(src).toContain('Encrypted vault · Role-based access');
+    expect(src).toContain("t('splash.plantOps')");
+    expect(coreEn).toContain('"splash.plantOps": "PLANT OPS"');
+    expect(src).toContain("t('splash.vault')");
+    expect(coreEn).toContain('"splash.vault": "Encrypted vault · Role-based access"');
   });
 });

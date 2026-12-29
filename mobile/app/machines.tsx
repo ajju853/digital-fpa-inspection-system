@@ -13,27 +13,37 @@ import { Icon, areaIcon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { safeParamText, validUuidParam } from '../src/lib/deeplink';
-import { cleanMachineDisplayName, filterMachinesForArea, latestInspectionByMachine, machineFpaStatus, machineFpaSummary } from '../src/lib/machines';
+import { cleanMachineDisplayName, filterMachinesForArea, latestInspectionByMachine, machineFpaStatus } from '../src/lib/machines';
 import { fetchAllPages } from '../src/lib/pagination';
 import { EmptyState as BlockedState } from '../src/components/ui';
 import { inspectBlockedCopy } from '../src/lib/roles';
 import { ReleaseGate, fetchReleaseStatus } from '../src/lib/fpaTriggers';
 import { ReleaseGateBadge } from '../src/components/release-gate-badge';
+import { statusLabelI18n, type Locale, type Translator } from '../src/i18n';
+import { WEB_NO_OUTLINE } from '../src/lib/layout';
+
+/** Localized FPA caption (lib/machines caption stays canonical English). */
+const fpaCaption = (t: Translator, fpa: ReturnType<typeof machineFpaStatus>): string =>
+  fpa.kind === 'today' ? t('machines.today')
+    : fpa.kind === 'latest' ? t('machines.latest', { date: fpa.caption.split('·')[1]?.trim() ?? '' })
+    : t('machines.noRecentFpa');
 
 const keyExtractor = (m: Machine) => m.id;
 
 /** Memoised row: a search keystroke re-renders only rows whose own
  * props changed, not every visible station card. */
-const MachineRow = memo(function MachineRow({ item, first, last, cleanName, areaName, statusKnown, fpa, gate, onPick }: {
+const MachineRow = memo(function MachineRow({ item, first, last, cleanName, areaName, statusKnown, fpa, gate, onPick, t, lang }: {
   item: Machine; first: boolean; last: boolean; cleanName: string;
   areaName?: string; statusKnown: boolean;
   fpa: ReturnType<typeof machineFpaStatus>;
-  gate?: ReleaseGate | null; onPick: (m: Machine) => void;
+  gate?: ReleaseGate | null; onPick: (m: Machine) => void; t: Translator; lang: Locale;
 }) {
   const zone = areaIcon({ code: item.area?.code ?? item.code, name: item.area?.name ?? areaName });
   return (
     <Pressable accessibilityRole="button"
-      accessibilityLabel={`Select machine ${cleanName}${item.code ? `, code ${item.code}` : ''}${fpa.status ? `, ${fpa.caption} FPA ${fpa.status.replace(/_/g, ' ')}` : ''}`}
+      accessibilityLabel={t('machines.selectA11y', { name: cleanName })
+        + (item.code ? t('machines.codeSuffix', { code: item.code }) : '')
+        + (fpa.status ? t('machines.fpaSuffix', { caption: fpaCaption(t, fpa), status: statusLabelI18n(lang, fpa.status) }) : '')}
       onPress={() => onPick(item)}
       style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
       <View style={{
@@ -56,10 +66,10 @@ const MachineRow = memo(function MachineRow({ item, first, last, cleanName, area
           <View style={{ alignItems: 'flex-end', gap: 2.5, flexShrink: 0 }}>
             {fpa.status ? <>
               <StatusPill status={fpa.status} />
-              <Text style={{ color: fpa.kind === 'today' ? C.text : C.faint, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{fpa.caption}</Text>
+              <Text style={{ color: fpa.kind === 'today' ? C.text : C.faint, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{fpaCaption(t, fpa)}</Text>
             </> : (
               <View style={{ backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2.5 }}>
-                <Text maxFontSizeMultiplier={1.25} style={{ color: C.faint, fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600', lineHeight: 13, includeFontPadding: false }}>{statusKnown ? 'No recent FPA' : 'Unavailable'}</Text>
+                <Text maxFontSizeMultiplier={1.25} style={{ color: C.faint, fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600', lineHeight: 13, includeFontPadding: false }}>{statusKnown ? t('machines.noRecentFpa') : t('machines.unavailable')}</Text>
               </View>)}
             {gate ? <ReleaseGateBadge gate={gate} compact /> : null}
           </View>
@@ -75,7 +85,7 @@ export default function Machines() {
   // SEC-FPA-030: area filter id is UUID-only; label is bounded text.
   const areaId = validUuidParam(params.areaId) ?? undefined;
   const areaName = safeParamText(params.areaName, 80) || undefined;
-  const router = useRouter(); const { setDraft, canInspect, user } = useApp();
+  const router = useRouter(); const { setDraft, canInspect, user, t, lang } = useApp();
   const [machines, setMachines] = useState<Machine[]>([]); const [q, setQ] = useState('');
   const [latestByMachine, setLatestByMachine] = useState<Record<string, Inspection>>({});
   const [statusKnown, setStatusKnown] = useState(false);
@@ -138,9 +148,36 @@ export default function Machines() {
     if (!needle) return machines;
     return machines.filter((m) => searchIndex.get(m.id)?.haystack.includes(needle));
   }, [machines, q, searchIndex]);
-  const summary = useMemo(
-    () => (statusKnown ? machineFpaSummary(filtered, latestByMachine) : ''),
-    [statusKnown, filtered, latestByMachine]);
+  const summary = useMemo(() => {
+    if (!statusKnown) return '';
+    // Localized form of machineFpaSummary buckets (same counting rules
+    // and order; unknown server statuses keep their canonical token).
+    const counts: Record<string, number> = {
+      approved: 0, rejected: 0, review: 0, draft: 0, noRecent: 0,
+    };
+    const unknown = new Map<string, number>();
+    for (const m of filtered) {
+      const { status } = machineFpaStatus(m.id, latestByMachine);
+      if (!status) counts.noRecent += 1;
+      else if (status === 'APPROVED') counts.approved += 1;
+      else if (status === 'REJECTED') counts.rejected += 1;
+      else if (status === 'DRAFT') counts.draft += 1;
+      else if (status === 'UNDER_REVIEW' || status === 'PENDING' || status === 'SUBMITTED') counts.review += 1;
+      else {
+        const label = status.toLowerCase().replace(/_/g, ' ');
+        unknown.set(label, (unknown.get(label) ?? 0) + 1);
+      }
+    }
+    const parts = [
+      counts.approved ? t('machines.summaryApproved', { count: counts.approved }) : '',
+      counts.rejected ? t('machines.summaryRejected', { count: counts.rejected }) : '',
+      counts.review ? t('machines.summaryReview', { count: counts.review }) : '',
+      counts.draft ? t('machines.summaryDraft', { count: counts.draft }) : '',
+      counts.noRecent ? t('machines.summaryNoRecent', { count: counts.noRecent }) : '',
+      ...[...unknown.entries()].map(([label, n]) => `${n} ${label}`),
+    ];
+    return parts.filter(Boolean).join(' · ');
+  }, [statusKnown, filtered, latestByMachine, t]);
   const namesNeedConfirm = useMemo(
     () => machines.some((m) => searchIndex.get(m.id)?.needsConfirm),
     [machines, searchIndex]);
@@ -162,14 +199,14 @@ export default function Machines() {
       areaName={areaName} statusKnown={statusKnown}
       fpa={fpaByMachine.get(item.id) ?? { kind: 'none' as const, status: null, caption: 'No recent FPA' }}
       gate={gateByMachine[item.id] ?? null}
-      onPick={pick} />
-  ), [filteredLength, searchIndex, areaName, statusKnown, fpaByMachine, gateByMachine, pick]);
-  if (!canInspect) { const blocked = inspectBlockedCopy(user); return <Screen><BlockedState icon="lock" title={blocked.title} hint={blocked.hint} actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>; }
+      onPick={pick} t={t} lang={lang} />
+  ), [filteredLength, searchIndex, areaName, statusKnown, fpaByMachine, gateByMachine, pick, t, lang]);
+  if (!canInspect) { const blocked = inspectBlockedCopy(user); return <Screen><BlockedState icon="lock" title={t(blocked.kind === 'admin' ? 'flow.blockedAdminTitle' : 'flow.blockedRestrictedTitle')} hint={t(blocked.kind === 'admin' ? 'flow.blockedAdminHint' : 'flow.blockedRestrictedHint')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>; }
   return (
-    <Screen><ScreenHeader title="Machines" right={
-      <View accessible accessibilityLabel={`${filtered.length} stations shown`}
+    <Screen><ScreenHeader title={t('machines.title')} right={
+      <View accessible accessibilityLabel={t('machines.stationsShown', { count: filtered.length })}
         style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, flexShrink: 0 }}>
-        <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{filtered.length} stations</Text>
+        <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{t('machines.stations', { count: filtered.length })}</Text>
       </View>} /><FlatList data={filtered} keyExtractor={keyExtractor}
       initialNumToRender={12} maxToRenderPerBatch={10} windowSize={7} updateCellsBatchingPeriod={50} removeClippedSubviews
       contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
@@ -177,26 +214,26 @@ export default function Machines() {
       ListHeaderComponent={<>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 16, minHeight: 52, marginBottom: S.sm }}>
           <Icon name="search" size={19} color={C.muted} />
-          <TextInput accessibilityLabel="Search machines by name or code" value={q} onChangeText={setQ}
-            placeholder="Search code or name…" placeholderTextColor={C.faint}
+          <TextInput accessibilityLabel={t('machines.searchA11y')} value={q} onChangeText={setQ}
+            placeholder={t('machines.searchPlaceholder')} placeholderTextColor={C.faint}
             autoCapitalize="none" autoCorrect={false} returnKeyType="search"
-            style={{ flex: 1, color: C.text, fontSize: 15.5, minHeight: 48, paddingVertical: 0 }} />
+            style={[{ flex: 1, color: C.text, fontSize: 15.5, minHeight: 48, paddingVertical: 0 }, WEB_NO_OUTLINE]} />
           {q ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQ('')}
+            <Pressable accessibilityRole="button" accessibilityLabel={t('flow.clearSearch')} onPress={() => setQ('')}
               style={({ pressed }) => ({ minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center', marginRight: -12, opacity: pressed ? 0.8 : 1 })}>
               <Icon name="x" size={18} color={C.muted} />
             </Pressable>) : null}
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={() => router.push('/(tabs)/scan')}
+        <Pressable accessibilityRole="button" accessibilityLabel={t('flow.scanMachineQr')} onPress={() => router.push('/(tabs)/scan')}
           style={({ pressed }) => ({ minHeight: 48, borderRadius: 999, backgroundColor: C.primary, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 20, paddingRight: 6, marginBottom: S.sm, opacity: pressed ? 0.9 : 1 })}>
           <Icon name="qr" size={22} color={C.onPrimary} />
-          <Text style={{ color: C.onPrimary, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600', flex: 1 }}>Scan machine QR</Text>
+          <Text style={{ color: C.onPrimary, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600', flex: 1 }}>{t('flow.scanMachineQr')}</Text>
           <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="arrowRight" size={18} color={C.lime} />
           </View>
         </Pressable>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, marginBottom: S.sm, paddingHorizontal: 2 }}>
-          <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', flex: 1, minWidth: 0 }} numberOfLines={1}>{areaName || 'All areas'}</Text>
+          <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', flex: 1, minWidth: 0 }} numberOfLines={1}>{areaName || t('machines.allAreas')}</Text>
           {summary ? <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], flexShrink: 0 }} numberOfLines={1}>{summary}</Text> : null}
         </View>
         {error ? <ErrorBox message={error} onRetry={load} /> : null}
@@ -204,9 +241,9 @@ export default function Machines() {
       ListFooterComponent={namesNeedConfirm && filtered.length ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderStyle: 'dashed', borderColor: C.border, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11, marginTop: S.sm }}>
           <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: C.amber, flexShrink: 0 }} />
-          <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', flex: 1 }}>Amber dot: Station names awaiting plant confirmation.</Text>
+          <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', flex: 1 }}>{t('machines.amberDotNote')}</Text>
         </View>) : null}
-      ListEmptyComponent={loading ? <><Skeleton height={76} /><Skeleton height={76} /></> : error ? null : <EmptyState icon="machine" title="No machines found" hint="Try another search or area." actionTitle="Retry" onAction={load} />}
+      ListEmptyComponent={loading ? <><Skeleton height={76} /><Skeleton height={76} /></> : error ? null : <EmptyState icon="machine" title={t('machines.emptyTitle')} hint={t('machines.emptyHint')} actionTitle={t('common.retry')} onAction={load} />}
       renderItem={renderItem} /></Screen>
   );
 }

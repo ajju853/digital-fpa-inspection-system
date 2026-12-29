@@ -224,7 +224,9 @@ describe('no fake/mock data, no invented rules', () => {
   it('grade tab browsing does not select the grade', () => {
     const g = read('app/grades.tsx');
     expect(g).toContain('onPress={() => setTab(code)}');
-    expect(g).toContain('Select Grade ${tab} for this inspection');
+    expect(g).toContain("t('grades.selectForInspection', { grade: tab })");
+    expect(read('src/i18n/fragments/flow.ts')).toContain(
+      '"grades.selectForInspection": "Select Grade {grade} for this inspection"');
   });
   it('barcode step param cannot crash on NaN', () => {
     expect(read('app/barcode/[step].tsx')).toContain('validBarcodeStep(step)'); // SEC-FPA-030 allowlist (NaN-safe)

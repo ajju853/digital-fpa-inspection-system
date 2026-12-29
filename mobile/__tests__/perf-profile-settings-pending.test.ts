@@ -35,8 +35,8 @@ describe('pending review queue perf', () => {
     expect(pending).toContain('void load({ force: true })');
   });
   it('four-eyes, guards and decision payload preserved', () => {
-    for (const n of ['Four-eyes active', 'expected_version: item.version',
-      'inFlightRef', 'decidedRef', 'idemRef', "showAlert('Comment required'",
+    for (const n of ["t('pending.fourEyesActive')", 'expected_version: item.version', // 'Four-eyes active'
+      'inFlightRef', 'decidedRef', 'idemRef', "showAlert(t('pending.commentRequiredTitle')",
       'isReviewer && own', 'isReviewer && !own', 'mergeCursorPage(prev, d.data ?? [])']) {
       expect(pending).toContain(n);
     }
@@ -59,7 +59,7 @@ describe('profile perf', () => {
   });
   it('RBAC scan card, language and guarded logout preserved', () => {
     for (const n of ['canInspectUser(me)', 'showScanCard', 'confirmLogout',
-      "accessibilityLabel=\"Log out\""]) {
+      "accessibilityLabel={t('shared.logout')}"]) {
       expect(profile).toContain(n);
     }
   });
@@ -75,9 +75,9 @@ describe('settings perf', () => {
     }
   });
   it('server-change gate, password flow, language and logout preserved', () => {
-    for (const n of ['validateServerUrl', 'pendingSync.hasPending', 'Change server?',
+    for (const n of ['validateServerUrl', 'pendingSync.hasPending', "t('settings.changeServerQ')", // 'Change server?'
       'confirmLogout', "api('/auth/change-password'", 'onSelect={setLang}',
-      'Log out &amp; clear device']) {
+      "t('settings.logoutClear')"]) { // 'Log out & clear device' 
       expect(settings).toContain(n);
     }
   });

@@ -7,7 +7,16 @@
 import React from 'react';
 import { Text, View } from 'react-native';
 import { C, FONT } from '../theme';
-import { ReleaseGate, releaseGateBadgeText } from '../lib/fpaTriggers';
+import { ReleaseGate } from '../lib/fpaTriggers';
+import { useApp } from '../lib/store';
+import { makeTranslator, TranslationKey } from '../i18n';
+const EN_T = makeTranslator('en');
+const GATE_KEYS: Record<string, TranslationKey> = {
+  VALID: 'gate.valid', EXPIRING_SOON: 'gate.expiringSoon',
+  EXPIRED: 'gate.expired', FPA_REQUIRED: 'gate.required',
+  QUARANTINED: 'gate.quarantined',
+  CHANGEOVER_OPEN: 'gate.changeoverOpen', BLOCKED: 'gate.blocked',
+};
 import { Icon } from './icons';
 
 export function releaseGateTone(state?: string | null): {
@@ -29,13 +38,20 @@ export function releaseGateTone(state?: string | null): {
 export function ReleaseGateBadge({ gate, compact = false }: {
   gate: ReleaseGate | null | undefined; compact?: boolean;
 }) {
+  const t = useApp()?.t ?? EN_T;
   if (!gate) return null;
   const tone = releaseGateTone(gate.state);
-  const text = releaseGateBadgeText(gate);
+  const mins = gate.minutes_remaining;
+  const left = (gate.state === 'VALID' || gate.state === 'EXPIRING_SOON')
+      && mins != null && mins > 0
+    ? (mins >= 60 ? t('gate.hoursLeft', { hours: Math.floor(mins / 60) })
+      : t('gate.minsLeft', { mins })) : null;
+  const text = t(GATE_KEYS[(gate.state || '').toUpperCase()]
+      ?? 'gate.unknown') + (left ? ` · ${left}` : '');
   return (
     <View
       accessible
-      accessibilityLabel={`Release gate: ${text}`}
+      accessibilityLabel={t('gate.a11y', { text })}
       style={{
         flexDirection: 'row', alignItems: 'center', gap: 4,
         alignSelf: 'flex-start', borderRadius: 999, borderWidth: 1,

@@ -13,6 +13,10 @@ import { C } from '../src/theme';
 
 const MOBILE = path.join(__dirname, '..');
 const read = (rel: string) => fs.readFileSync(path.join(MOBILE, rel), 'utf8');
+// English wording lives in the i18n fragments; screens use t('key').
+const i18nEn = ['src/i18n/fragments/core.ts', 'src/i18n/fragments/flow.ts',
+  'src/i18n/fragments/qms.ts', 'src/i18n/fragments/sqm.ts',
+  'src/i18n/locales/en.ts'].map(read).join('\n');
 
 describe('bottom tabs: Home, History, Scan (centre), Alerts, Profile', () => {
   it('order and centre flag are exact', () => {
@@ -36,10 +40,17 @@ describe('bottom tabs: Home, History, Scan (centre), Alerts, Profile', () => {
 describe('drafts live inside History', () => {
   it('history shows device drafts with resume + sync queue entry', () => {
     const s = read('app/(tabs)/history.tsx');
-    expect(s).toContain('Drafts on this device');
+    expect(s).toContain("t('history.draftsOnDevice'");
+    expect(s).toContain("t('history.draftsA11y'");
+    expect(i18nEn).toContain('"history.draftsOnDevice": "Drafts on this device ({count})');
     expect(s).toContain("router.push('/offline-drafts')");
-    expect(s).toContain('offlineDisplayStatus');
-    expect(s).toContain('Inspection history');
+    // Queued draft status stays PENDING SYNC — NOT APPROVED (never
+    // APPROVED offline), now via t() instead of offlineDisplayStatus().
+    expect(s).toContain("d.queuedSubmit ? t('history.pendingSyncUpper') : t('history.draftLocal')");
+    expect(i18nEn).toContain('"history.pendingSyncUpper": "PENDING SYNC — NOT APPROVED"');
+    expect(i18nEn).toContain('"history.draftLocal": "DRAFT (LOCAL)"');
+    expect(s).toContain("t('tabs.history')");
+    expect(i18nEn).toContain('"tabs.history": "History"');
   });
 });
 
@@ -55,16 +66,22 @@ describe('grade colours / MANUAL badge / re-scan', () => {
     const ui = read('src/components/ui.tsx');
     expect(ui).toContain('export function ManualBadge');
     expect(ui).toContain('C.amberBg');
-    expect(ui).toContain('>MANUAL<');
+    expect(ui).toContain("{t('ui.manual')}");
+    expect(i18nEn).toContain('"ui.manual": "MANUAL"');
     expect(read('app/barcode-verify.tsx')).toContain('<ManualBadge />');
     expect(read('app/barcode/[step].tsx')).toContain('<ManualBadge />');
   });
   it('re-scan has a visible Edit label + pencil icon and accessibility label', () => {
     const s = read('app/barcode-verify.tsx');
-    expect(s).toContain('accessibilityLabel={b ? `Edit ${s.title} barcode`');
-    expect(s).toContain('>Edit</Text>');
+    expect(s).toContain("accessibilityLabel={b ? t('barcodeVerify.editA11y'");
+    expect(i18nEn).toContain('"barcodeVerify.editA11y": "Edit {title} barcode"');
+    expect(s).toContain("{t('barcodeVerify.edit')}");
+    expect(i18nEn).toContain('"barcodeVerify.edit": "Edit"');
     expect(s).toContain('name="pencil"');
     expect(s).not.toContain("title={b ? 'Re-scan'");
+    // (t('barcode.rescan') remains the validation-alert cancel action;
+    // only the row button must not be titled Re-scan.)
+    expect(s).not.toContain("title={b ? t('barcode.rescan')");
     expect(s).not.toContain("title={b ? 'Re-scan' : 'Scan now'}");
   });
   it('area names get 3 lines on home tiles and areas list', () => {
@@ -85,11 +102,14 @@ describe('password eye inside field + visible rules', () => {
     const ui = read('src/components/ui.tsx');
     expect(ui).toContain('export function PasswordField');
     expect(ui).toContain("position: 'absolute', right: 6");
-    expect(ui).toContain('Password rules');
+    expect(ui).toContain("t('ui.passwordRules')");
+    expect(i18nEn).toContain('"ui.passwordRules": "Password rules"');
   });
   it('login has in-field eye toggle; change-password and settings use PasswordField', () => {
     // Login uses its reference-design field: lock icon + eye toggle inside.
-    expect(read('app/login.tsx')).toContain("accessibilityLabel={showPw ? 'Hide password' : 'Show password'}");
+    expect(read('app/login.tsx')).toContain("accessibilityLabel={showPw ? t('login.hidePassword') : t('login.showPassword')}");
+    expect(i18nEn).toContain('"login.hidePassword": "Hide password"');
+    expect(i18nEn).toContain('"login.showPassword": "Show password"');
     expect(read('app/login.tsx')).toContain('secureTextEntry={!showPw}');
     expect(read('app/login.tsx')).not.toContain('Show password</Text>');
     expect(read('app/change-password.tsx')).toContain('rules={passwordRules(next, current, confirm)}');
@@ -108,9 +128,11 @@ describe('smaller buttons on alerts and empty states', () => {
     expect(read('src/components/ui.tsx')).toContain('<PrimaryButton size="small" title={actionTitle}');
     const alerts = read('app/alerts.tsx');
     // WAVE2: inverted C.text Acknowledge on the C.card severity card (both themes).
-    expect(alerts).toContain('accessibilityLabel="Acknowledge alert"');
+    expect(alerts).toContain("accessibilityLabel={t('alerts.acknowledgeA11y')}");
+    expect(i18nEn).toContain('"alerts.acknowledgeA11y": "Acknowledge alert"');
     expect(alerts).toContain('backgroundColor: C.text');
-    expect(alerts).toContain('<GhostButton size="small" title="Cancel"');
+    expect(alerts).toContain('<GhostButton size="small" title={t(\'common.cancel\')}');
+    expect(i18nEn).toContain("'common.cancel': 'Cancel'");
   });
 });
 

@@ -42,8 +42,8 @@ describe('Quality Intelligence hub entry point', () => {
     const link = alerts.indexOf("router.push('/intelligence')");
     expect(guard).toBeGreaterThan(-1);
     expect(link).toBeGreaterThan(guard);
-    expect(alerts).toContain('Quality intelligence');
-    expect(alerts).toContain('Machine health · shift handover · defect history · 4M changes');
+    expect(alerts).toContain("t('alerts.qi')"); // 'Quality intelligence'
+    expect(alerts).toContain("t('alerts.qiSub')"); // 'Machine health · shift handover · defect history · 4M changes'
   });
 
   it('hub in turn reaches every QI sub-screen', () => {

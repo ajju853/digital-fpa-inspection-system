@@ -126,14 +126,14 @@ describe('routes + tabs', () => {
     const home = fs.readFileSync(
       path.join(root, 'app/(tabs)/index.tsx'), 'utf8');
     expect(home).toContain("router.push('/patrol')");
-    expect(home).toContain('patrols due');
+    expect(home).toContain("t('home.patrolDue', { due: patrolDue.due })"); // '{due} patrols due'
   });
   it('changeover wizard reuses Scanner + camera', () => {
     const src = fs.readFileSync(
       path.join(root, 'app/changeover.tsx'), 'utf8');
     expect(src).toContain("from '../src/components/scanner'");
     expect(src).toContain('launchCameraAsync');
-    expect(src).toContain('Wrong barcode');
+    expect(src).toContain("t('changeover.wrongBarcode')"); // 'Wrong barcode — do not use this bin/label'
   });
 });
 
@@ -143,10 +143,11 @@ describe('patrol screen polish', () => {
   it('compact header: 38x38 back radius12 hitSlop6, subtitle, shift pill', () => {
     expect(s).toContain('width: 38, height: 38, borderRadius: 12');
     expect(s).toContain('hitSlop={6}');
-    expect(s).toContain('2-hourly · running machines only');
+    expect(s).toContain("t('patrol.subtitle')"); // '2-hourly · running machines only'
     // Amber when a shift is active, grey when none — never lime.
     expect(s).toContain('backgroundColor: activeShift ? C.amberBg : C.slateBg');
-    expect(s).toContain("activeShift ?? (data ? 'No shift' : 'Shift…')");
+    expect(s).toContain("activeShift ?? (data ? t('patrol.noShift')");
+    expect(s).toContain("t('patrol.shiftLoading')");
     expect(s).toContain('paddingTop: insets.top + 8');
     expect(s).toContain('paddingBottom: insets.bottom + 24');
   });
@@ -154,12 +155,12 @@ describe('patrol screen polish', () => {
     expect(s).toContain("isDaylight ? '#121412' : '#171A17'");
     expect(s).toContain("isDaylight ? '#121412' : '#262B26'");
     expect(s).toContain('borderRadius: 16, padding: 14');
-    expect(s).toContain("{ label: 'DUE NOW', value: data.due_count,");
+    expect(s).toContain("{ label: t('patrol.kpiDue'), value: data.due_count,"); // 'DUE NOW' 
     expect(s).toContain("color: data.due_count > 0 ? '#DCFF00' : '#FFFFFF'");
-    expect(s).toContain("{ label: 'MISSED', value: data.missed_count,");
+    expect(s).toContain("{ label: t('patrol.kpiMissed'), value: data.missed_count,"); // 'MISSED' 
     expect(s).toContain("color: data.missed_count > 0 ? '#FF7A70' : '#FFFFFF'");
     expect(s).toContain(
-      "{ label: 'UPCOMING', value: data.upcoming_count, color: '#FFFFFF' }");
+      "{ label: t('patrol.kpiUpcoming'), value: data.upcoming_count,"); // 'UPCOMING' 
     expect(s).toContain("fontVariant: ['tabular-nums']");
   });
   it('DEMO badge + interval line come from live config, never hardcoded', () => {
@@ -171,13 +172,16 @@ describe('patrol screen polish', () => {
   });
   it('compact amber policy strip shows the server disclaimer exact', () => {
     expect(s).toContain('backgroundColor: C.amberBg');
-    expect(s).toContain('{data.disclaimer}');
+    // Localized DEMO disclaimer when is_demo; otherwise the server
+    // disclaimer renders exact.
+    expect(s).toContain("config?.is_demo ? t('patrol.disclaimerDemo')");
+    expect(s).toContain(': data.disclaimer');
     expect(s).not.toContain('DEMO/proposed defaults only, not an official');
   });
   it('framed empty state with tactile Refresh slots + sync icon', () => {
-    expect(s).toContain('No patrol slots');
-    expect(s).toContain('accessibilityLabel="Refresh slots"');
-    expect(s).toContain("refreshing ? 'Refreshing…' : 'Refresh slots'");
+    expect(s).toContain("t('patrol.emptyTitle')"); // 'No patrol slots'
+    expect(s).toContain("accessibilityLabel={t('patrol.refreshSlots')}");
+    expect(s).toContain("refreshing ? t('qms.refreshing') : t('patrol.refreshSlots')");
     expect(s).toContain('<Icon name="sync" size={16} color="#121412" />');
     expect(s).not.toContain('EmptyState');
     expect(s).not.toContain('ScreenHeader');

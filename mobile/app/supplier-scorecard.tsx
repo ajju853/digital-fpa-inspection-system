@@ -19,7 +19,7 @@ import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
-  fetchScars, fetchScorecards, fmtMetric, tierLabel,
+  fetchScars, fetchScorecards, fmtMetric,
   type QualityTier, type Scar, type Scorecard,
 } from '../src/lib/sqm';
 
@@ -45,6 +45,7 @@ function tierPill(tier: QualityTier) {
 }
 
 function Header({ subtitle }: { subtitle: string }) {
+  const { t } = useApp();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   return (
@@ -53,7 +54,7 @@ function Header({ subtitle }: { subtitle: string }) {
       paddingHorizontal: S.md, paddingTop: insets.top + 8,
       paddingBottom: 6,
     }}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Go back"
+      <Pressable accessibilityRole="button" accessibilityLabel={t('ui.goBack')}
         hitSlop={6} onPress={() => goBackOrHome(router)}
         style={({ pressed }) => ({
           width: 38, height: 38, borderRadius: 12,
@@ -67,13 +68,13 @@ function Header({ subtitle }: { subtitle: string }) {
         <Text accessibilityRole="header" numberOfLines={1} style={{
           color: C.text, fontFamily: FONT.heading, ...text(19, 24),
           letterSpacing: -0.35,
-        }}>Supplier scorecard</Text>
+        }}>{t('scorecard.title')}</Text>
         <Text numberOfLines={1} style={{
           color: C.muted, ...text(10.5, 14),
         }}>{subtitle}</Text>
       </View>
       <View accessible
-        accessibilityLabel="View only, read-only on mobile"
+        accessibilityLabel={t('scorecard.viewOnlyA11y')}
         style={{
           flexDirection: 'row', alignItems: 'center', gap: 5,
           borderRadius: 999, borderWidth: 1, borderColor: C.border,
@@ -84,7 +85,7 @@ function Header({ subtitle }: { subtitle: string }) {
         <Text style={{
           color: C.muted, fontFamily: FONT.mono, letterSpacing: 0.8,
           ...text(10.5, 14),
-        }}>VIEW</Text>
+        }}>{t('scorecard.viewPill')}</Text>
       </View>
     </View>
   );
@@ -93,6 +94,7 @@ function Header({ subtitle }: { subtitle: string }) {
 function FramedEmpty({ icon, title, hint }: {
   icon: 'analytics' | 'clipboard'; title: string; hint: string;
 }) {
+  const { t } = useApp();
   return (
     <View accessible accessibilityLabel={`${title}. ${hint}`}
       style={{
@@ -125,14 +127,14 @@ function FramedEmpty({ icon, title, hint }: {
         <Text style={{
           color: C.muted, fontFamily: FONT.mono, letterSpacing: 0.6,
           ...text(10, 14),
-        }}>READ-ONLY · VIEW MODE</Text>
+        }}>{t('scorecard.readOnlyPill')}</Text>
       </View>
     </View>
   );
 }
 
 export default function SupplierScorecard() {
-  const { user } = useApp();
+  const { user, t } = useApp();
   const insets = useSafeAreaInsets();
   const { isDaylight } = useTheme();
   const [cards, setCards] = useState<Scorecard[] | null>(null);
@@ -158,10 +160,10 @@ export default function SupplierScorecard() {
   if (!canViewSqmReports(user)) {
     return (
       <Screen>
-        <Header subtitle="Vendor performance" />
+        <Header subtitle={t('scorecard.subtitle')} />
         <View style={{ padding: S.md }}>
-          <FramedEmpty icon="analytics" title="Not available"
-            hint="Supplier reports are for QE / QM / Administrator. IQC inspectors see lot verdicts in Incoming IQC." />
+          <FramedEmpty icon="analytics" title={t('scorecard.notAvailable')}
+            hint={t('scorecard.notAvailableHint')} />
         </View>
       </Screen>
     );
@@ -169,19 +171,19 @@ export default function SupplierScorecard() {
 
   const rows = cards ?? [];
   const counters = [
-    { label: 'VENDORS', value: rows.length, color: '#FFFFFF' },
+    { label: t('scorecard.vendors'), value: rows.length, color: '#FFFFFF' },
     {
-      label: 'TIER A/B',
+      label: t('scorecard.tierAB'),
       value: rows.filter((c) => c.tier === 'A' || c.tier === 'B').length,
       color: '#DCFF00',
     },
     {
-      label: 'CRITICAL',
+      label: t('scorecard.critical'),
       value: rows.filter((c) => c.tier === 'CRITICAL').length,
       color: '#FF7A70',
     },
     {
-      label: 'UNRATED',
+      label: t('scorecard.unrated'),
       value: rows.filter((c) => c.tier === 'UNRATED').length,
       color: '#B0B5B0',
     },
@@ -191,7 +193,7 @@ export default function SupplierScorecard() {
 
   return (
     <Screen>
-      <Header subtitle="Vendor performance · decided IQC lots only" />
+      <Header subtitle={t('scorecard.subtitleDecided')} />
       <ScrollView
         contentContainerStyle={{
           padding: S.md, paddingBottom: insets.bottom + S.lg,
@@ -207,7 +209,7 @@ export default function SupplierScorecard() {
             <View accessible
               accessibilityLabel={counters
                 .map((c) => `${c.label.toLowerCase()} ${c.value}`)
-                .join(', ') + (demo ? '. DEMO thresholds.' : '')}
+                .join(', ') + (demo ? t('scorecard.demoThresholdsA11y') : '')}
               style={{
                 backgroundColor: isDaylight ? '#121412' : '#171A17',
                 borderWidth: 1,
@@ -220,7 +222,7 @@ export default function SupplierScorecard() {
                 <Text style={{
                   flex: 1, color: '#FFFFFF', fontFamily: FONT.heading,
                   ...text(15.5, 20),
-                }}>Vendor tiers</Text>
+                }}>{t('scorecard.vendorTiers')}</Text>
                 {demo ? (
                   <View style={{
                     borderRadius: 999, borderWidth: 1,
@@ -231,7 +233,7 @@ export default function SupplierScorecard() {
                     <Text style={{
                       color: '#FBBF24', fontFamily: FONT.mono,
                       letterSpacing: 0.6, ...text(10, 14),
-                    }}>DEMO thresholds</Text>
+                    }}>{t('scorecard.demoThresholds')}</Text>
                   </View>
                 ) : null}
               </View>
@@ -239,7 +241,7 @@ export default function SupplierScorecard() {
                 {counters.map((c) => (
                   <View key={c.label} style={{
                     flex: 1, borderRadius: 10, borderWidth: 1,
-                    borderColor: c.label === 'CRITICAL' && c.value > 0
+                    borderColor: c.label === t('scorecard.critical') && c.value > 0
                       ? 'rgba(255,59,48,0.45)' : '#262B26',
                     backgroundColor: '#1A1E1A',
                     paddingHorizontal: 8, paddingVertical: 8,
@@ -268,7 +270,7 @@ export default function SupplierScorecard() {
               <Icon name="info" size={15} color={C.muted} />
               <View style={{ flex: 1 }}>
                 <Text style={{ color: C.muted, ...text(11.5, 16) }}>
-                  Decided IQC lots only · No Data = below minimum lots
+                  {t('scorecard.noDataStrip')}
                 </Text>
                 {disclaimer ? (
                   <Text style={{
@@ -278,18 +280,18 @@ export default function SupplierScorecard() {
               </View>
             </View>
 
-            <SectionTitle>Scorecards</SectionTitle>
+            <SectionTitle>{t('scorecard.scorecards')}</SectionTitle>
             {rows.length === 0 ? (
-              <FramedEmpty icon="analytics" title="No suppliers yet"
-                hint="Scorecards appear once suppliers and decided IQC lots exist." />
+              <FramedEmpty icon="analytics" title={t('scorecard.noSuppliers')}
+                hint={t('scorecard.noSuppliersHint')} />
             ) : rows.map((c) => {
               const pill = tierPill(c.tier);
               const metrics = [
-                { label: 'Accept', value: fmtMetric(c.acceptance_rate) },
-                { label: 'Reject', value: fmtMetric(c.rejection_rate) },
-                { label: 'PPM', value: fmtMetric(c.defect_ppm, '') },
+                { label: t('scorecard.metricAccept'), value: fmtMetric(c.acceptance_rate) },
+                { label: t('scorecard.metricReject'), value: fmtMetric(c.rejection_rate) },
+                { label: t('scorecard.metricPpm'), value: fmtMetric(c.defect_ppm, '') },
                 {
-                  label: 'SCAR on-time',
+                  label: t('scorecard.metricScarOnTime'),
                   value: fmtMetric(c.on_time_scar_pct),
                 },
               ];
@@ -309,7 +311,11 @@ export default function SupplierScorecard() {
                       {c.supplier_code} · {c.supplier_name}
                     </Text>
                     <View accessible
-                      accessibilityLabel={tierLabel(c.tier)}
+                      accessibilityLabel={c.tier === 'UNRATED'
+                        ? t('scorecard.tierUnrated')
+                        : c.tier === 'CRITICAL'
+                          ? t('scorecard.tierCritical')
+                          : t('scorecard.tierLabel', { tier: c.tier })}
                       style={{
                         borderRadius: 999, borderWidth: 1,
                         borderColor: pill.border,
@@ -321,21 +327,26 @@ export default function SupplierScorecard() {
                         letterSpacing: 0.6, ...text(10.5, 14),
                       }}>{c.tier === 'A' || c.tier === 'B'
                         || c.tier === 'C'
-                        ? `TIER ${c.tier}` : c.tier}</Text>
+                        ? t('scorecard.tierPill', { tier: c.tier })
+                        : c.tier === 'CRITICAL'
+                          ? t('scorecard.critical')
+                          : t('scorecard.unrated')}</Text>
                     </View>
                   </View>
                   <Text style={{
                     color: C.muted, marginTop: 4, ...text(13, 18),
                   }}>
-                    Score {c.score_label} · {c.decided_lots} decided lots
-                    {c.config_is_demo ? ' · DEMO thresholds' : ''}
+                    {t('scorecard.scoreLine',
+                      { score: c.score_label, lots: c.decided_lots })}
+                    {c.config_is_demo
+                      ? ` · ${t('scorecard.demoThresholds')}` : ''}
                   </Text>
                   <View style={{
                     flexDirection: 'row', gap: 8, marginTop: 10,
                   }}>
                     {metrics.map((m) => (
                       <View key={m.label} accessible
-                        accessibilityLabel={`${m.label} ${m.value}`}
+                        accessibilityLabel={`${m.label} ${m.value === 'No Data' ? t('scorecard.noData') : m.value}`}
                         style={{
                           flex: 1, borderRadius: 10, borderWidth: 1,
                           borderColor: C.border,
@@ -352,7 +363,8 @@ export default function SupplierScorecard() {
                           fontFamily: FONT.heading,
                           fontVariant: ['tabular-nums'],
                           ...text(13.5, 18),
-                        }}>{m.value}</Text>
+                        }}>{m.value === 'No Data'
+                            ? t('scorecard.noData') : m.value}</Text>
                       </View>
                     ))}
                   </View>
@@ -360,19 +372,19 @@ export default function SupplierScorecard() {
                     color: c.overdue_scars > 0 ? C.ngDark : C.muted,
                     marginTop: 8, ...text(13, 18),
                   }}>
-                    {c.open_scars} open SCAR
-                    {c.open_scars === 1 ? '' : 's'}
+                    {t('scorecard.openScars', { count: c.open_scars })}
                     {c.overdue_scars > 0
-                      ? ` (${c.overdue_scars} overdue)` : ''}
+                      ? t('scorecard.overdueSuffix',
+                          { count: c.overdue_scars }) : ''}
                   </Text>
                 </Card>
               );
             })}
 
-            <SectionTitle>SCARs</SectionTitle>
+            <SectionTitle>{t('scorecard.scars')}</SectionTitle>
             {scars.length === 0 ? (
-              <FramedEmpty icon="clipboard" title="0 Open SCARs"
-                hint="SCARs issued from rejected IQC lots appear here with clean-lot effectiveness progress. SCAR issue, reply and close stay QE/QM web flows." />
+              <FramedEmpty icon="clipboard" title={t('scorecard.noScars')}
+                hint={t('scorecard.noScarsHint')} />
             ) : scars.map((s) => (
               <Card key={s.id}
                 style={{
@@ -386,25 +398,28 @@ export default function SupplierScorecard() {
                 }}>
                   {s.ncr_number} · {s.status}
                   {s.reopened_count > 0
-                    ? ` · re-opened ×${s.reopened_count}` : ''}
+                    ? t('scorecard.scarReopened',
+                        { count: s.reopened_count }) : ''}
                 </Text>
                 <Text style={{
                   color: C.muted, marginTop: 4, ...text(13, 18),
                 }}>
-                  {s.supplier_code ?? '—'} · lot{' '}
-                  {s.internal_lot_code ?? '—'} ·{' '}
+                  {s.supplier_code ?? '—'} ·{' '}
+                  {t('scorecard.scarLot',
+                    { lot: s.internal_lot_code ?? '—' })} ·{' '}
                   {s.defect_category ?? '—'}
                 </Text>
                 <Text style={{
                   color: s.supplier_response_overdue ? C.ngDark : C.muted,
                   marginTop: 2, ...text(13, 18),
                 }}>
-                  {s.scar_discipline} · {s.severity} · effectiveness{' '}
-                  {s.effectiveness_clean_lots_count}/
-                  {s.effectiveness_clean_lots_required ?? 3} clean
-                  lots · {s.effectiveness_status}
+                  {t('scorecard.scarEffectiveness', {
+                    discipline: s.scar_discipline ?? '—', severity: s.severity ?? '—',
+                    done: s.effectiveness_clean_lots_count,
+                    required: s.effectiveness_clean_lots_required ?? 3,
+                    status: s.effectiveness_status ?? '—' })}
                   {s.supplier_response_overdue
-                    ? ' · response overdue' : ''}
+                    ? t('scorecard.responseOverdue') : ''}
                 </Text>
               </Card>
             ))}

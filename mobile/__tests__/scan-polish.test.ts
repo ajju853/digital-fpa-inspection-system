@@ -13,12 +13,12 @@ describe('scan polish — reticle, torch, merged fallback', () => {
     expect(scanner).toContain("borderTopWidth: p[0] === 't' ? 3.5 : 0");
     expect(scanner).not.toContain('height: 340');
     expect(scanner).not.toContain('bottom: 14');
-    expect(scanner).toContain('Align the code inside the frame');
+    expect(scanner).toContain("t('scanner.alignCode')"); // 'Align the code inside the frame'
     expect(scanner).toContain("backgroundColor: 'rgba(10,12,10,0.36)'");
   });
 
   it('camera-ready chip + torch toggle wired to enableTorch, zap glyph exists', () => {
-    expect(scanner).toContain('Camera ready');
+    expect(scanner).toContain("t('scanner.cameraReady')"); // 'Camera ready'
     expect(scanner).toContain('enableTorch={torch}');
     expect(scanner).toContain('const [torch, setTorch] = useState(false)');
     expect(scanner).toContain('name="zap"');
@@ -30,19 +30,19 @@ describe('scan polish — reticle, torch, merged fallback', () => {
 
   it('one compact fallback card: Type code | Pick machine, manualFooter back-compat', () => {
     expect(scanner).toContain('onPickFallback');
-    expect(scanner).toContain("Can't scan?");
-    expect(scanner).toContain('Works offline too');
-    expect(scanner).toContain("'Type code'");
+    expect(scanner).toContain("t('scanner.cantScan')"); // "Can't scan?" 
+    expect(scanner).toContain("t('scanner.worksOffline')"); // 'Works offline too'
+    expect(scanner).toContain("t('scanner.typeCode')"); // 'Type code'
     expect(scanner).toContain('manualFooter');
-    expect(scanner).toContain('instead ›');
-    expect(scan).toContain("label: 'Pick machine', icon: 'machine' as const");
+    expect(scanner).toContain("t('scanner.instead', { label: onPickFallback.label })"); // '{label} instead ›'
+    expect(scan).toContain("label: t('scan.pickMachine'), icon: 'machine' as const");
     expect(scan).toContain("router.push('/areas')");
     expect(scan).not.toContain('Pick machine manually');
     expect(scan).not.toContain("Can't scan? Pick the machine manually.");
   });
 
   it('compact scan header, empty hint omitted, guards preserved', () => {
-    expect(scan).toContain('Point at the machine QR label to start FPA');
+    expect(scan).toContain("t('scan.subtitle')"); // 'Point at the machine QR label to start FPA'
     expect(scan).toContain('paddingBottom: 6');
     expect(scan).toContain('hint=""');
     expect(scanner).toContain('{hint ?');

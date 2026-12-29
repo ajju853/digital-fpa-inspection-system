@@ -22,17 +22,50 @@ import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
-  CapaAction, NcrRecord, QueuedCompletion, actionTypeLabel,
+  CapaAction, NcrRecord, QueuedCompletion,
   completeActionOfflineSafe, completionProofError, fetchMyActions,
-  fetchOpenNcrs, flushQueue, loadQueue, severityLabel,
+  fetchOpenNcrs, flushQueue, loadQueue,
 } from '../src/lib/ncr';
+import { statusLabelI18n } from '../src/i18n';
+import type { TranslationKey, Translator } from '../src/i18n';
+
+const ACTION_TYPE_KEYS: Record<string, TranslationKey> = {
+  CONTAINMENT: 'ncr.actionType.CONTAINMENT',
+  CORRECTION: 'ncr.actionType.CORRECTION',
+  CORRECTIVE: 'ncr.actionType.CORRECTIVE',
+  PREVENTIVE: 'ncr.actionType.PREVENTIVE',
+};
+function actionTypeText(type: string | null | undefined,
+                        t: Translator): string {
+  const key = ACTION_TYPE_KEYS[(type || '').toUpperCase()];
+  return key ? t(key) : (type || t('ncr.actionFallback'));
+}
+const SEVERITY_KEYS: Record<string, TranslationKey> = {
+  MINOR: 'ncr.severity.MINOR', MAJOR: 'ncr.severity.MAJOR',
+  CRITICAL: 'ncr.severity.CRITICAL',
+};
+function severityText(severity: string | null | undefined,
+                      t: Translator): string {
+  const key = SEVERITY_KEYS[(severity || '').toUpperCase()];
+  return key ? t(key) : (severity || t('qms.unknown'));
+}
+/** Localize known client proof messages; server text verbatim. */
+function proofErrorText(message: string, t: Translator): string {
+  if (message.startsWith('Corrective action requires a completion note')) {
+    return t('ncr.proofNote');
+  }
+  if (message.startsWith('Corrective action requires a photo proof')) {
+    return t('ncr.proofPhoto');
+  }
+  return message;
+}
 
 const text = (fontSize: number, lineHeight: number) => ({
   fontSize, lineHeight, includeFontPadding: false as const,
 });
 
 export default function Ncr() {
-  const { user } = useApp();
+  const { user, t, lang } = useApp();
   const router = useRouter();
   const { isDaylight } = useTheme();
   const insets = useSafeAreaInsets();
@@ -88,7 +121,7 @@ export default function Ncr() {
     // without them) — never queue a completion that cannot sync.
     const proofError = completionProofError(target, note, photoUri);
     if (proofError) {
-      showAlert('Proof required', proofError);
+      showAlert(t('ncr.proofRequired'), proofErrorText(proofError, t));
       return;
     }
     setBusy(true);
@@ -96,17 +129,12 @@ export default function Ncr() {
       const result = await completeActionOfflineSafe(
         target, note, photoUri, user?.id);
       showAlert(
-        result.queued ? 'Saved offline' : 'Action marked done',
-        result.queued
-          ? 'No connection — completion and photo proof are queued '
-            + 'encrypted on this device and will sync automatically. '
-            + 'It is NOT verified until a QE/QM checks it (four-eyes).'
-          : 'A QE/QM other than you must verify it (four-eyes) '
-            + 'before it counts toward NCR closure.');
+        result.queued ? t('ncr.savedOffline') : t('ncr.markedDone'),
+        result.queued ? t('ncr.queuedBody') : t('ncr.verifyBody'));
       setTarget(null); setNote(''); setPhotoUri(null);
       load();
     } catch (e: any) {
-      showAlert('Could not mark done', safeErrorMessage(e));
+      showAlert(t('ncr.couldNotMarkDone'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
 
@@ -126,10 +154,10 @@ export default function Ncr() {
   const attention = myCount + queued.length;
   const clear = actions !== null && attention === 0;
   const kpis = [
-    { label: 'MY ACTIONS', value: actions === null ? '—' : String(myCount),
+    { label: t('ncr.kpiMyActions'), value: actions === null ? '—' : String(myCount),
       amber: false },
-    { label: 'OPEN NCRS', value: String(ncrs.length), amber: false },
-    { label: 'QUEUED', value: String(queued.length),
+    { label: t('ncr.kpiOpenNcrs'), value: String(ncrs.length), amber: false },
+    { label: t('ncr.kpiQueued'), value: String(queued.length),
       amber: queued.length > 0 },
   ];
   const framedEmpty = (title: string, hint: string) => (
@@ -157,7 +185,7 @@ export default function Ncr() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10,
         paddingHorizontal: S.md, paddingTop: insets.top + 8,
         paddingBottom: 6 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go back"
+        <Pressable accessibilityRole="button" accessibilityLabel={t('qms.goBack')}
           hitSlop={6} onPress={() => goBackOrHome(router)}
           style={({ pressed }) => ({ width: 38, height: 38,
             borderRadius: 12, backgroundColor: C.card, borderWidth: 1,
@@ -173,13 +201,13 @@ export default function Ncr() {
           </Text>
           <Text numberOfLines={1}
             style={{ color: C.muted, ...text(10.5, 14) }}>
-            My actions · photo proof · four-eyes verify
+            {t('ncr.subtitle')}
           </Text>
         </View>
         <View accessible
           accessibilityLabel={clear
-            ? 'Clear: no assigned actions or queued completions'
-            : `${attention} assigned action(s) or queued completion(s)`}
+            ? t('ncr.clearA11y')
+            : t('ncr.attentionA11y', { count: attention })}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 5,
             borderRadius: 999, borderWidth: 1, paddingHorizontal: 10,
             paddingVertical: 5, flexShrink: 0,
@@ -191,7 +219,8 @@ export default function Ncr() {
             style={{ color: clear ? C.okDark : C.amberDark,
               fontFamily: FONT.semibold, fontWeight: '600',
               fontVariant: ['tabular-nums'], ...text(11.5, 15) }}>
-            {clear ? 'Clear' : `${attention} open`}
+            {clear ? t('ncr.clear')
+              : t('ncr.openCount', { count: attention })}
           </Text>
         </View>
       </View>
@@ -223,7 +252,7 @@ export default function Ncr() {
 
         {/* Four-eyes badge — verification is never self-approval. */}
         <View accessible
-          accessibilityLabel="Four-eyes verify: a QE or QM other than you must verify completed actions."
+          accessibilityLabel={t('ncr.fourEyesA11y')}
           style={{ flexDirection: 'row', gap: 8, alignItems: 'center',
             backgroundColor: C.card, borderWidth: 1,
             borderColor: C.border, borderRadius: 12,
@@ -237,8 +266,8 @@ export default function Ncr() {
           <Text numberOfLines={1}
             style={{ color: C.muted, flex: 1, ...text(13, 17) }}>
             <Text style={{ color: C.text, fontFamily: FONT.semibold,
-              fontWeight: '600' }}>Four-eyes verify</Text>
-            {' · QE/QM other than you'}
+              fontWeight: '600' }}>{t('ncr.fourEyes')}</Text>
+            {t('ncr.fourEyesSub')}
           </Text>
           <View style={{ backgroundColor: '#121412', borderRadius: 6,
             paddingHorizontal: 7, paddingVertical: 3, flexShrink: 0,
@@ -259,25 +288,24 @@ export default function Ncr() {
               <Icon name="clock" size={18} color={C.amber} />
               <Text style={{ color: C.text, fontFamily: FONT.heading,
                 fontWeight: '700', flex: 1, ...text(15, 20) }}>
-                {queued.length} completion(s) waiting to sync
+                {t('ncr.waitingSync', { count: queued.length })}
               </Text>
             </View>
             <Text style={{ color: C.muted, marginTop: 6,
               ...text(12.5, 18) }}>
-              Queued offline with encrypted photo proof. They sync
-              automatically when the server is reachable — not
-              verified until a QE/QM checks them.
+              {t('ncr.queuedHint')}
             </Text>
             {queued.map((q) => (
               <Text key={q.client_event_id}
                 style={{ color: C.muted, marginTop: 4,
                   fontVariant: ['tabular-nums'], ...text(12.5, 18) }}>
-                {q.ncr_number ?? 'NCR'} · queued{' '}
-                {new Date(q.queued_at).toLocaleString()}
+                {t('ncr.queuedAt', {
+                  number: q.ncr_number ?? 'NCR',
+                  time: new Date(q.queued_at).toLocaleString() })}
                 {q.last_error ? ` · ${q.last_error}` : ''}
               </Text>
             ))}
-            <GhostButton title="Sync now" icon="sync" size="small"
+            <GhostButton title={t('qms.syncNow')} icon="sync" size="small"
               onPress={load} />
           </Card>
         ) : null}
@@ -288,17 +316,18 @@ export default function Ncr() {
           borderWidth: 1, borderColor: C.border, padding: 3, gap: 3,
           marginBottom: S.md }}>
           {([
-            { key: 'actions', label: 'My actions',
+            { key: 'actions', label: t('ncr.tabMyActions'),
               count: actions === null ? '—' : String(myCount) },
-            { key: 'ncrs', label: 'Open NCRs',
+            { key: 'ncrs', label: t('ncr.tabOpenNcrs'),
               count: String(ncrs.length) },
-          ] as const).map((t) => {
-            const active = tab === t.key;
+          ] as const).map((tabItem) => {
+            const active = tab === tabItem.key;
             return (
-              <Pressable key={t.key} accessibilityRole="button"
-                accessibilityLabel={`${t.label}, ${t.count}`}
+              <Pressable key={tabItem.key} accessibilityRole="button"
+                accessibilityLabel={t('ncr.tabA11y', {
+                  label: tabItem.label, count: tabItem.count })}
                 accessibilityState={{ selected: active }} hitSlop={6}
-                onPress={() => setTab(t.key)}
+                onPress={() => setTab(tabItem.key)}
                 style={({ pressed }) => ({ flex: 1, minHeight: 38,
                   borderRadius: 9, flexDirection: 'row',
                   alignItems: 'center', justifyContent: 'center',
@@ -311,7 +340,7 @@ export default function Ncr() {
                   style={{ color: active
                       ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted,
                     fontFamily: FONT.semibold, fontWeight: '600',
-                    ...text(13, 17) }}>{t.label}</Text>
+                    ...text(13, 17) }}>{tabItem.label}</Text>
                 <View style={{ borderRadius: 5, paddingHorizontal: 5,
                   paddingVertical: 1, flexShrink: 0,
                   backgroundColor: active
@@ -322,7 +351,7 @@ export default function Ncr() {
                         ? (isDaylight ? '#121412' : '#DCFF00') : C.muted,
                       fontFamily: FONT.heading, fontWeight: '700',
                       fontVariant: ['tabular-nums'], ...text(11, 14) }}>
-                    {t.count}
+                    {tabItem.count}
                   </Text>
                 </View>
               </Pressable>
@@ -335,8 +364,8 @@ export default function Ncr() {
           <ErrorBox message={loadError} onRetry={load} />
         ) : actions === null ? <Skeleton height={96} />
         : actions.length === 0
-          ? framedEmpty('No assigned actions',
-              'CAPA actions assigned to you appear here.')
+          ? framedEmpty(t('ncr.emptyActionsTitle'),
+              t('ncr.emptyActionsHint'))
         : actions.map((a) => (
           <Card key={a.id} style={{ marginBottom: S.sm,
             borderColor: a.is_overdue ? C.ng : C.border,
@@ -348,20 +377,21 @@ export default function Ncr() {
               <Text style={{ color: C.text, fontFamily: FONT.heading,
                 fontWeight: '700', flex: 1,
                 fontVariant: ['tabular-nums'], ...text(15, 20) }}>
-                {a.ncr_number ?? 'NCR'} · {actionTypeLabel(a.action_type)}
+                {a.ncr_number ?? 'NCR'} · {actionTypeText(a.action_type, t)}
               </Text>
               <Text style={{
                 color: a.is_overdue ? C.ngDark : C.amberDark,
                 fontFamily: FONT.heading, fontWeight: '700',
                 ...text(12.5, 17) }}>
-                {a.is_overdue ? 'Overdue' : a.status}
+                {a.is_overdue ? t('ncr.overdue')
+                  : statusLabelI18n(lang, a.status)}
               </Text>
             </View>
             <Text style={{ color: C.text, marginTop: 6,
               ...text(14, 20) }}>{a.description}</Text>
-            {detailRow('Due date', a.due_date ?? '—')}
+            {detailRow(t('ncr.dueDate'), a.due_date ?? '—')}
             {canUpdateOwnCapa(user) ? (
-              <PrimaryButton title="Mark done" icon="checkCircle"
+              <PrimaryButton title={t('ncr.markDone')} icon="checkCircle"
                 size="small"
                 onPress={() => {
                   setTarget(a); setNote(''); setPhotoUri(null);
@@ -369,7 +399,7 @@ export default function Ncr() {
             ) : (
               <Text style={{ color: C.muted, marginTop: 6,
                 ...text(12.5, 18) }}>
-                View only — the assigned owner marks this done.
+                {t('ncr.viewOnly')}
               </Text>
             )}
           </Card>
@@ -379,7 +409,8 @@ export default function Ncr() {
           <Card style={{ marginTop: S.md }}>
             <Text style={{ color: C.text, fontFamily: FONT.heading,
               fontWeight: '700', ...text(15, 20) }}>
-              Complete {target.ncr_number ?? 'action'}
+              {t('ncr.completeTitle', {
+                number: target.ncr_number ?? t('ncr.actionWord') })}
             </Text>
             <Text style={{ color: C.muted, marginTop: 4,
               ...text(13, 19) }}>{target.description}</Text>
@@ -387,19 +418,18 @@ export default function Ncr() {
               <Text style={{ color: C.amberDark, marginTop: 6,
                 fontFamily: FONT.heading, fontWeight: '700',
                 ...text(13, 19) }}>
-                Corrective action: completion note and photo proof
-                are both required.
+                {t('ncr.correctiveNote')}
               </Text>
             ) : null}
             <Field label={target.action_type === 'CORRECTIVE'
-              ? 'Completion note *' : 'Completion note'}
+              ? t('ncr.completionNoteRequired')
+              : t('ncr.completionNote')}
               value={note}
               onChangeText={setNote} multiline
-              placeholder="What was done?" />
+              placeholder={t('ncr.notePlaceholder')} />
             <Pressable accessibilityRole="button"
               accessibilityLabel={target.action_type === 'CORRECTIVE'
-                ? 'Attach photo proof (required)'
-                : 'Attach photo proof'}
+                ? t('ncr.attachPhotoRequired') : t('ncr.attachPhoto')}
               onPress={pickPhoto}
               style={{ minHeight: 48, borderRadius: 999,
                 borderWidth: 1,
@@ -410,23 +440,20 @@ export default function Ncr() {
               <Icon name="camera" size={18} color={C.text} />
               <Text style={{ color: C.text, fontFamily: FONT.heading,
                 fontWeight: '700', ...text(14, 19) }}>
-                {photoUri ? 'Photo proof attached'
+                {photoUri ? t('ncr.photoAttached')
                   : target.action_type === 'CORRECTIVE'
-                    ? 'Attach photo proof *'
-                    : 'Attach photo proof'}
+                    ? t('ncr.attachPhotoStar') : t('ncr.attachPhoto')}
               </Text>
             </Pressable>
-            <PrimaryButton title="Mark done" icon="checkCircle"
+            <PrimaryButton title={t('ncr.markDone')} icon="checkCircle"
               loading={busy}
               disabled={!!completionProofError(
                 target, note, photoUri)}
               onPress={submitDone} />
-            <GhostButton title="Cancel" onPress={() => setTarget(null)} />
+            <GhostButton title={t('common.cancel')} onPress={() => setTarget(null)} />
             <Text style={{ color: C.muted, marginTop: S.sm,
               ...text(12.5, 18) }}>
-              Offline? Completion + photo queue encrypted on-device
-              and sync later. Verification is four-eyes: a QE/QM
-              other than you.
+              {t('ncr.offlineHint')}
             </Text>
           </Card>
         ) : null}
@@ -434,8 +461,8 @@ export default function Ncr() {
         {loadError && ncrs.length === 0 ? (
           <ErrorBox message={loadError} onRetry={load} />
         ) : ncrs.length === 0
-          ? framedEmpty('No open NCRs',
-              'Open non-conformance reports appear here.')
+          ? framedEmpty(t('ncr.emptyNcrsTitle'),
+              t('ncr.emptyNcrsHint'))
         : ncrs.map((n) => (
           <Card key={n.id} style={{ marginBottom: S.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center',
@@ -450,20 +477,21 @@ export default function Ncr() {
                   : n.severity === 'MAJOR' ? C.amberDark : C.muted,
                 fontFamily: FONT.heading, fontWeight: '700',
                 ...text(12.5, 17) }}>
-                {severityLabel(n.severity)}
+                {severityText(n.severity, t)}
               </Text>
             </View>
             <Text style={{ color: C.text, marginTop: 6,
               ...text(14, 20) }} numberOfLines={3}>
               {n.problem_statement}
             </Text>
-            {detailRow('Machine / part',
+            {detailRow(t('ncr.machinePart'),
               `${n.machine_code ?? '—'} · ${n.part_number ?? '—'}`)}
-            {detailRow('Stage', n.requires_full_8d
+            {detailRow(t('ncr.stage'), n.requires_full_8d
               ? `${n.current_stage} · ${n.stage_label ?? ''}`
-              : 'Correction only')}
+              : t('ncr.correctionOnly'))}
             {n.requires_full_8d
-              ? detailRow('Effectiveness', n.effectiveness_status)
+              ? detailRow(t('ncr.effectiveness'),
+                  n.effectiveness_status)
               : null}
           </Card>
         ))}
@@ -476,10 +504,8 @@ export default function Ncr() {
           paddingHorizontal: 11, paddingVertical: 9, marginTop: S.md }}>
           <Icon name="info" size={15} color={C.muted} />
           <Text style={{ flex: 1, color: C.muted, ...text(11.5, 16) }}>
-            Full 8D / 5-Why / D8 sign-off is desktop-first on the web
-            portal{canVerifyNcr(user)
-              ? ' — verify actions and record effectiveness there.'
-              : '.'}
+            {t('ncr.footer')}{canVerifyNcr(user)
+              ? t('ncr.footerVerify') : '.'}
           </Text>
         </View>
       </ScrollView>

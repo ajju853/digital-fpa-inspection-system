@@ -19,7 +19,7 @@ import { safeErrorMessage, validateQrPayload } from '../../src/lib/validate';
 import { inspectBlockedCopy } from '../../src/lib/roles';
 
 export default function ScanQr() {
-  const router = useRouter(); const { setDraft, canInspect, user } = useApp(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
+  const router = useRouter(); const { setDraft, canInspect, user, t } = useApp(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
   const [machine, setMachine] = useState<Machine | null>(null); const [busy, setBusy] = useState(false);
   // Synchronous guard: the scanner lock releases after 1200ms, but a
   // slow validate would otherwise re-fire from the same QR still in
@@ -28,18 +28,18 @@ export default function ScanQr() {
   const onCode = useCallback(async (raw: string) => {
     if (busyRef.current) return;
     const v = validateQrPayload(raw);
-    if (!v.ok) return showAlert('Invalid QR', v.error);
+    if (!v.ok) return showAlert(t('scan.invalidQr'), v.error);
     busyRef.current = true; setBusy(true);
     try {
       const d = await api<any>('/machines/qr/validate', { method: 'POST', body: { qr_payload: v.value } });
       setMachine(d.machine ?? d);
-    } catch (e: any) { showAlert('Machine not identified', e?.status === 404 || e?.status === 422 ? 'This QR is not a valid machine label. Check the label or pick the machine manually.' : safeErrorMessage(e)); }
+    } catch (e: any) { showAlert(t('scan.notIdentified'), e?.status === 404 || e?.status === 422 ? t('scan.notIdentifiedBody') : safeErrorMessage(e)); }
     finally { busyRef.current = false; setBusy(false); }
-  }, []);
+  }, [t]);
   // Stable identity so the memoised Scanner (and its CameraView) is
   // not re-rendered by busy/machine state changes on this screen.
-  const pickFallback = useMemo(() => ({ label: 'Pick machine', icon: 'machine' as const, onPress: () => router.push('/areas') }), [router]);
-  if (!canInspect) { const blocked = inspectBlockedCopy(user); return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center', paddingBottom: tabBarInset }} icon="lock" title={blocked.title} hint={blocked.hint} actionTitle="Go home" onAction={() => router.replace('/(tabs)')} /></Screen>; }
+  const pickFallback = useMemo(() => ({ label: t('scan.pickMachine'), icon: 'machine' as const, onPress: () => router.push('/areas') }), [router, t]);
+  if (!canInspect) { const blocked = inspectBlockedCopy(user); return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center', paddingBottom: tabBarInset }} icon="lock" title={t(blocked.kind === 'admin' ? 'shared.blockedAdminTitle' : 'shared.blockedRestrictedTitle')} hint={t(blocked.kind === 'admin' ? 'shared.blockedAdminHint' : 'shared.blockedRestrictedHint')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>; }
   const start = () => {
     if (!machine) return;
     setDraft({ localId: newId('draft'), machine, batchLot: '', barcodes: [], checkpoints: [], results: {}, photoUris: [], idempotencyKey: newIdempotencyKey(), clientInspectionId: newUuid(), updatedAt: Date.now() });
@@ -48,8 +48,8 @@ export default function ScanQr() {
   return (
     <Screen>
       <View style={{ paddingTop: insets.top + 8, paddingHorizontal: S.md, paddingBottom: 6 }}>
-        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, textAlign: 'center' }}>Scan QR</Text>
-        <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 3, textAlign: 'center' }} numberOfLines={1}>Point at the machine QR label to start FPA</Text>
+        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, textAlign: 'center' }}>{t('scan.title')}</Text>
+        <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 3, textAlign: 'center' }} numberOfLines={1}>{t('scan.subtitle')}</Text>
       </View>
       {/* Scrollable with tab-bar clearance (this screen is also the
           centre Scan tab): content never hides under the floating pill. */}
@@ -57,9 +57,9 @@ export default function ScanQr() {
       {/* One compact fallback card inside the scanner: Type code |
           Pick machine side by side — never two stacked sections
           clipping under the floating tab bar. */}
-      <Scanner hint="" manualLabel="Machine QR payload" onCode={onCode} active={!machine}
+      <Scanner hint="" manualLabel={t('scan.manualLabel')} onCode={onCode} active={!machine}
         onPickFallback={pickFallback} />
-      {busy ? <Text accessibilityLiveRegion="polite" style={{ color: C.text, textAlign: 'center', marginTop: S.sm, lineHeight: 20, fontFamily: FONT.heading, fontWeight: '700' }}>Validating QR with server…</Text> : null}
+      {busy ? <Text accessibilityLiveRegion="polite" style={{ color: C.text, textAlign: 'center', marginTop: S.sm, lineHeight: 20, fontFamily: FONT.heading, fontWeight: '700' }}>{t('scan.validating')}</Text> : null}
       </ScrollView>
       <Modal visible={!!machine} transparent animationType="slide" onRequestClose={() => setMachine(null)}>
         <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' }}>
@@ -68,14 +68,14 @@ export default function ScanQr() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
               <IconTile name="machine" size={52} iconSize={26} radius={14} bg={C.surfaceMuted} color={C.text} />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ color: C.okDark, fontFamily: FONT.medium, fontWeight: '500', fontSize: 12, letterSpacing: 1.2 }}>MACHINE IDENTIFIED</Text>
+                <Text style={{ color: C.okDark, fontFamily: FONT.medium, fontWeight: '500', fontSize: 12, letterSpacing: 1.2 }}>{t('scan.machineIdentified')}</Text>
                 <Text style={{ color: C.text, fontSize: 24, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, marginTop: 3, lineHeight: 29 }} numberOfLines={2} ellipsizeMode="tail">{machine?.name}</Text>
                 <Text style={{ color: C.muted, marginTop: 2, lineHeight: 20 }} numberOfLines={2}>{machine?.code || ''}{(machine?.area?.name || machine?.area_name) ? ` · ${machine?.area?.name || machine?.area_name}` : ''}</Text>
               </View>
             </View>
             <View style={{ gap: S.sm, marginTop: S.lg }}>
-              <PrimaryButton title="Start inspection" icon="arrowRight" onPress={start} />
-              <GhostButton title="Scan again" icon="qr" onPress={() => setMachine(null)} />
+              <PrimaryButton title={t('shared.startInspection')} icon="arrowRight" onPress={start} />
+              <GhostButton title={t('scan.scanAgain')} icon="qr" onPress={() => setMachine(null)} />
             </View>
           </View>
         </View>

@@ -21,18 +21,19 @@ import {
   canAcknowledgeAlert, fetchAlerts, formatDateTime, isAlertOverdue,
   severityMeta, sortAlertsByUrgency,
 } from '../src/lib/intelligence';
+import type { TranslationKey } from '../src/i18n';
 
-const FILTERS: { key: string; label: string; statuses: string[] }[] = [
-  { key: 'active', label: 'Active', statuses: ACTIVE_ALERT_STATUSES },
-  { key: 'open', label: 'Open', statuses: ['OPEN'] },
-  { key: 'ack', label: 'Acknowledged', statuses: ['ACKNOWLEDGED'] },
-  { key: 'esc', label: 'Escalated', statuses: ['ESCALATED'] },
-  { key: 'closed', label: 'Resolved / closed', statuses: ['RESOLVED', 'CLOSED'] },
+const FILTERS: { key: string; labelKey: TranslationKey; statuses: string[] }[] = [
+  { key: 'active', labelKey: 'alerts.filterActive', statuses: ACTIVE_ALERT_STATUSES },
+  { key: 'open', labelKey: 'alerts.filterOpen', statuses: ['OPEN'] },
+  { key: 'ack', labelKey: 'alerts.filterAck', statuses: ['ACKNOWLEDGED'] },
+  { key: 'esc', labelKey: 'alerts.filterEscalated', statuses: ['ESCALATED'] },
+  { key: 'closed', labelKey: 'alerts.filterClosed', statuses: ['RESOLVED', 'CLOSED'] },
 ];
 
 export default function Alerts() {
   const router = useRouter(); const insets = useSafeAreaInsets();
-  const { user } = useApp(); const qiView = canViewIntelligence(user);
+  const { user, t } = useApp(); const qiView = canViewIntelligence(user);
   const [filter, setFilter] = useState(FILTERS[0]);
   const [alerts, setAlerts] = useState<QualityAlert[]>([]);
   const [loading, setLoading] = useState(true);
@@ -63,15 +64,15 @@ export default function Alerts() {
       setAckFor(null); setRemarks('');
     } catch (e: any) {
       setAckError(e?.status === 403
-        ? 'Only Quality Engineer / Quality Manager can acknowledge alerts.'
+        ? t('alerts.ackForbidden')
         : safeErrorMessage(e));
     } finally { setAcking(false); }
   };
 
-  if (!qiView) return <Screen><ScreenHeader title="Repeat-defect alerts" /><EmptyState icon="lock" title="Quality Intelligence is QE / QM / Admin" hint="Repeat-defect alerts, machine health and shift handover are for Quality Engineer, Quality Manager and Administrator (view-only). Inspectors get the repeat-defect warning while starting an inspection." /></Screen>;
+  if (!qiView) return <Screen><ScreenHeader title={t('alerts.title')} /><EmptyState icon="lock" title={t('alerts.qiGateTitle')} hint={t('alerts.qiGateHint')} /></Screen>;
   return (
     <Screen>
-      <ScreenHeader title="Repeat-defect alerts" />
+      <ScreenHeader title={t('alerts.title')} />
       <FlatList data={alerts} keyExtractor={(a) => a.id}
         initialNumToRender={10} maxToRenderPerBatch={10} windowSize={7}
         updateCellsBatchingPeriod={50} removeClippedSubviews
@@ -86,7 +87,7 @@ export default function Alerts() {
               history / 4M change) had no inbound navigation. */}
           {qiView ? (
             <Pressable accessibilityRole="button"
-              accessibilityLabel="Open Quality intelligence: machine health, shift handover, defect history and 4M changes"
+              accessibilityLabel={t('alerts.qiA11y')}
               onPress={() => router.push('/intelligence')}
               style={({ pressed }) => ({
                 flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48,
@@ -96,10 +97,10 @@ export default function Alerts() {
               <IconTile name="intelligence" size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
               <View style={{ flex: 1 }}>
                 <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21 }} numberOfLines={2}>
-                  Quality intelligence
+                  {t('alerts.qi')}
                 </Text>
                 <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18 }}>
-                  Machine health · shift handover · defect history · 4M changes
+                  {t('alerts.qiSub')}
                 </Text>
               </View>
               <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: C.surfaceMuted, alignItems: 'center', justifyContent: 'center' }}>
@@ -109,20 +110,20 @@ export default function Alerts() {
           ) : null}
           {/* Header already titles this screen — no duplicate heading. */}
           <Text style={{ color: C.muted, marginBottom: S.sm, lineHeight: 20 }}>
-            Raised automatically when the same checkpoint keeps failing NG. Tap an alert for its defect history.
+            {t('alerts.intro')}
           </Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: S.sm, marginBottom: S.sm }}>
             {FILTERS.map((f) => {
               const selected = f.key === filter.key;
               return (
                 <Pressable key={f.key} accessibilityRole="button" accessibilityState={{ selected }}
-                  accessibilityLabel={`Show ${f.label} alerts`} onPress={() => pickFilter(f)}
+                  accessibilityLabel={t('alerts.showFilter', { label: t(f.labelKey) })} onPress={() => pickFilter(f)}
                   style={({ pressed }) => ({
                     borderRadius: R.pill, borderWidth: 1, paddingHorizontal: 14, minHeight: 48, justifyContent: 'center',
                     backgroundColor: selected ? C.text : C.card,
                     borderColor: selected ? C.text : C.border, opacity: pressed ? 0.8 : 1,
                   })}>
-                  <Text style={{ color: selected ? C.bg : C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13 }}>{f.label}</Text>
+                  <Text style={{ color: selected ? C.bg : C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13 }}>{t(f.labelKey)}</Text>
                 </Pressable>
               );
             })}
@@ -131,9 +132,9 @@ export default function Alerts() {
         </>}
         ListEmptyComponent={loading
           ? <><Skeleton height={110} /><Skeleton height={110} /></>
-          : !error ? <EmptyState icon="checkCircle" title="No alerts here"
-              hint={`No ${filter.label.toLowerCase()} repeat-defect alerts right now.`}
-              actionTitle="Refresh" onAction={() => load()} /> : null}
+          : !error ? <EmptyState icon="checkCircle" title={t('alerts.noAlerts')}
+              hint={t('alerts.noAlertsHint', { filter: t(filter.labelKey).toLowerCase() })}
+              actionTitle={t('alerts.refresh')} onAction={() => load()} /> : null}
         renderItem={({ item }) => {
           const sev = severityMeta(item.severity);
           const overdue = isAlertOverdue(item);
@@ -143,7 +144,7 @@ export default function Alerts() {
           return (
             <View style={{ marginBottom: S.sm, backgroundColor: C.card, borderRadius: 24, padding: S.lg, borderLeftWidth: 5, borderLeftColor: sev.color }}>
               <Pressable accessibilityRole="button"
-                accessibilityLabel={`${sev.label} severity alert, checkpoint ${item.checkpoint_code ?? 'unknown'}, ${item.repeat_count} repeats, status ${alertStatusLabel(item.status)}. Open defect history.`}
+                accessibilityLabel={t('alerts.severityA11y', { severity: sev.label, checkpoint: item.checkpoint_code ?? t('alerts.unknown'), count: item.repeat_count, status: alertStatusLabel(item.status) })}
                 onPress={() => router.push({
                   pathname: '/defect-history',
                   params: {
@@ -163,61 +164,61 @@ export default function Alerts() {
                   <Icon name="chevronRight" size={19} color={C.muted} />
                 </View>
                 <Text style={{ color: C.text, fontSize: 19, fontFamily: FONT.heading, fontWeight: '700', marginTop: S.sm }} numberOfLines={2}>
-                  {item.machine_code ?? 'Machine'} · {item.checkpoint_code ?? '—'}
+                  {item.machine_code ?? t('alerts.machine')} · {item.checkpoint_code ?? '—'}
                 </Text>
                 <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 19 }}>
-                  {item.repeat_count} repeat NG occurrence(s) within {item.window_hours}h window.
+                  {t('alerts.repeatOccurrences', { count: item.repeat_count, hours: item.window_hours })}
                 </Text>
                 <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 19 }}>
-                  {where ? `${where} · ` : ''}{item.scope === 'AREA' ? 'Area pattern' : 'Machine pattern'}
+                  {where ? `${where} · ` : ''}{item.scope === 'AREA' ? t('alerts.areaPattern') : t('alerts.machinePattern')}
                 </Text>
                 <Text style={{ color: C.muted, fontSize: 13, marginTop: 2 }}>
-                  Raised {formatDateTime(item.created_at)}
-                  {item.acknowledged_at ? ` · Acknowledged ${formatDateTime(item.acknowledged_at)}` : ''}
+                  {t('alerts.raised', { date: formatDateTime(item.created_at) })}
+                  {item.acknowledged_at ? ` · ${t('alerts.acknowledged', { date: formatDateTime(item.acknowledged_at) })}` : ''}
                 </Text>
                 {item.escalation_deadline && (item.status === 'OPEN' || item.status === 'ESCALATED') ? (
                   <View accessible accessibilityLabel={item.status === 'ESCALATED'
-                      ? `Escalated, acknowledgement overdue since ${formatDateTime(item.escalation_deadline)}`
-                      : overdue ? `Escalation overdue since ${formatDateTime(item.escalation_deadline)}`
-                      : `Escalates if unacknowledged by ${formatDateTime(item.escalation_deadline)}`}
+                      ? t('alerts.escalatedA11y', { date: formatDateTime(item.escalation_deadline) })
+                      : overdue ? t('alerts.escalationOverdue', { date: formatDateTime(item.escalation_deadline) })
+                      : t('alerts.escalatesBy', { date: formatDateTime(item.escalation_deadline) })}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: S.sm, alignSelf: 'flex-start', backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 7 }}>
                     <Icon name="alertTriangle" size={15} color={C.amberDark} />
                     <Text style={{ color: C.amberDark, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }}>
-                      {item.status === 'ESCALATED' ? 'Escalated — ack overdue since '
-                        : overdue ? 'Escalation overdue since ' : 'Escalates if unacknowledged by '}
-                      {formatDateTime(item.escalation_deadline)}
+                      {item.status === 'ESCALATED' ? t('alerts.escalatedOverdue', { date: formatDateTime(item.escalation_deadline) })
+                        : overdue ? t('alerts.escalationOverdue', { date: formatDateTime(item.escalation_deadline) })
+                        : t('alerts.escalatesBy', { date: formatDateTime(item.escalation_deadline) })}
                     </Text>
                   </View>
                 ) : null}
                 {item.resolution_remarks ? (
-                  <Text style={{ color: C.muted, fontSize: 13, marginTop: 4 }}>Resolution: {item.resolution_remarks}</Text>
+                  <Text style={{ color: C.muted, fontSize: 13, marginTop: 4 }}>{t('alerts.resolution', { remarks: item.resolution_remarks })}</Text>
                 ) : null}
               </Pressable>
 
               {canAck && !ackOpen ? (
-                <Pressable accessibilityRole="button" accessibilityLabel="Acknowledge alert"
+                <Pressable accessibilityRole="button" accessibilityLabel={t('alerts.acknowledgeA11y')}
                   onPress={() => { setAckFor(item.id); setRemarks(''); setAckError(''); }}
                   style={({ pressed }) => ({ marginTop: S.md, minHeight: 52, borderRadius: R.pill, backgroundColor: C.text, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: pressed ? 0.85 : 1 })}>
                   <Icon name="check" size={17} color={C.bg} />
-                  <Text style={{ color: C.bg, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 14 }}>Acknowledge</Text>
+                  <Text style={{ color: C.bg, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 14 }}>{t('alerts.acknowledge')}</Text>
                 </Pressable>
               ) : null}
               {canAck && ackOpen ? (
                 <View style={{ marginTop: S.md, backgroundColor: C.bg, borderRadius: 20, padding: S.md }}>
-                  <Field label="Remarks (optional)" value={remarks} onChangeText={setRemarks}
-                    placeholder="What action is being taken?" multiline />
+                  <Field label={t('alerts.remarksOptional')} value={remarks} onChangeText={setRemarks}
+                    placeholder={t('alerts.remarksPlaceholder')} multiline />
                   {ackError ? <ErrorBox message={ackError} /> : null}
                   {/* Wrap: Confirm + Cancel overflowed the card's right
                       edge at 390pt (Cancel clipped off-card). */}
                   <View style={{ flexDirection: 'row', gap: S.sm, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <Pressable accessibilityRole="button" accessibilityLabel="Confirm acknowledgement"
+                    <Pressable accessibilityRole="button" accessibilityLabel={t('alerts.confirmAck')}
                       accessibilityState={{ disabled: acking }} disabled={acking} onPress={() => doAck(item)}
                       style={({ pressed }) => ({ minHeight: 48, borderRadius: R.pill, backgroundColor: C.text, borderWidth: 1, borderColor: C.border, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, flexShrink: 1, opacity: acking ? 0.6 : pressed ? 0.85 : 1 })}>
                       {acking ? <ActivityIndicator color={C.bg} /> : <>
                         <Icon name="check" size={16} color={C.bg} />
-                        <Text style={{ color: C.bg, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, flexShrink: 1, textAlign: 'center' }}>Confirm acknowledgement</Text></>}
+                        <Text style={{ color: C.bg, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, flexShrink: 1, textAlign: 'center' }}>{t('alerts.confirmAck')}</Text></>}
                     </Pressable>
-                    <GhostButton size="small" title="Cancel" onPress={() => { setAckFor(null); setAckError(''); }} />
+                    <GhostButton size="small" title={t('common.cancel')} onPress={() => { setAckFor(null); setAckError(''); }} />
                   </View>
                 </View>
               ) : null}
@@ -225,7 +226,7 @@ export default function Alerts() {
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: S.md }}>
                   <IconTile name="lock" size={26} iconSize={14} radius={8} bg={C.surfaceMuted} color={C.muted} />
                   <Text style={{ color: C.muted, fontSize: 13, flex: 1 }}>
-                    Acknowledgement is for Quality Engineer / Quality Manager.
+                    {t('alerts.ackForQeQm')}
                   </Text>
                 </View>
               ) : null}

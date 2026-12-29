@@ -4,6 +4,9 @@ import { ResultValue } from '../lib/types';
 import { okNgSelectionStyle } from '../lib/checklist';
 import { Icon } from './icons';
 import { C, FONT } from '../theme';
+import { useApp } from '../lib/store';
+import { makeTranslator } from '../i18n';
+const EN_T = makeTranslator('en');
 
 /**
  * OK / NG targets — colour + SVG icon + label, never colour alone.
@@ -28,11 +31,12 @@ export function OkNg({ value, onChange, compact, row, labels }: {
    * language (e.g. "OK — ठीक है"). Defaults to the bare tokens. */
   labels?: { ok: string; ng: string; markOk?: string; markNg?: string };
 }) {
+  const t = useApp()?.t ?? EN_T;
   const h = row ? 52 : compact ? 64 : 76;
   const btn = (v: 'OK' | 'NG') => {
     const s = okNgSelectionStyle(value, v);
     return (
-      <Pressable key={v} accessibilityRole="button" accessibilityLabel={v === 'OK' ? (labels?.markOk ?? 'Mark OK') : (labels?.markNg ?? 'Mark NG')}
+      <Pressable key={v} accessibilityRole="button" accessibilityLabel={v === 'OK' ? (labels?.markOk ?? t('result.markOk')) : (labels?.markNg ?? t('result.markNg'))}
         accessibilityState={{ selected: s.selected }} onPress={() => onChange(v)}
         style={({ pressed }) => ({
           flex: row ? undefined : 1, minWidth: 0, width: row ? 60 : undefined, minHeight: h, paddingVertical: 6,
@@ -49,7 +53,7 @@ export function OkNg({ value, onChange, compact, row, labels }: {
         <Icon name={v === 'OK' ? 'check' : 'x'} size={row ? 17 : compact ? 22 : 26} color={s.selected ? s.textColor : C.muted} />
         <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7}
           style={{ color: s.selected ? s.textColor : C.muted, fontSize: row ? 14 : 17, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.4, flexShrink: 1, textAlign: 'center', lineHeight: row ? 17 : 22, paddingHorizontal: 4 }}>
-          {row ? v : v === 'OK' ? (labels?.ok ?? v) : (labels?.ng ?? v)}
+          {row ? v : v === 'OK' ? (labels?.ok ?? t('result.okWord')) : (labels?.ng ?? t('result.ngWord'))}
         </Text>
       </Pressable>
     );

@@ -19,34 +19,33 @@ describe('notifications polish', () => {
   });
 
   it('left-aligned header with live unread subtitle + refresh + Mark all', () => {
-    expect(src).toContain('>Notifications</Text>');
-    expect(src).toContain('`${unreadCount} unread · updated`');
-    expect(src).toContain('accessibilityLabel="Refresh notifications"');
-    expect(src).toContain('accessibilityLabel="Mark all read"');
-    expect(src).toContain('>Mark all</Text>');
-    expect(src).not.toContain("textAlign: 'center' }}>Notifications");
+    expect(src).toContain("{t('tabs.notifications')}</Text>");
+    expect(src).toContain("t('notif.unreadUpdated', { count: unreadCount })");
+    expect(src).toContain("accessibilityLabel={t('notif.refreshA11y')}");
+    expect(src).toContain("accessibilityLabel={t('notif.markAllA11y')}");
+    expect(src).toContain("{t('notif.markAll')}</Text>");
+    expect(src).not.toContain("textAlign: 'center' }}>{t('tabs.notifications')}");
   });
 
   it('All | Unread segmented bar with real counts and theme-aware active fill', () => {
     expect(src).toContain("useState<'ALL' | 'UNREAD'>('ALL')");
-    expect(src).toContain("segment('ALL', 'All', items.length)");
-    expect(src).toContain("segment('UNREAD', 'Unread', unreadCount)");
+    expect(src).toContain("segment('ALL', t('shared.all'), items.length)");
+    expect(src).toContain("segment('UNREAD', t('notif.unreadLabel'), unreadCount)");
     expect(src).toContain("isDaylight ? '#121412' : C.white");
     expect(src).toContain('backgroundColor: C.card2');
   });
 
   it('intentional empty card: caught-up copy, legend, check for updates', () => {
-    expect(src).toContain('"You\'re all caught up"');
-    expect(src).toContain("'No unread notifications'");
-    expect(src).toContain('Approvals, rejections and review requests will appear right here.');
+    expect(src).toContain("filter === 'ALL' ? t('notif.caughtUp') : t('notif.noUnread')");
+    expect(src).toContain("t('notif.emptyHint')");
     expect(src).not.toContain('will appear here.');
-    expect(src).toContain('>Check for updates</Text>');
-    expect(src).toContain("['Approved', C.ok], ['Rejected', C.ng], ['Review', C.amber]");
+    expect(src).toContain("{t('notif.checkUpdates')}</Text>");
+    expect(src).toContain("[['status.APPROVED', C.ok], ['status.REJECTED', C.ng], ['shared.review', C.amber]]");
     expect(src).not.toContain('EmptyState');
   });
 
   it('related queues: repeat-defect always, review queue reviewer-only', () => {
-    expect(src).toContain('RELATED QUEUES');
+    expect(src).toContain("t('notif.relatedQueues')");
     expect(src).toContain("router.push('/alerts')");
     expect(src).toContain("router.push('/(tabs)/pending')");
     expect(src).toContain('isReviewer');

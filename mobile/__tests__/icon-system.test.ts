@@ -81,9 +81,9 @@ describe('areaIcon helper', () => {
 describe('overloaded meanings fixed', () => {
   it('intelligence hub: machine / handover / change4m are distinct', () => {
     const s = read('app/intelligence.tsx');
-    expect(s).toContain("icon: 'machine', title: 'Machine Health'");
-    expect(s).toContain("icon: 'handover', title: 'Shift Handover'");
-    expect(s).toContain("icon: 'change4m', title: '4M Change Trigger'");
+    expect(s).toContain("icon: 'machine', title: t('intel.navMachineHealth')");
+    expect(s).toContain("icon: 'handover', title: t('intel.navShiftHandover')");
+    expect(s).toContain("icon: 'change4m', title: t('intel.navChange')");
   });
 
   it('machine-health + scan-qr use machine, not factory/shield', () => {

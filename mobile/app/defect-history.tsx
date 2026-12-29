@@ -18,7 +18,7 @@ import {
 } from '../src/lib/intelligence';
 
 export default function DefectHistory() {
-  const { user } = useApp(); const qiView = canViewIntelligence(user);
+  const { user, t } = useApp(); const qiView = canViewIntelligence(user);
   const params = useLocalSearchParams<{ machine_id?: string; machine_code?: string; checkpoint_code?: string }>();
   // SEC-FPA-030: deep-link filters are UUID / bounded-code only.
   const [machineId, setMachineId] = useState(validUuidParam(params.machine_id) ?? '');
@@ -57,11 +57,11 @@ export default function DefectHistory() {
   }, {})).sort((a, b) => b[1] - a[1]).slice(0, 5);
   const paretoMax = Math.max(1, ...pareto.map(([, n]) => n));
 
-  if (!qiView) return <Screen><ScreenHeader title="Defect history" /><EmptyState icon="lock" title="Quality Intelligence is QE / QM / Admin" hint="Repeat-defect alerts, machine health and shift handover are for Quality Engineer, Quality Manager and Administrator (view-only). Inspectors get the repeat-defect warning while starting an inspection." /></Screen>;
+  if (!qiView) return <Screen><ScreenHeader title={t('defectHistory.title')} /><EmptyState icon="lock" title={t('defectHistory.qiTitle')} hint={t('defectHistory.qiHint')} /></Screen>;
   return (
     <Screen>
       <Stack.Screen options={{ headerShown: false }} />
-      <ScreenHeader title="Defect history" />
+      <ScreenHeader title={t('defectHistory.title')} />
       <FlatList data={rows} keyExtractor={(r, i) => `${r.inspection_id}-${r.checkpoint_code ?? ''}-${i}`}
         initialNumToRender={10} maxToRenderPerBatch={10} windowSize={7}
         updateCellsBatchingPeriod={50} removeClippedSubviews
@@ -70,21 +70,21 @@ export default function DefectHistory() {
         ListHeaderComponent={<>
           {/* Header already carries the title — no in-page duplicate. */}
           <Text style={{ color: C.muted, marginBottom: S.md, lineHeight: 20 }}>
-            Past NG checkpoint results{params.machine_code && machineId ? ` for machine ${params.machine_code}` : ''}, newest first.
+            {t('defectHistory.subtitle', { machine: params.machine_code && machineId ? t('defectHistory.machineSuffix', { code: params.machine_code }) : '' })}
           </Text>
-          <Field label="Checkpoint code" value={checkpoint} onChangeText={setCheckpoint}
-            placeholder="e.g. checkpoint code from an alert" autoCapitalize="characters" autoCorrect={false}
+          <Field label={t('defectHistory.checkpointCode')} value={checkpoint} onChangeText={setCheckpoint}
+            placeholder={t('defectHistory.checkpointCodePlaceholder')} autoCapitalize="characters" autoCorrect={false}
             returnKeyType="search" onSubmitEditing={applyFilter} />
           <View style={{ flexDirection: 'row', gap: S.sm, marginBottom: S.md }}>
-            <View style={{ flex: 1 }}><GhostButton size="small" title="Apply filter" icon="search" onPress={applyFilter} /></View>
-            {hasFilter ? <View style={{ flex: 1 }}><GhostButton size="small" title="Clear filters" icon="x" onPress={clearFilters} /></View> : null}
+            <View style={{ flex: 1 }}><GhostButton size="small" title={t('defectHistory.applyFilter')} icon="search" onPress={applyFilter} /></View>
+            {hasFilter ? <View style={{ flex: 1 }}><GhostButton size="small" title={t('defectHistory.clearFilters')} icon="x" onPress={clearFilters} /></View> : null}
           </View>
           {error ? <ErrorBox message={error} onRetry={() => load()} /> : null}
           {pareto.length ? (
             <Card style={{ marginBottom: S.md }}>
-              <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1 }}>TOP FAILING CHECKPOINTS</Text>
+              <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1 }}>{t('defectHistory.topFailing')}</Text>
               {pareto.map(([code, n]) => (
-                <View key={code} accessible accessibilityLabel={`${code}: ${n} NG results`}
+                <View key={code} accessible accessibilityLabel={t('defectHistory.ngResultsA11y', { code, count: n })}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginTop: 10 }}>
                   <Text style={{ color: C.neutralIcon, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12, width: 64, flexShrink: 0, fontVariant: ['tabular-nums'] }} numberOfLines={1}>{code}</Text>
                   <View style={{ flex: 1, height: 9, borderRadius: 5, backgroundColor: C.surfaceMuted, overflow: 'hidden' }}>
@@ -97,9 +97,9 @@ export default function DefectHistory() {
         </>}
         ListEmptyComponent={loading
           ? <><Skeleton height={84} /><Skeleton height={84} /><Skeleton height={84} /></>
-          : !error ? <EmptyState icon="history" title="No defect history"
-              hint={hasFilter ? 'No NG results match this filter.' : 'No NG checkpoint results recorded yet.'}
-              actionTitle={hasFilter ? 'Clear filters' : 'Retry'}
+          : !error ? <EmptyState icon="history" title={t('defectHistory.emptyTitle')}
+              hint={hasFilter ? t('defectHistory.emptyHintFilter') : t('defectHistory.emptyHint')}
+              actionTitle={hasFilter ? t('defectHistory.clearFilters') : t('common.retry')}
               onAction={hasFilter ? clearFilters : () => load()} /> : null}
         renderItem={({ item }) => (
           <Card style={{ marginBottom: S.sm }}>
@@ -108,15 +108,14 @@ export default function DefectHistory() {
                 {item.checkpoint_code ?? '—'}{item.machine_code ? ` · ${item.machine_code}` : ''}
               </Text>
               <View style={{ flex: 1 }} />
-              <View accessible accessibilityLabel="Result NG"
+              <View accessible accessibilityLabel={t('defectHistory.resultNgA11y')}
                 style={{ backgroundColor: C.ngBg, borderWidth: 1, borderColor: C.ng, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
                 <Text style={{ color: C.ngDark, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.5 }}>NG</Text>
               </View>
               <StatusPill status={item.status} />
             </View>
             <Text style={{ color: C.muted, fontSize: 13, marginTop: 4, lineHeight: 19 }}>
-              Inspection {item.inspection_number ?? '—'}
-              {item.area_code ? ` · ${item.area_code}` : ''}
+              {t('defectHistory.inspectionLine', { number: item.inspection_number ?? '—', area: item.area_code ? t('defectHistory.areaSuffix', { area: item.area_code }) : '' })}
               {'\n'}{formatDateTime(item.submitted_at)}
             </Text>
             {item.remark ? (

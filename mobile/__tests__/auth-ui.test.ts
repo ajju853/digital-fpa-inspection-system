@@ -6,6 +6,7 @@ const read = (rel: string) => fs.readFileSync(path.join(__dirname, '..', rel), '
 const login = read('app/login.tsx');
 const forgot = read('app/forgot-password.tsx');
 const change = read('app/change-password.tsx');
+const core = read('src/i18n/fragments/core.ts');
 
 describe('mobile auth UI', () => {
   it('login trims the username and cannot double-submit while busy', () => {
@@ -14,7 +15,8 @@ describe('mobile auth UI', () => {
   });
 
   it('forgot/reset validate email format, password max length, busy guard, and clear secrets when done', () => {
-    expect(forgot).toContain('Enter the email address on your account.');
+    expect(forgot).toContain("t('forgot.emailRequired')");
+    expect(core).toContain('Enter the email address on your account.');
     expect(forgot).toContain('next.length > 128');
     expect(forgot.match(/if \(busy\) return;/g)).toHaveLength(2);
     expect(forgot).toContain("setToken(''); setNext(''); setConfirm('');");

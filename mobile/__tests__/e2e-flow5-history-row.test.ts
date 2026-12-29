@@ -12,6 +12,8 @@ import * as path from 'path';
 
 const history = fs.readFileSync(
   path.join(__dirname, '..', 'app', '(tabs)', 'history.tsx'), 'utf8');
+const core = fs.readFileSync(
+  path.join(__dirname, '..', 'src/i18n/fragments/core.ts'), 'utf8');
 
 describe('history row: reference + status never both truncate', () => {
   it('status pill is wrapped flexShrink:0 in inspection rows', () => {
@@ -30,8 +32,10 @@ describe('history row: reference + status never both truncate', () => {
   });
   it('clean 2-line card: zone icon, subtitle, hairline footer', () => {
     expect(history).toContain('areaIcon({ code: item.machine?.code');
-    expect(history).toContain('zoneLabel(item)');
-    expect(history).toContain("'Resume ›' : 'View ›'");
+    expect(history).toContain('zoneLabel(item, t)');
+    expect(history).toContain("t('history.resume') : t('history.view')");
+    expect(core).toContain('Resume ›');
+    expect(core).toContain('View ›');
     expect(history).toContain('TO CONFIRM');
   });
 });

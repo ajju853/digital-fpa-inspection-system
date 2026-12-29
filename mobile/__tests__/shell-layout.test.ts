@@ -15,6 +15,11 @@ import { join } from 'path';
 
 const root = join(__dirname, '..');
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
+// English wording now lives in the i18n fragments/locales; screens
+// reference it via t('key'). Assert both so neither can drift alone.
+const i18nEn = ['src/i18n/fragments/core.ts', 'src/i18n/fragments/flow.ts',
+  'src/i18n/fragments/qms.ts', 'src/i18n/fragments/sqm.ts',
+  'src/i18n/locales/en.ts'].map(read).join('\n');
 
 describe('web shell max-width', () => {
   it('root layout caps and centres the shell on web only', () => {
@@ -53,17 +58,20 @@ describe('tab-bar scroll clearance incl. safe-area inset', () => {
 
 describe('always-visible back buttons', () => {
   it.each([
-    ['app/machines.tsx', 'title="Machines"'],
+    ['app/machines.tsx', "title={t('machines.title')}"],
   ])('%s renders ScreenHeader %s', (f, title) => {
     const s = read(f);
     expect(s).toContain('ScreenHeader');
     expect(s).toContain(`<ScreenHeader ${title}`);
+    expect(i18nEn).toContain('"machines.title": "Machines"');
   });
   it('app/offline-drafts.tsx renders compact custom header with back', () => {
     const s = read('app/offline-drafts.tsx');
-    expect(s).toContain('accessibilityLabel="Go back"');
+    expect(s).toContain("accessibilityLabel={t('qms.goBack')}");
+    expect(i18nEn).toContain("'qms.goBack': 'Go back'");
     expect(s).toContain('goBackOrHome(router)');
-    expect(s).toContain('Offline drafts');
+    expect(s).toContain("t('offline.title')");
+    expect(i18nEn).toContain("'offline.title': 'Offline drafts'");
   });
   it('stack headers hidden so the in-page header is the only one', () => {
     const s = read('app/_layout.tsx');

@@ -17,13 +17,29 @@
  * - Hindi/Marathi strings are ILLUSTRATIVE until the company Quality
  *   team reviews terminology (docs/MULTI-LANGUAGE.md).
  */
-import { en, LocaleStrings, TranslationKey } from './locales/en';
+import { en } from './locales/en';
 import { hi } from './locales/hi';
 import { mr } from './locales/mr';
+import { coreEn, coreHi, coreMr } from './fragments/core';
+import { flowEn, flowHi, flowMr } from './fragments/flow';
+import { qmsEn, qmsHi, qmsMr } from './fragments/qms';
+import { sqmEn, sqmHi, sqmMr } from './fragments/sqm';
+
+/** Every UI string key: base locale file + per-screen-group fragments.
+ * Full-app coverage: every screen reads through t() so switching
+ * language re-renders the whole app, not just the checklist. */
+export type TranslationKey =
+  | keyof typeof en | keyof typeof coreEn | keyof typeof flowEn
+  | keyof typeof qmsEn | keyof typeof sqmEn;
+export type AnyLocaleStrings = Partial<Record<TranslationKey, string>>;
 
 export type Locale = 'en' | 'hi' | 'mr';
 export const DEFAULT_LOCALE: Locale = 'en';
-export const LOCALES: Record<Locale, LocaleStrings> = { en, hi, mr };
+export const LOCALES: Record<Locale, AnyLocaleStrings> = {
+  en: { ...en, ...coreEn, ...flowEn, ...qmsEn, ...sqmEn },
+  hi: { ...hi, ...coreHi, ...flowHi, ...qmsHi, ...sqmHi },
+  mr: { ...mr, ...coreMr, ...flowMr, ...qmsMr, ...sqmMr },
+};
 export const LOCALE_OPTIONS: { code: Locale; labelKey: TranslationKey }[] = [
   { code: 'en', labelKey: 'language.en' },
   { code: 'hi', labelKey: 'language.hi' },
@@ -46,7 +62,7 @@ export type TranslateParams = Record<string, string | number>;
 /** Translate a key; missing locale entry falls back to English. */
 export function translate(
   locale: Locale, key: TranslationKey, params?: TranslateParams,
-  locales: Record<string, LocaleStrings> = LOCALES,
+  locales: Record<string, AnyLocaleStrings> = LOCALES,
 ): string {
   const template = locales[locale]?.[key] ?? locales[DEFAULT_LOCALE]?.[key] ?? key;
   if (!params) return template;
@@ -64,7 +80,7 @@ export function makeTranslator(locale: Locale): Translator {
 export function statusLabelI18n(locale: Locale, status?: string | null): string {
   if (!status) return translate(locale, 'status.DRAFT');
   const key = `status.${status}` as TranslationKey;
-  return key in en ? translate(locale, key) : status;
+  return key in LOCALES.en ? translate(locale, key) : status;
 }
 
 /** Backend checkpoint translation row (GET /i18n/checkpoint-translations). */

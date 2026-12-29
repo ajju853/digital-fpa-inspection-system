@@ -43,15 +43,15 @@ describe('part-info screen wiring', () => {
     expect(s).not.toContain('Rev {draft.revision.revision_code}');
   });
   it('search filters client-side with live count and clear', () => {
-    expect(s).toContain('Search part number or name…');
-    expect(s).toContain('accessibilityLabel="Clear search"');
-    expect(s).toContain('${filtered.length} active parts');
+    expect(s).toContain("placeholder={t('partInfo.searchPlaceholder')}"); // 'Search part number or name…'
+    expect(s).toContain("accessibilityLabel={t('flow.clearSearch')}");
+    expect(s).toContain("t('partInfo.activeParts', { count: filtered.length })");
     expect(s).toContain('data={filtered}');
   });
   it('batch/lot + CTA live in StickyFooter, not list footer', () => {
     expect(s).toContain('<StickyFooter>');
     expect(s).not.toContain('ListFooterComponent');
-    expect(s).toContain('placeholder="Batch / lot (e.g. LOT-2026-001)"');
+    expect(s).toContain("placeholder={t('partInfo.batchLotPlaceholder')}"); // 'Batch / lot (e.g. LOT-2026-001)'
     expect(s).toContain('keyboardBehavior(Platform.OS)');
   });
   it('preserves API, offline cache, idempotency and validation gates', () => {
@@ -70,9 +70,9 @@ describe('part-info screen wiring', () => {
 describe('repeat-defect clear strip', () => {
   const s = read('src/components/repeat-defect-warning.tsx');
   it('clear state is a slim green strip, warning card unchanged', () => {
-    expect(s).toContain('No recent NG · ${checked} checks within ${data.window_hours}h clear');
+    expect(s).toContain("t('warn.noRecentNg', { checked, hours: data.window_hours })"); // 'No recent NG · {checked} checks within {hours}h clear'
     expect(s).toContain('backgroundColor: C.okBg');
-    expect(s).toContain('Previous NG — check carefully');
+    expect(s).toContain("t('warn.title')"); // 'Previous NG — check carefully'
     expect(s).toContain('fetchRepeatDefectWarning(machineId, { partId, partRevisionId })');
   });
 });

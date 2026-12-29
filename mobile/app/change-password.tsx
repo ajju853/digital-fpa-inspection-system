@@ -12,6 +12,8 @@ import { C, FONT, S } from '../src/theme';
 import { Icon } from '../src/components/icons';
 import { safeErrorMessage } from '../src/lib/validate';
 import { useLogoutFlow } from '../src/components/useLogoutFlow';
+import type { Translator } from '../src/i18n';
+import { WEB_NO_OUTLINE } from '../src/lib/layout';
 
 const ON_WHITE_MUTED = C.onNestedMuted;
 const INPUT_FILL = '#F1F2EF';
@@ -23,8 +25,8 @@ const labelStyle = {
 };
 
 /** White-card password field: light pill input, eye toggle, live rules. */
-function WhitePasswordField({ label, rules, ...props }: {
-  label: string; rules?: PasswordRule[];
+function WhitePasswordField({ label, rules, t, ...props }: {
+  label: string; rules?: PasswordRule[]; t: Translator;
 } & Record<string, any>) {
   const [show, setShow] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -40,10 +42,10 @@ function WhitePasswordField({ label, rules, ...props }: {
           secureTextEntry={!show} autoCapitalize="none" autoCorrect={false}
           onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
           onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
-          style={{ flex: 1, minWidth: 0, color: C.onNested, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' }}
+          style={[{ flex: 1, minWidth: 0, color: C.onNested, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' }, WEB_NO_OUTLINE]}
           {...props} />
         <Pressable accessibilityRole="button"
-          accessibilityLabel={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+          accessibilityLabel={show ? t('shared.hideField', { label: label.toLowerCase() }) : t('shared.showField', { label: label.toLowerCase() })}
           accessibilityState={{ selected: show }}
           onPress={() => setShow(!show)} hitSlop={4}
           style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
@@ -51,11 +53,11 @@ function WhitePasswordField({ label, rules, ...props }: {
         </Pressable>
       </View>
       {rules?.length ? (
-        <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel="Password rules">
+        <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel={t('shared.passwordRules')}>
           {rules.map((r) => (
             <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
               <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? C.ok : C.onNestedMuted} />
-              <Text style={{ color: r.met ? '#1E7A34' : ON_WHITE_MUTED, fontSize: 13, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 18 }}>{r.label}</Text>
+              <Text style={{ color: r.met ? '#1E7A34' : ON_WHITE_MUTED, fontSize: 13, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 18 }}>{r.id === 'length' ? t('shared.pwRuleLength', { min: PASSWORD_MIN_LENGTH }) : r.id === 'different' ? t('shared.pwRuleDifferent') : r.id === 'match' ? t('shared.pwRuleMatch') : r.label}</Text>
             </View>
           ))}
         </View>
@@ -74,7 +76,7 @@ function fieldError(e: any, field: string): string {
 }
 
 export default function ChangePassword() {
-  const { user, login } = useApp(); const router = useRouter(); const confirmLogout = useLogoutFlow();
+  const { user, login, t } = useApp(); const router = useRouter(); const confirmLogout = useLogoutFlow();
   const [current, setCurrent] = useState(''); const [next, setNext] = useState(''); const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const [changed, setChanged] = useState(false);
@@ -88,10 +90,10 @@ export default function ChangePassword() {
   }, [changed, user, router]);
   const submit = async () => {
     if (busy) return;
-    if (!current) return setError('Current password is required.');
-    if (next.length < PASSWORD_MIN_LENGTH || next.length > 128) return setError(`New password must be ${PASSWORD_MIN_LENGTH}–128 characters.`);
-    if (next === current) return setError('New password must be different from the current password.');
-    if (next !== confirm) return setError('New password and confirmation do not match.');
+    if (!current) return setError(t('changePw.currentRequired'));
+    if (next.length < PASSWORD_MIN_LENGTH || next.length > 128) return setError(t('shared.newPasswordLength', { min: PASSWORD_MIN_LENGTH }));
+    if (next === current) return setError(t('shared.newPasswordDifferent'));
+    if (next !== confirm) return setError(t('shared.newPasswordMismatch'));
     setBusy(true); setError('');
     try {
       await api('/auth/change-password', { method: 'POST', body: { current_password: current, new_password: next } });
@@ -107,12 +109,12 @@ export default function ChangePassword() {
       } catch {
         // Stay here: the stale session would bounce /login back to tabs.
         // The Log out button below is the safe exit to a fresh sign-in.
-        setError('Password changed, but automatic sign-in failed. Tap Log out, then sign in with your new password.');
+        setError(t('changePw.autoSignInFailed'));
       }
     } catch (e: any) {
       setError(fieldError(e, 'new_password')
-        || (e?.status === 401 || e?.status === 403 || e?.status === 422 ? 'Current password is incorrect.'
-          : safeErrorMessage(e, 'Password change failed. Try again.')));
+        || (e?.status === 401 || e?.status === 403 || e?.status === 422 ? t('shared.currentPasswordIncorrect')
+          : safeErrorMessage(e, t('changePw.failed'))));
     } finally { setBusy(false); }
   };
   return (
@@ -120,18 +122,18 @@ export default function ChangePassword() {
       {/* Security heading + REQ pill */}
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md }}>
         <Text accessibilityRole="header" style={{ color: C.text, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.4, flexShrink: 1 }}>
-          Security
+          {t('shared.security')}
         </Text>
-        <View accessible accessibilityLabel="Required"
+        <View accessible accessibilityLabel={t('changePw.required')}
           style={{ backgroundColor: C.primary, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5, flexShrink: 0 }}>
-          <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 11.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2 }}>REQ</Text>
+          <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 11.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2 }}>{t('changePw.req')}</Text>
         </View>
       </View>
       <Text accessibilityRole="header" style={{ color: C.text, fontSize: 30, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.7, lineHeight: 36, marginTop: S.lg }}>
-        Update Password
+        {t('changePw.title')}
       </Text>
       <Text style={{ color: C.muted, fontSize: 14.5, lineHeight: 20, marginTop: 6 }}>
-        Required before accessing FPA data. Your account requires a new password before you can continue.
+        {t('changePw.subtitle')}
       </Text>
 
       {/* White form card */}
@@ -140,12 +142,12 @@ export default function ChangePassword() {
         shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
       }}>
         {error ? <ErrorBox message={error} /> : null}
-        <WhitePasswordField label="Current password" value={current} onChangeText={setCurrent} autoComplete="current-password" textContentType="password" returnKeyType="next" placeholder="••••••••" />
-        <WhitePasswordField label="New password" value={next} onChangeText={setNext} autoComplete="new-password" textContentType="newPassword" returnKeyType="next"
-          placeholder="Min 12 characters" rules={passwordRules(next, current, confirm)} />
-        <WhitePasswordField label="Confirm new password" value={confirm} onChangeText={setConfirm} autoComplete="new-password" textContentType="newPassword" returnKeyType="go" onSubmitEditing={submit} placeholder="Repeat new password" />
+        <WhitePasswordField t={t} label={t('shared.currentPassword')} value={current} onChangeText={setCurrent} autoComplete="current-password" textContentType="password" returnKeyType="next" placeholder="••••••••" />
+        <WhitePasswordField t={t} label={t('shared.newPassword')} value={next} onChangeText={setNext} autoComplete="new-password" textContentType="newPassword" returnKeyType="next"
+          placeholder={t('shared.minChars', { min: PASSWORD_MIN_LENGTH })} rules={passwordRules(next, current, confirm)} />
+        <WhitePasswordField t={t} label={t('shared.confirmNewPassword')} value={confirm} onChangeText={setConfirm} autoComplete="new-password" textContentType="newPassword" returnKeyType="go" onSubmitEditing={submit} placeholder={t('changePw.repeatPlaceholder')} />
         {/* Lime CTA with black check orb */}
-        <Pressable accessibilityRole="button" accessibilityLabel="Update and continue" accessibilityState={{ disabled: busy }}
+        <Pressable accessibilityRole="button" accessibilityLabel={t('changePw.updateContinueA11y')} accessibilityState={{ disabled: busy }}
           disabled={busy} onPress={submit}
           style={({ pressed }) => ({
             minHeight: 60, borderRadius: 999, backgroundColor: C.primary,
@@ -155,7 +157,7 @@ export default function ChangePassword() {
           })}>
           {busy ? <ActivityIndicator color={C.onPrimary} style={{ flex: 1 }} /> : (
             <>
-              <Text numberOfLines={1} style={{ color: C.onPrimary, fontSize: 16.5, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }}>Update &amp; Continue</Text>
+              <Text numberOfLines={1} style={{ color: C.onPrimary, fontSize: 16.5, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }}>{t('changePw.updateContinue')}</Text>
               <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <Icon name="check" size={21} color={C.lime} />
               </View>
@@ -165,14 +167,14 @@ export default function ChangePassword() {
       </View>
 
       {/* Guarded logout — pending-sync aware, unchanged */}
-      <Pressable accessibilityRole="button" accessibilityLabel="Log out" onPress={confirmLogout}
+      <Pressable accessibilityRole="button" accessibilityLabel={t('shared.logout')} onPress={confirmLogout}
         style={({ pressed }) => ({
           marginTop: S.lg, minHeight: 56, borderRadius: 999, borderWidth: 1.5, borderColor: C.ng,
           flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
           paddingHorizontal: S.md, opacity: pressed ? 0.7 : 1,
         })}>
         <Icon name="logout" size={20} color={C.ng} />
-        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600' }}>Log out</Text>
+        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600' }}>{t('shared.logout')}</Text>
       </Pressable>
     </KeyboardScreen>
   );

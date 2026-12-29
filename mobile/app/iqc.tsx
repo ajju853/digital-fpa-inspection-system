@@ -21,8 +21,9 @@ import {
 import { Scanner } from '../src/components/scanner';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
+import type { TranslationKey } from '../src/i18n';
 import {
-  DEFAULT_IQC_CHECKS, MODE_LABELS, createIqc,
+  DEFAULT_IQC_CHECKS, createIqc,
   fetchBatchByLotCode, fetchPendingBatches, flushIqcQueue,
   loadIqcQueue, parseLotCode, previewVerdict, putIqcResults,
   queueIqcOffline, submitIqc, uploadIqcPhoto,
@@ -38,7 +39,19 @@ const num = (v: string): number | null => {
 };
 
 export default function Iqc() {
-  const { user } = useApp();
+  const { user, t } = useApp();
+  // Display-only: known default check labels localize; the stored
+  // check_label data submitted to the server never changes.
+  const checkLabel = (label: string) => ({
+    'Packaging intact / no damage': t('iqc.checkPackaging'),
+    'Label & supplier batch match GRN': t('iqc.checkLabel'),
+    'COA verified against specification': t('iqc.checkCoa'),
+    'Visual / dimensional sample check': t('iqc.checkVisual'),
+  } as Record<string, string>)[label] ?? label;
+  const modeLabel = (m: string) =>
+    t(`iqc.mode.${m}` as TranslationKey);
+  const kindLabel = (k: string) =>
+    t(`iqc.photoKind.${k}` as TranslationKey);
   const insets = useSafeAreaInsets();
   const [pending, setPending] = useState<MaterialBatch[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -63,13 +76,13 @@ export default function Iqc() {
       const flushed = await flushIqcQueue(
         { ownerId: user?.id, includeLegacy: true });
       if (flushed.done.length > 0) {
-        showAlert('Queued IQC submitted',
+        showAlert(t('iqc.queuedSubmitted'),
           flushed.done.map((i) =>
             `${i.iqc_number} ${i.internal_lot_code}: ${i.verdict}`)
             .join('\n'));
       }
       for (const d of flushed.dropped) {
-        showAlert('Queued IQC refused',
+        showAlert(t('iqc.queuedRefused'),
           `${d.lot}: ${d.reason}`);
       }
       // Count only this user's (or legacy) queued items — another
@@ -87,7 +100,7 @@ export default function Iqc() {
         .filter((q) => !q.owner_id || q.owner_id === user?.id)
         .length);
     }
-  }, [user?.id]);
+  }, [user?.id, t]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const pickBatch = (b: MaterialBatch) => {
@@ -99,22 +112,21 @@ export default function Iqc() {
     const lot = parseLotCode(code);
     setScanning(false);
     if (!lot) {
-      showAlert('Not a lot tag',
-        'Scan the printed lot QR (MAT-YYYY-XXXX) from GRN receiving.');
+      showAlert(t('iqc.notLotTag'), t('iqc.notLotTagBody'));
       return;
     }
     try {
       const found = await fetchBatchByLotCode(lot);
       if (!found) {
-        showAlert('Lot not found', `${lot} is not a received lot.`);
+        showAlert(t('iqc.lotNotFound'), t('iqc.lotNotFoundBody', { lot }));
       } else if (found.iqc_status !== 'PENDING_IQC') {
-        showAlert('Lot already decided',
-          `${lot} is ${found.iqc_status}; IQC cannot restart.`);
+        showAlert(t('iqc.lotDecided'),
+          t('iqc.lotDecidedBody', { lot, status: found.iqc_status }));
       } else pickBatch(found);
     } catch (e: any) {
-      showAlert('Could not load lot', safeErrorMessage(e));
+      showAlert(t('iqc.couldNotLoadLot'), safeErrorMessage(e));
     }
-  }, []);
+  }, [t]);
 
   const addPhoto = async () => {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -164,12 +176,9 @@ export default function Iqc() {
       const decided = await submitIqc(iqc.id);
       setDone(`${decided.iqc_number} — ${batch.internal_lot_code}: `
         + `${decided.verdict}`
-        + (decided.quarantine_id
-          ? '. Quarantine hold linked; lot blocked.' : '')
-        + (decided.draft_scar_prompt
-          ? ' Draft SCAR prompt raised (SQM-3).' : '')
-        + (decided.verdict === 'ACCEPTED'
-          ? ' QE/QM/Store can now release it to production.' : ''));
+        + (decided.quarantine_id ? t('iqc.doneQuarantine') : '')
+        + (decided.draft_scar_prompt ? t('iqc.doneScar') : '')
+        + (decided.verdict === 'ACCEPTED' ? t('iqc.doneAccepted') : ''));
       setBatch(null);
       load();
     } catch (e: any) {
@@ -179,17 +188,15 @@ export default function Iqc() {
             { ...payload, owner_id: user?.id ?? null,
               queued_at: Date.now() });
           setQueued(count);
-          setDone(`Offline — IQC for ${batch.internal_lot_code} `
-            + 'queued on this device. It will submit automatically '
-            + 'when connection returns. The lot stays quarantined '
-            + 'until the server decides.');
+          setDone(t('iqc.offlineDone',
+            { lot: batch.internal_lot_code }));
           setBatch(null);
         } catch (storageError: any) {
-          showAlert('Could not queue IQC',
+          showAlert(t('iqc.couldNotQueue'),
             safeErrorMessage(storageError));
         }
       } else {
-        showAlert('IQC submit failed', safeErrorMessage(e));
+        showAlert(t('iqc.submitFailed'), safeErrorMessage(e));
       }
     } finally { setBusy(false); }
   };
@@ -197,12 +204,12 @@ export default function Iqc() {
   if (scanning) {
     return (
       <Screen>
-        <ScreenHeader title="Scan lot QR"
-          subtitle="Printed MAT-YYYY-XXXX lot label" />
-        <Scanner hint="Point at the lot QR label"
-          manualLabel="Lot code (MAT-YYYY-XXXX)" onCode={onCode} />
+        <ScreenHeader title={t('iqc.scanTitle')}
+          subtitle={t('iqc.scanSubtitle')} />
+        <Scanner hint={t('iqc.scannerHint')}
+          manualLabel={t('iqc.scannerManualLabel')} onCode={onCode} />
         <View style={{ padding: S.md }}>
-          <PrimaryButton title="Cancel scan"
+          <PrimaryButton title={t('iqc.cancelScan')}
             onPress={() => setScanning(false)} />
         </View>
       </Screen>
@@ -211,22 +218,21 @@ export default function Iqc() {
 
   return (
     <Screen>
-      <ScreenHeader title="Incoming IQC"
-        subtitle="Scan lot · checklist · photos · verdict" />
+      <ScreenHeader title={t('iqc.title')}
+        subtitle={t('iqc.subtitle')} />
       <ScrollView contentContainerStyle={{
         padding: S.md, paddingBottom: insets.bottom + 24, gap: S.sm,
       }}>
         {!canInspectIqc(user) ? (
-          <EmptyState icon="lock" title="IQC not enabled"
-            hint="Incoming inspection is for Inspector / QE / QM. Store receivers and Admin cannot decide IQC — the receiver can never inspect their own lot." />
+          <EmptyState icon="lock" title={t('iqc.notEnabled')}
+            hint={t('iqc.notEnabledHint')} />
         ) : (
           <>
             {queued > 0 ? (
               <Card><Text style={{ color: C.text,
                 fontFamily: FONT.semibold, fontWeight: '600',
                 ...text(14, 19) }}>
-                {queued} IQC submission(s) queued offline — they
-                submit automatically when connection returns.
+                {t('iqc.queuedBanner', { count: queued })}
               </Text></Card>
             ) : null}
             {done ? (
@@ -240,18 +246,19 @@ export default function Iqc() {
 
             {!batch ? (
               <>
-                <PrimaryButton title="Scan lot QR" icon="barcode"
+                <PrimaryButton title={t('iqc.scanTitle')} icon="barcode"
                   onPress={() => setScanning(true)} />
-                <SectionTitle>Lots pending IQC</SectionTitle>
+                <SectionTitle>{t('iqc.pendingLots')}</SectionTitle>
                 {pending === null && !loadError
                   ? <Skeleton height={120} /> : null}
                 {pending !== null && pending.length === 0 ? (
                   <EmptyState icon="clipboard"
-                    title="No lots pending IQC"
-                    hint="Received GRN lots appear here, quarantined until IQC decides." />
+                    title={t('iqc.noLots')}
+                    hint={t('iqc.noLotsHint')} />
                 ) : (pending ?? []).map((b) => (
                   <Card key={b.id}
-                    accessibilityLabel={`Inspect lot ${b.internal_lot_code}`}
+                    accessibilityLabel={t('iqc.inspectLotA11y',
+                      { lot: b.internal_lot_code })}
                     onPress={() => pickBatch(b)}>
                     <Text style={{ color: C.text,
                       fontFamily: FONT.heading, fontWeight: '700',
@@ -261,10 +268,10 @@ export default function Iqc() {
                     <Text style={{ color: C.muted, ...text(13, 17) }}>
                       {b.part_name} · {b.supplier_name ?? ''}
                       {' '}· {b.qty_received} {b.unit}
-                      {' '}· {MODE_LABELS[b.inspection_mode]}
-                      {b.coa_present ? ' · COA attached'
-                        : ' · COA missing'}
-                      {b.expired ? ' · EXPIRED' : ''}
+                      {' '}· {modeLabel(b.inspection_mode)}
+                      {b.coa_present ? ` · ${t('iqc.coaAttached')}`
+                        : ` · ${t('iqc.coaMissing')}`}
+                      {b.expired ? ` · ${t('iqc.expired')}` : ''}
                     </Text>
                   </Card>
                 ))}
@@ -279,29 +286,34 @@ export default function Iqc() {
                   </Text>
                   <Text style={{ color: C.muted, ...text(13, 18) }}>
                     {batch.part_name} · {batch.supplier_name ?? ''}
-                    {' '}· supplier batch {batch.supplier_batch_no}
+                    {' '}· {t('iqc.supplierBatchLine',
+                      { batch: batch.supplier_batch_no })}
                     {' '}· {batch.qty_received} {batch.unit}
-                    {' '}· {MODE_LABELS[batch.inspection_mode]}
-                    {' '}· COA {batch.coa_present ? 'attached'
-                      : 'missing'}
+                    {' '}· {modeLabel(batch.inspection_mode)}
+                    {' '}· {batch.coa_present ? t('iqc.coaAttached')
+                      : t('iqc.coaMissing')}
                     {batch.expiry_date
-                      ? ` · expiry ${batch.expiry_date}` : ''}
+                      ? ` · ${t('iqc.expiryLine',
+                          { date: batch.expiry_date })}` : ''}
                   </Text>
                   <Pressable accessibilityRole="button"
-                    accessibilityLabel="Choose a different lot"
+                    accessibilityLabel={t('iqc.chooseDifferent')}
                     onPress={() => setBatch(null)}
                     style={{ minHeight: 48, justifyContent: 'center' }}>
                     <Text style={{ color: C.text,
                       fontFamily: FONT.semibold, fontWeight: '600',
-                      ...text(14, 18) }}>Choose a different lot</Text>
+                      ...text(14, 18) }}>{t('iqc.chooseDifferent')}</Text>
                   </Pressable>
                 </Card>
 
                 <Card>
-                  <SectionTitle>Sample quantities</SectionTitle>
+                  <SectionTitle>{t('iqc.sampleQtys')}</SectionTitle>
                   {(['sample', 'inspected', 'rejected'] as const)
                     .map((k) => (
-                      <Field key={k} label={`${k} qty (${batch.unit})`}
+                      <Field key={k}
+                        label={t(k === 'sample' ? 'iqc.sampleQty'
+                          : k === 'inspected' ? 'iqc.inspectedQty'
+                          : 'iqc.rejectedQty', { unit: batch.unit })}
                         value={qtys[k]} keyboardType="decimal-pad"
                         onChangeText={(v: string) =>
                           setQtys({ ...qtys, [k]: v })} />
@@ -309,7 +321,7 @@ export default function Iqc() {
                 </Card>
 
                 <Card>
-                  <SectionTitle>Checklist</SectionTitle>
+                  <SectionTitle>{t('checklist.title')}</SectionTitle>
                   {rows.map((r, idx) => {
                     const set = (patch: Partial<IqcResultRow>) =>
                       setRows(rows.map((x, i) =>
@@ -319,7 +331,7 @@ export default function Iqc() {
                         <Text style={{ color: C.text,
                           fontFamily: FONT.semibold,
                           fontWeight: '600', ...text(14, 18) }}>
-                          {r.check_label}
+                          {checkLabel(r.check_label)}
                           {r.is_mandatory ? ' *' : ''}
                         </Text>
                         <View style={{ flexDirection: 'row', gap: 8,
@@ -327,7 +339,7 @@ export default function Iqc() {
                           {(['OK', 'NG', 'NA'] as const).map((v) => (
                             <Pressable key={v}
                               accessibilityRole="button"
-                              accessibilityLabel={`${r.check_label} ${v}`}
+                              accessibilityLabel={`${checkLabel(r.check_label)} ${v}`}
                               accessibilityState={{
                                 selected: r.verdict === v }}
                               onPress={() => set({ verdict: v })}
@@ -352,21 +364,21 @@ export default function Iqc() {
                         </View>
                         <View style={{ flexDirection: 'row', gap: 8 }}>
                           <View style={{ flex: 1 }}>
-                            <Field label="Spec min"
+                            <Field label={t('iqc.specMin')}
                               keyboardType="decimal-pad"
                               value={r.spec_min?.toString() ?? ''}
                               onChangeText={(v: string) =>
                                 set({ spec_min: num(v) })} />
                           </View>
                           <View style={{ flex: 1 }}>
-                            <Field label="Spec max"
+                            <Field label={t('iqc.specMax')}
                               keyboardType="decimal-pad"
                               value={r.spec_max?.toString() ?? ''}
                               onChangeText={(v: string) =>
                                 set({ spec_max: num(v) })} />
                           </View>
                           <View style={{ flex: 1 }}>
-                            <Field label="Measured"
+                            <Field label={t('iqc.measured')}
                               keyboardType="decimal-pad"
                               value={r.measured_value?.toString()
                                 ?? ''}
@@ -378,20 +390,18 @@ export default function Iqc() {
                     );
                   })}
                   <Text style={{ color: C.muted, ...text(12, 16) }}>
-                    Measured outside spec is forced NG by the server.
-                    Mandatory NG or rejected sample qty rejects the
-                    lot; non-mandatory NG holds it in quarantine.
+                    {t('iqc.specNote')}
                   </Text>
                 </Card>
 
                 <Card>
-                  <SectionTitle>Evidence photos</SectionTitle>
+                  <SectionTitle>{t('iqc.evidencePhotos')}</SectionTitle>
                   <View style={{ flexDirection: 'row', gap: 8,
                     flexWrap: 'wrap', marginBottom: 8 }}>
                     {(['PACKAGING', 'LABEL', 'COA', 'DEFECT',
                       'SAMPLE'] as IqcPhotoKind[]).map((k) => (
                       <Pressable key={k} accessibilityRole="button"
-                        accessibilityLabel={`Photo kind ${k}`}
+                        accessibilityLabel={t('iqc.photoKindA11y', { kind: kindLabel(k) })}
                         accessibilityState={{
                           selected: photoKind === k }}
                         onPress={() => setPhotoKind(k)}
@@ -403,16 +413,16 @@ export default function Iqc() {
                         <Text style={{ color: C.text,
                           fontFamily: FONT.semibold,
                           fontWeight: '600', ...text(13, 17) }}>
-                          {k}</Text>
+                          {kindLabel(k)}</Text>
                       </Pressable>
                     ))}
                   </View>
-                  <PrimaryButton title={`Add ${photoKind} photo`}
+                  <PrimaryButton title={t('iqc.addPhoto', { kind: kindLabel(photoKind) })}
                     icon="camera" onPress={addPhoto} />
                   {photos.map((p, i) => (
                     <Text key={i} style={{ color: C.muted,
                       marginTop: 6, ...text(13, 17) }}>
-                      {p.kind} photo attached
+                      {t('iqc.photoAttached', { kind: kindLabel(p.kind) })}
                     </Text>
                   ))}
                 </Card>
@@ -421,15 +431,13 @@ export default function Iqc() {
                   <Text style={{ color: C.text,
                     fontFamily: FONT.heading, fontWeight: '700',
                     ...text(16, 20) }}>
-                    Expected verdict: {preview}
+                    {t('iqc.expectedVerdict', { verdict: preview ?? '' })}
                   </Text>
                   <Text style={{ color: C.muted, ...text(12, 16) }}>
-                    Server computes the final verdict from results +
-                    inspection mode. ON_HOLD / REJECTED auto-links a
-                    quarantine hold.
+                    {t('iqc.verdictNote')}
                   </Text>
                 </Card>
-                <PrimaryButton title="Submit IQC verdict"
+                <PrimaryButton title={t('iqc.submitVerdict')}
                   icon="check" loading={busy} onPress={submit} />
               </>
             )}

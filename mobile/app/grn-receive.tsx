@@ -17,11 +17,12 @@ import {
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
-  CATEGORY_LABELS, MATERIAL_CATEGORIES, STATUS_LABELS,
+  MATERIAL_CATEGORIES,
   createGrn, fetchParts, fetchSuppliers, grnFormValid,
   receivingBlocked,
   type MaterialCategory, type PartOption, type SupplierOption,
 } from '../src/lib/sqm';
+import type { TranslationKey } from '../src/i18n';
 
 const text = (fontSize: number, lineHeight: number) => ({
   fontSize, lineHeight, includeFontPadding: false as const,
@@ -31,14 +32,16 @@ function Picker<T extends { id: string }>(props: {
   label: string; items: T[]; selectedId: string;
   render: (item: T) => string; onPick: (id: string) => void;
 }) {
+  const { t } = useApp();
   const [query, setQuery] = useState('');
   const filtered = props.items.filter((item) =>
     props.render(item).toLowerCase().includes(query.toLowerCase()));
   return (
     <View>
-      <Field label={`Search ${props.label.toLowerCase()}`}
+      <Field label={t('grn.searchLabel', { label: props.label.toLowerCase() })}
         value={query} onChangeText={setQuery}
-        placeholder={`Type to filter ${props.label.toLowerCase()}…`} />
+        placeholder={t('grn.filterPlaceholder',
+          { label: props.label.toLowerCase() })} />
       {filtered.slice(0, 30).map((item) => {
         const selected = props.selectedId === item.id;
         return (
@@ -52,14 +55,15 @@ function Picker<T extends { id: string }>(props: {
               fontFamily: FONT.semibold, fontWeight: '600',
               ...text(15, 19),
             }}>
-              {selected ? 'Selected: ' : ''}{props.render(item)}
+              {selected ? t('grn.selectedItem', { item: props.render(item) })
+                : props.render(item)}
             </Text>
           </Pressable>
         );
       })}
       {filtered.length === 0 ? (
         <Text style={{ color: C.muted, ...text(13, 17) }}>
-          No {props.label.toLowerCase()} matches.
+          {t('grn.noMatches', { label: props.label.toLowerCase() })}
         </Text>
       ) : null}
     </View>
@@ -67,7 +71,7 @@ function Picker<T extends { id: string }>(props: {
 }
 
 export default function GrnReceive() {
-  const { user } = useApp();
+  const { user, t } = useApp();
   const insets = useSafeAreaInsets();
   const [suppliers, setSuppliers] = useState<SupplierOption[] | null>(null);
   const [parts, setParts] = useState<PartOption[]>([]);
@@ -113,29 +117,27 @@ export default function GrnReceive() {
         }],
       });
       const lot = grn.batches?.[0];
-      setDone(`${grn.grn_number} received`
-        + (lot ? ` — lot ${lot.internal_lot_code} is PENDING IQC `
-          + '(quarantined, do not use). Print the lot label from '
-          + 'the web Suppliers page.' : ''));
+      setDone(t('grn.doneReceived', { grn: grn.grn_number })
+        + (lot ? t('grn.doneLot', { lot: lot.internal_lot_code }) : ''));
       setForm((f) => ({
         ...f, supplier_batch_no: '', qty_received: '',
         invoice_no: '', po_no: '',
       }));
     } catch (e: any) {
-      showAlert('Could not receive GRN', safeErrorMessage(e));
+      showAlert(t('grn.couldNotReceive'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
 
   return (
     <Screen>
-      <ScreenHeader title="Receive GRN"
-        subtitle="Supplier material · lot stays quarantined pending IQC" />
+      <ScreenHeader title={t('grn.title')}
+        subtitle={t('grn.subtitle')} />
       <ScrollView contentContainerStyle={{
         padding: S.md, paddingBottom: insets.bottom + 24, gap: S.sm,
       }}>
         {!canReceiveGrn(user) ? (
-          <EmptyState icon="lock" title="Receiving not enabled"
-            hint="GRN receiving is for Store Receiver / QE / QM. Inspectors view lots but never receive — the receiver cannot decide IQC." />
+          <EmptyState icon="lock" title={t('grn.notEnabled')}
+            hint={t('grn.notEnabledHint')} />
         ) : (
           <>
             {loadError ? (
@@ -152,15 +154,15 @@ export default function GrnReceive() {
               </Card>
             ) : null}
             {suppliers !== null && suppliers.length === 0 ? (
-              <EmptyState icon="part" title="No suppliers yet"
-                hint="Quality must add suppliers and ASL part mappings on the web portal before receiving." />
+              <EmptyState icon="part" title={t('grn.noSuppliers')}
+                hint={t('grn.noSuppliersHint')} />
             ) : suppliers !== null ? (
               <Card>
-                <SectionTitle>Delivery details</SectionTitle>
-                <Picker label="Supplier" items={suppliers}
+                <SectionTitle>{t('grn.deliveryDetails')}</SectionTitle>
+                <Picker label={t('grn.supplier')} items={suppliers}
                   selectedId={form.supplier_id}
                   render={(s) => `${s.supplier_code} — ${s.legal_name} `
-                    + `(${STATUS_LABELS[s.approval_status]})`}
+                    + `(${t(`grn.supplierStatus.${s.approval_status}` as TranslationKey)})`}
                   onPick={(id) => setForm({ ...form, supplier_id: id })} />
                 {blocked ? (
                   <View accessibilityLiveRegion="assertive" style={{
@@ -171,21 +173,20 @@ export default function GrnReceive() {
                       color: '#fff', fontFamily: FONT.heading,
                       fontWeight: '700', ...text(14, 19),
                     }}>
-                      ✕ VENDOR NOT APPROVED — receiving is paused. This GRN
-                      will be rejected unless the Quality Manager
-                      grants an audited waiver.
+                      {t('grn.blockedBanner')}
                     </Text>
                   </View>
                 ) : null}
-                <Picker label="Part" items={parts}
+                <Picker label={t('grn.part')} items={parts}
                   selectedId={form.part_id}
                   render={(p) => `${p.part_number} — ${p.name}`}
                   onPick={(id) => setForm({ ...form, part_id: id })} />
                 <Text style={{ color: C.muted, marginTop: 8,
-                  ...text(13, 17) }}>Material category</Text>
+                  ...text(13, 17) }}>{t('grn.materialCategory')}</Text>
                 {MATERIAL_CATEGORIES.map((c) => (
                   <Pressable key={c} accessibilityRole="button"
-                    accessibilityLabel={`Category ${CATEGORY_LABELS[c]}`}
+                    accessibilityLabel={t('grn.categoryA11y',
+                      { label: t(`grn.category.${c}` as TranslationKey) })}
                     accessibilityState={{
                       selected: form.material_category === c }}
                     onPress={() => setForm(
@@ -197,32 +198,34 @@ export default function GrnReceive() {
                       fontFamily: FONT.semibold, fontWeight: '600',
                       ...text(15, 19),
                     }}>
-                      {form.material_category === c ? 'Selected: ' : ''}
-                      {CATEGORY_LABELS[c]}
+                      {form.material_category === c
+                        ? t('grn.selectedItem',
+                            { item: t(`grn.category.${c}` as TranslationKey) })
+                        : t(`grn.category.${c}` as TranslationKey)}
                     </Text>
                   </Pressable>
                 ))}
-                <Field label="Supplier batch no *"
+                <Field label={t('grn.supplierBatch')}
                   value={form.supplier_batch_no}
                   onChangeText={(v: string) => setForm(
                     { ...form, supplier_batch_no: v })} />
-                <Field label="Quantity received *" keyboardType="numeric"
+                <Field label={t('grn.qtyReceived')} keyboardType="numeric"
                   value={form.qty_received}
                   onChangeText={(v: string) => setForm(
                     { ...form, qty_received: v })} />
-                <Field label="Unit" value={form.unit}
+                <Field label={t('grn.unit')} value={form.unit}
                   onChangeText={(v: string) => setForm(
                     { ...form, unit: v })} />
-                <Field label="Storage bin" value={form.storage_bin}
+                <Field label={t('grn.storageBin')} value={form.storage_bin}
                   onChangeText={(v: string) => setForm(
                     { ...form, storage_bin: v })} />
-                <Field label="Invoice no" value={form.invoice_no}
+                <Field label={t('grn.invoiceNo')} value={form.invoice_no}
                   onChangeText={(v: string) => setForm(
                     { ...form, invoice_no: v })} />
-                <Field label="PO no" value={form.po_no}
+                <Field label={t('grn.poNo')} value={form.po_no}
                   onChangeText={(v: string) => setForm(
                     { ...form, po_no: v })} />
-                <PrimaryButton title="Receive GRN" loading={busy}
+                <PrimaryButton title={t('grn.title')} loading={busy}
                   disabled={!grnFormValid(form)} onPress={submit} />
               </Card>
             ) : null}

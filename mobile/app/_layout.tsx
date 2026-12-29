@@ -35,9 +35,9 @@ loadBundledFonts();
  * reloaded as the initial route (empty stack) and absent/stuck on some
  * platforms — route every header back through goBackOrHome instead. */
 function HeaderBackButton() {
-  const router = useRouter();
+  const router = useRouter(); const { t } = useApp();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel="Go back"
+    <Pressable accessibilityRole="button" accessibilityLabel={t('nav.goBack')}
       onPress={() => goBackOrHome(router)} hitSlop={8}
       style={({ pressed }) => ({
         width: 48, height: 48, borderRadius: 24, alignItems: 'center',
@@ -88,6 +88,50 @@ function WebShellFrame({ children }: { children: React.ReactNode }) {
     </View>
   );
 }
+function AppStack({ screenOptions }: { screenOptions: any }) {
+  const { t } = useApp();
+  return (
+    <Stack screenOptions={screenOptions}>
+          <Stack.Screen name="index" options={{ headerShown: false }} />
+          <Stack.Screen name="login" options={{ headerShown: false }} />
+          <Stack.Screen name="forgot-password" options={{ title: t('nav.forgotPassword') }} />
+          <Stack.Screen name="change-password" options={{ title: t('nav.changePassword'), headerBackVisible: false, headerLeft: () => null, gestureEnabled: false }} />
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="areas" options={{ title: t('nav.areas'), headerShown: false }} />
+          <Stack.Screen name="machines" options={{ title: t('nav.machines'), headerShown: false }} />
+          <Stack.Screen name="part-info" options={{ title: t('nav.partInfo') }} />
+          <Stack.Screen name="barcode/[step]" options={{ title: t('nav.barcodeScan') }} />
+          <Stack.Screen name="barcode-verify" options={{ title: t('nav.barcodeVerify') }} />
+          <Stack.Screen name="barcode-photos" options={{ title: t('nav.barcodePhotos') }} />
+          <Stack.Screen name="checklist" options={{ title: t('nav.checklist'), headerShown: false }} />
+          <Stack.Screen name="checkpoint/[id]" options={{ title: t('nav.checkpoint') }} />
+          <Stack.Screen name="grades" options={{ title: t('nav.grades'), headerShown: false }} />
+          <Stack.Screen name="camera" options={{ title: t('nav.camera') }} />
+          <Stack.Screen name="image-preview" options={{ title: t('nav.photoPreview') }} />
+          <Stack.Screen name="summary" options={{ title: t('nav.summary') }} />
+          <Stack.Screen name="submit" options={{ title: t('nav.submit') }} />
+          <Stack.Screen name="success" options={{ headerShown: false, gestureEnabled: false }} />
+          <Stack.Screen name="rejection" options={{ headerShown: false, gestureEnabled: false }} />
+          <Stack.Screen name="detail/[id]" options={{ title: t('nav.detail') }} />
+          <Stack.Screen name="offline-drafts" options={{ title: t('nav.offlineDrafts'), headerShown: false }} />
+          <Stack.Screen name="settings" options={{ title: t('nav.settings'), headerShown: false }} />
+          <Stack.Screen name="alerts" options={{ title: t('nav.alerts'), headerShown: false }} />
+          <Stack.Screen name="intelligence" options={{ title: t('nav.intelligence') }} />
+          <Stack.Screen name="machine-health" options={{ title: t('nav.machineHealth') }} />
+          <Stack.Screen name="shift-handover" options={{ title: t('nav.shiftHandover') }} />
+          <Stack.Screen name="defect-history" options={{ title: t('nav.defectHistory') }} />
+          <Stack.Screen name="golden-compare" options={{ title: t('nav.goldenCompare') }} />
+          <Stack.Screen name="production-change" options={{ title: t('nav.productionChange') }} />
+          <Stack.Screen name="containment" options={{ title: t('nav.containment'), headerShown: false }} />
+          <Stack.Screen name="ncr" options={{ title: t('nav.ncr'), headerShown: false }} />
+          <Stack.Screen name="patrol" options={{ title: t('nav.patrol'), headerShown: false }} />
+          <Stack.Screen name="changeover" options={{ title: t('nav.changeover'), headerShown: false }} />
+          <Stack.Screen name="grn-receive" options={{ title: t('nav.grn'), headerShown: false }} />
+          <Stack.Screen name="iqc" options={{ title: t('nav.iqc'), headerShown: false }} />
+          <Stack.Screen name="supplier-scorecard" options={{ title: t('nav.scorecard'), headerShown: false }} />
+    </Stack>
+  );
+}
 function ThemedShell() {
   const { isDaylight } = useTheme();
   const headerLeft = useCallback(() => <HeaderBackButton />, []);
@@ -98,55 +142,14 @@ function ThemedShell() {
     animation: 'slide_from_right' as const, headerLeft,
   }), [isDaylight, headerLeft]);
   const app = (
-     <SafeAreaProvider>
+    <SafeAreaProvider>
       <AppProvider>
         <StatusBar style={isDaylight ? 'dark' : 'light'} />
         <AuthGuard />
         <StorageErrorBanner />
-      <Stack screenOptions={screenOptions}>
-          <Stack.Screen name="index" options={{ headerShown: false }} />
-          <Stack.Screen name="login" options={{ headerShown: false }} />
-          <Stack.Screen name="forgot-password" options={{ title: 'Forgot password' }} />
-          <Stack.Screen name="change-password" options={{ title: 'Change password', headerBackVisible: false, headerLeft: () => null, gestureEnabled: false }} />
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="areas" options={{ title: 'Production areas', headerShown: false }} />
-          <Stack.Screen name="machines" options={{ title: 'Machines', headerShown: false }} />
-          <Stack.Screen name="part-info" options={{ title: 'Part information' }} />
-          <Stack.Screen name="barcode/[step]" options={{ title: 'Barcode scan' }} />
-          <Stack.Screen name="barcode-verify" options={{ title: 'Barcode verification' }} />
-          <Stack.Screen name="barcode-photos" options={{ title: 'Barcode photos' }} />
-          <Stack.Screen name="checklist" options={{ title: 'Inspection checklist', headerShown: false }} />
-          <Stack.Screen name="checkpoint/[id]" options={{ title: 'Checkpoint' }} />
-          <Stack.Screen name="grades" options={{ title: 'Surface grade references', headerShown: false }} />
-          <Stack.Screen name="camera" options={{ title: 'Capture photo' }} />
-          <Stack.Screen name="image-preview" options={{ title: 'Photo preview' }} />
-          <Stack.Screen name="summary" options={{ title: 'Inspection summary' }} />
-          <Stack.Screen name="submit" options={{ title: 'Submit inspection' }} />
-          <Stack.Screen name="success" options={{ headerShown: false, gestureEnabled: false }} />
-          <Stack.Screen name="rejection" options={{ headerShown: false, gestureEnabled: false }} />
-          <Stack.Screen name="detail/[id]" options={{ title: 'Inspection detail' }} />
-          <Stack.Screen name="offline-drafts" options={{ title: 'Offline drafts & sync', headerShown: false }} />
-          {/* No root "profile" screen: Profile is a bottom tab only
-              (app/(tabs)/profile.tsx) so /profile keeps the tab bar
-              (DEF-014). */}
-          <Stack.Screen name="settings" options={{ title: 'Settings', headerShown: false }} />
-          <Stack.Screen name="alerts" options={{ title: 'Repeat-defect alerts', headerShown: false }} />
-          <Stack.Screen name="intelligence" options={{ title: 'Quality intelligence' }} />
-          <Stack.Screen name="machine-health" options={{ title: 'Machine health' }} />
-          <Stack.Screen name="shift-handover" options={{ title: 'Shift handover' }} />
-          <Stack.Screen name="defect-history" options={{ title: 'Defect history' }} />
-          <Stack.Screen name="golden-compare" options={{ title: 'Golden sample compare' }} />
-          <Stack.Screen name="production-change" options={{ title: 'Production change' }} />
-          <Stack.Screen name="containment" options={{ title: 'Containment / Quarantine', headerShown: false }} />
-          <Stack.Screen name="ncr" options={{ title: 'NCR / 8D CAPA', headerShown: false }} />
-          <Stack.Screen name="patrol" options={{ title: 'Patrol Inspection', headerShown: false }} />
-          <Stack.Screen name="changeover" options={{ title: 'Changeover Clearance', headerShown: false }} />
-          <Stack.Screen name="grn-receive" options={{ title: 'Receive GRN', headerShown: false }} />
-          <Stack.Screen name="iqc" options={{ title: 'Incoming IQC', headerShown: false }} />
-          <Stack.Screen name="supplier-scorecard" options={{ title: 'Supplier scorecard', headerShown: false }} />
-        </Stack>
+        <AppStack screenOptions={screenOptions} />
       </AppProvider>
-     </SafeAreaProvider>
+    </SafeAreaProvider>
   );
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center' }}>

@@ -23,8 +23,35 @@ import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
   QuarantineRecord, createHold, fetchOpenHolds, moveHold,
-  statusLabel, validateCreateHold,
+  validateCreateHold,
 } from '../src/lib/containment';
+import type { TranslationKey, Translator } from '../src/i18n';
+
+const HOLD_STATUS_KEYS: Record<string, TranslationKey> = {
+  HOLD: 'containment.status.HOLD',
+  PARTIAL_RELEASE: 'containment.status.PARTIAL_RELEASE',
+  RELEASED: 'containment.status.RELEASED',
+  REWORKED: 'containment.status.REWORKED',
+  SCRAPPED: 'containment.status.SCRAPPED',
+};
+function holdStatusText(status: string | null | undefined,
+                        t: Translator): string {
+  const key = HOLD_STATUS_KEYS[(status || '').toUpperCase()];
+  return key ? t(key) : (status || t('qms.unknown'));
+}
+/** Localize known client validation messages; server text verbatim. */
+const HOLD_ERROR_KEYS: Record<string, TranslationKey> = {
+  'Machine is required': 'containment.errMachine',
+  'Part is required': 'containment.errPart',
+  'Batch / lot is required for traceability': 'containment.errBatch',
+  'Quantity must be greater than zero': 'containment.errQty',
+  'Quarantine location is required': 'containment.errLocation',
+  'Reason is required': 'containment.errReason',
+};
+function holdErrorText(message: string, t: Translator): string {
+  const key = HOLD_ERROR_KEYS[message];
+  return key ? t(key) : message;
+}
 
 const text = (fontSize: number, lineHeight: number) => ({
   fontSize, lineHeight, includeFontPadding: false as const,
@@ -37,7 +64,7 @@ export default function Containment() {
     batchLot?: string; inspectionNumber?: string;
   }>();
   const router = useRouter();
-  const { user } = useApp();
+  const { user, t } = useApp();
   const insets = useSafeAreaInsets();
   const inspectionId = safeParamText(params.inspectionId, 64);
   const machineId = safeParamText(params.machineId, 64);
@@ -53,7 +80,9 @@ export default function Containment() {
   const [unit, setUnit] = useState('PCS');
   const [location, setLocation] = useState('');
   const [reason, setReason] = useState(
-    inspectionNumber ? `Rejected FPA ${inspectionNumber}` : '');
+    inspectionNumber
+      ? t('containment.rejectedReason', { number: inspectionNumber })
+      : '');
   const [busy, setBusy] = useState(false);
   const [holds, setHolds] = useState<QuarantineRecord[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -89,31 +118,35 @@ export default function Containment() {
     };
     const errors = validateCreateHold(input);
     const first = Object.values(errors)[0];
-    if (first) { showAlert('Check the hold details', first); return; }
+    if (first) {
+      showAlert(t('containment.checkHold'), holdErrorText(first, t));
+      return;
+    }
     setBusy(true);
     try {
       const created = await createHold(input);
-      showAlert('Quarantine hold created',
-        `${created.hold_tag_no} — ${created.qty_remaining} `
-        + `${created.qty_unit} of batch/lot ${created.batch_lot} at `
-        + `${created.current_location}. Print the red Hold Tag from `
-        + 'the web portal. Release needs a different QE/QM (four-eyes).',
-        [{ text: 'View holds', onPress: () => load() },
-         { text: 'Go home', onPress: () => router.replace('/(tabs)') }]);
+      showAlert(t('containment.createdTitle'),
+        t('containment.createdBody', {
+          tag: created.hold_tag_no, qty: created.qty_remaining,
+          unit: created.qty_unit, batch: created.batch_lot,
+          location: created.current_location }),
+        [{ text: t('containment.viewHolds'), onPress: () => load() },
+         { text: t('containment.goHome'),
+           onPress: () => router.replace('/(tabs)') }]);
       setQty(''); setLocation('');
       clientEventId.current =
         `mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
       load();
     } catch (e: any) {
-      showAlert('Could not create hold', safeErrorMessage(e));
+      showAlert(t('containment.couldNotCreate'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
 
   const submitMove = async () => {
     if (!moveTarget) return;
     if (!moveLocation.trim()) {
-      showAlert('New location required',
-        'Enter where the held material is moving to.');
+      showAlert(t('containment.newLocationRequired'),
+        t('containment.newLocationBody'));
       return;
     }
     setBusy(true);
@@ -123,7 +156,7 @@ export default function Containment() {
       setMoveTarget(null); setMoveLocation('');
       load();
     } catch (e: any) {
-      showAlert('Could not move hold', safeErrorMessage(e));
+      showAlert(t('containment.couldNotMove'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
 
@@ -145,12 +178,12 @@ export default function Containment() {
         : qtyHeld.toFixed(2).replace(/\.?0+$/, '')}`
       + (heldUnits.length === 1 ? ` ${heldUnits[0]}` : '');
   const kpis = [
-    { label: 'OPEN HOLDS',
+    { label: t('containment.kpiOpen'),
       value: openCount === null ? '—' : String(openCount),
       color: openCount ? C.ngDark : C.text },
-    { label: 'QTY HELD', value: qtyLabel,
+    { label: t('containment.kpiQty'), value: qtyLabel,
       color: qtyHeld ? C.ngDark : C.text },
-    { label: 'AGING >24H',
+    { label: t('containment.kpiAging'),
       value: agingCount === null ? '—' : String(agingCount),
       color: agingCount ? C.amberDark : C.text },
   ];
@@ -173,7 +206,7 @@ export default function Containment() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10,
         paddingHorizontal: S.md, paddingTop: insets.top + 8,
         paddingBottom: 6 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go back"
+        <Pressable accessibilityRole="button" accessibilityLabel={t('qms.goBack')}
           hitSlop={6} onPress={() => goBackOrHome(router)}
           style={({ pressed }) => ({ width: 38, height: 38,
             borderRadius: 12, backgroundColor: C.card, borderWidth: 1,
@@ -184,15 +217,18 @@ export default function Containment() {
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text accessibilityRole="header" numberOfLines={1}
             style={{ color: C.text, fontFamily: FONT.heading,
-              ...text(19, 24), letterSpacing: -0.35 }}>Containment</Text>
+              ...text(19, 24), letterSpacing: -0.35 }}>{t('containment.title')}</Text>
           <Text numberOfLines={1} style={{ color: C.muted,
-            ...text(10.5, 14) }}>NG hold · Custody · 4-eyes</Text>
+            ...text(10.5, 14) }}>{t('containment.subtitle')}</Text>
         </View>
         <View accessible
-          accessibilityLabel={openCount === null ? 'Open holds loading'
-            : openCount === 0 ? 'No open holds'
-            : `${openCount} open hold${openCount === 1 ? '' : 's'}`
-              + (agingCount ? `, ${agingCount} aging over 24 hours` : '')}
+          accessibilityLabel={openCount === null
+            ? t('containment.holdsLoading')
+            : openCount === 0 ? t('containment.noOpenHolds')
+            : t('containment.openHoldsA11y', { count: openCount })
+              + (agingCount
+                ? t('containment.agingSuffix', { count: agingCount })
+                : '')}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 5,
             borderRadius: 999, borderWidth: 1, paddingHorizontal: 10,
             paddingVertical: 5,
@@ -208,8 +244,8 @@ export default function Containment() {
               : openCount ? C.ngDark : C.okDark,
             fontFamily: FONT.semibold, fontVariant: ['tabular-nums'],
             ...text(11.5, 15) }}>
-            {openCount === null ? '— holds'
-              : `${openCount} hold${openCount === 1 ? '' : 's'}`}
+            {openCount === null ? t('containment.holdsDash')
+              : t('containment.holdsCount', { count: openCount })}
           </Text>
         </View>
       </View>
@@ -239,8 +275,8 @@ export default function Containment() {
           paddingVertical: 9, marginBottom: S.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center',
             gap: 6, flexWrap: 'wrap' }}>
-            {['NG LOT HELD', 'CUSTODY LEDGER',
-              'QE/QM 4-EYES DISPOSITION'].map((step, i) => (
+            {[t('containment.stepNgLot'), t('containment.stepCustody'),
+              t('containment.stepDisposition')].map((step, i) => (
               <React.Fragment key={step}>
                 {i > 0 ? <Icon name="arrowRight" size={12}
                   color={C.muted} /> : null}
@@ -256,13 +292,12 @@ export default function Containment() {
               <Icon name="lock" size={11} color={C.amberDark} />
               <Text style={{ color: C.amberDark, fontFamily: FONT.mono,
                 letterSpacing: 0.6, ...text(9.5, 13) }}>
-                NO AUTO-RELEASE
+                {t('containment.noAutoRelease')}
               </Text>
             </View>
           </View>
           <Text style={{ color: C.muted, marginTop: 6, ...text(11.5, 16) }}>
-            Approving a new FPA never auto-releases this lot. Release,
-            rework or scrap needs a QE/QM other than you (four-eyes).
+            {t('containment.policyNote')}
           </Text>
         </View>
 
@@ -273,22 +308,22 @@ export default function Containment() {
               <Icon name="xCircle" size={20} color={C.ng} />
               <Text style={{ color: C.ngDark, fontFamily: FONT.heading,
                 fontWeight: '700', flex: 1, ...text(16, 21) }}>
-                Place rejected lot on hold
+                {t('containment.placeHold')}
               </Text>
             </View>
             <View style={{ marginTop: S.sm }}>
-              {detailRow('Machine', machineCode)}
-              {detailRow('Part', partNumber)}
-              {detailRow('Batch / lot', batchLot)}
-              {detailRow('Inspection', inspectionNumber)}
+              {detailRow(t('qms.machine'), machineCode)}
+              {detailRow(t('containment.part'), partNumber)}
+              {detailRow(t('containment.batchLot'), batchLot)}
+              {detailRow(t('containment.inspection'), inspectionNumber)}
             </View>
-            <Field label="Quantity held" value={qty} onChangeText={setQty}
-              keyboardType="decimal-pad" placeholder="e.g. 40" />
+            <Field label={t('containment.qtyHeld')} value={qty} onChangeText={setQty}
+              keyboardType="decimal-pad" placeholder={t('containment.qtyPlaceholder')} />
             <View style={{ flexDirection: 'row', gap: 8,
               marginBottom: S.md }}>
               {['PCS', 'KG', 'BIN'].map((u) => (
                 <Pressable key={u} accessibilityRole="button"
-                  accessibilityLabel={`Unit ${u}`}
+                  accessibilityLabel={t('containment.unitA11y', { unit: u })}
                   accessibilityState={{ selected: unit === u }}
                   onPress={() => setUnit(u)}
                   style={{ minHeight: 48, paddingHorizontal: 18,
@@ -302,20 +337,22 @@ export default function Containment() {
                 </Pressable>
               ))}
             </View>
-            <Field label="Quarantine location" value={location}
-              onChangeText={setLocation} placeholder="e.g. Red Cage B2" />
-            <Field label="Reason" value={reason} onChangeText={setReason}
-              multiline placeholder="Why is this lot held?" />
-            <PrimaryButton title="Create quarantine hold" icon="lock"
+            <Field label={t('containment.locationLabel')} value={location}
+              onChangeText={setLocation} placeholder={t('containment.locationPlaceholder')} />
+            <Field label={t('containment.reason')} value={reason} onChangeText={setReason}
+              multiline placeholder={t('containment.reasonPlaceholder')} />
+            <PrimaryButton title={t('containment.createHold')} icon="lock"
               danger loading={busy} onPress={submit} />
           </Card>
         ) : null}
 
-        <SectionTitle>Open holds{machineCode ? ` · ${machineCode}` : ''}</SectionTitle>
+        <SectionTitle>{machineCode
+          ? t('containment.openHoldsMachine', { machine: machineCode })
+          : t('containment.openHolds')}</SectionTitle>
         {loadError ? <ErrorBox message={loadError} onRetry={load} />
           : holds === null ? <Skeleton height={96} />
           : holds.length === 0 ? (
-            <View accessible accessibilityLabel="No open holds"
+            <View accessible accessibilityLabel={t('containment.noOpenHolds')}
               style={{ backgroundColor: C.card, borderWidth: 1,
                 borderColor: C.border, borderRadius: 16,
                 paddingHorizontal: 20, paddingVertical: 28,
@@ -328,16 +365,15 @@ export default function Containment() {
               </View>
               <Text style={{ color: C.text, fontFamily: FONT.heading,
                 marginTop: 14, textAlign: 'center', ...text(16, 21) }}>
-                No open holds
+                {t('containment.noOpenHolds')}
               </Text>
               <Text style={{ color: C.muted, marginTop: 5,
                 textAlign: 'center', ...text(12.5, 18) }}>
-                Quarantined lots for this scope appear here. Holds are
-                created from a rejected FPA.
+                {t('containment.emptyHint')}
               </Text>
               {showCreateForm ? (
                 <Pressable accessibilityRole="button"
-                  accessibilityLabel="Create holds" hitSlop={4}
+                  accessibilityLabel={t('containment.createHoldsA11y')} hitSlop={4}
                   onPress={() => scrollRef.current?.scrollTo(
                     { y: 0, animated: true })}
                   style={({ pressed }) => ({ flexDirection: 'row',
@@ -348,7 +384,7 @@ export default function Containment() {
                   <Icon name="lock" size={15} color={C.onPrimary} />
                   <Text style={{ color: C.onPrimary,
                     fontFamily: FONT.semibold, letterSpacing: 0.6,
-                    ...text(12, 16) }}>CREATE HOLDS</Text>
+                    ...text(12, 16) }}>{t('containment.createHolds')}</Text>
                 </Pressable>
               ) : (
                 <View style={{ flexDirection: 'row', alignItems: 'center',
@@ -359,7 +395,7 @@ export default function Containment() {
                   <Icon name="lock" size={12} color={C.muted} />
                   <Text style={{ color: C.muted, fontFamily: FONT.mono,
                     letterSpacing: 0.6, ...text(10, 14) }}>
-                    CREATE HOLDS
+                    {t('containment.createHolds')}
                   </Text>
                 </View>
               )}
@@ -381,17 +417,19 @@ export default function Containment() {
                   <Text style={{ color: C.ngDark,
                     fontFamily: FONT.heading, fontWeight: '700',
                     ...text(11, 15) }}>
-                    {statusLabel(h.status)}
+                    {holdStatusText(h.status, t)}
                   </Text>
                 </View>
               </View>
-              {detailRow('Machine / part',
+              {detailRow(t('containment.machinePart'),
                 `${h.machine_code ?? '—'} · ${h.part_number ?? '—'}`)}
-              {detailRow('Batch / lot', h.batch_lot)}
-              {detailRow('Qty remaining',
-                `${h.qty_remaining} ${h.qty_unit} of ${h.qty_initial}`)}
-              {detailRow('Location', h.current_location)}
-              {detailRow('Held by', h.held_by_name ?? '—')}
+              {detailRow(t('containment.batchLot'), h.batch_lot)}
+              {detailRow(t('containment.qtyRemaining'),
+                t('containment.qtyRemainingValue', {
+                  remaining: h.qty_remaining, unit: h.qty_unit,
+                  initial: h.qty_initial }))}
+              {detailRow(t('containment.location'), h.current_location)}
+              {detailRow(t('containment.heldBy'), h.held_by_name ?? '—')}
               {h.aging_over_24h ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center',
                   gap: 6, alignSelf: 'flex-start', borderRadius: 999,
@@ -402,11 +440,11 @@ export default function Containment() {
                   <Text style={{ color: C.amberDark,
                     fontFamily: FONT.heading, fontWeight: '700',
                     ...text(11.5, 15) }}>
-                    Aging over 24h — needs QE/QM disposition
+                    {t('containment.agingBadge')}
                   </Text>
                 </View>) : null}
               {canMoveHold(user) ? (
-                <GhostButton title="Move to quarantine cage" icon="lock"
+                <GhostButton title={t('containment.moveToCage')} icon="lock"
                   size="small"
                   onPress={() => { setMoveTarget(h); setMoveLocation('');
                     moveEventId.current = `mobile-move-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`; }} />
@@ -414,7 +452,7 @@ export default function Containment() {
               {canReleaseHold(user) && h.held_by === user?.id ? (
                 <Text style={{ color: C.muted, marginTop: 6,
                   ...text(12.5, 18) }}>
-                  Four-eyes: another QE/QM must dispose your hold.
+                  {t('containment.fourEyesNote')}
                 </Text>) : null}
             </Card>
           ))}
@@ -423,13 +461,14 @@ export default function Containment() {
           <Card style={{ marginTop: S.md }}>
             <Text style={{ color: C.text, fontFamily: FONT.heading,
               fontWeight: '700', ...text(15, 20) }}>
-              Move {moveTarget.hold_tag_no}
+              {t('containment.moveTitle',
+                { tag: moveTarget.hold_tag_no })}
             </Text>
-            <Field label="New location" value={moveLocation}
-              onChangeText={setMoveLocation} placeholder="e.g. Red Cage B3" />
-            <PrimaryButton title="Move hold" icon="lock" loading={busy}
+            <Field label={t('containment.newLocation')} value={moveLocation}
+              onChangeText={setMoveLocation} placeholder={t('containment.movePlaceholder')} />
+            <PrimaryButton title={t('containment.moveHold')} icon="lock" loading={busy}
               onPress={submitMove} />
-            <GhostButton title="Cancel" onPress={() => setMoveTarget(null)} />
+            <GhostButton title={t('common.cancel')} onPress={() => setMoveTarget(null)} />
           </Card>
         ) : null}
       </ScrollView>

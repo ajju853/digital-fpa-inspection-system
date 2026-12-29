@@ -99,10 +99,10 @@ const LoginBackdrop = React.memo(function LoginBackdrop({ isDaylight }: { isDayl
 });
 
 export default function Login() {
-  const { login } = useApp(); const router = useRouter(); const insets = useSafeAreaInsets();
+  const { login, t } = useApp(); const router = useRouter(); const insets = useSafeAreaInsets();
   const { isDaylight } = useTheme();
   const { isNarrow } = useLayout();
-  const t = isDaylight ? SURFACE.daylight : SURFACE.obsidian;
+  const surf = isDaylight ? SURFACE.daylight : SURFACE.obsidian;
   const [username, setUsername] = useState(''); const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -112,31 +112,31 @@ export default function Login() {
   useEffect(() => { getBase().then(setServerBase).catch(() => {}); }, []);
   const submit = async () => {
     if (busy) return;
-    if (!username.trim()) return setError('Username is required.');
-    if (!password) return setError('Password is required.');
+    if (!username.trim()) return setError(t('login.usernameRequired'));
+    if (!password) return setError(t('login.passwordRequired'));
     setBusy(true); setError('');
     try {
       const me = await login(username.trim(), password);
       if (me.userSwitchWarning) {
         // FPA-QA-007: previous user's work was quarantined, not wiped.
         // Surface it before entering the new session.
-        showAlert('Previous user work preserved', me.userSwitchWarning, [
-          { text: 'Continue', onPress: () => router.replace('/(tabs)') },
+        showAlert(t('login.prevUserTitle'), me.userSwitchWarning, [
+          { text: t('common.continue'), onPress: () => router.replace('/(tabs)') },
         ]);
       } else {
         router.replace('/(tabs)');
       }
     } catch (e: any) {
-      setError(e?.status === 401 ? 'Invalid username or password.' : safeErrorMessage(e, 'Login failed. Check server URL in Settings.'));
+      setError(e?.status === 401 ? t('login.invalidCredentials') : safeErrorMessage(e, t('login.failed')));
     }
     finally { setBusy(false); }
   };
   const labelStyle = {
-    color: t.label, fontSize: 10, fontFamily: FONT.monoSemibold,
+    color: surf.label, fontSize: 10, fontFamily: FONT.monoSemibold,
     letterSpacing: 1.0, marginBottom: 8, lineHeight: 14, includeFontPadding: false,
   };
   const inputStyle = {
-    flex: 1, minWidth: 0, color: t.inputText, fontSize: 16, lineHeight: 22,
+    flex: 1, minWidth: 0, color: surf.inputText, fontSize: 16, lineHeight: 22,
     includeFontPadding: false, textAlignVertical: 'center' as const,
     paddingVertical: 12, backgroundColor: 'transparent' as const,
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' as const } : {}),
@@ -153,7 +153,7 @@ export default function Login() {
         {/* Brand header: machined lime squircle + wordmark, SERVER button */}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1 }}>
-            <View accessible accessibilityLabel="Digital FPA Inspection logo"
+            <View accessible accessibilityLabel={t('shared.logoA11y')}
               style={{
                 width: 38, height: 38, borderRadius: 10, backgroundColor: '#DCFF00',
                 borderWidth: 1, borderColor: 'rgba(18,20,18,0.12)',
@@ -163,17 +163,17 @@ export default function Login() {
             </View>
             <View>
               <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 13, fontFamily: FONT.heading, lineHeight: 18, includeFontPadding: false }}>Digital FPA</Text>
-              <Text maxFontSizeMultiplier={1.3} style={{ color: C.muted, fontSize: 9, fontFamily: FONT.monoSemibold, letterSpacing: 0.9, lineHeight: 12, includeFontPadding: false }}>QUALITY SYSTEM</Text>
+              <Text maxFontSizeMultiplier={1.3} style={{ color: C.muted, fontSize: 9, fontFamily: FONT.monoSemibold, letterSpacing: 0.9, lineHeight: 12, includeFontPadding: false }}>{t('login.qualitySystem')}</Text>
             </View>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Server settings" hitSlop={7} onPress={() => router.push('/settings')}
+          <Pressable accessibilityRole="button" accessibilityLabel={t('login.serverSettings')} hitSlop={7} onPress={() => router.push('/settings')}
             style={({ pressed }) => ({
               flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34, flexShrink: 0,
-              backgroundColor: t.card, borderWidth: 1, borderColor: t.cardBorder, borderRadius: 8,
+              backgroundColor: surf.card, borderWidth: 1, borderColor: surf.cardBorder, borderRadius: 8,
               paddingHorizontal: 10, opacity: pressed ? 0.65 : 1,
             })}>
             <Icon name="server" size={14} color={C.muted} />
-            <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 11, fontFamily: FONT.monoSemibold, letterSpacing: 1.0, lineHeight: 16, paddingVertical: 2, includeFontPadding: false }}>SERVER</Text>
+            <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontSize: 11, fontFamily: FONT.monoSemibold, letterSpacing: 1.0, lineHeight: 16, paddingVertical: 2, includeFontPadding: false }}>{t('login.server')}</Text>
             <Icon name="chevronRight" size={14} color={C.muted} />
           </Pressable>
         </View>
@@ -184,20 +184,20 @@ export default function Login() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <View style={{ width: 12, height: 2, backgroundColor: isDaylight ? '#121412' : '#DCFF00' }} />
           <Text maxFontSizeMultiplier={1.3} style={{ color: C.muted, fontSize: 10, fontFamily: FONT.monoSemibold, letterSpacing: 1.1, lineHeight: 14, includeFontPadding: false }}>
-            OPERATOR &amp; QUALITY SIGN-IN
+            {t('login.eyebrow')}
           </Text>
         </View>
         <Text accessibilityRole="header" numberOfLines={1}
           style={{ color: C.text, fontSize: isNarrow ? 26 : 28, fontFamily: FONT.heading, letterSpacing: -0.7, marginTop: 8, lineHeight: 34, includeFontPadding: false }}>
-          Welcome back<Text style={{ color: isDaylight ? '#65A30D' : '#DCFF00', lineHeight: 34, includeFontPadding: false }}>.</Text>
+          {t('login.welcomeBack')}<Text style={{ color: isDaylight ? '#65A30D' : '#DCFF00', lineHeight: 34, includeFontPadding: false }}>.</Text>
         </Text>
         <Text numberOfLines={1} style={{ color: C.muted, fontSize: 13.5, marginTop: 6, lineHeight: 19, includeFontPadding: false }}>
-          Role &amp; permissions load from server.
+          {t('login.roleFromServer')}
         </Text>
 
         {/* Theme-native machined form card */}
         <View style={{
-          backgroundColor: t.card, borderWidth: 1, borderColor: t.cardBorder, borderRadius: 14,
+          backgroundColor: surf.card, borderWidth: 1, borderColor: surf.cardBorder, borderRadius: 14,
           paddingHorizontal: 16, paddingTop: 14, paddingBottom: 16, marginTop: 20,
           ...(isDaylight
             ? { shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 }
@@ -205,42 +205,42 @@ export default function Login() {
         }}>
           <View style={{
             flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-            borderBottomWidth: 1, borderBottomColor: t.stripBorder, paddingBottom: 10, marginBottom: 14,
+            borderBottomWidth: 1, borderBottomColor: surf.stripBorder, paddingBottom: 10, marginBottom: 14,
           }}>
-            <Text maxFontSizeMultiplier={1.3} style={{ color: t.meta, fontSize: 9.5, fontFamily: FONT.monoSemibold, letterSpacing: 0.9, lineHeight: 13, includeFontPadding: false }}>SHIFT ACCESS</Text>
-            <Text maxFontSizeMultiplier={1.3} style={{ color: t.meta, fontSize: 9.5, fontFamily: FONT.monoSemibold, letterSpacing: 0.9, lineHeight: 13, includeFontPadding: false }}>OFFLINE VAULT</Text>
+            <Text maxFontSizeMultiplier={1.3} style={{ color: surf.meta, fontSize: 9.5, fontFamily: FONT.monoSemibold, letterSpacing: 0.9, lineHeight: 13, includeFontPadding: false }}>{t('login.shiftAccess')}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={{ color: surf.meta, fontSize: 9.5, fontFamily: FONT.monoSemibold, letterSpacing: 0.9, lineHeight: 13, includeFontPadding: false }}>{t('login.offlineVault')}</Text>
           </View>
           {error ? <ErrorBox message={error} /> : null}
-          <Text style={labelStyle}>USERNAME</Text>
+          <Text style={labelStyle}>{t('login.usernameLabel')}</Text>
           <View style={inputWrap(focus === 'user', isDaylight)}>
-            <Icon name="profile" size={19} color={focus === 'user' ? (isDaylight ? '#121412' : '#DCFF00') : t.inputMuted} />
+            <Icon name="profile" size={19} color={focus === 'user' ? (isDaylight ? '#121412' : '#DCFF00') : surf.inputMuted} />
             <TextInput value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false}
-              autoComplete="username" textContentType="username" placeholder="e.g. inspector01" placeholderTextColor={t.placeholder}
-              accessibilityLabel="Username" returnKeyType="next" blurOnSubmit={false}
+              autoComplete="username" textContentType="username" placeholder={t('login.usernamePlaceholder')} placeholderTextColor={surf.placeholder}
+              accessibilityLabel={t('login.username')} returnKeyType="next" blurOnSubmit={false}
               onSubmitEditing={() => pwRef.current?.focus()}
               onFocus={() => setFocus('user')} onBlur={() => setFocus(null)} style={inputStyle} />
             {focus === 'user' ? (
               <View pointerEvents="none" style={{
-                backgroundColor: t.chipBg, borderWidth: 1, borderColor: t.cardBorder,
+                backgroundColor: surf.chipBg, borderWidth: 1, borderColor: surf.cardBorder,
                 borderRadius: 5, paddingHorizontal: 6, paddingVertical: 2, marginRight: 4, flexShrink: 0,
               }}>
-                <Text maxFontSizeMultiplier={1.3} style={{ color: t.chipText, fontSize: 9, fontFamily: FONT.monoSemibold, letterSpacing: 0.6, lineHeight: 12, includeFontPadding: false }}>NEXT ↵</Text>
+                <Text maxFontSizeMultiplier={1.3} style={{ color: surf.chipText, fontSize: 9, fontFamily: FONT.monoSemibold, letterSpacing: 0.6, lineHeight: 12, includeFontPadding: false }}>{t('login.nextHint')}</Text>
               </View>
             ) : null}
           </View>
 
-          <Text style={[labelStyle, { marginTop: 16 }]}>PASSWORD</Text>
+          <Text style={[labelStyle, { marginTop: 16 }]}>{t('login.passwordLabel')}</Text>
           <View style={inputWrap(focus === 'pw', isDaylight)}>
-            <Icon name="lock" size={19} color={focus === 'pw' ? (isDaylight ? '#121412' : '#DCFF00') : t.inputMuted} />
+            <Icon name="lock" size={19} color={focus === 'pw' ? (isDaylight ? '#121412' : '#DCFF00') : surf.inputMuted} />
             <TextInput ref={pwRef} value={password} onChangeText={setPassword} secureTextEntry={!showPw}
               autoCapitalize="none" autoCorrect={false} autoComplete="password" textContentType="password"
-              placeholder="••••••••" placeholderTextColor={t.placeholder} accessibilityLabel="Password"
+              placeholder="••••••••" placeholderTextColor={surf.placeholder} accessibilityLabel={t('login.password')}
               returnKeyType="go" onSubmitEditing={submit}
               onFocus={() => setFocus('pw')} onBlur={() => setFocus(null)} style={inputStyle} />
-            <Pressable accessibilityRole="button" accessibilityLabel={showPw ? 'Hide password' : 'Show password'}
+            <Pressable accessibilityRole="button" accessibilityLabel={showPw ? t('login.hidePassword') : t('login.showPassword')}
               accessibilityState={{ selected: showPw }} onPress={() => setShowPw(!showPw)} hitSlop={4}
               style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
-              <Icon name={showPw ? 'eyeOff' : 'eye'} size={21} color={showPw ? (isDaylight ? '#121412' : '#DCFF00') : t.inputMuted} />
+              <Icon name={showPw ? 'eyeOff' : 'eye'} size={21} color={showPw ? (isDaylight ? '#121412' : '#DCFF00') : surf.inputMuted} />
             </Pressable>
           </View>
 
@@ -250,19 +250,19 @@ export default function Login() {
             justifyContent: 'space-between', gap: 10,
           }}>
             <Text maxFontSizeMultiplier={1.3} style={{ color: C.muted, fontSize: 12, lineHeight: 16, includeFontPadding: false, flexShrink: 1 }}>
-              {`Min ${PASSWORD_MIN_LENGTH} characters`}
+              {t('shared.minChars', { min: PASSWORD_MIN_LENGTH })}
             </Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Forgot password" hitSlop={6}
+            <Pressable accessibilityRole="button" accessibilityLabel={t('login.forgotPassword')} hitSlop={6}
               onPress={() => router.push('/forgot-password')}
               style={({ pressed }) => ({ minHeight: 40, justifyContent: 'center', flexShrink: 0, opacity: pressed ? 0.65 : 1 })}>
               <Text maxFontSizeMultiplier={1.3} style={{ color: isDaylight ? '#121412' : C.text, fontSize: 12.5, fontFamily: FONT.semibold, lineHeight: 18, includeFontPadding: false }}>
-                Forgot password?
+                {t('login.forgotPasswordQ')}
               </Text>
             </Pressable>
           </View>
 
           {/* Machined industrial CTA */}
-          <Pressable accessibilityRole="button" accessibilityLabel="Sign in" accessibilityState={{ disabled: busy }}
+          <Pressable accessibilityRole="button" accessibilityLabel={t('login.signIn')} accessibilityState={{ disabled: busy }}
             disabled={busy} onPress={submit}
             style={({ pressed }) => ({
               borderRadius: 10, minHeight: 50, backgroundColor: '#DCFF00',
@@ -273,7 +273,7 @@ export default function Login() {
             })}>
             {busy ? <ActivityIndicator color="#121412" style={{ flex: 1 }} /> : (
               <>
-                <Text maxFontSizeMultiplier={1.3} style={{ color: '#121412', fontSize: 15.5, fontFamily: FONT.heading, lineHeight: 24, paddingVertical: 2, includeFontPadding: false }}>Sign in</Text>
+                <Text maxFontSizeMultiplier={1.3} style={{ color: '#121412', fontSize: 15.5, fontFamily: FONT.heading, lineHeight: 24, paddingVertical: 2, includeFontPadding: false }}>{t('login.signIn')}</Text>
                 <View style={{ width: 36, height: 36, borderRadius: 7, backgroundColor: '#121412', alignItems: 'center', justifyContent: 'center' }}>
                   <Icon name="arrowRight" size={19} color="#DCFF00" />
                 </View>
@@ -288,10 +288,10 @@ export default function Login() {
           marginTop: 'auto', paddingTop: 16,
         }}>
           <View style={{
-            borderTopWidth: 1, borderTopColor: t.footerBorder, paddingTop: 12,
+            borderTopWidth: 1, borderTopColor: surf.footerBorder, paddingTop: 12,
             flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
           }}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Server settings" hitSlop={8}
+            <Pressable accessibilityRole="button" accessibilityLabel={t('login.serverSettings')} hitSlop={8}
               onPress={() => router.push('/settings')}
               style={({ pressed }) => ({
                 flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1, minHeight: 44,
@@ -300,7 +300,7 @@ export default function Login() {
               <Icon name="settings" size={14} color={C.muted} />
               <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.3}
                 style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.mono, lineHeight: 16, includeFontPadding: false, flexShrink: 1 }}>
-                {serverBase ? serverDisplayLabel(serverBase) : 'Server settings'}
+                {serverBase ? serverDisplayLabel(serverBase) : t('login.serverSettings')}
               </Text>
             </Pressable>
             <Text maxFontSizeMultiplier={1.3} style={{ color: C.muted, fontSize: 11, fontFamily: FONT.mono, lineHeight: 15, includeFontPadding: false, flexShrink: 0 }}>

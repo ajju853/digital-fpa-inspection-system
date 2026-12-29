@@ -71,7 +71,9 @@ describe('detail / grades / areas / summary', () => {
   it('summary memoises derived state and keeps submit blockers', () => {
     const src = read('app/summary.tsx');
     expect(src).toContain('const derived = useMemo(');
-    expect(src).toContain('hardMissingItems(draft)');
+    // Submit gate = hardMissingItems (sync-resolvable items excluded,
+    // never-captured photo_required still blocks).
+    expect(src).toContain('const submitBlockers = hardMissingItems(draft)');
     expect(src).toContain('disabled={submitBlocked}');
   });
 });

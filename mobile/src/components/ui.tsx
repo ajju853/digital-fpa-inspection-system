@@ -9,7 +9,17 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { goBackOrHome } from '../lib/navigation';
 import { useTheme } from '../lib/themeContext';
-import { keyboardBehavior } from '../lib/layout';
+import { WEB_NO_OUTLINE, keyboardBehavior } from '../lib/layout';
+import { useApp } from '../lib/store';
+import { makeTranslator, statusLabelI18n } from '../i18n';
+
+/** Translator for these low-level primitives. No import cycle:
+ * lib/store (and its deps) never import components/ui. Null-safe:
+ * outside AppProvider the context is null and English is used, so
+ * primitives never crash when rendered standalone. */
+const EN_T = makeTranslator('en');
+function useT() { return useApp()?.t ?? EN_T; }
+function useLang() { return useApp()?.lang ?? 'en'; }
 
 /**
  * Generation key for memoized leaf components. Theme and font locale
@@ -37,11 +47,12 @@ export function Screen({ children, style }: { children: React.ReactNode; style?:
  * the notch/status bar on web or native) + a real 48px back button that
  * falls back to Home when there is no history (deep link / reload). */
 export function ScreenHeader({ title, subtitle, right }: { title: string; subtitle?: string; right?: React.ReactNode }) {
+  const t = useT();
   const router = useRouter(); const insets = useSafeAreaInsets();
   const goBack = () => goBackOrHome(router);
   return (
     <View style={[styles.headerRow, { paddingTop: insets.top + 8 }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={goBack}
+      <Pressable accessibilityRole="button" accessibilityLabel={t('ui.goBack')} onPress={goBack}
         style={({ pressed }) => (pressed ? styles.headerBackPressed : styles.headerBack)}>
         <Icon name="arrowLeft" size={21} color={C.text} />
       </Pressable>
@@ -158,7 +169,7 @@ export function Field({ label, error, ...props }: any) {
         onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
         onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
         style={[styles.input, focused ? styles.inputFocused : null, error ? styles.inputError : null,
-          props.multiline ? styles.inputMultiline : null]} {...props} />
+          props.multiline ? styles.inputMultiline : null, WEB_NO_OUTLINE]} {...props} />
       {error ? <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text> : null}
     </View>
   );
@@ -168,6 +179,7 @@ export function Field({ label, error, ...props }: any) {
  * optional visible rules underneath (live met/unmet, icon + text).
  */
 export function PasswordField({ label, rules, hint, ...props }: { label: string; rules?: PasswordRule[]; hint?: string } & Record<string, any>) {
+  const t = useT();
   const [show, setShow] = useState(false);
   const [focused, setFocused] = useState(false);
   return (
@@ -178,9 +190,9 @@ export function PasswordField({ label, rules, hint, ...props }: { label: string;
           secureTextEntry={!show} autoCapitalize="none" autoCorrect={false}
           onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
           onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
-          style={[styles.input, focused ? styles.inputFocused : null, styles.inputPassword]} {...props} />
+          style={[styles.input, focused ? styles.inputFocused : null, styles.inputPassword, WEB_NO_OUTLINE]} {...props} />
         <Pressable accessibilityRole="button"
-          accessibilityLabel={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+          accessibilityLabel={show ? t('ui.hideField', { label }) : t('ui.showField', { label })}
           accessibilityState={{ selected: show }}
           onPress={() => setShow(!show)} hitSlop={8}
           style={({ pressed }) => (pressed ? styles.eyeBtnPressed : styles.eyeBtn)}>
@@ -189,7 +201,7 @@ export function PasswordField({ label, rules, hint, ...props }: { label: string;
       </View>
       {hint ? <Text style={styles.passwordHint}>{hint}</Text> : null}
       {rules?.length ? (
-        <View style={styles.rulesWrap} accessibilityLabel="Password rules">
+        <View style={styles.rulesWrap} accessibilityLabel={t('ui.passwordRules')}>
           {rules.map((r) => (
             <View key={r.id} style={styles.ruleRow}>
               <Icon name={r.met ? 'checkCircle' : 'circle'} size={15} color={r.met ? C.ok : C.faint} />
@@ -207,10 +219,11 @@ export function ManualBadge() {
   return <ManualBadgeMemo gen={themeGen()} />;
 }
 const ManualBadgeMemo = React.memo(function ManualBadgeInner(_props: { gen: string }) {
+  const t = useT();
   return (
-    <View accessible accessibilityLabel="Manually entered barcode" style={styles.manualBadge}>
+    <View accessible accessibilityLabel={t('ui.manualA11y')} style={styles.manualBadge}>
       <Icon name="keyboard" size={12} color={C.amberDark} />
-      <Text maxFontSizeMultiplier={1.3} style={styles.manualBadgeText}>MANUAL</Text>
+      <Text maxFontSizeMultiplier={1.3} style={styles.manualBadgeText}>{t('ui.manual')}</Text>
     </View>
   );
 });
@@ -236,10 +249,19 @@ export function StatusPill({ status }: { status?: string | null }) {
  * helpers, so a flip re-renders even if an ancestor bails out. */
 const StatusPillMemo = React.memo(function StatusPillInner({ status }: { status?: string | null; gen: string }) {
   const { mode } = useTheme();
+  const t = useT(); const lang = useLang();
   const col = statusColor(status, mode);
-  const label = statusLabel(status);
+  const code = (status || '').trim().toUpperCase();
+  const label = !code ? t('ui.statusUnknown')
+    : code === 'OK' || code === 'NG' ? code
+    : code === 'QUEUED' || code === 'PENDING_SYNC' ? t('ui.statusQueued')
+    : code === 'UNDER_REVIEW' ? t('ui.statusInReview')
+    : code === 'NOT_CHECKED' ? t('ui.statusNotChecked')
+    : ['DRAFT', 'PENDING', 'SUBMITTED', 'APPROVED', 'REJECTED', 'CLOSED']
+        .includes(code) ? statusLabelI18n(lang, code)
+    : statusLabel(status); // unknown enum: verbatim, never invented
   return (
-    <View accessible accessibilityLabel={`Status ${label}`}
+    <View accessible accessibilityLabel={t('ui.statusA11y', { label })}
       style={[styles.pill, { backgroundColor: statusBg(status, mode), borderWidth: 1, borderColor: statusPillBorder(status, mode === 'daylight') }]}>
       <View style={[styles.dot, { backgroundColor: col }]} />
       <Text maxFontSizeMultiplier={1.25} style={[styles.pillText, { color: statusTextColor(status, mode) }]}>{label}</Text>
@@ -251,10 +273,11 @@ export function ProgressRing(props: ProgressRingProps) {
   return <ProgressRingMemo {...props} gen={themeGen()} />;
 }
 const ProgressRingMemo = React.memo(function ProgressRingInner({ done, total, size = 118, dark }: ProgressRingProps & { gen: string }) {
+  const t = useT();
   const r = (size - 16) / 2; const circ = 2 * Math.PI * r;
   const pct = total > 0 ? Math.min(1, done / total) : 0;
   return (
-    <View accessible accessibilityLabel={`${done} of ${total} completed`}
+    <View accessible accessibilityLabel={t('ui.progressDone', { done, total })}
       style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
       <Svg width={size} height={size} style={styles.ringSvg}>
         <Defs>
@@ -271,7 +294,7 @@ const ProgressRingMemo = React.memo(function ProgressRingInner({ done, total, si
       <Text style={[styles.ringCount, dark ? styles.ringCountOnHero : null]}>
         {done}<Text style={[styles.ringTotal, dark ? styles.ringMutedOnHero : null]}>/{total}</Text>
       </Text>
-      <Text style={[styles.ringCaption, dark ? styles.ringMutedOnHero : null]}>completed</Text>
+      <Text style={[styles.ringCaption, dark ? styles.ringMutedOnHero : null]}>{t('ui.completed')}</Text>
     </View>
   );
 });
@@ -279,14 +302,16 @@ export function ProgressBar({ done, total }: { done: number; total: number }) {
   return <ProgressBarMemo done={done} total={total} gen={themeGen()} />;
 }
 const ProgressBarMemo = React.memo(function ProgressBarInner({ done, total }: { done: number; total: number; gen: string }) {
+  const t = useT();
   const pct = total > 0 ? Math.min(100, (done / total) * 100) : 0;
   return (
-    <View accessible accessibilityLabel={`${done} of ${total}`} style={styles.barTrack}>
+    <View accessible accessibilityLabel={t('ui.progressOf', { done, total })} style={styles.barTrack}>
       <View style={[styles.barFill, { width: `${pct}%` }]} />
     </View>
   );
 });
 export function Skeleton({ height = 84 }: { height?: number }) {
+  const t = useT();
   const o = useRef(new Animated.Value(0.45)).current;
   useEffect(() => {
     const a = Animated.loop(Animated.sequence([
@@ -296,7 +321,7 @@ export function Skeleton({ height = 84 }: { height?: number }) {
     a.start(); return () => a.stop();
   }, [o]);
   return (
-    <Animated.View accessible accessibilityLabel="Loading" style={[styles.skeleton, { height, opacity: o }]}>
+    <Animated.View accessible accessibilityLabel={t('ui.loading')} style={[styles.skeleton, { height, opacity: o }]}>
       <View style={[styles.skeletonBar, styles.skeletonBar55]} />
       <View style={[styles.skeletonBar, styles.skeletonBar80]} />
       <View style={[styles.skeletonBar, styles.skeletonBar38]} />
@@ -316,23 +341,25 @@ export function EmptyState({ icon = 'clipboard', title, hint, actionTitle, onAct
   );
 }
 export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  const t = useT();
   return (
-    <View accessible accessibilityLabel={`Error: ${message}`} style={styles.errorBox}>
+    <View accessible accessibilityLabel={t('ui.errorA11y', { message })} style={styles.errorBox}>
       <View style={styles.errorRow}>
         <Icon name="alertTriangle" size={20} color={C.ng} />
         <Text style={styles.errorText}>{message}</Text>
       </View>
-      {onRetry ? <View style={styles.errorRetry}><GhostButton size="small" title="Retry" icon="sync" onPress={onRetry} /></View> : null}
+      {onRetry ? <View style={styles.errorRetry}><GhostButton size="small" title={t('common.retry')} icon="sync" onPress={onRetry} /></View> : null}
     </View>
   );
 }
 export function OfflineBanner({ queued }: { queued: number }) {
+  const t = useT();
   if (!queued) return null;
   return (
-    <View style={styles.offline} accessible accessibilityLiveRegion="polite" accessibilityLabel={`${queued} item(s) pending sync — not approved until server confirms`}>
+    <View style={styles.offline} accessible accessibilityLiveRegion="polite" accessibilityLabel={t('ui.offlinePending', { count: queued })}>
       <Icon name="wifiOff" size={17} color={C.amberDark} />
       <Text style={styles.offlineText}>
-        {queued} item(s) pending sync — not approved until server confirms
+        {t('ui.offlinePending', { count: queued })}
       </Text>
     </View>
   );

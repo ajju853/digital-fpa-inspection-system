@@ -9,6 +9,9 @@ import { blockerAction } from '../src/lib/submitBlocker';
 
 const root = join(__dirname, '..');
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
+const core = read('src/i18n/fragments/core.ts');
+const flow = read('src/i18n/fragments/flow.ts');
+const qms = read('src/i18n/fragments/qms.ts');
 
 describe('cursor merge + blocker action (pure logic)', () => {
   it('appends only new ids, preserving order', () => {
@@ -33,12 +36,14 @@ describe('review queue pagination / drafts / comment / guard / error', () => {
     expect(s).toContain("`/inspections?status=DRAFT&limit=25${c}`");
     expect(s).toContain('encodeURIComponent(cursor)');
     expect(s).toContain('mergeCursorPage(prev, d.data ?? [])');
-    expect(s).toContain('Load more (${items.length} shown)');
+    expect(s).toContain("t('pending.loadMoreCount', { count: items.length })");
+    expect(core).toContain('Load more ({count} shown)');
     expect(s).toContain('moreError');
   });
   it('reviewer who can inspect keeps drafts entry', () => {
     expect(s).toContain('const draftsPill = canInspect ? (');
-    expect(s).toContain('My drafts & sync queue (${drafts.length})');
+    expect(s).toContain("t('pending.draftsPillA11yCount', { count: drafts.length })");
+    expect(core).toContain('My drafts & sync queue ({count})');
     expect(s).not.toContain('{!isReviewer ? <View');
   });
   it('comment is multiline with keyboard handling', () => {
@@ -66,7 +71,11 @@ describe('submit / barcode / checklist / settings / offline / detail', () => {
   it('submit blocked state offers direct fix action', () => {
     const s = read('app/submit.tsx');
     expect(s).toContain('blockerAction(photoMissing.map');
-    expect(s).toContain('title={fix.title}');
+    expect(s).toContain('title={fixTitle}');
+    expect(s).toContain("t('submit.fixCaptureBarcodePhotos')");
+    expect(s).toContain("t('submit.fixCompleteChecklist')");
+    expect(flow).toContain('Capture barcode photos');
+    expect(flow).toContain('Complete checklist');
     expect(s).toContain('disabled={!!blockedReason}');
   });
   it('barcode reason scrolls into view above keyboard', () => {
@@ -90,7 +99,8 @@ describe('submit / barcode / checklist / settings / offline / detail', () => {
   });
   it('offline per-draft busy label + discard disabled while busy', () => {
     const s = read('app/offline-drafts.tsx');
-    expect(s).toContain('Syncing this draft…');
+    expect(s).toContain("t('offline.syncingDraft')");
+    expect(qms).toContain('Syncing this draft…');
     expect(s).toContain('busyId === item.localId');
     expect(s).toContain('discardingId === item.localId');
     expect(s).toContain('disabled={busy || !!discardingId}');
@@ -99,8 +109,10 @@ describe('submit / barcode / checklist / settings / offline / detail', () => {
     const s = read('app/detail/[id].tsx');
     expect(s).toContain("api<any>('/surface-grades')");
     expect(s).toContain('insp.part?.part_number');
-    expect(s).toContain("label: 'SUBMITTED (IST)'");
+    expect(s).toContain("label: t('detail.submittedIst')");
+    expect(flow).toContain('SUBMITTED (IST)');
     expect(s).toContain('formatDateTimeShortIST(insp.created_at)');
-    expect(s).toContain('• Selected');
+    expect(s).toContain("t('detail.selectedPill')");
+    expect(flow).toContain('• Selected');
   });
 });

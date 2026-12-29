@@ -22,9 +22,10 @@ import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
-  MyDue, PatrolSlot, SLOT_LABELS, countdownLabel, fetchMyDue,
-  fetchPatrolDraft, skipPatrol, sortMyDue, startPatrol,
+  MyDue, PatrolSlot, fetchMyDue, fetchPatrolDraft, minutesToClose,
+  skipPatrol, sortMyDue, startPatrol,
 } from '../src/lib/patrol';
+import type { TranslationKey, Translator } from '../src/i18n';
 
 /** Live policy config rides along on /patrol/my-due (backend
  * config_out); read it here so the DEMO badge and interval line are
@@ -47,6 +48,27 @@ function statusColor(status: PatrolSlot['status']): string {
   return C.muted;
 }
 
+const SLOT_KEYS: Record<PatrolSlot['status'], TranslationKey> = {
+  UPCOMING: 'patrol.slot.UPCOMING', DUE: 'patrol.slot.DUE',
+  IN_PROGRESS: 'patrol.slot.IN_PROGRESS',
+  COMPLETED_OK: 'patrol.slot.COMPLETED_OK',
+  COMPLETED_NG: 'patrol.slot.COMPLETED_NG',
+  MISSED: 'patrol.slot.MISSED', SKIPPED: 'patrol.slot.SKIPPED',
+};
+
+/** Localized countdown (mirrors lib countdownLabel wording). */
+function countdownText(slot: PatrolSlot, t: Translator): string {
+  if (slot.status === 'MISSED') return t('patrol.countdownMissed');
+  if (slot.status === 'UPCOMING') return t('patrol.countdownUpcoming');
+  const mins = minutesToClose(slot);
+  if (mins > 0) return t('patrol.countdownCloses', { mins });
+  const graceMins = Math.round(
+    (Date.parse(slot.grace_end) - Date.now()) / 60000);
+  return graceMins > 0
+    ? t('patrol.countdownGrace', { mins: graceMins })
+    : t('patrol.countdownPastGrace');
+}
+
 function statusPill(status: PatrolSlot['status']) {
   if (status === 'MISSED' || status === 'COMPLETED_NG') {
     return { bg: C.ngBg, border: C.ng, fg: C.ngDark };
@@ -61,7 +83,7 @@ function statusPill(status: PatrolSlot['status']) {
 }
 
 export default function Patrol() {
-  const { user, drafts, setDraft } = useApp();
+  const { user, drafts, setDraft, t } = useApp();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { isDaylight } = useTheme();
@@ -109,12 +131,11 @@ export default function Patrol() {
       if (started.inspection_id) {
         await openChecklist(started.inspection_id);
       } else {
-        showAlert('Patrol started',
-          'Refresh the patrol list, then open the patrol checklist.');
+        showAlert(t('patrol.startedTitle'), t('patrol.startedBody'));
         load();
       }
     } catch (e: any) {
-      showAlert('Could not start patrol', safeErrorMessage(e));
+      showAlert(t('patrol.couldNotStart'), safeErrorMessage(e));
       load();
     } finally { setBusyId(null); }
   };
@@ -125,7 +146,7 @@ export default function Patrol() {
     try {
       await openChecklist(slot.inspection_id);
     } catch (e: any) {
-      showAlert('Could not open patrol', safeErrorMessage(e));
+      showAlert(t('patrol.couldNotOpen'), safeErrorMessage(e));
       load();
     } finally { setBusyId(null); }
   };
@@ -138,7 +159,7 @@ export default function Patrol() {
       setSkipFor(null); setSkipReason('');
       load();
     } catch (e: any) {
-      showAlert('Could not skip', safeErrorMessage(e));
+      showAlert(t('patrol.couldNotSkip'), safeErrorMessage(e));
     } finally { setBusyId(null); }
   };
 
@@ -147,11 +168,12 @@ export default function Patrol() {
   const config = data?.config;
   // Real server counts only — due/missed/upcoming over the full scope.
   const kpis = data ? [
-    { label: 'DUE NOW', value: data.due_count,
+    { label: t('patrol.kpiDue'), value: data.due_count,
       color: data.due_count > 0 ? '#DCFF00' : '#FFFFFF' },
-    { label: 'MISSED', value: data.missed_count,
+    { label: t('patrol.kpiMissed'), value: data.missed_count,
       color: data.missed_count > 0 ? '#FF7A70' : '#FFFFFF' },
-    { label: 'UPCOMING', value: data.upcoming_count, color: '#FFFFFF' },
+    { label: t('patrol.kpiUpcoming'), value: data.upcoming_count,
+      color: '#FFFFFF' },
   ] : [];
 
   return (
@@ -159,7 +181,7 @@ export default function Patrol() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10,
         paddingHorizontal: S.md, paddingTop: insets.top + 8,
         paddingBottom: 6 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go back"
+        <Pressable accessibilityRole="button" accessibilityLabel={t('qms.goBack')}
           hitSlop={6} onPress={() => goBackOrHome(router)}
           style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 12,
             backgroundColor: C.card, borderWidth: 1, borderColor: C.border,
@@ -171,16 +193,17 @@ export default function Patrol() {
           <Text accessibilityRole="header" numberOfLines={1}
             style={{ color: C.text, fontFamily: FONT.heading,
               letterSpacing: -0.35, ...text(19, 24) }}>
-            Patrol inspection
+            {t('patrol.title')}
           </Text>
           <Text numberOfLines={1}
             style={{ color: C.muted, ...text(10.5, 14) }}>
-            2-hourly · running machines only
+            {t('patrol.subtitle')}
           </Text>
         </View>
         <View accessible
           accessibilityLabel={activeShift
-            ? `Active shift ${activeShift}` : 'No active shift'}
+            ? t('patrol.activeShiftA11y', { shift: activeShift })
+            : t('patrol.noActiveShift')}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 5,
             borderRadius: 999, borderWidth: 1, paddingHorizontal: 10,
             paddingVertical: 5, maxWidth: 124, flexShrink: 0,
@@ -192,7 +215,8 @@ export default function Patrol() {
             style={{ color: activeShift ? C.amberDark : C.muted,
               fontFamily: FONT.semibold, fontWeight: '600',
               ...text(11.5, 15) }}>
-            {activeShift ?? (data ? 'No shift' : 'Shift…')}
+            {activeShift ?? (data ? t('patrol.noShift')
+              : t('patrol.shiftLoading'))}
           </Text>
         </View>
       </View>
@@ -207,9 +231,9 @@ export default function Patrol() {
           <>
             {/* Obsidian KPI hero — real due/missed/upcoming counts. */}
             <View accessible
-              accessibilityLabel={`Patrol: ${data.due_count} due now, `
-                + `${data.missed_count} missed, `
-                + `${data.upcoming_count} upcoming.`}
+              accessibilityLabel={t('patrol.summaryA11y', {
+                due: data.due_count, missed: data.missed_count,
+                upcoming: data.upcoming_count })}
               style={{ backgroundColor: isDaylight ? '#121412' : '#171A17',
                 borderWidth: 1,
                 borderColor: isDaylight ? '#121412' : '#262B26',
@@ -231,8 +255,8 @@ export default function Patrol() {
                     style={{ color: '#FFFFFF', fontFamily: FONT.heading,
                       fontWeight: '700', ...text(15.5, 20) }}>
                     {data.due_count > 0
-                      ? `${data.due_count} patrol${data.due_count === 1 ? '' : 's'} due now`
-                      : 'No patrol due right now'}
+                      ? t('patrol.dueNow', { count: data.due_count })
+                      : t('patrol.noDue')}
                   </Text>
                   <Text numberOfLines={1}
                     style={{ color: '#9CA39C', ...text(11.5, 15),
@@ -240,15 +264,16 @@ export default function Patrol() {
                     {config?.interval_minutes != null
                       && config.grace_minutes != null
                       && config.reminder_before_minutes != null
-                      ? `${config.interval_minutes} min interval · `
-                        + `${config.grace_minutes} min grace · remind `
-                        + `${config.reminder_before_minutes} min before`
-                      : 'Running machines in the active IST shift'}
+                      ? t('patrol.intervalLine', {
+                          interval: config.interval_minutes,
+                          grace: config.grace_minutes,
+                          remind: config.reminder_before_minutes })
+                      : t('patrol.runningShift')}
                   </Text>
                 </View>
                 {config?.is_demo ? (
                   <View accessible
-                    accessibilityLabel="Demo patrol policy, not an official plant SOP"
+                    accessibilityLabel={t('patrol.demoA11y')}
                     style={{ borderRadius: 6, borderWidth: 1,
                       borderColor: 'rgba(251,191,36,0.55)',
                       backgroundColor: 'rgba(251,191,36,0.12)',
@@ -294,7 +319,8 @@ export default function Patrol() {
               <Icon name="alertTriangle" size={15} color={C.amberDark} />
               <Text style={{ flex: 1, color: C.amberDark,
                 ...text(11.5, 16) }}>
-                {data.disclaimer}
+                {config?.is_demo ? t('patrol.disclaimerDemo')
+                  : data.disclaimer}
               </Text>
             </View>
           </>
@@ -312,16 +338,14 @@ export default function Patrol() {
             <Text style={{ color: C.text, fontFamily: FONT.heading,
               fontWeight: '700', marginTop: 14, textAlign: 'center',
               ...text(16, 21) }}>
-              No patrol slots
+              {t('patrol.emptyTitle')}
             </Text>
             <Text style={{ color: C.muted, marginTop: 5,
               textAlign: 'center', ...text(12.5, 18) }}>
-              Slots appear only for machines marked RUNNING inside the
-              active shift. Mark a machine running from the web patrol
-              board.
+              {t('patrol.emptyHint')}
             </Text>
             <Pressable accessibilityRole="button"
-              accessibilityLabel="Refresh slots" hitSlop={4}
+              accessibilityLabel={t('patrol.refreshSlots')} hitSlop={4}
               accessibilityState={{ disabled: refreshing, busy: refreshing }}
               disabled={refreshing} onPress={refresh}
               style={({ pressed }) => ({ flexDirection: 'row',
@@ -334,13 +358,13 @@ export default function Patrol() {
                 : <Icon name="sync" size={16} color="#121412" />}
               <Text style={{ color: '#121412', fontFamily: FONT.semibold,
                 fontWeight: '600', ...text(13, 17) }}>
-                {refreshing ? 'Refreshing…' : 'Refresh slots'}
+                {refreshing ? t('qms.refreshing') : t('patrol.refreshSlots')}
               </Text>
             </Pressable>
           </View>
         ) : null}
         {items.length > 0 ? (
-          <SectionTitle>{`Patrol windows (${items.length})`}</SectionTitle>
+          <SectionTitle>{t('patrol.windows', { count: items.length })}</SectionTitle>
         ) : null}
         {items.map((slot) => {
           const pill = statusPill(slot.status);
@@ -362,16 +386,17 @@ export default function Patrol() {
                     style={{ color: C.text, fontFamily: FONT.heading,
                       fontWeight: '700', ...text(15, 20),
                       fontVariant: ['tabular-nums'] }}>
-                    {slot.machine_code ?? 'Machine'} ·{' '}
+                    {slot.machine_code ?? t('qms.machine')} ·{' '}
                     {slot.window_label_ist} IST
                   </Text>
                   <Text numberOfLines={1}
                     style={{ color: C.muted, ...text(12.5, 17) }}>
-                    {slot.shift_name} · {countdownLabel(slot)}
+                    {slot.shift_name} · {countdownText(slot, t)}
                   </Text>
                   {slot.skip_reason ? (
                     <Text style={{ color: C.muted, ...text(12, 16) }}>
-                      Skip reason: {slot.skip_reason}
+                      {t('patrol.skipReason',
+                        { reason: slot.skip_reason })}
                     </Text>
                   ) : null}
                 </View>
@@ -381,17 +406,17 @@ export default function Patrol() {
                   <Text numberOfLines={1} maxFontSizeMultiplier={1.2}
                     style={{ color: pill.fg, fontFamily: FONT.semibold,
                       fontWeight: '600', ...text(11, 14) }}>
-                    {SLOT_LABELS[slot.status]}
+                    {t(SLOT_KEYS[slot.status])}
                   </Text>
                 </View>
               </View>
               {slot.status === 'DUE' && canRunPatrol(user) ? (
                 <View style={{ marginTop: 12, gap: 8 }}>
-                  <PrimaryButton size="small" title="Start patrol"
+                  <PrimaryButton size="small" title={t('patrol.start')}
                     icon="check" loading={busyId === slot.id}
                     onPress={() => start(slot)} />
                   {canSkipPatrol(user) ? (
-                    <GhostButton size="small" title="Skip window (QE/QM)"
+                    <GhostButton size="small" title={t('patrol.skipWindow')}
                       onPress={() => setSkipFor(slot)} />
                   ) : null}
                 </View>
@@ -400,7 +425,7 @@ export default function Patrol() {
                 <View style={{ marginTop: 12 }}>
                   <GhostButton size="small"
                     title={busyId === slot.id
-                      ? 'Opening patrol…' : 'Open patrol checklist'}
+                      ? t('patrol.opening') : t('patrol.openChecklist')}
                     onPress={() => open(slot)} />
                 </View>
               ) : null}
@@ -411,23 +436,25 @@ export default function Patrol() {
           <View style={{ backgroundColor: C.card, borderWidth: 1,
             borderColor: C.border, borderRadius: 16, padding: 14 }}>
             <SectionTitle>
-              Skip {skipFor.machine_code} {skipFor.window_label_ist} IST
+              {t('patrol.skipTitle', {
+                machine: skipFor.machine_code ?? '',
+                window: skipFor.window_label_ist })}
             </SectionTitle>
-            <Field label="Reason (required)" value={skipReason}
+            <Field label={t('patrol.reasonRequired')} value={skipReason}
               onChangeText={setSkipReason}
-              placeholder="Machine breakdown / no production run" />
-            <PrimaryButton size="small" title="Skip slot"
+              placeholder={t('patrol.reasonPlaceholder')} />
+            <PrimaryButton size="small" title={t('patrol.skipSlot')}
               disabled={!skipReason.trim()}
               loading={busyId === skipFor.id} onPress={skip} />
             <View style={{ marginTop: 8 }}>
-              <GhostButton size="small" title="Cancel"
+              <GhostButton size="small" title={t('common.cancel')}
                 onPress={() => setSkipFor(null)} />
             </View>
           </View>
         ) : null}
         {items.length > 0 ? (
           <Pressable accessibilityRole="button"
-            accessibilityLabel="Refresh patrol list"
+            accessibilityLabel={t('patrol.refreshListA11y')}
             accessibilityState={{ disabled: refreshing, busy: refreshing }}
             disabled={refreshing} onPress={refresh}
             style={({ pressed }) => ({ minHeight: 48, borderRadius: 12,
@@ -440,7 +467,7 @@ export default function Patrol() {
               : <Icon name="sync" size={16} color={C.muted} />}
             <Text style={{ color: C.muted, fontFamily: FONT.semibold,
               fontWeight: '600', ...text(13, 17) }}>
-              {refreshing ? 'Refreshing…' : 'Refresh'}
+              {refreshing ? t('qms.refreshing') : t('qms.refresh')}
             </Text>
           </Pressable>
         ) : null}

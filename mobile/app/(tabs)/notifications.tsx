@@ -20,6 +20,7 @@ import { useTabBarInset } from '../../src/lib/layout';
 import { stripDuplicateFpaPrefix } from '../../src/lib/format';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateTimeIST } from '../../src/lib/dates';
+import type { Translator } from '../../src/i18n';
 
 /** Semantic icon tile from the real title/body hints — never invents a status. */
 function notificationVisual(n: AppNotification): { icon: IconName; bg: string; color: string } {
@@ -38,12 +39,12 @@ const FOCUS_REFETCH_TTL_MS = 5000;
 /** Memoized so marking one read re-renders only that row. useTheme()
  * subscription is load-bearing: C.* is a mutated global palette, so
  * without it a theme switch would leave memoized rows in old colours. */
-const NotificationRow = React.memo(function NotificationRow({ item, onMarkRead }:
-  { item: AppNotification; onMarkRead: (id: string, alreadyRead: boolean) => void }) {
+const NotificationRow = React.memo(function NotificationRow({ item, onMarkRead, t }:
+  { item: AppNotification; onMarkRead: (id: string, alreadyRead: boolean) => void; t: Translator }) {
   useTheme();
   const visual = notificationVisual(item);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${item.is_read ? '' : 'Unread: '}${stripDuplicateFpaPrefix(item.title)}`} onPress={() => onMarkRead(item.id, item.is_read)}
+    <Pressable accessibilityRole="button" accessibilityLabel={item.is_read ? stripDuplicateFpaPrefix(item.title) : t('notif.unreadPrefix', { title: stripDuplicateFpaPrefix(item.title) })} onPress={() => onMarkRead(item.id, item.is_read)}
       style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.9 : 1 })}>
       <View style={{
         marginBottom: S.sm, borderRadius: 20, padding: S.md, minHeight: 48, flexDirection: 'row', gap: 10,
@@ -66,7 +67,7 @@ const NotificationRow = React.memo(function NotificationRow({ item, onMarkRead }
 
 export default function Notifications() {
   const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
-  const { isDaylight } = useTheme(); const { isReviewer, canInspect, user } = useApp(); const router = useRouter();
+  const { isDaylight } = useTheme(); const { isReviewer, canInspect, user, t } = useApp(); const router = useRouter();
   const queueView = canViewReviewQueue(user); const qiView = canViewIntelligence(user);
   const [items, setItems] = useState<AppNotification[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
@@ -126,30 +127,30 @@ export default function Notifications() {
     return (<>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm, marginBottom: S.md }}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text accessibilityRole="header" numberOfLines={1} style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4 }}>Notifications</Text>
+          <Text accessibilityRole="header" numberOfLines={1} style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4 }}>{t('tabs.notifications')}</Text>
           <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12.5, marginTop: 2, fontVariant: ['tabular-nums'] }}>
-            {loaded ? `${unreadCount} unread · updated` : `${unreadCount} unread`}
+            {loaded ? t('notif.unreadUpdated', { count: unreadCount }) : t('notif.unread', { count: unreadCount })}
           </Text>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}>
           {hasUnread ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Mark all read" onPress={markAll} hitSlop={4}
+            <Pressable accessibilityRole="button" accessibilityLabel={t('notif.markAllA11y')} onPress={markAll} hitSlop={4}
               style={({ pressed }) => ({ minHeight: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 999, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, paddingHorizontal: 14, opacity: pressed ? 0.8 : 1 })}>
-              <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: C.text, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600' }}>Mark all</Text>
+              <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: C.text, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600' }}>{t('notif.markAll')}</Text>
             </Pressable>) : null}
-          <Pressable accessibilityRole="button" accessibilityLabel="Refresh notifications" onPress={onRefresh} hitSlop={6}
+          <Pressable accessibilityRole="button" accessibilityLabel={t('notif.refreshA11y')} onPress={onRefresh} hitSlop={6}
             style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1 })}>
             <Icon name="sync" size={19} color={C.text} />
           </Pressable>
         </View>
       </View>
       <View style={{ flexDirection: 'row', backgroundColor: C.card2, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 3, marginBottom: S.md }}>
-        {segment('ALL', 'All', items.length)}
-        {segment('UNREAD', 'Unread', unreadCount)}
+        {segment('ALL', t('shared.all'), items.length)}
+        {segment('UNREAD', t('notif.unreadLabel'), unreadCount)}
       </View>
       {error ? <ErrorBox message={error} onRetry={onRefresh} /> : null}
     </>);
-  }, [filter, isDaylight, loaded, unreadCount, hasUnread, items.length, error, markAll, onRefresh]);
+  }, [filter, isDaylight, loaded, unreadCount, hasUnread, items.length, error, markAll, onRefresh, t]);
 
   const relatedQueues = useMemo(() => {
     const queueRow = (icon: IconName, tileBg: string, iconColor: string, title: string, subtitle: string, onPress: () => void, last: boolean) => (
@@ -167,18 +168,18 @@ export default function Notifications() {
     );
     return (
       <View style={{ marginTop: S.md }}>
-        <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.8, marginBottom: 8 }}>RELATED QUEUES</Text>
+        <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.8, marginBottom: 8 }}>{t('notif.relatedQueues')}</Text>
         <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 20, overflow: 'hidden' }}>
-          {qiView ? queueRow('alertTriangle', C.amberBg, C.amberDark, 'Repeat-defect alerts', 'Auto-raised NG checkpoint patterns', () => router.push('/alerts'), !queueView && !canInspect) : null}
+          {qiView ? queueRow('alertTriangle', C.amberBg, C.amberDark, t('alerts.title'), t('notif.repeatAlertsSub'), () => router.push('/alerts'), !queueView && !canInspect) : null}
           {queueView
-            ? queueRow('review', C.surfaceMuted, C.muted, 'Review queue', 'Rejected & under-review items', () => router.push('/(tabs)/pending'), true)
+            ? queueRow('review', C.surfaceMuted, C.muted, t('shared.reviewQueue'), t('notif.reviewQueueSub'), () => router.push('/(tabs)/pending'), true)
             : canInspect
-              ? queueRow('sync', C.surfaceMuted, C.muted, 'Offline drafts & sync', 'Drafts waiting on this device', () => router.push('/offline-drafts'), true)
+              ? queueRow('sync', C.surfaceMuted, C.muted, t('shared.offlineDraftsSync'), t('notif.offlineDraftsSub'), () => router.push('/offline-drafts'), true)
               : null}
         </View>
       </View>
     );
-  }, [qiView, queueView, canInspect, router, isDaylight]);
+  }, [qiView, queueView, canInspect, router, isDaylight, t]);
 
   const emptyCard = useMemo(() => (
     <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 22, padding: 22, alignItems: 'center' }}>
@@ -188,30 +189,30 @@ export default function Notifications() {
         </View>
       </View>
       <Text accessibilityRole="header" style={{ color: C.text, fontSize: 17, fontFamily: FONT.heading, fontWeight: '700', marginTop: 14, textAlign: 'center' }}>
-        {filter === 'ALL' ? "You're all caught up" : 'No unread notifications'}
+        {filter === 'ALL' ? t('notif.caughtUp') : t('notif.noUnread')}
       </Text>
       <Text style={{ color: C.muted, fontSize: 13, lineHeight: 19, marginTop: 6, textAlign: 'center' }}>
-        Approvals, rejections and review requests will appear right here.
+        {t('notif.emptyHint')}
       </Text>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 14 }}>
-        {([['Approved', C.ok], ['Rejected', C.ng], ['Review', C.amber]] as const).map(([label, dot]) => (
-          <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+        {([['status.APPROVED', C.ok], ['status.REJECTED', C.ng], ['shared.review', C.amber]] as const).map(([labelKey, dot]) => (
+          <View key={labelKey} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: dot }} />
-            <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>{label}</Text>
+            <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>{t(labelKey)}</Text>
           </View>
         ))}
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Check for updates" onPress={onRefresh} hitSlop={4}
+      <Pressable accessibilityRole="button" accessibilityLabel={t('notif.checkUpdates')} onPress={onRefresh} hitSlop={4}
         style={({ pressed }) => ({ minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 999, borderWidth: 1, borderColor: C.border, backgroundColor: C.bg, paddingHorizontal: 16, marginTop: 16, opacity: pressed ? 0.85 : 1 })}>
         <Icon name="sync" size={16} color={C.text} />
-        <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: C.text, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600' }}>Check for updates</Text>
+        <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: C.text, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600' }}>{t('notif.checkUpdates')}</Text>
       </Pressable>
     </View>
-  ), [filter, isDaylight, onRefresh]);
+  ), [filter, isDaylight, onRefresh, t]);
 
   const renderItem = useCallback(({ item }: { item: AppNotification }) => (
-    <NotificationRow item={item} onMarkRead={markRead} />
-  ), [markRead]);
+    <NotificationRow item={item} onMarkRead={markRead} t={t} />
+  ), [markRead, t]);
   const contentContainerStyle = useMemo(() => ({
     padding: S.md, paddingTop: insets.top + 8, paddingBottom: tabBarInset, width: '100%' as const, maxWidth: 760, alignSelf: 'center' as const,
   }), [insets.top, tabBarInset]);

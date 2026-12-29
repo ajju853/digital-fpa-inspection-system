@@ -16,26 +16,27 @@ import { createIdempotencyKey, ensureClientIds } from '../src/lib/offlineSync';
 import { fetchAllPages } from '../src/lib/pagination';
 import { cleanMachineDisplayName } from '../src/lib/machines';
 import { cleanPartDisplayName, formatRevisionLabel } from '../src/lib/parts';
-import { keyboardBehavior } from '../src/lib/layout';
+import { WEB_NO_OUTLINE, keyboardBehavior } from '../src/lib/layout';
 import { useTheme } from '../src/lib/themeContext';
 import { ReleaseGate, fetchReleaseGate } from '../src/lib/fpaTriggers';
 import { fetchBatchByLotCode, parseLotCode } from '../src/lib/sqm';
 import { ReleaseGateBadge } from '../src/components/release-gate-badge';
+import type { Translator } from '../src/i18n';
 
 const keyExtractor = (p: Part) => p.id;
 
 /** Memoised row: typing in search or batch/lot re-renders only rows
  * whose selection/first/last state actually changed, not all ~100. */
-const PartRow = memo(function PartRow({ item, first, last, selected, clean, selectedRevisionId, isDaylight, onPickPart, onPickRevision }: {
+const PartRow = memo(function PartRow({ item, first, last, selected, clean, selectedRevisionId, isDaylight, onPickPart, onPickRevision, t }: {
   item: Part; first: boolean; last: boolean; selected: boolean;
   clean: { name: string; isUnapproved: boolean };
   selectedRevisionId?: string; isDaylight: boolean;
   onPickPart: (p: Part) => void;
-  onPickRevision: (p: Part, r: PartRevision) => void;
+  onPickRevision: (p: Part, r: PartRevision) => void; t: Translator;
 }) {
   const revisions = item.revisions ?? [];
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Select part ${item.part_number}, ${clean.name}`} accessibilityState={{ selected }} onPress={() => onPickPart(item)}
+    <Pressable accessibilityRole="button" accessibilityLabel={t('partInfo.selectPartA11y', { number: item.part_number, name: clean.name })} accessibilityState={{ selected }} onPress={() => onPickPart(item)}
       style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
       <View style={{
         backgroundColor: selected ? C.primaryTint : C.card,
@@ -57,7 +58,7 @@ const PartRow = memo(function PartRow({ item, first, last, selected, clean, sele
               <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 13.5, fontVariant: ['tabular-nums'], flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{item.part_number}</Text>
               {clean.isUnapproved ? (
                 <View style={{ height: 18, paddingHorizontal: 6, borderRadius: R.pill, backgroundColor: C.amberBg, borderWidth: 1, borderColor: C.amber, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <Text maxFontSizeMultiplier={1.2} style={{ color: C.amberDark, fontSize: 9, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>Unapproved</Text>
+                  <Text maxFontSizeMultiplier={1.2} style={{ color: C.amberDark, fontSize: 9, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>{t('partInfo.unapproved')}</Text>
                 </View>) : null}
             </View>
             <Text style={{ color: C.muted, fontSize: 11.5, marginTop: 1, lineHeight: 15 }} numberOfLines={1} ellipsizeMode="tail">{clean.name}</Text>
@@ -67,14 +68,14 @@ const PartRow = memo(function PartRow({ item, first, last, selected, clean, sele
                   const revSelected = selectedRevisionId === r.id;
                   return (
                     <Pressable key={r.id} accessibilityRole="button" hitSlop={8}
-                      accessibilityLabel={`Select revision ${formatRevisionLabel(r.revision_code)}${r.is_current ? ', current' : ''} for part ${item.part_number}`}
+                      accessibilityLabel={t('partInfo.selectRevisionA11y', { revision: formatRevisionLabel(r.revision_code), current: r.is_current ? t('partInfo.currentSuffix') : '', number: item.part_number })}
                       accessibilityState={{ selected: revSelected }}
                       onPress={() => onPickRevision(item, r)}
                       style={{ height: 26, justifyContent: 'center', paddingHorizontal: 10, borderRadius: R.pill, borderWidth: 1,
                         backgroundColor: revSelected ? C.obsidian : C.surfaceMuted,
                         borderColor: revSelected ? C.obsidian : C.border }}>
                       <Text style={{ color: revSelected ? C.lime : C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 11, includeFontPadding: false }} numberOfLines={1}>
-                        {formatRevisionLabel(r.revision_code)}{r.is_current ? ' · current' : ''}
+                        {formatRevisionLabel(r.revision_code)}{r.is_current ? t('partInfo.currentDot') : ''}
                       </Text>
                     </Pressable>);
                 })}
@@ -85,7 +86,7 @@ const PartRow = memo(function PartRow({ item, first, last, selected, clean, sele
             const revSelected = selectedRevisionId === r.id;
             return (
               <Pressable accessibilityRole="button" hitSlop={8}
-                accessibilityLabel={`Select revision ${formatRevisionLabel(r.revision_code)}${r.is_current ? ', current' : ''} for part ${item.part_number}`}
+                accessibilityLabel={t('partInfo.selectRevisionA11y', { revision: formatRevisionLabel(r.revision_code), current: r.is_current ? t('partInfo.currentSuffix') : '', number: item.part_number })}
                 accessibilityState={{ selected: revSelected }}
                 onPress={() => onPickRevision(item, r)}
                 style={{ height: 26, justifyContent: 'center', paddingHorizontal: 10, borderRadius: R.pill, borderWidth: 1, flexShrink: 0,
@@ -102,12 +103,13 @@ const PartRow = memo(function PartRow({ item, first, last, selected, clean, sele
 });
 
 export default function PartInfo() {
-  const { draft, setDraft } = useApp(); const router = useRouter(); const { isDaylight } = useTheme();
+  const { draft, setDraft, t } = useApp(); const router = useRouter(); const { isDaylight } = useTheme();
   const [parts, setParts] = useState<Part[]>([]); const [loading, setLoading] = useState(true);
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [lotError, setLotError] = useState('');
   const [q, setQ] = useState('');
   const [gate, setGate] = useState<ReleaseGate | null>(null);
   const [lotCode, setLotCode] = useState('');
+  const [focusedField, setFocusedField] = useState<'batch' | 'material' | null>(null);
   const loadParts = () => {
     setLoading(true); setError('');
     // Server returns inactive parts too — never offer them for a new FPA.
@@ -120,10 +122,10 @@ export default function PartInfo() {
       const active = all.filter((x: Part) => x.is_active !== false);
       setParts(active);
       try { await setJSON(KEYS.partsCache, active); }
-      catch (e: any) { setError(`Parts could not be cached for offline use: ${e?.message ?? e}`); }
+      catch (e: any) { setError(t('partInfo.cacheError', { message: String(e?.message ?? e) })); }
     }).catch(async (e) => {
       const cached = await getJSON<Part[]>(KEYS.partsCache, []);
-      if (cached.length) { setParts(cached); setError('Offline — showing cached parts. The inspection will be created on the server when you sync; it is NOT approved offline.'); }
+      if (cached.length) { setParts(cached); setError(t('partInfo.offlineCached')); }
       else setError(safeErrorMessage(e));
     }).finally(() => setLoading(false));
   };
@@ -179,16 +181,19 @@ export default function PartInfo() {
       selected={selectedPartId === item.id}
       clean={searchIndex.get(item.id)?.clean ?? cleanPartDisplayName(item.name)}
       selectedRevisionId={selectedRevisionId} isDaylight={isDaylight}
-      onPickPart={pickPart} onPickRevision={pickRevision} />
-  ), [filteredLength, selectedPartId, searchIndex, selectedRevisionId, isDaylight, pickPart, pickRevision]);
-  if (!draft?.machine) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="machine" title="No machine selected" hint="Scan a machine QR or pick a machine first." actionTitle="Scan machine QR" onAction={() => router.replace('/(tabs)/scan')} /></Screen>;
+      onPickPart={pickPart} onPickRevision={pickRevision} t={t} />
+  ), [filteredLength, selectedPartId, searchIndex, selectedRevisionId, isDaylight, pickPart, pickRevision, t]);
+  if (!draft?.machine) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="machine" title={t('partInfo.noMachineTitle')} hint={t('partInfo.noMachineHint')} actionTitle={t('flow.scanMachineQr')} onAction={() => router.replace('/(tabs)/scan')} /></Screen>;
   const cleanMachine = cleanMachineDisplayName(draft.machine.name);
   const areaName = draft.machine.area?.name || draft.machine.area_name;
   const heroSubtitle = [draft.machine.code ? cleanMachine.name : null, areaName].filter(Boolean).join(' · ');
   const proceed = async () => {
-    if (!draft.part || !draft.revision) return showAlert('Select a part', 'Choose the part being produced.');
+    if (!draft.part || !draft.revision) return showAlert(t('partInfo.selectPartAlert'), t('partInfo.choosePartHint'));
     const lot = validateBatchLot(draft.batchLot);
-    if (!lot.ok) return setLotError(lot.error!);
+    if (!lot.ok) return setLotError(lot.error === 'Batch / lot is required.'
+      ? t('flow.validation.batchLotRequired')
+      : lot.error === 'Batch / lot has invalid characters.'
+        ? t('flow.validation.batchLotInvalidChars') : lot.error!);
     setLotError(''); setBusy(true);
     // SQM-2: optional active material lot link. The lot must be IQC
     // ACCEPTED/RELEASED for this part — server 409s unapproved or
@@ -199,25 +204,25 @@ export default function PartInfo() {
       const parsed = parseLotCode(lotCode);
       if (!parsed) {
         setBusy(false);
-        return setLotError('Material lot must be a MAT-YYYY-XXXX lot code.');
+        return setLotError(t('partInfo.materialLotFormat'));
       }
       try {
         const batch = await fetchBatchByLotCode(parsed);
         if (!batch) {
           setBusy(false);
-          return setLotError(`Lot ${parsed} not found.`);
+          return setLotError(t('partInfo.lotNotFound', { lot: parsed }));
         }
         if (batch.part_id !== draft.part.id) {
           setBusy(false);
-          return setLotError(`Lot ${parsed} belongs to a different part.`);
+          return setLotError(t('partInfo.lotDifferentPart', { lot: parsed }));
         }
         if (batch.expired) {
           setBusy(false);
-          return setLotError(`Lot ${parsed} is expired — production blocked.`);
+          return setLotError(t('partInfo.lotExpired', { lot: parsed }));
         }
         if (!['ACCEPTED', 'RELEASED'].includes(batch.iqc_status)) {
           setBusy(false);
-          return setLotError(`Lot ${parsed} is ${batch.iqc_status} — only IQC ACCEPTED lots can go to production.`);
+          return setLotError(t('partInfo.lotIqcStatus', { lot: parsed, status: batch.iqc_status }));
         }
         materialBatchId = batch.id;
         internalLotCode = batch.internal_lot_code;
@@ -243,9 +248,6 @@ export default function PartInfo() {
     // lot can change here, via PATCH. A part change is refused
     // loudly instead of being silently ignored.
     if (prepared.serverId) {
-      // No lot code re-entered: keep any existing material-lot link
-      // (prepared above nulls it) and omit material_batch_id from
-      // the PATCH so the server link is untouched, matching sync.
       if (!lotCode.trim()) {
         prepared.materialBatchId = draft.materialBatchId ?? null;
         prepared.internalLotCode = draft.internalLotCode ?? null;
@@ -256,10 +258,8 @@ export default function PartInfo() {
           `/inspections/${prepared.serverId}`);
         if (server.part_revision_id
           && server.part_revision_id !== prepared.revision!.id) {
-          showAlert('Part cannot be changed',
-            'This inspection already exists on the server for a '
-            + 'different part/revision. Re-select the original part, '
-            + 'or discard this draft and start a new inspection.');
+          showAlert(t('partInfo.partLockedTitle'),
+            t('partInfo.partLockedBody'));
           setBusy(false);
           return;
         }
@@ -281,13 +281,11 @@ export default function PartInfo() {
           params: { step: '1' } });
       } catch (e: any) {
         if (isNetworkError(e)) {
-          showAlert('Offline — draft saved on this device',
-            'Batch/lot is saved locally and will sync to the '
-            + 'existing server inspection when connection returns. '
-            + 'It is NOT approved offline.',
-            [{ text: 'Continue offline', onPress: () => router.push({ pathname: '/barcode/[step]', params: { step: '1' } }) },
-             { text: 'Stay here', style: 'cancel' }]);
-        } else showAlert('Could not update inspection',
+          showAlert(t('partInfo.offlineDraftTitle'),
+            t('partInfo.offlineExistingBody'),
+            [{ text: t('partInfo.continueOffline'), onPress: () => router.push({ pathname: '/barcode/[step]', params: { step: '1' } }) },
+             { text: t('partInfo.stayHere'), style: 'cancel' }]);
+        } else showAlert(t('partInfo.updateFailed'),
           safeErrorMessage(e));
       } finally { setBusy(false); }
       return;
@@ -305,11 +303,11 @@ export default function PartInfo() {
         // Offline-created inspection: keep working locally (barcodes,
         // photos, grade). Sync creates it on the server, pushes every
         // local change, then submits — never approved offline.
-        showAlert('Offline — draft saved on this device',
-          'Continue capturing barcodes and photos. When connection returns, Sync creates this inspection on the server and uploads everything. It is NOT approved offline.',
-          [{ text: 'Continue offline', onPress: () => router.push({ pathname: '/barcode/[step]', params: { step: '1' } }) },
-           { text: 'Stay here', style: 'cancel' }]);
-      } else showAlert('Could not create inspection', safeErrorMessage(e));
+        showAlert(t('partInfo.offlineDraftTitle'),
+          t('partInfo.offlineDraftBody'),
+          [{ text: t('partInfo.continueOffline'), onPress: () => router.push({ pathname: '/barcode/[step]', params: { step: '1' } }) },
+           { text: t('partInfo.stayHere'), style: 'cancel' }]);
+      } else showAlert(t('partInfo.createFailed'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
   return (
@@ -322,7 +320,7 @@ export default function PartInfo() {
             Headline is the machine code alone (no orphan "01" wrap). */}
         <View style={{ marginBottom: S.sm, backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 12, paddingHorizontal: S.md, flexDirection: 'row', alignItems: 'center', gap: S.md }}>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2 }}>SELECTED MACHINE</Text>
+            <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2 }}>{t('partInfo.selectedMachine')}</Text>
             <Text style={{ color: C.onPrimary, fontSize: 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.3, marginTop: 2, lineHeight: 24, fontVariant: ['tabular-nums'] }} numberOfLines={1} ellipsizeMode="tail">{draft.machine.code || cleanMachine.name}</Text>
             {heroSubtitle ? <Text style={{ color: C.onPrimary, opacity: 0.72, marginTop: 1, lineHeight: 17, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }} numberOfLines={1} ellipsizeMode="tail">{heroSubtitle}</Text> : null}
           </View>
@@ -338,17 +336,17 @@ export default function PartInfo() {
         <RepeatDefectWarningPanel machineId={draft.machine.id} machineCode={draft.machine.code}
           partId={draft.part?.id ?? null} partRevisionId={draft.revision?.id ?? null} />
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, marginBottom: S.sm }}>
-          <SectionTitle>Select part</SectionTitle>
-          <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], flexShrink: 0 }} numberOfLines={1}>{`${filtered.length} active parts`}</Text>
+          <SectionTitle>{t('partInfo.selectPart')}</SectionTitle>
+          <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], flexShrink: 0 }} numberOfLines={1}>{t('partInfo.activeParts', { count: filtered.length })}</Text>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 12, paddingHorizontal: 12, minHeight: 44, marginBottom: S.sm }}>
           <Icon name="search" size={18} color={C.muted} />
-          <TextInput accessibilityLabel="Search parts by part number or name" value={q} onChangeText={setQ}
-            placeholder="Search part number or name…" placeholderTextColor={C.faint}
+          <TextInput accessibilityLabel={t('partInfo.searchA11y')} value={q} onChangeText={setQ}
+            placeholder={t('partInfo.searchPlaceholder')} placeholderTextColor={C.faint}
             autoCapitalize="none" autoCorrect={false} returnKeyType="search"
-            style={{ flex: 1, color: C.text, fontSize: 14.5, minHeight: 44, paddingVertical: 0 }} />
+            style={[{ flex: 1, color: C.text, fontSize: 14.5, minHeight: 44, paddingVertical: 0 }, WEB_NO_OUTLINE]} />
           {q ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQ('')} hitSlop={6}
+            <Pressable accessibilityRole="button" accessibilityLabel={t('flow.clearSearch')} onPress={() => setQ('')} hitSlop={6}
               style={({ pressed }) => ({ minHeight: 44, minWidth: 36, alignItems: 'center', justifyContent: 'center', marginRight: -6, opacity: pressed ? 0.8 : 1 })}>
               <Icon name="x" size={17} color={C.muted} />
             </Pressable>) : null}
@@ -356,29 +354,33 @@ export default function PartInfo() {
         {error ? <ErrorBox message={error} onRetry={loadParts} /> : null}
       </>}
       ListEmptyComponent={loading ? <><Skeleton height={58} /><Skeleton height={58} /></> : error && !parts.length ? null
-        : q.trim() ? <EmptyState icon="search" title="No parts match" hint={`Nothing matches “${q.trim()}”. Try another part number or name.`} />
-        : <EmptyState icon="part" title="No parts available" hint="Parts are managed by QE/QM on the web portal." />}
+        : q.trim() ? <EmptyState icon="search" title={t('partInfo.noPartsMatch')} hint={t('partInfo.noPartsMatchHint', { query: q.trim() })} />
+        : <EmptyState icon="part" title={t('partInfo.noPartsAvailable')} hint={t('partInfo.noPartsHint')} />}
       renderItem={renderItem} />
     {/* Batch/lot + CTA pinned: never buried below 100 part rows. */}
     <StickyFooter>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginBottom: 8 }}>
         <Text style={{ color: draft.part ? C.text : C.muted, fontSize: 13.5, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'], flex: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="tail">
-          {draft.part ? draft.part.part_number : 'Select a part above'}
+          {draft.part ? draft.part.part_number : t('partInfo.selectPartAbove')}
         </Text>
         {draft.revision ? <View style={{ backgroundColor: C.obsidian, borderRadius: R.pill, paddingHorizontal: 10, height: 26, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <Text maxFontSizeMultiplier={1.3} style={{ color: C.lime, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>{formatRevisionLabel(draft.revision.revision_code)}</Text>
         </View> : null}
       </View>
-      <TextInput accessibilityLabel="Batch / lot number" value={draft.batchLot}
-        onChangeText={(t: string) => setDraft({ ...draft, batchLot: t })}
-        placeholder="Batch / lot (e.g. LOT-2026-001)" placeholderTextColor={C.faint} autoCapitalize="characters" autoCorrect={false}
-        style={{ backgroundColor: C.inputBg, borderWidth: 1, borderColor: lotError ? C.ng : C.border, borderRadius: 12, color: C.text, fontSize: 15, fontVariant: ['tabular-nums'], paddingHorizontal: 14, minHeight: 44, marginBottom: 8 }} />
-      <TextInput accessibilityLabel="Material lot code (optional)" value={lotCode}
+      <Text maxFontSizeMultiplier={1.3} style={{ color: C.muted, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 1, marginBottom: 4 }}>{t('partInfo.batchLotLabel')}</Text>
+      <TextInput accessibilityLabel={t('partInfo.batchLotA11y')} value={draft.batchLot}
+        onChangeText={(v: string) => setDraft({ ...draft, batchLot: v })}
+        onFocus={() => setFocusedField('batch')} onBlur={() => setFocusedField(null)}
+        placeholder={t('partInfo.batchLotPlaceholder')} placeholderTextColor={C.faint} autoCapitalize="characters" autoCorrect={false}
+        style={[{ backgroundColor: C.inputBg, borderWidth: focusedField === 'batch' && !lotError ? 1.5 : 1, borderColor: lotError ? C.ng : focusedField === 'batch' ? C.text : C.border, borderRadius: 12, color: C.text, fontSize: 15, paddingHorizontal: 14, minHeight: 44, marginBottom: 6 }, WEB_NO_OUTLINE]} />
+      <Text maxFontSizeMultiplier={1.3} style={{ color: C.muted, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 1, marginBottom: 4 }}>{t('partInfo.materialLotLabel')}</Text>
+      <TextInput accessibilityLabel={t('partInfo.materialLotA11y')} value={lotCode}
         onChangeText={setLotCode}
-        placeholder="Material lot MAT-YYYY-XXXX (optional, IQC accepted)" placeholderTextColor={C.faint} autoCapitalize="characters" autoCorrect={false}
-        style={{ backgroundColor: C.inputBg, borderWidth: 1, borderColor: C.border, borderRadius: 12, color: C.text, fontSize: 15, fontVariant: ['tabular-nums'], paddingHorizontal: 14, minHeight: 44, marginBottom: 8 }} />
+        onFocus={() => setFocusedField('material')} onBlur={() => setFocusedField(null)}
+        placeholder={t('partInfo.materialLotPlaceholder')} placeholderTextColor={C.faint} autoCapitalize="characters" autoCorrect={false}
+        style={[{ backgroundColor: C.inputBg, borderWidth: focusedField === 'material' ? 1.5 : 1, borderColor: focusedField === 'material' ? C.text : C.border, borderRadius: 12, color: C.text, fontSize: 15, paddingHorizontal: 14, minHeight: 44, marginBottom: 6 }, WEB_NO_OUTLINE]} />
       {lotError ? <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, marginBottom: 8 }}>{lotError}</Text> : null}
-      <PrimaryButton title="Continue to barcode scan" icon="barcode" onPress={proceed} loading={busy} disabled={!draft.part || !draft.revision} />
+      <PrimaryButton title={t('partInfo.continueBarcode')} icon="barcode" onPress={proceed} loading={busy} disabled={!draft.part || !draft.revision} />
     </StickyFooter>
     </KeyboardAvoidingView></Screen>
   );

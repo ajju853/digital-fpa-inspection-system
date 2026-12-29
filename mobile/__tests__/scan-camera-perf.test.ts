@@ -12,7 +12,7 @@ describe('scan/camera perf — camera released on blur, stable props', () => {
     expect(scanner).toContain('useFocusEffect');
     expect(scanner).toContain('setFocused(false); setTorch(false);');
     expect(scanner).toContain('perm?.granted && focused && active');
-    expect(scanner).toContain('Camera paused'); // same-height placeholder, no layout shift
+    expect(scanner).toContain("t('scanner.cameraPaused')"); // 'Camera paused' // same-height placeholder, no layout shift
   });
 
   it('scanner CameraView props are module-stable; component memoised', () => {

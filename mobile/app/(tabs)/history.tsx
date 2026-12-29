@@ -13,24 +13,25 @@ import { api } from '../../src/lib/api';
 import { useApp } from '../../src/lib/store';
 import { Inspection } from '../../src/lib/types';
 import { Card, EmptyState, ErrorBox, GhostButton, IconTile, Screen, Skeleton, StatusPill } from '../../src/components/ui';
-import { offlineDisplayStatus } from '../../src/lib/outbox';
+import { statusLabelI18n } from '../../src/i18n';
+import type { TranslationKey, Translator } from '../../src/i18n';
 import { formatDateTimeIST } from '../../src/lib/dates';
 import { dateGroupLabel } from '../../src/lib/format';
 import { Icon, areaIcon } from '../../src/components/icons';
 import { useTheme } from '../../src/lib/themeContext';
 import { C, FONT, S } from '../../src/theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useTabBarInset } from '../../src/lib/layout';
+import { WEB_NO_OUTLINE, useTabBarInset } from '../../src/lib/layout';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateIST } from '../../src/lib/dates';
 import { compactDraftLabel, draftLabel } from '../../src/lib/draftLabel';
 
-const FILTERS: { value: string; label: string }[] = [
-  { value: 'ALL', label: 'All' },
-  { value: 'DRAFT', label: 'Draft' },
-  { value: 'APPROVED', label: 'Approved' },
-  { value: 'REJECTED', label: 'Rejected' },
-  { value: 'UNDER_REVIEW,SUBMITTED,PENDING', label: 'Review' },
+const FILTERS: { value: string; labelKey: TranslationKey }[] = [
+  { value: 'ALL', labelKey: 'shared.all' },
+  { value: 'DRAFT', labelKey: 'status.DRAFT' },
+  { value: 'APPROVED', labelKey: 'status.APPROVED' },
+  { value: 'REJECTED', labelKey: 'status.REJECTED' },
+  { value: 'UNDER_REVIEW,SUBMITTED,PENDING', labelKey: 'shared.review' },
 ];
 
 /** Display-only cleanup: strip raw plant placeholder noise from labels
@@ -38,14 +39,14 @@ const FILTERS: { value: string; label: string }[] = [
 const cleanLabel = (v?: string | null) =>
   (v ?? '').replace(/\s*\[[^\]]*TO CONFIRM[^\]]*\]/gi, '').replace(/\s{2,}/g, ' ').trim();
 /** Zone subtitle from real area/machine fields only. */
-const zoneLabel = (item: Inspection) => {
+const zoneLabel = (item: Inspection, t: Translator) => {
   const area = cleanLabel(item.area_name);
   if (area) return area;
   const code = (item.machine?.code ?? '').toUpperCase();
-  if (code.startsWith('FWL')) return 'Firewall Inspection';
-  if (code.startsWith('ASM')) return 'Assembly Online';
-  if (code.startsWith('MLD')) return 'Moulding';
-  return cleanLabel(item.machine?.name || item.machine_name) || 'Inspection';
+  if (code.startsWith('FWL')) return t('history.zoneFirewall');
+  if (code.startsWith('ASM')) return t('history.zoneAssembly');
+  if (code.startsWith('MLD')) return t('history.zoneMoulding');
+  return cleanLabel(item.machine?.name || item.machine_name) || t('history.zoneInspection');
 };
 const dotColor = (value: string) =>
   value === 'DRAFT' ? C.slate : value === 'APPROVED' ? C.ok : value === 'REJECTED' ? C.ng : C.amber;
@@ -69,14 +70,14 @@ const HistoryHeaderRow = React.memo(function HistoryHeaderRow({ label }: { label
   return <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.1, textTransform: 'uppercase', marginTop: S.md, marginBottom: S.sm }}>{label}</Text>;
 });
 
-const HistoryRow = React.memo(function HistoryRow({ item, onOpen }: { item: Inspection; onOpen: (id: string) => void }) {
+const HistoryRow = React.memo(function HistoryRow({ item, onOpen, t, lang }: { item: Inspection; onOpen: (id: string) => void; t: Translator; lang: 'en' | 'hi' | 'mr' }) {
   useTheme();
   const machineCode = item.machine?.code || cleanLabel(item.machine?.name || item.machine_name);
   const partNumber = item.part?.part_number;
   const title = item.inspection_number || [machineCode, partNumber].filter(Boolean).join(' · ') || compactDraftLabel(item as any);
-  const counts = [item.checkpoints?.length ? `${item.checkpoints.length} checkpoints` : '', item.photos?.length ? `${item.photos.length} photos` : ''].filter(Boolean).join(' · ');
+  const counts = [item.checkpoints?.length ? t('history.checkpointsCount', { count: item.checkpoints.length }) : '', item.photos?.length ? t('history.photosCount', { count: item.photos.length }) : ''].filter(Boolean).join(' · ');
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Open inspection ${title}, status ${item.status}`}
+    <Pressable accessibilityRole="button" accessibilityLabel={t('home.openInspectionA11y', { title, status: statusLabelI18n(lang, item.status) })}
       onPress={() => onOpen(item.id)}
       style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.92 : 1 })}>
       <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 18, marginBottom: 9, padding: 12 }}>
@@ -89,12 +90,12 @@ const HistoryRow = React.memo(function HistoryRow({ item, onOpen }: { item: Insp
               <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: C.text, fontFamily: FONT.monoSemibold, fontWeight: '600', fontSize: 14.5, fontVariant: ['tabular-nums'], flex: 1, lineHeight: 20, includeFontPadding: false }}>{title}</Text>
               <View style={{ flexShrink: 0 }}><StatusPill status={item.status} /></View>
             </View>
-            <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: C.muted, fontFamily: FONT.medium, fontWeight: '500', fontSize: 12.5, marginTop: 2, lineHeight: 17, includeFontPadding: false }}>{zoneLabel(item)}{item.batch_lot ? ` · Lot ${item.batch_lot.replace(/^LOT-/i, '')}` : ' · No lot yet'}</Text>
+            <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: C.muted, fontFamily: FONT.medium, fontWeight: '500', fontSize: 12.5, marginTop: 2, lineHeight: 17, includeFontPadding: false }}>{zoneLabel(item, t)}{item.batch_lot ? ` · ${t('history.lot', { lot: item.batch_lot.replace(/^LOT-/i, '') })}` : ` · ${t('history.noLot')}`}</Text>
           </View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, borderTopWidth: 1, borderTopColor: C.border, marginTop: 10, paddingTop: 9 }}>
           <Text numberOfLines={1} style={{ color: C.muted, fontFamily: FONT.medium, fontWeight: '500', fontSize: 12, flex: 1, includeFontPadding: false }}>{item.created_at ? formatDateIST(item.created_at) : ''}{counts ? ` · ${counts}` : ''}</Text>
-          <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 12.5, flexShrink: 0, includeFontPadding: false }}>{item.status === 'DRAFT' ? 'Resume ›' : 'View ›'}</Text>
+          <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 12.5, flexShrink: 0, includeFontPadding: false }}>{item.status === 'DRAFT' ? t('history.resume') : t('history.view')}</Text>
         </View>
       </View>
     </Pressable>);
@@ -102,13 +103,13 @@ const HistoryRow = React.memo(function HistoryRow({ item, onOpen }: { item: Insp
 
 /** Memoized chip: count is only passed to the selected chip so a
  * changing result count re-renders one chip, not all five. */
-const FilterChip = React.memo(function FilterChip({ value, label, selected, count, onSelect }:
-  { value: string; label: string; selected: boolean; count: number; onSelect: (value: string) => void }) {
+const FilterChip = React.memo(function FilterChip({ value, label, selected, count, onSelect, t }:
+  { value: string; label: string; selected: boolean; count: number; onSelect: (value: string) => void; t: Translator }) {
   const { isDaylight } = useTheme();
   const activeBg = isDaylight ? '#121412' : '#FFFFFF';
   const activeText = isDaylight ? '#FFFFFF' : '#121412';
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Filter ${label}`} accessibilityState={{ selected }} onPress={() => onSelect(value)}
+    <Pressable accessibilityRole="button" accessibilityLabel={t('shared.filter', { label })} accessibilityState={{ selected }} onPress={() => onSelect(value)}
       hitSlop={{ top: 6, bottom: 6 }}
       style={({ pressed }) => ({ height: 36, paddingHorizontal: 14, flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 999, borderWidth: 1, borderColor: selected ? activeBg : C.border, backgroundColor: selected ? activeBg : C.card, opacity: pressed ? 0.85 : 1 })}>
       {!selected && value !== 'ALL' ? <View style={{ width: 6.5, height: 6.5, borderRadius: 4, backgroundColor: dotColor(value) }} /> : null}
@@ -122,7 +123,7 @@ const FilterChip = React.memo(function FilterChip({ value, label, selected, coun
 });
 
 export default function History() {
-  const router = useRouter(); const { canInspect, drafts, outbox, setDraft } = useApp(); const { isDaylight } = useTheme(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
+  const router = useRouter(); const { canInspect, drafts, outbox, setDraft, t, lang } = useApp(); const { isDaylight } = useTheme(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset();
   const [items, setItems] = useState<Inspection[]>([]); const [filter, setFilter] = useState('ALL');
   const [cursor, setCursor] = useState<string | null>(null); const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [query, setQuery] = useState('');
@@ -207,20 +208,22 @@ export default function History() {
     for (const item of visibleItems) {
       let label = '';
       if (item.created_at) {
-        label = labelCache.get(item.created_at) ?? dateGroupLabel(item.created_at);
-        labelCache.set(item.created_at, label);
+        const raw = labelCache.get(item.created_at) ?? dateGroupLabel(item.created_at);
+        labelCache.set(item.created_at, raw);
+        label = raw === 'Today' ? t('shared.today') : raw === 'Yesterday' ? t('shared.yesterday')
+          : raw === 'Unknown date' ? t('shared.unknownDate') : raw;
       }
       if (label && label !== prevLabel) out.push({ type: 'header', key: `h-${label}-${item.id}`, label });
       out.push({ type: 'item', key: item.id, item });
       prevLabel = label || null;
     }
     return out;
-  }, [visibleItems]);
+  }, [visibleItems, t]);
   const renderItem = useCallback(({ item: row }: { item: Row }) =>
     row.type === 'header'
       ? <HistoryHeaderRow label={row.label} />
-      : <HistoryRow item={row.item} onOpen={openInspection} />,
-  [openInspection]);
+      : <HistoryRow item={row.item} onOpen={openInspection} t={t} lang={lang} />,
+  [openInspection, t, lang]);
   const contentContainerStyle = useMemo(() => ({
     padding: S.md, paddingTop: 0, paddingBottom: tabBarInset, width: '100%' as const, maxWidth: 760, alignSelf: 'center' as const,
   }), [tabBarInset]);
@@ -229,27 +232,27 @@ export default function History() {
   ), [loading, onRefresh, isDaylight]);
   const listHeader = useMemo(() => (drafts.length ? (
     <View style={{ marginBottom: S.md }}>
-      <Card accessibilityLabel={`Drafts on this device, ${drafts.length}. Open drafts and sync queue`}
+      <Card accessibilityLabel={t('history.draftsA11y', { count: drafts.length })}
         onPress={() => router.push('/offline-drafts')}
         style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, borderStyle: 'dashed', borderColor: outbox.length ? C.amber : C.border, backgroundColor: C.card }}>
         <IconTile name="sync" size={44} iconSize={22} radius={12} bg={outbox.length ? C.amberBg : C.slateBg} color={outbox.length ? C.amberDark : C.muted} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2 }}>Offline drafts & sync</Text>
+          <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2 }}>{t('shared.offlineDraftsSync')}</Text>
           <Text style={{ color: outbox.length ? C.amberDark : C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, marginTop: 2, lineHeight: 18 }}>
-            {outbox.length ? `${outbox.length} item(s) in the sync queue — tap to review` : `Drafts on this device (${drafts.length}) — tap to inspect queued uploads or discard drafts.`}
+            {outbox.length ? t('history.syncQueueTap', { count: outbox.length }) : t('history.draftsOnDevice', { count: drafts.length })}
           </Text>
         </View>
         <Icon name="chevronRight" size={20} color={C.faint} />
       </Card>
       {drafts.map((d) => (
-        <Card key={d.localId} accessibilityLabel={`Resume draft ${compactDraftLabel(d as any)}`}
+        <Card key={d.localId} accessibilityLabel={t('history.resumeDraftA11y', { label: compactDraftLabel(d as any) })}
           onPress={() => { setDraft(d); router.push(d.part && d.revision ? '/summary' : '/part-info'); }}
           style={{ marginBottom: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
           <IconTile name="inspections" size={42} iconSize={21} radius={12} bg={d.queuedSubmit ? C.amberBg : C.slateBg} color={d.queuedSubmit ? C.amber : C.muted} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', lineHeight: 20 }} numberOfLines={1}>{compactDraftLabel(d as any)}</Text>
             <Text style={{ color: C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 12.5, marginTop: 2, lineHeight: 17 }}>
-              {offlineDisplayStatus(!!d.queuedSubmit)} · {formatDateTimeIST(d.updatedAt)}
+              {d.queuedSubmit ? t('history.pendingSyncUpper') : t('history.draftLocal')} · {formatDateTimeIST(d.updatedAt)}
             </Text>
           </View>
           <View style={{ flexShrink: 0 }}><StatusPill status={d.queuedSubmit ? 'QUEUED' : 'DRAFT'} /></View>
@@ -257,23 +260,23 @@ export default function History() {
         </Card>
       ))}
       <View style={{ alignSelf: 'flex-start', marginTop: 2 }}>
-        <GhostButton size="small" title={outbox.length ? `Sync queue (${outbox.length})` : 'Sync queue'} icon="sync"
+        <GhostButton size="small" title={outbox.length ? t('history.syncQueueCount', { count: outbox.length }) : t('history.syncQueue')} icon="sync"
           onPress={() => router.push('/offline-drafts')} />
       </View>
     </View>
-  ) : null), [drafts, outbox, router, setDraft, isDaylight]);
-  const listEmpty = useMemo(() => (loading ? <><Skeleton /><Skeleton /><Skeleton /></> : error ? null : query.trim() ? <EmptyState icon="search" title="No matches" hint={`Nothing loaded matches “${query.trim()}”.`} actionTitle="Clear search" onAction={() => setQuery('')} /> : filter !== 'ALL'
-    ? <EmptyState icon="history" title={`No ${FILTERS.find((f) => f.value === filter)?.label ?? ''} inspections`} hint="Nothing matches this filter yet — pending and submitted inspections appear under Review." actionTitle="Show all" onAction={() => setFilter('ALL')} />
-    : <EmptyState icon="history" title="Nothing here" hint={canInspect ? 'Inspections you create will appear here.' : 'No inspections match this filter.'} actionTitle={canInspect ? 'Start inspection' : undefined} onAction={canInspect ? () => router.push('/(tabs)/scan') : undefined} />),
-  [loading, error, query, filter, canInspect, router, isDaylight]);
+  ) : null), [drafts, outbox, router, setDraft, isDaylight, t]);
+  const listEmpty = useMemo(() => (loading ? <><Skeleton /><Skeleton /><Skeleton /></> : error ? null : query.trim() ? <EmptyState icon="search" title={t('history.noMatches')} hint={t('history.noMatchesHint', { query: query.trim() })} actionTitle={t('history.clearSearch')} onAction={() => setQuery('')} /> : filter !== 'ALL'
+    ? <EmptyState icon="history" title={t('shared.noFilteredInspections', { filter: t(FILTERS.find((f) => f.value === filter)?.labelKey ?? 'shared.all') })} hint={t('history.noFilteredHint')} actionTitle={t('shared.showAll')} onAction={() => setFilter('ALL')} />
+    : <EmptyState icon="history" title={t('history.nothingHere')} hint={canInspect ? t('history.nothingHintInspect') : t('history.nothingHintOther')} actionTitle={canInspect ? t('shared.startInspection') : undefined} onAction={canInspect ? () => router.push('/(tabs)/scan') : undefined} />),
+  [loading, error, query, filter, canInspect, router, isDaylight, t]);
   return (
     <Screen>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, paddingHorizontal: S.md, paddingTop: insets.top + 8, width: '100%', maxWidth: 760, alignSelf: 'center' }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flex: 1, minWidth: 0 }}>
-          <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, includeFontPadding: false }}>History</Text>
-          <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', includeFontPadding: false }}>{`${visibleItems.length}${hasMore && !query ? '+' : ''} record${visibleItems.length === 1 ? '' : 's'}`}</Text>
+          <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, includeFontPadding: false }}>{t('tabs.history')}</Text>
+          <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.medium, fontWeight: '500', includeFontPadding: false }}>{t(visibleItems.length === 1 ? 'history.recordCount' : 'history.recordsCount', { count: `${visibleItems.length}${hasMore && !query ? '+' : ''}` })}</Text>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Reset filter to All" onPress={() => setFilter('ALL')}
+        <Pressable accessibilityRole="button" accessibilityLabel={t('history.resetFilter')} onPress={() => setFilter('ALL')}
           style={({ pressed }) => ({ width: 48, height: 48, minHeight: 48, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.85 : 1 })}>
           <Icon name="sliders" size={21} color={filter === 'ALL' ? C.muted : C.text} />
           {filter !== 'ALL' ? <View style={{ position: 'absolute', top: 9, right: 9, width: 8, height: 8, borderRadius: 4, backgroundColor: C.amber }} /> : null}
@@ -283,11 +286,11 @@ export default function History() {
       <View style={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: S.md, paddingTop: S.md }}>
         <View style={{ height: 40, borderRadius: 12, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 8 }}>
           <Icon name="search" size={17} color={C.muted} />
-          <TextInput value={query} onChangeText={setQuery} placeholder="Search FPA, machine or part…" placeholderTextColor={C.faint}
-            accessibilityLabel="Search history" returnKeyType="search" autoCorrect={false}
-            style={{ flex: 1, minWidth: 0, color: C.text, fontSize: 13.5, fontFamily: FONT.medium, fontWeight: '500', includeFontPadding: false, paddingVertical: 0 }} />
+          <TextInput value={query} onChangeText={setQuery} placeholder={t('history.searchPlaceholder')} placeholderTextColor={C.faint}
+            accessibilityLabel={t('history.searchA11y')} returnKeyType="search" autoCorrect={false}
+            style={[{ flex: 1, minWidth: 0, color: C.text, fontSize: 13.5, fontFamily: FONT.medium, fontWeight: '500', includeFontPadding: false, paddingVertical: 0 }, WEB_NO_OUTLINE]} />
           {query ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            <Pressable accessibilityRole="button" accessibilityLabel={t('history.clearSearch')} onPress={() => setQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               style={({ pressed }) => ({ width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>
               <Icon name="x" size={15} color={C.muted} />
             </Pressable>
@@ -299,7 +302,7 @@ export default function History() {
       <View style={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingVertical: S.md }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: S.md, gap: 8 }}>
           {FILTERS.map((f) => (
-            <FilterChip key={f.value} value={f.value} label={f.label} selected={filter === f.value}
+            <FilterChip key={f.value} value={f.value} label={t(f.labelKey)} t={t} selected={filter === f.value}
               count={filter === f.value ? visibleItems.length : 0} onSelect={selectFilter} />
           ))}
         </ScrollView>

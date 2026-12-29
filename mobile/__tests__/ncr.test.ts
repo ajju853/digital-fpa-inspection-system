@@ -83,8 +83,8 @@ describe('ncr mobile helpers', () => {
     const root = path.join(__dirname, '..');
     const screen = fs.readFileSync(
       path.join(root, 'app/ncr.tsx'), 'utf8');
-    expect(screen).toContain('Attach photo proof *');
-    expect(screen).toContain('Completion note *');
+    expect(screen).toContain("t('ncr.attachPhotoStar')");
+    expect(screen).toContain("t('ncr.completionNoteRequired')");
     expect(screen).toContain('completionProofError(');
   });
 
@@ -130,30 +130,31 @@ describe('ncr mobile helpers', () => {
     const home = fs.readFileSync(
       path.join(root, 'app/(tabs)/index.tsx'), 'utf8');
     expect(home).toContain("router.push('/ncr')");
-    expect(home).toContain('NCR / CAPA actions');
+    expect(home).toContain("t('home.ncr')"); // NCR / CAPA actions entry
     const screen = fs.readFileSync(
       path.join(root, 'app/ncr.tsx'), 'utf8');
     expect(screen).toContain('includeFontPadding: false');
     expect(screen).toContain('insets.bottom');
     expect(screen).toContain('lineHeight');
-    expect(screen).toContain('photo proof');
+    expect(screen).toContain("t('ncr.subtitle')"); // …photo proof… subtitle
     // Shared industrial polish: 38px back + title/subtitle + right
     // Clear/count pill, KPI strip (QUEUED amber), 4-eyes badge,
     // segmented lists (only selected renders), framed green-check
     // empties, desktop-first 8D footer.
     expect(screen).toContain('width: 38, height: 38');
-    expect(screen).toContain("clear ? 'Clear' : `${attention} open`");
-    for (const kpi of ['MY ACTIONS', 'OPEN NCRS', 'QUEUED']) {
-      expect(screen).toContain(kpi);
+    expect(screen).toContain("clear ? t('ncr.clear')");
+    expect(screen).toContain("t('ncr.openCount', { count: attention })");
+    for (const kpi of ['ncr.kpiMyActions', 'ncr.kpiOpenNcrs', 'ncr.kpiQueued']) {
+      expect(screen).toContain(`t('${kpi}')`);
     }
     expect(screen).toContain('amber: queued.length > 0');
     expect(screen).toContain('4-EYES');
-    expect(screen).toContain("label: 'My actions'");
-    expect(screen).toContain("label: 'Open NCRs'");
+    expect(screen).toContain("label: t('ncr.tabMyActions')");
+    expect(screen).toContain("label: t('ncr.tabOpenNcrs')");
     expect(screen).toContain("tab === 'actions'");
     expect(screen).toContain('framedEmpty(');
     expect(screen).toContain('backgroundColor: C.okBg');
-    expect(screen).toContain('desktop-first on the web');
+    expect(screen).toContain("t('ncr.footer')"); // desktop-first on the web portal
     // Offline queue / photo / complete logic stays wired as before.
     expect(screen).toContain('compressEvidencePhoto(');
     expect(screen).toContain('completeActionOfflineSafe(');

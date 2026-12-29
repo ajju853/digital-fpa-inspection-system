@@ -16,6 +16,9 @@ import { C } from '../src/theme';
 
 const MOBILE = path.join(__dirname, '..');
 const read = (rel: string) => fs.readFileSync(path.join(MOBILE, rel), 'utf8');
+const core = read('src/i18n/fragments/core.ts');
+const flow = read('src/i18n/fragments/flow.ts');
+const sqm = read('src/i18n/fragments/sqm.ts');
 
 const cp = (id: string, required = true): any => ({
   checkpoint_id: id, code: id.toUpperCase(), label: id,
@@ -140,24 +143,29 @@ describe('machine list FPA status (derived, never fabricated)', () => {
     const s = read('app/machines.tsx');
     expect(s).toContain('fontSize: 15');
     expect(s).toContain('<StatusPill status={fpa.status} />');
-    expect(s).toContain("'No recent FPA' : 'Unavailable'");
+    expect(s).toContain("t('machines.noRecentFpa') : t('machines.unavailable')");
+    expect(flow).toContain('No recent FPA');
+    expect(flow).toContain('Unavailable');
   });
 });
 
 describe('duplicate headings / home / history clean-up', () => {
   it('"Scan machine QR" appears once (header), not repeated in-page', () => {
-    expect(read('app/(tabs)/_layout.tsx')).toContain("scan: 'Scan machine QR'");
+    expect(read('app/(tabs)/_layout.tsx')).toContain("scan: 'shared.scanMachineQr'");
+    expect(core).toContain('Scan machine QR');
     expect(read('app/(tabs)/scan.tsx')).not.toContain('title="Scan machine QR"');
   });
   it('"Quality intelligence" appears once (header), not repeated in-page', () => {
     const s = read('app/intelligence.tsx');
     // Guard (Inspector lock) + main render are mutually exclusive branches.
-    expect(s.match(/Quality intelligence/g)).toHaveLength(2);
+    expect(s.match(/t\('intel\.title'\)/g)).toHaveLength(2);
+    expect(sqm).toContain('Quality intelligence');
   });
   it('home has area cards and no redundant Browse areas button', () => {
     const s = read('app/(tabs)/index.tsx');
     expect(s).not.toContain('title="Browse areas"');
-    expect(s).toContain('Production areas');
+    expect(s).toContain("t('home.productionAreas')");
+    expect(core).toContain('Production areas');
   });
   it('history filter chips are scrollable pills, never squeezed eggs', () => {
     const s = read('app/(tabs)/history.tsx');

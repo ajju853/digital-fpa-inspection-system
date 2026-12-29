@@ -16,6 +16,7 @@ import { GRADE_COLORS, GRADE_COLORS_ON_DARK } from '../src/lib/grades';
 import { KEYS, getJSON, setJSON } from '../src/lib/storage';
 import { AuthImage } from '../src/components/AuthImage';
 import { useTheme } from '../src/lib/themeContext';
+import type { Translator } from '../src/i18n';
 
 // Industrial Obsidian + Acid-Lime + Daylight (PR #57 language):
 // machined segmented grade track, obsidian semantic hero (A green /
@@ -38,19 +39,19 @@ const keyExtractor = (p: ReferencePhoto) => p.id;
 
 /** Memoised gallery cell: tab/grade-selection changes don't re-render
  * every reference photo (AuthImage) already on screen. */
-const ReferencePhotoCell = memo(function ReferencePhotoCell({ item, base, tab, onOpen }: {
+const ReferencePhotoCell = memo(function ReferencePhotoCell({ item, base, tab, onOpen, t }: {
   item: ReferencePhoto; base: string; tab: string;
-  onOpen: (uri: string, title: string) => void;
+  onOpen: (uri: string, title: string) => void; t: Translator;
 }) {
   const uri = item.url ? (item.url.startsWith('http') ? item.url : `${base}${item.url}`) : '';
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Open Grade ${tab} reference photo`} style={{ flex: 1, maxWidth: '48%', margin: 4, minHeight: 48 }} onPress={() => onOpen(uri, `Grade ${tab} reference`)}>
+    <Pressable accessibilityRole="button" accessibilityLabel={t('grades.openPhotoA11y', { grade: tab })} style={{ flex: 1, maxWidth: '48%', margin: 4, minHeight: 48 }} onPress={() => onOpen(uri, t('grades.photoTitle', { grade: tab }))}>
       <AuthImage uri={item.url?.startsWith('http') ? item.url : `${base}${item.url ?? ''}`} style={{ height: 150, borderRadius: 14, backgroundColor: C.card, borderWidth: 1, borderColor: C.border }} resizeMode="cover" />
     </Pressable>);
 });
 
 export default function Grades() {
-  const { draft, setDraft } = useApp(); const router = useRouter();
+  const { draft, setDraft, t } = useApp(); const router = useRouter();
   const insets = useSafeAreaInsets();
   const { isDaylight } = useTheme();
   const [grades, setGrades] = useState<Grade[]>([]); const [tab, setTab] = useState('A');
@@ -64,13 +65,13 @@ export default function Grades() {
       // Cache (encrypted) so grade selection works offline; the grade is
       // pushed to the server by sync. Reference photos need connection.
       try { await setJSON(KEYS.gradesCache, list); }
-      catch (e: any) { setError(`Grades could not be cached for offline use: ${e?.message ?? e}`); }
+      catch (e: any) { setError(t('grades.cacheError', { message: String(e?.message ?? e) })); }
     } catch (e: any) {
       const cached = await getJSON<Grade[]>(KEYS.gradesCache, []);
-      if (cached.length) { setGrades(cached); setError('Offline — showing cached grades. Your selection syncs later; not approved offline.'); }
+      if (cached.length) { setGrades(cached); setError(t('grades.offlineCached')); }
       else setError(safeErrorMessage(e));
     } finally { setLoading(false); }
-  }, []);
+  }, [t]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   // Grade lookup by code built once per load instead of a find() in the
   // segmented track, hero and footer on every render.
@@ -85,20 +86,20 @@ export default function Grades() {
     router.push({ pathname: '/image-preview', params: { uri, title } });
   }, [router]);
   const renderItem = useCallback(({ item }: { item: ReferencePhoto }) => (
-    <ReferencePhotoCell item={item} base={base} tab={tab} onOpen={openPhoto} />
-  ), [base, tab, openPhoto]);
+    <ReferencePhotoCell item={item} base={base} tab={tab} onOpen={openPhoto} t={t} />
+  ), [base, tab, openPhoto, t]);
   const proceed = async () => {
     if (!draft) return router.push('/camera');
-    if (!draft.gradeId) return showAlert('Select surface grade', 'Tap Grade A, B or C to record the observed surface grade.');
+    if (!draft.gradeId) return showAlert(t('grades.selectGradeTitle'), t('grades.selectGradeHint'));
     if (!draft.serverId) return router.push('/camera');
     setBusy(true);
     try {
       const d = await api<any>(`/inspections/${draft.serverId}`, { method: 'PATCH', body: { surface_grade_id: draft.gradeId, expected_version: draft.version } });
       setDraft({ ...draft, version: d.version ?? draft.version }); router.push('/camera');
     } catch (e: any) {
-      if (isNetworkError(e)) showAlert('Offline — grade saved locally', 'Will sync later; not approved offline.',
-        [{ text: 'Continue', onPress: () => router.push('/camera') }]);
-      else showAlert('Grade save failed', safeErrorMessage(e));
+      if (isNetworkError(e)) showAlert(t('grades.offlineSavedTitle'), t('grades.offlineSavedBody'),
+        [{ text: t('common.continue'), onPress: () => router.push('/camera') }]);
+      else showAlert(t('grades.saveFailed'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
   return (
@@ -107,7 +108,7 @@ export default function Grades() {
           left title + 1-line subtitle, VIEW pill when read-only. */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10,
         paddingHorizontal: S.md, paddingTop: insets.top + 8, paddingBottom: 6 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go back"
+        <Pressable accessibilityRole="button" accessibilityLabel={t('flow.goBack')}
           hitSlop={6} onPress={() => goBackOrHome(router)}
           style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 12,
             backgroundColor: C.card, borderWidth: 1, borderColor: C.border,
@@ -119,21 +120,21 @@ export default function Grades() {
           <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={1.3}
             style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700',
               letterSpacing: -0.35, ...text(19, 24) }}>
-            Surface grades
+            {t('grades.title')}
           </Text>
           <Text numberOfLines={1} maxFontSizeMultiplier={1.3}
             style={{ color: C.muted, ...text(10.5, 14) }}>
-            Official A / B / C reference standards
+            {t('grades.subtitle')}
           </Text>
         </View>
         {!draft ? (
-          <View accessible accessibilityLabel="Read-only view"
+          <View accessible accessibilityLabel={t('grades.readOnlyA11y')}
             style={{ backgroundColor: isDaylight ? '#121412' : '#DCFF00',
               borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, flexShrink: 0 }}>
             <Text maxFontSizeMultiplier={1.2}
               style={{ color: isDaylight ? '#DCFF00' : '#121412',
                 fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.8,
-                ...text(10.5, 14) }}>VIEW</Text>
+                ...text(10.5, 14) }}>{t('grades.viewBadge')}</Text>
           </View>) : null}
       </View>
       <View style={{ padding: S.md, paddingTop: 0, paddingBottom: 0 }}>
@@ -149,7 +150,7 @@ export default function Grades() {
             const activeText = isDaylight ? '#FFFFFF' : '#121412';
             return (
               <Pressable key={code} accessibilityRole="button"
-                accessibilityLabel={`View Grade ${code} references${selected ? ', selected for this inspection' : ''}`}
+                accessibilityLabel={t('grades.viewRefsA11y', { grade: code, selected: selected ? t('grades.selectedSuffix') : '' })}
                 accessibilityState={{ selected: active }} onPress={() => setTab(code)} hitSlop={6}
                 style={{ flex: 1, minHeight: 36, borderRadius: 9, alignItems: 'center', justifyContent: 'center',
                   backgroundColor: active ? (isDaylight ? '#121412' : '#DCFF00') : 'transparent' }}>
@@ -159,7 +160,7 @@ export default function Grades() {
                       ? (isDaylight ? GRADE_COLORS_ON_DARK[code] : GRADE_DOT_ON_LIME[code])
                       : GRADE_COLORS[code] }} />
                   <Text maxFontSizeMultiplier={1.3}
-                    style={{ color: active ? activeText : C.muted, fontFamily: FONT.heading, fontWeight: '700', ...text(14, 18) }} numberOfLines={1}>Grade {code}</Text>
+                    style={{ color: active ? activeText : C.muted, fontFamily: FONT.heading, fontWeight: '700', ...text(14, 18) }} numberOfLines={1}>{t('grades.gradeLabel', { grade: code })}</Text>
                   {selected ? <Icon name="check" size={14} color={active ? activeText : C.neutralIcon} /> : null}
                 </View>
               </Pressable>);
@@ -171,7 +172,7 @@ export default function Grades() {
             final status; selecting here never auto-approves. */}
         {current ? (
           <View accessible
-            accessibilityLabel={`Grade ${tab}${current.name ? `, ${current.name}` : ''}, ${photos.length} reference photos, ${current.description ? 'criteria configured' : 'criteria pending'}${draft && draft.gradeId === current.id ? ', selected for this inspection' : ''}`}
+            accessibilityLabel={t('grades.heroA11y', { grade: tab, name: current.name ? t('grades.nameSuffix', { name: current.name }) : '', count: photos.length, criteria: current.description ? t('grades.criteriaConfiguredLower') : t('grades.criteriaPendingLower'), selected: draft && draft.gradeId === current.id ? t('grades.selectedSuffix') : '' })}
             style={{ backgroundColor: isDaylight ? '#121412' : '#171A17',
               borderWidth: 1, borderColor: isDaylight ? '#121412' : '#262B26',
               borderRadius: 16, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.sm }}>
@@ -180,20 +181,20 @@ export default function Grades() {
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <Text maxFontSizeMultiplier={1.3}
                     style={{ color: '#9CA39C', fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2, ...text(10.5, 14) }}>
-                    {draft && draft.gradeId === current.id ? 'SELECTED FOR INSPECTION' : 'REFERENCE STANDARD'}
+                    {draft && draft.gradeId === current.id ? t('grades.selectedUpper') : t('grades.referenceStandard')}
                   </Text>
                   {!draft ? (
                     <View style={{ backgroundColor: '#232823', borderWidth: 1, borderColor: '#2E332E', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }}>
-                      <Text maxFontSizeMultiplier={1.2} style={{ color: '#B0B5B0', fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.8, ...text(9.5, 12) }}>READ-ONLY</Text>
+                      <Text maxFontSizeMultiplier={1.2} style={{ color: '#B0B5B0', fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.8, ...text(9.5, 12) }}>{t('grades.readOnlyBadge')}</Text>
                     </View>) : null}
                 </View>
                 <Text maxFontSizeMultiplier={1.3}
                   style={{ color: '#FFFFFF', fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, marginTop: 3, ...text(23, 28) }} numberOfLines={2} ellipsizeMode="tail">
-                  Grade {tab}{current.name ? ` · ${current.name}` : ''}
+                  {t('grades.gradeWithName', { grade: tab, name: current.name ? t('grades.gradeNameDot', { name: current.name }) : '' })}
                 </Text>
                 <Text maxFontSizeMultiplier={1.3}
                   style={{ color: '#9CA39C', marginTop: 3, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], ...text(12.5, 17) }} numberOfLines={1}>
-                  {photos.length} reference photos · {current.description ? 'Criteria configured' : 'Criteria pending'}
+                  {t('grades.photosCriteria', { count: photos.length, criteria: current.description ? t('grades.criteriaConfigured') : t('grades.criteriaPending') })}
                 </Text>
               </View>
               <View style={{ width: 46, height: 46, borderRadius: 13, flexShrink: 0,
@@ -216,17 +217,17 @@ export default function Grades() {
                 borderWidth: 1, borderColor: 'rgba(251,191,36,0.35)',
                 paddingHorizontal: 11, paddingVertical: 9 }}>
                 <Text maxFontSizeMultiplier={1.3} style={{ color: '#FBBF24', ...text(12.5, 17) }}>
-                  <Text style={{ fontFamily: FONT.heading, fontWeight: '700' }}>QM setup pending: </Text>
-                  Quality Manager adds criteria &amp; photos on Web → Grades.
+                  <Text style={{ fontFamily: FONT.heading, fontWeight: '700' }}>{t('grades.qmSetupLabel')}</Text>
+                  {t('grades.qmSetupBody')}
                 </Text>
               </View>
             )}
             {draft && current ? (draft.gradeId === current.id
               ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: S.sm }}>
                   <Icon name="checkCircle" size={17} color="#4ADE80" />
-                  <Text maxFontSizeMultiplier={1.3} style={{ color: '#FFFFFF', fontFamily: FONT.heading, fontWeight: '700', ...text(13.5, 18) }}>Selected for this inspection</Text>
+                  <Text maxFontSizeMultiplier={1.3} style={{ color: '#FFFFFF', fontFamily: FONT.heading, fontWeight: '700', ...text(13.5, 18) }}>{t('grades.selectedForInspection')}</Text>
                 </View>
-              : <Pressable accessibilityRole="button" accessibilityLabel={`Select Grade ${tab} for this inspection`}
+              : <Pressable accessibilityRole="button" accessibilityLabel={t('grades.selectForInspection', { grade: tab })}
                   onPress={() => setDraft({ ...draft, gradeId: current.id })}
                   style={({ pressed }) => ({
                     marginTop: S.md, minHeight: 48, borderRadius: 12, backgroundColor: C.primary,
@@ -234,20 +235,20 @@ export default function Grades() {
                     paddingHorizontal: S.md, opacity: pressed ? 0.88 : 1,
                   })}>
                   <Icon name="check" size={18} color={C.onPrimary} />
-                  <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontFamily: FONT.heading, fontWeight: '700', flexShrink: 1, ...text(14.5, 19) }} numberOfLines={2}>Select Grade {tab} for this inspection</Text>
+                  <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontFamily: FONT.heading, fontWeight: '700', flexShrink: 1, ...text(14.5, 19) }} numberOfLines={2}>{t('grades.selectForInspection', { grade: tab })}</Text>
                 </Pressable>)
               : null}
           </View>
-        ) : draft ? <Text style={{ color: C.muted, marginBottom: S.sm, lineHeight: 20 }}>Grade {tab} is not configured yet — QM setup pending.</Text> : null}
+        ) : draft ? <Text style={{ color: C.muted, marginBottom: S.sm, lineHeight: 20 }}>{t('grades.notConfigured', { grade: tab })}</Text> : null}
       </View>
       <FlatList data={photos} keyExtractor={keyExtractor} numColumns={2}
         initialNumToRender={6} maxToRenderPerBatch={6} windowSize={7} updateCellsBatchingPeriod={50} removeClippedSubviews
         contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: 32 }}
         ListHeaderComponent={loading ? null : (
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm, marginBottom: S.sm }}>
-            <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 1.1 }}>REFERENCE PHOTOS</Text>
+            <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 1.1 }}>{t('grades.referencePhotos')}</Text>
             <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
-              <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], includeFontPadding: false }}>{photos.length} uploaded</Text>
+              <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], includeFontPadding: false }}>{t('grades.uploadedCount', { count: photos.length })}</Text>
             </View>
           </View>)}
         ListEmptyComponent={loading ? <Skeleton height={120} /> : error ? null : (
@@ -256,18 +257,18 @@ export default function Grades() {
           <View style={{ width: '100%' }}>
             <View style={{ flexDirection: 'row', gap: S.sm }}>
               {[1, 2].map((slot) => (
-                <View key={slot} accessibilityLabel={`Photo slot ${slot}, awaiting QM upload`}
+                <View key={slot} accessibilityLabel={t('grades.photoSlotA11y', { slot })}
                   style={{ flex: 1, height: 82, borderRadius: 14, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.border, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 8 }}>
                   <Icon name="image" size={20} color={C.neutralIcon} />
-                  <Text style={{ color: C.text, fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600' }} numberOfLines={1}>Photo slot {slot}</Text>
-                  <Text style={{ color: C.faint, fontSize: 11 }} numberOfLines={1}>Awaiting QM upload</Text>
+                  <Text style={{ color: C.text, fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600' }} numberOfLines={1}>{t('grades.photoSlot', { slot })}</Text>
+                  <Text style={{ color: C.faint, fontSize: 11 }} numberOfLines={1}>{t('grades.awaitingQm')}</Text>
                 </View>))}
             </View>
             <Card style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, padding: 12, backgroundColor: C.card, marginTop: S.sm }}>
               <IconTile name="tv" size={40} iconSize={20} bg={C.surfaceMuted} color={C.neutralIcon} />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ color: C.text, fontSize: 14.5, fontFamily: FONT.heading, fontWeight: '700' }}>Upload via Web Portal</Text>
-                <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 17, marginTop: 2 }}>QM adds golden Grade A/B/C reference photos from Web → Grades.</Text>
+                <Text style={{ color: C.text, fontSize: 14.5, fontFamily: FONT.heading, fontWeight: '700' }}>{t('grades.uploadWebTitle')}</Text>
+                <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 17, marginTop: 2 }}>{t('grades.uploadWebHint')}</Text>
               </View>
             </Card>
           </View> )}
@@ -280,35 +281,35 @@ export default function Grades() {
                 const count = g?.reference_photos?.length ?? 0;
                 const viewing = tab === code;
                 return (
-                  <Pressable key={code} accessibilityRole="button" accessibilityLabel={`View Grade ${code}, ${count} photos`} accessibilityState={{ selected: viewing }}
+                  <Pressable key={code} accessibilityRole="button" accessibilityLabel={t('grades.viewGradePhotosA11y', { grade: code, count })} accessibilityState={{ selected: viewing }}
                     onPress={() => setTab(code)}
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, minHeight: 48, borderTopWidth: i ? 1 : 0, borderTopColor: C.border }}>
                     <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: GRADE_COLORS[code], flexShrink: 0 }} />
-                    <Text style={{ color: C.text, fontSize: 13.5, fontFamily: FONT.heading, fontWeight: '700', width: 58 }}>Grade {code}</Text>
+                    <Text style={{ color: C.text, fontSize: 13.5, fontFamily: FONT.heading, fontWeight: '700', width: 58 }}>{t('grades.gradeLabel', { grade: code })}</Text>
                     <Text style={{ flex: 1, color: C.muted, fontSize: 12.5, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
-                      {count} photos{viewing ? ' · active view' : ''}
+                      {t('grades.photosCount', { count, active: viewing ? t('grades.activeViewSuffix') : '' })}
                     </Text>
                     {viewing ? (
                       <View style={{ backgroundColor: C.obsidian, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
-                        <Text style={{ color: C.lime, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>Viewing</Text>
+                        <Text style={{ color: C.lime, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>{t('grades.viewing')}</Text>
                       </View>) : (
                       <View style={{ backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
-                        <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>Tap ›</Text>
+                        <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>{t('grades.tap')}</Text>
                       </View>)}
                   </Pressable>);
               })}
             </View>
             <Text style={{ color: C.faint, fontSize: 11.5, textAlign: 'center', marginTop: S.sm }}>
-              Reference only — backend decides final inspection status.
+              {t('grades.referenceOnlyNote')}
             </Text>
           </View>) : null}
         renderItem={renderItem}  />
       {draft ? <StickyFooter>
         {!draft.gradeId ? (
           <Text accessibilityLiveRegion="polite" style={{ color: C.amberDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, lineHeight: 18, textAlign: 'center', marginBottom: 8 }}>
-            Select Grade A, B or C above to save — viewing a tab does not select it.
+            {t('grades.selectAboveNote')}
           </Text>) : null}
-        <PrimaryButton title="Save grade & capture photos" icon="camera" onPress={proceed} loading={busy} disabled={!draft.gradeId} />
+        <PrimaryButton title={t('grades.saveGrade')} icon="camera" onPress={proceed} loading={busy} disabled={!draft.gradeId} />
       </StickyFooter> : null}
     </Screen>
   );

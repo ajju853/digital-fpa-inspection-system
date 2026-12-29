@@ -31,13 +31,13 @@ describe('obsidian inspection flow — tokens, not hex', () => {
     }
   });
   it('lime heroes carry black text (C.onPrimary), white cards C.onNested', () => {
-    expect(read('app/part-info.tsx')).toContain('SELECTED MACHINE');
+    expect(read('app/part-info.tsx')).toContain("t('partInfo.selectedMachine')");
     expect(read('app/part-info.tsx')).toContain('backgroundColor: C.primary');
     // Part-info white form card → pinned StickyFooter (lot + CTA never
     // buried below 100 part rows); lime hero contract unchanged.
     expect(read('app/part-info.tsx')).toContain('<StickyFooter>');
-    expect(read('app/barcode-photos.tsx')).toContain('MANDATORY EVIDENCE');
-    expect(read('app/grades.tsx')).toContain('SELECTED FOR INSPECTION');
+    expect(read('app/barcode-photos.tsx')).toContain("t('barcodePhotos.mandatory')");
+    expect(read('app/grades.tsx')).toContain("t('grades.selectedUpper')");
     for (const rel of ['app/part-info.tsx', 'app/barcode-photos.tsx', 'app/grades.tsx']) {
       expect(read(rel)).toContain('C.onPrimary');
     }
@@ -49,8 +49,8 @@ describe('scanner + barcode gates', () => {
     const s = read('src/components/scanner.tsx');
     expect(s).toContain('borderColor: C.primary');
     expect(s).toContain('scan line');
-    expect(s).toContain("Can't scan? Enter the code manually.");
-    expect(s).toContain('Enter code manually');
+    expect(s).toContain("t('scanner.cantScanManual')");
+    expect(s).toContain("t('scanner.enterManually')");
   });
   it('barcode step: segmented lime progress, white manual card, black Save with lime orb, reason gate intact', () => {
     const s = read('app/barcode/[step].tsx');
@@ -87,17 +87,17 @@ describe('camera + evidence', () => {
   });
   it('golden compare: GOLDEN lime outline vs LIVE, visual-aid-only copy kept', () => {
     const s = read('app/golden-compare.tsx');
-    expect(s).toContain('>GOLDEN<');
-    expect(s).toContain('>LIVE<');
+    expect(s).toContain("{t('golden.goldenBadge')}");
+    expect(s).toContain("{t('golden.liveBadge')}");
     expect(s).toContain('borderColor: C.primary');
-    expect(s).toContain('does not');
+    expect(s).toContain("t('golden.visualAidBody')"); // …does not detect/decide…
     expect(s).toContain('acceptGoldenCapture');
   });
   it('image preview: dark evidence frame + metadata strip, allowlist kept', () => {
     const s = read('app/image-preview.tsx');
     expect(s).toContain('isAllowedPreviewUri');
     expect(s).toContain('backgroundColor: C.obsidian');
-    expect(s).toContain('Evidence');
+    expect(s).toContain("t('imagePreview.evidence')");
   });
 });
 

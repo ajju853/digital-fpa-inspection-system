@@ -12,11 +12,11 @@ describe('grade save blocker + summary capture', () => {
   it('Save grade disabled until a grade is selected, with reason', () => {
     const s = read('app/grades.tsx');
     expect(s).toContain('disabled={!draft.gradeId}');
-    expect(s).toContain('viewing a tab does not select it');
+    expect(s).toContain("t('grades.selectAboveNote')"); // '...viewing a tab does not select it.'
   });
   it('summary lists surface grade and offers select/capture actions', () => {
     const s = read('app/summary.tsx');
-    expect(s).toContain("label: 'Surface grade'");
+    expect(s).toContain("label: t('summary.surfaceGrade')");
     // Stacked fallback buttons replaced by tappable Fix › rows (2026-12-28).
     expect(s).toContain("href: '/grades'");
     expect(s).toContain("href: '/barcode-photos'");
@@ -27,7 +27,7 @@ describe('submit truthfulness', () => {
   const s = read('app/submit.tsx');
   it('pending checkpoints never read as All OK', () => {
     expect(s).toContain('pendingCount');
-    expect(s).toContain('not marked yet');
+    expect(s).toContain("t('submit.notMarked', { count: pendingCount })"); // '{count} checkpoint(s) not marked yet'
     expect(s).toContain("pendingCount ? 'clock' : 'checkCircle'");
   });
   it('submit disabled while blocked; no duplicate "barcode barcode"', () => {
@@ -88,9 +88,9 @@ describe('offline sync + profile pending + scan back + DEF-014', () => {
   it('sync muted/disabled at 0, back header, missing pills capped', () => {
     const s = read('app/offline-drafts.tsx');
     expect(s).toContain('disabled={!pending || busy}');
-    expect(s).toContain('Offline drafts');
+    expect(s).toContain("t('offline.title')"); // 'Offline drafts'
     expect(s).toContain('slice(0, 3)');
-    expect(s).toContain('more missing');
+    expect(s).toContain("t('offline.moreMissing', { count: missingItems(item).length - 3 })"); // '+{count} more missing'
   });
   it('profile pending stat is amber, not alarm-white', () => {
     const s = read('app/(tabs)/profile.tsx');

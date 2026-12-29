@@ -16,6 +16,7 @@ import { formatRoles } from '../../src/lib/format';
 import { Screen, Skeleton } from '../../src/components/ui';
 import { Icon, IconName } from '../../src/components/icons';
 import { LOCALE_OPTIONS, Locale, translate } from '../../src/i18n';
+import type { TranslationKey } from '../../src/i18n';
 import { C, FONT, S } from '../../src/theme';
 import { useLogoutFlow } from '../../src/components/useLogoutFlow';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,10 +27,10 @@ import { useTheme } from '../../src/lib/themeContext';
 const INK = '#121412'; // black text/icon on lime & white
 const ON_WHITE_MUTED = '#4A4F4A';
 
-const MENU: { icon: IconName; label: string; href: string }[] = [
-  { icon: 'settings', label: 'Settings', href: '/settings' },
-  { icon: 'wifiOff', label: 'Offline drafts & sync', href: '/offline-drafts' },
-  { icon: 'grade', label: 'Grade references', href: '/grades' },
+const MENU: { icon: IconName; labelKey: TranslationKey; href: string }[] = [
+  { icon: 'settings', labelKey: 'settings.title', href: '/settings' },
+  { icon: 'wifiOff', labelKey: 'shared.offlineDraftsSync', href: '/offline-drafts' },
+  { icon: 'grade', labelKey: 'profile.menuGradeRefs', href: '/grades' },
 ];
 
 const LANG_LABEL: Record<string, string> = { en: 'EN', hi: 'हिन्दी', mr: 'मराठी' };
@@ -147,7 +148,7 @@ export default function Profile() {
   return (
     <Screen><ScrollView contentContainerStyle={contentStyle}>
       <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, lineHeight: 26, textAlign: 'center' }}>
-        Machine Pass
+        {t('profile.title')}
       </Text>
 
       {/* Option A — Obsidian dark identity card (both themes) */}
@@ -158,26 +159,26 @@ export default function Profile() {
         shadowColor: '#000', shadowOpacity: isDaylight ? 0.18 : 0.22, shadowRadius: isDaylight ? 12 : 6,
         shadowOffset: { width: 0, height: 2 }, elevation: isDaylight ? 4 : 2,
       }}>
-        <View accessible accessibilityLabel={`Profile photo placeholder for ${displayName}`}
+        <View accessible accessibilityLabel={t('profile.photoPlaceholder', { name: displayName })}
           style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: '#1F231F', borderWidth: 2, borderColor: '#DCFF00', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <Text maxFontSizeMultiplier={1.3} style={{ color: '#DCFF00', fontSize: 19, fontFamily: FONT.heading, fontWeight: '700', includeFontPadding: Platform.OS === 'android' ? false : undefined }}>{monogram}</Text>
           <View style={{ position: 'absolute', right: -1, bottom: -1, width: 12, height: 12, borderRadius: 6, backgroundColor: isActive ? '#22C55E' : '#8A8F8A', borderWidth: 2, borderColor: cardBg }} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: '#A6ABA6', fontSize: 9.5, letterSpacing: 1.2, fontFamily: FONT.medium, fontWeight: '500' }}>{showScanCard ? 'OPERATOR PASS' : 'ADMIN PASS'}</Text>
+          <Text style={{ color: '#A6ABA6', fontSize: 9.5, letterSpacing: 1.2, fontFamily: FONT.medium, fontWeight: '500' }}>{showScanCard ? t('profile.operatorPass') : t('profile.adminPass')}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
             <Text style={{ color: '#FFFFFF', fontSize: layout.isNarrow ? 18 : 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{displayName}</Text>
             {isDemo ? (<View style={{ backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, flexShrink: 0 }}><Text style={{ color: '#E5E8E5', fontSize: 9.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.6 }}>DEMO</Text></View>) : null}
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-            {roleLabel ? <Text accessible accessibilityLabel={`Role: ${roleLabel}`} style={{ color: '#C5CCC7', fontSize: 12.5, fontFamily: FONT.medium }} numberOfLines={1} ellipsizeMode="tail">{roleLabel}</Text> : null}
+            {roleLabel ? <Text accessible accessibilityLabel={t('profile.roleA11y', { role: roleLabel })} style={{ color: '#C5CCC7', fontSize: 12.5, fontFamily: FONT.medium }} numberOfLines={1} ellipsizeMode="tail">{roleLabel}</Text> : null}
             {me?.username ? (<View style={{ backgroundColor: 'rgba(220,255,0,0.12)', borderWidth: 1, borderColor: 'rgba(220,255,0,0.28)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, maxWidth: '100%' }}><Text numberOfLines={1} ellipsizeMode="tail" style={{ color: '#DCFF00', fontSize: 10.5, fontFamily: FONT.monoSemibold, fontVariant: ['tabular-nums'] }}>@{me.username}</Text></View>) : null}
           </View>
         </View>
-        <View accessible accessibilityLabel={isActive ? 'Active' : 'Inactive'} style={{ flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1,
+        <View accessible accessibilityLabel={isActive ? t('profile.active') : t('profile.inactive')} style={{ flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1,
           backgroundColor: isActive ? 'rgba(34,197,94,0.14)' : 'rgba(138,143,138,0.14)', borderColor: isActive ? 'rgba(34,197,94,0.34)' : 'rgba(138,143,138,0.34)' }}>
           <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: isActive ? '#4ADE80' : '#8A8F8A' }} />
-          {layout.width >= 340 ? <Text style={{ color: isActive ? '#4ADE80' : '#A6ABA6', fontSize: 9.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>{isActive ? 'ACTIVE' : 'INACTIVE'}</Text> : null}
+          {layout.width >= 340 ? <Text style={{ color: isActive ? '#4ADE80' : '#A6ABA6', fontSize: 9.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>{isActive ? t('profile.activeBadge') : t('profile.inactiveBadge')}</Text> : null}
         </View>
       </View>
 
@@ -191,7 +192,7 @@ export default function Profile() {
         shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
       }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
-          <View accessible accessibilityLabel="No machine QR linked yet"
+          <View accessible accessibilityLabel={t('profile.noMachineQrA11y')}
             style={{
               width: layout.isNarrow ? 48 : 56, height: layout.isNarrow ? 48 : 56, borderRadius: 16, flexShrink: 0,
               borderWidth: 2, borderStyle: 'dashed', borderColor: INK,
@@ -200,26 +201,26 @@ export default function Profile() {
             <Icon name="qr" size={30} color={INK} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={{ color: INK, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 1.3 }}>TRACEABILITY DATA</Text>
+            <Text style={{ color: INK, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 1.3 }}>{t('profile.traceability')}</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
-              <Text numberOfLines={1} style={{ color: INK, fontSize: layout.isNarrow ? 17 : 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4 }}>Machine QR</Text>
+              <Text numberOfLines={1} style={{ color: INK, fontSize: layout.isNarrow ? 17 : 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4 }}>{t('profile.machineQr')}</Text>
               <View style={{ backgroundColor: INK, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
-                <Text style={{ color: C.white, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.4 }}>Not linked</Text>
+                <Text style={{ color: C.white, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.4 }}>{t('profile.notLinked')}</Text>
               </View>
             </View>
             <Text style={{ color: INK, fontSize: 13, lineHeight: 18, marginTop: 3 }}>
-              No machine linked yet — scan a machine QR to load its traceability data.
+              {t('profile.noMachineLinked')}
             </Text>
           </View>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={onScan}
+        <Pressable accessibilityRole="button" accessibilityLabel={t('shared.scanMachineQr')} onPress={onScan}
           style={({ pressed }) => ({
             marginTop: 10, minHeight: 48, borderRadius: 999, backgroundColor: INK,
             flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
             paddingLeft: 20, paddingRight: 6, opacity: pressed ? 0.88 : 1,
             transform: [{ scale: pressed ? 0.988 : 1 }],
           })}>
-          <Text style={{ color: C.white, fontSize: 15.5, fontFamily: FONT.semibold, fontWeight: '600' }}>Scan machine QR</Text>
+          <Text style={{ color: C.white, fontSize: 15.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{t('shared.scanMachineQr')}</Text>
           <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="arrowRight" size={20} color={INK} />
           </View>
@@ -231,7 +232,7 @@ export default function Profile() {
         borderRadius: 24, padding: 16, marginTop: 12,
       }}>
         <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.md }}>
-          <View accessible accessibilityLabel={blockedCopy.kind === 'admin' ? 'Administrator account' : 'Inspection creation not enabled'}
+          <View accessible accessibilityLabel={blockedCopy.kind === 'admin' ? t('profile.adminAccount') : t('shared.blockedRestrictedTitle')}
             style={{
               width: 44, height: 44, borderRadius: 12, flexShrink: 0,
               backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border,
@@ -240,19 +241,19 @@ export default function Profile() {
             <Icon name="tv" size={22} color={C.text} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2 }}>{blockedCopy.kind === 'admin' ? 'Administrator account' : 'Inspection creation not enabled'}</Text>
+            <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2 }}>{blockedCopy.kind === 'admin' ? t('profile.adminAccount') : t('shared.blockedRestrictedTitle')}</Text>
             <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 3 }}>
               {blockedCopy.kind === 'admin'
-                ? 'Users, machines, parts & templates are managed on the Web Portal.'
-                : blockedCopy.hint}
+                ? t('profile.adminHint')
+                : t('shared.blockedRestrictedHint')}
             </Text>
           </View>
         </View>
         {blockedCopy.kind === 'admin' ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.bg, borderWidth: 1, borderColor: C.border, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 7, marginTop: 12 }}>
-            <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', flex: 1, includeFontPadding: false }}>Start FPA: Inspector / QE / QM</Text>
+            <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', flex: 1, includeFontPadding: false }}>{t('profile.startFpaRoles')}</Text>
             <View style={{ backgroundColor: '#121412', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2.5, flexShrink: 0 }}>
-              <Text numberOfLines={1} style={{ color: '#DCFF00', fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.6, includeFontPadding: false }}>READ-ONLY</Text>
+              <Text numberOfLines={1} style={{ color: '#DCFF00', fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.6, includeFontPadding: false }}>{t('profile.readOnlyBadge')}</Text>
             </View>
           </View>
         ) : null}
@@ -261,25 +262,25 @@ export default function Profile() {
 
       {/* Real on-device stat blocks */}
       <Text accessibilityRole="header" style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, marginTop: S.md, marginBottom: 6 }}>
-        On this device
+        {t('profile.onThisDevice')}
       </Text>
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        <StatBlock label="Pending" value={pendingSync.total} highlight={pendingSync.total > 0} isDaylight={isDaylight} />
-        <StatBlock label="Drafts" value={pendingSync.drafts} highlight={false} isDaylight={isDaylight} />
-        <StatBlock label="Queued ops" value={pendingSync.outbox + pendingSync.voice} highlight={false} isDaylight={isDaylight} />
+        <StatBlock label={t('status.PENDING')} value={pendingSync.total} highlight={pendingSync.total > 0} isDaylight={isDaylight} />
+        <StatBlock label={t('shared.drafts')} value={pendingSync.drafts} highlight={false} isDaylight={isDaylight} />
+        <StatBlock label={t('profile.statQueuedOps')} value={pendingSync.outbox + pendingSync.voice} highlight={false} isDaylight={isDaylight} />
       </View>
 
       {/* Dark grouped menu */}
       <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 24, paddingHorizontal: 18, paddingVertical: 2, marginTop: S.md }}>
-        {MENU.map(({ icon, label, href }, i) => (
-          <MenuRow key={href} icon={icon} label={label} href={href} first={i === 0}
+        {MENU.map(({ icon, labelKey, href }, i) => (
+          <MenuRow key={href} icon={icon} label={t(labelKey)} href={href} first={i === 0}
             isDaylight={isDaylight} onNavigate={onNavigate} />
         ))}
       </View>
 
       {/* Language — lime-active segmented */}
       <Text accessibilityRole="header" style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2, marginTop: S.md, marginBottom: 6, marginLeft: 4 }}>
-        LANGUAGE
+        {t('profile.languageHeading')}
       </Text>
       <View style={{ flexDirection: 'row', backgroundColor: C.card2, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 4 }}
         accessibilityRole="radiogroup" accessibilityLabel={t('language.title')}>
@@ -289,11 +290,11 @@ export default function Profile() {
         ))}
       </View>
       <Text style={{ color: C.faint, fontSize: 11, lineHeight: 15, marginTop: 6, marginLeft: 6 }}>
-        Applies to inspection checklists, prompts &amp; voice remarks.
+        {t('profile.languageNote')}
       </Text>
 
       {/* Guarded logout — red outline */}
-      <Pressable accessibilityRole="button" accessibilityLabel="Log out" onPress={doLogout}
+      <Pressable accessibilityRole="button" accessibilityLabel={t('shared.logout')} onPress={doLogout}
         style={({ pressed }) => ({
           marginTop: 12, minHeight: 52, borderRadius: 999, borderWidth: 1.5, borderColor: C.ng,
           backgroundColor: isDaylight ? 'rgba(217,45,32,0.06)' : 'transparent',
@@ -301,7 +302,7 @@ export default function Profile() {
           gap: 8, opacity: pressed ? 0.7 : 1,
         })}>
         <Icon name="logout" size={20} color={C.ng} />
-        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600' }}>Log out</Text>
+        <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600' }}>{t('shared.logout')}</Text>
       </Pressable>
     </ScrollView></Screen>
   );

@@ -8,8 +8,15 @@
  * raised Scan orb and the home-indicator inset are accounted for once.
  */
 import { useMemo } from 'react';
-import { useWindowDimensions } from 'react-native';
+import { Platform, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+/** Kill the browser UA :focus rectangle inside pill/bordered wrappers
+ * on Expo Web (double black box). The wrapper/input border remains the
+ * visible focus indication, so keyboard a11y is preserved. */
+export const WEB_NO_OUTLINE: any = Platform?.OS === 'web'
+  ? { outlineStyle: 'none', outlineWidth: 0 }
+  : undefined;
 
 /** Expo-web shell cap (phone UI centred on tablet/desktop web). */
 export const WEB_SHELL_MAX_WIDTH = 560;

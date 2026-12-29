@@ -10,6 +10,7 @@ import { useTheme } from '../../src/lib/themeContext';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TAB_BAR_BOTTOM_GAP, TAB_BAR_SIDE_GAP, useLayout } from '../../src/lib/layout';
+import type { TranslationKey, Translator } from '../../src/i18n';
 
 /**
  * Tab-switch performance (2026-12-28):
@@ -35,31 +36,33 @@ import { TAB_BAR_BOTTOM_GAP, TAB_BAR_SIDE_GAP, useLayout } from '../../src/lib/l
  * - Badge fetch is throttled (see below) instead of one network request
  *   per navigation.
  */
-const titles: Record<string, string> = {
-  index: 'Home', history: 'History', scan: 'Scan machine QR',
-  notifications: 'Notifications', profile: 'Profile', pending: 'Review queue',
+const TITLE_KEYS: Record<string, TranslationKey> = {
+  index: 'tabs.home', history: 'tabs.history', scan: 'shared.scanMachineQr',
+  notifications: 'tabs.notifications', profile: 'tabs.profile', pending: 'shared.reviewQueue',
+};
+/** Short tab-bar labels (Notifications truncates in the 5-tab pill). */
+const LABEL_KEYS: Record<string, TranslationKey> = {
+  index: 'tabs.home', history: 'tabs.history', scan: 'tabs.scan',
+  notifications: 'tabs.alerts', profile: 'tabs.profile',
 };
 
 /** Stable tabBarIcon components, built once — not per layout render. */
 const TAB_ICONS: Record<string, ({ color }: any) => React.JSX.Element> =
-  Object.fromEntries(BOTTOM_TABS.map((t) => [
-    t.name,
-    t.centre
+  Object.fromEntries(BOTTOM_TABS.map((tab) => [
+    tab.name,
+    tab.centre
       ? () => <View />
-      : ({ color }: any) => <Icon name={t.icon as IconName} size={24} color={color} />,
+      : ({ color }: any) => <Icon name={tab.icon as IconName} size={24} color={color} />,
   ]));
-
-/** Hidden review-queue route: constant options, never rebuilt. */
-const PENDING_OPTIONS = { title: titles.pending, href: null } as const;
 
 /** Minimum gap between badge refreshes triggered by plain navigation. */
 const BADGE_REFRESH_MS = 30_000;
 
 /** Raised circular centre Scan orb — the inspector's main action. */
-function CentreScanButton({ onPress, accessibilityState, orbSize = 54, labelFontSize = 11, hideLabel = false }: any) {
+function CentreScanButton({ onPress, accessibilityState, orbSize = 54, labelFontSize = 11, hideLabel = false, t }: any & { t: Translator }) {
   const focused = !!accessibilityState?.selected;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR"
+    <Pressable accessibilityRole="button" accessibilityLabel={t('shared.scanMachineQr')}
       accessibilityState={accessibilityState} onPress={onPress}
       style={({ pressed }) => ({
         flex: 1, alignItems: 'center', justifyContent: 'flex-start',
@@ -75,13 +78,13 @@ function CentreScanButton({ onPress, accessibilityState, orbSize = 54, labelFont
         }}>
         <Icon name="qr" size={26} color={C.onPrimary} strokeWidth={2} />
       </LinearGradient>
-      {hideLabel ? null : <Text maxFontSizeMultiplier={1.3} style={{ color: focused ? C.accentText : C.faint, fontSize: labelFontSize, fontFamily: FONT.semibold, fontWeight: '600', lineHeight: 14, marginTop: 2 }}>Scan</Text>}
+      {hideLabel ? null : <Text maxFontSizeMultiplier={1.3} style={{ color: focused ? C.accentText : C.faint, fontSize: labelFontSize, fontFamily: FONT.semibold, fontWeight: '600', lineHeight: 14, marginTop: 2 }}>{t('tabs.scan')}</Text>}
     </Pressable>
   );
 }
 
 export default function TabsLayout() {
-  const { user, ready } = useApp(); const router = useRouter();
+  const { user, ready, t } = useApp(); const router = useRouter();
   const [unread, setUnread] = useState(0);
   useEffect(() => { if (ready && !user) router.replace('/login'); }, [ready, user, router]);
   const pathname = usePathname();
@@ -172,12 +175,13 @@ export default function TabsLayout() {
 
   // Per-tab options without the badge: stable across badge updates, so a
   // badge change re-renders only the Alerts descriptor, not every scene.
-  const baseOptions = useMemo(() => Object.fromEntries(BOTTOM_TABS.map((t) => [t.name, {
-    title: titles[t.name],
-    tabBarLabel: t.title,
-    tabBarIcon: TAB_ICONS[t.name],
-    ...(t.centre ? { tabBarButton: (props: any) => <CentreScanButton {...props} orbSize={scanOrbSize} labelFontSize={tabLabelFontSize + 1} hideLabel={isShortHeight} /> } : {}),
-  }])), [scanOrbSize, tabLabelFontSize, isShortHeight]);
+  const baseOptions = useMemo(() => Object.fromEntries(BOTTOM_TABS.map((tab) => [tab.name, {
+    title: t(TITLE_KEYS[tab.name]),
+    tabBarLabel: t(LABEL_KEYS[tab.name]),
+    tabBarIcon: TAB_ICONS[tab.name],
+    ...(tab.centre ? { tabBarButton: (props: any) => <CentreScanButton {...props} t={t} orbSize={scanOrbSize} labelFontSize={tabLabelFontSize + 1} hideLabel={isShortHeight} /> } : {}),
+  }])), [scanOrbSize, tabLabelFontSize, isShortHeight, t]);
+  const pendingOptions = useMemo(() => ({ title: t('shared.reviewQueue'), href: null } as const), [t]);
 
   const alertsOptions = useMemo(
     () => (unread > 0 ? { ...baseOptions.notifications, tabBarBadge: unread } : baseOptions.notifications),
@@ -186,13 +190,13 @@ export default function TabsLayout() {
 
   return (
     <Tabs screenOptions={screenOptions}>
-      {BOTTOM_TABS.map((t) => (
-        <Tabs.Screen key={t.name} name={t.name}
-          options={t.name === 'notifications' ? alertsOptions : baseOptions[t.name]} />
+      {BOTTOM_TABS.map((tab) => (
+        <Tabs.Screen key={tab.name} name={tab.name}
+          options={tab.name === 'notifications' ? alertsOptions : baseOptions[tab.name]} />
       ))}
       {/* Review queue / pending drafts: reachable from Home + History,
           intentionally not a bottom tab. */}
-      <Tabs.Screen name="pending" options={PENDING_OPTIONS} />
+      <Tabs.Screen name="pending" options={pendingOptions} />
     </Tabs>
   );
 }

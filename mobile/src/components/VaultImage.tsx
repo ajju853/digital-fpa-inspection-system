@@ -7,10 +7,14 @@ import { Image, ImageProps } from 'react-native';
 import { isVaultUri, resolvePhotoForUse } from '../lib/photoVault';
 import { imagePropsEqual, isRemoteImageUri } from '../lib/authImage';
 import { AuthImage, ImagePlaceholder } from './AuthImage';
+import { useApp } from '../lib/store';
+import { makeTranslator } from '../i18n';
+const EN_T = makeTranslator('en');
 
 function VaultImageInner(
-  { uri, ...props }: { uri: string } & Omit<ImageProps, 'source'>,
+  { uri, thumbnail, ...props }: { uri: string; thumbnail?: boolean } & Omit<ImageProps, 'source'>,
 ) {
+  const t = useApp()?.t ?? EN_T;
   const [displayUri, setDisplayUri] = useState<string | null>(
     isVaultUri(uri) ? null : uri);
   const [failed, setFailed] = useState(false);
@@ -19,7 +23,7 @@ function VaultImageInner(
     if (!isVaultUri(uri)) { setDisplayUri(uri); return undefined; }
     let cancelled = false;
     let cleanup: (() => Promise<void>) | null = null;
-    resolvePhotoForUse(uri)
+    resolvePhotoForUse(uri, undefined, { preview: !!thumbnail })
       .then((resolved) => {
         cleanup = resolved.cleanup;
         if (cancelled) { void resolved.cleanup(); return; }
@@ -30,12 +34,12 @@ function VaultImageInner(
       cancelled = true;
       if (cleanup) void cleanup();
     };
-  }, [uri]);
+  }, [uri, thumbnail]);
   // Server-hosted photos need Bearer <redacted> (SEC-FPA-027) and must never
   // load from a non-API origin; AuthImage enforces both.
   if (isRemoteImageUri(uri)) return <AuthImage uri={uri} {...props} />;
-  if (failed || !uri) return <ImagePlaceholder style={props.style} label="Photo unavailable" />;
-  if (!displayUri) return <ImagePlaceholder style={props.style} label="Loading photo…" loading />;
+  if (failed || !uri) return <ImagePlaceholder style={props.style} label={t('camera.photoUnavailable')} />;
+  if (!displayUri) return <ImagePlaceholder style={props.style} label={t('camera.loadingPhoto')} loading />;
   // Same decode defaults as AuthImage: downsample to the laid-out box
   // on Android (56dp barcode thumbs must not decode a full 1600px
   // photo) and no 300ms fade over the labelled placeholder. Caller

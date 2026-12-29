@@ -16,6 +16,9 @@ import { safeErrorMessage } from '../src/lib/validate';
 import { ErrorBox, KeyboardScreen } from '../src/components/ui';
 import { Icon, IconName } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
+import { useApp } from '../src/lib/store';
+import type { Translator } from '../src/i18n';
+import { WEB_NO_OUTLINE } from '../src/lib/layout';
 
 const ON_WHITE_MUTED = C.onNestedMuted;
 const INPUT_FILL = '#F1F2EF';
@@ -27,8 +30,8 @@ const labelStyle = {
 };
 
 /** White-card field: light pill input, optional eye toggle + live rules. */
-function WhiteField({ label, secure, rules, ...props }: {
-  label: string; secure?: boolean; rules?: PasswordRule[];
+function WhiteField({ label, secure, rules, t, ...props }: {
+  label: string; secure?: boolean; rules?: PasswordRule[]; t: Translator;
 } & Record<string, any>) {
   const [show, setShow] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -44,11 +47,11 @@ function WhiteField({ label, secure, rules, ...props }: {
           secureTextEntry={secure ? !show : undefined} autoCapitalize="none" autoCorrect={false}
           onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
           onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
-          style={{ flex: 1, minWidth: 0, color: C.onNested, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' }}
+          style={[{ flex: 1, minWidth: 0, color: C.onNested, fontSize: 16, paddingVertical: 14, backgroundColor: 'transparent' }, WEB_NO_OUTLINE]}
           {...props} />
         {secure ? (
           <Pressable accessibilityRole="button"
-            accessibilityLabel={show ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+            accessibilityLabel={show ? t('shared.hideField', { label: label.toLowerCase() }) : t('shared.showField', { label: label.toLowerCase() })}
             accessibilityState={{ selected: show }}
             onPress={() => setShow(!show)} hitSlop={4}
             style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.65 : 1 })}>
@@ -57,11 +60,11 @@ function WhiteField({ label, secure, rules, ...props }: {
         ) : null}
       </View>
       {rules?.length ? (
-        <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel="Password rules">
+        <View style={{ marginTop: 8, gap: 4 }} accessibilityLabel={t('shared.passwordRules')}>
           {rules.map((r) => (
             <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
               <Icon name={r.met ? 'checkCircle' : 'circle'} size={16} color={r.met ? C.ok : C.onNestedMuted} />
-              <Text style={{ color: r.met ? '#1E7A34' : ON_WHITE_MUTED, fontSize: 13, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 18 }}>{r.label}</Text>
+              <Text style={{ color: r.met ? '#1E7A34' : ON_WHITE_MUTED, fontSize: 13, fontWeight: r.met ? '700' : '600', flex: 1, lineHeight: 18 }}>{r.id === 'length' ? t('shared.pwRuleLength', { min: PASSWORD_MIN_LENGTH }) : r.id === 'different' ? t('shared.pwRuleDifferent') : r.id === 'match' ? t('shared.pwRuleMatch') : r.label}</Text>
             </View>
           ))}
         </View>
@@ -114,7 +117,7 @@ function fieldError(e: any, field: string): string {
 }
 
 export default function ForgotPassword() {
-  const router = useRouter();
+  const router = useRouter(); const { t } = useApp();
   const [step, setStep] = useState<'request' | 'reset' | 'done'>('request');
   const [email, setEmail] = useState('');
   const [token, setToken] = useState('');
@@ -126,7 +129,7 @@ export default function ForgotPassword() {
   const requestToken = async () => {
     if (busy) return;
     const value = email.trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return setError('Enter the email address on your account.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return setError(t('forgot.emailRequired'));
     setBusy(true); setError('');
     try {
       await api('/auth/forgot-password', { method: 'POST', auth: false, body: { email: value } });
@@ -135,16 +138,16 @@ export default function ForgotPassword() {
       setStep('reset');
     } catch (e: any) {
       setError(e?.status === 429
-        ? 'Too many reset requests. Please wait and try again later.'
-        : safeErrorMessage(e, 'Could not request a reset token. Check the server connection and try again.'));
+        ? t('forgot.tooManyRequests')
+        : safeErrorMessage(e, t('forgot.requestFailed')));
     } finally { setBusy(false); }
   };
 
   const resetPassword = async () => {
     if (busy) return;
-    if (!token.trim()) return setError('Enter the reset token from your email.');
-    if (next.length < PASSWORD_MIN_LENGTH || next.length > 128) return setError(`New password must be ${PASSWORD_MIN_LENGTH}–128 characters.`);
-    if (next !== confirm) return setError('New password and confirmation do not match.');
+    if (!token.trim()) return setError(t('forgot.tokenRequired'));
+    if (next.length < PASSWORD_MIN_LENGTH || next.length > 128) return setError(t('shared.newPasswordLength', { min: PASSWORD_MIN_LENGTH }));
+    if (next !== confirm) return setError(t('shared.newPasswordMismatch'));
     setBusy(true); setError('');
     try {
       await api('/auth/reset-password', {
@@ -155,29 +158,29 @@ export default function ForgotPassword() {
       setStep('done');
     } catch (e: any) {
       setError(fieldError(e, 'new_password')
-        ? `New password rejected: ${fieldError(e, 'new_password')}`
+        ? t('forgot.newPasswordRejected', { reason: fieldError(e, 'new_password') })
         : e?.status === 422
-        ? 'That reset token is invalid or has expired. Request a new one.'
+        ? t('forgot.tokenInvalid')
         : e?.status === 429
-          ? 'Too many attempts. Please wait and try again later.'
-          : safeErrorMessage(e, 'Password reset failed. Try again.'));
+          ? t('forgot.tooManyAttempts')
+          : safeErrorMessage(e, t('forgot.resetFailed')));
     } finally { setBusy(false); }
   };
 
-  const heroTitle = step === 'done' ? 'Password reset complete'
-    : step === 'reset' ? 'Enter your reset token'
-    : 'Forgot your password?';
+  const heroTitle = step === 'done' ? t('forgot.titleDone')
+    : step === 'reset' ? t('forgot.titleReset')
+    : t('forgot.titleRequest');
   const heroCopy = step === 'done'
-    ? 'Your password has been changed and all previous sessions were signed out. Sign in with your new password.'
+    ? t('forgot.copyDone')
     : step === 'reset'
-      ? 'If an account exists for that email, a reset token is on its way. Enter it below with your new password. Resetting signs out all existing sessions.'
-      : 'Enter your registered work email. If an account exists for it, we will email a single-use reset token (valid 30 minutes).';
+      ? t('forgot.copyReset')
+      : t('forgot.copyRequest');
 
   return (
     <KeyboardScreen contentContainerStyle={{ padding: S.md, paddingBottom: 48, flexGrow: 1 }}>
       {/* Lime hero card */}
       <View style={{ backgroundColor: C.primary, borderRadius: 28, paddingVertical: 14, paddingHorizontal: S.md }}>
-        <Text style={{ color: C.onPrimary, fontSize: 11.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.4 }}>ACCOUNT RECOVERY</Text>
+        <Text style={{ color: C.onPrimary, fontSize: 11.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.4 }}>{t('forgot.accountRecovery')}</Text>
         <Text accessibilityRole="header" style={{ color: C.onPrimary, fontSize: 27, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.6, lineHeight: 33, marginTop: 8 }}>
           {heroTitle}
         </Text>
@@ -192,26 +195,26 @@ export default function ForgotPassword() {
         {error ? <ErrorBox message={error} /> : null}
         {step === 'request' ? (
           <>
-            <WhiteField label="Work email" value={email} onChangeText={setEmail}
+            <WhiteField t={t} label={t('forgot.workEmail')} value={email} onChangeText={setEmail}
               keyboardType="email-address" autoComplete="email" textContentType="emailAddress"
               placeholder="you@company.example" returnKeyType="go" onSubmitEditing={requestToken} />
-            <BlackCta title="Email me a reset token" icon="arrowRight" onPress={requestToken} loading={busy} />
-            <TextLink title="I already have a token" onPress={() => { setError(''); setStep('reset'); }} />
+            <BlackCta title={t('forgot.emailMeToken')} icon="arrowRight" onPress={requestToken} loading={busy} />
+            <TextLink title={t('forgot.haveToken')} onPress={() => { setError(''); setStep('reset'); }} />
           </>
         ) : step === 'reset' ? (
           <>
-            <WhiteField label="Reset token" value={token} onChangeText={setToken}
-              placeholder="Paste the token from your email" returnKeyType="next" />
-            <WhiteField label="New password" secure value={next} onChangeText={setNext} autoComplete="new-password"
+            <WhiteField t={t} label={t('forgot.resetToken')} value={token} onChangeText={setToken}
+              placeholder={t('forgot.tokenPlaceholder')} returnKeyType="next" />
+            <WhiteField t={t} label={t('shared.newPassword')} secure value={next} onChangeText={setNext} autoComplete="new-password"
               textContentType="newPassword" returnKeyType="next" rules={passwordRules(next, undefined, confirm)} />
-            <WhiteField label="Confirm new password" secure value={confirm} onChangeText={setConfirm} autoComplete="new-password"
+            <WhiteField t={t} label={t('shared.confirmNewPassword')} secure value={confirm} onChangeText={setConfirm} autoComplete="new-password"
               textContentType="newPassword" returnKeyType="go" onSubmitEditing={resetPassword} />
-            <BlackCta title="Reset password" icon="check" onPress={resetPassword} loading={busy} />
-            <TextLink title="Request a new token" onPress={() => { setError(''); setStep('request'); }} />
+            <BlackCta title={t('forgot.resetPassword')} icon="check" onPress={resetPassword} loading={busy} />
+            <TextLink title={t('forgot.requestNewToken')} onPress={() => { setError(''); setStep('request'); }} />
           </>
         ) : (
           <>
-            <BlackCta title="Back to sign in" icon="arrowLeft" onPress={() => router.replace('/login')} />
+            <BlackCta title={t('shared.backToSignIn')} icon="arrowLeft" onPress={() => router.replace('/login')} />
             <View style={{ height: 10 }} />
           </>
         )}
@@ -224,15 +227,14 @@ export default function ForgotPassword() {
       }}>
         <Icon name="checkCircle" size={19} color={C.okDark} />
         <Text style={{ color: C.muted, lineHeight: 20, fontSize: 13.5, flex: 1 }}>
-          If an account matches, reset instructions are queued without revealing account existence.
-          {'\n'}No email on your account, or no token arriving? Ask your Quality Manager or Administrator to reset your password from the web Admin panel.
+          {t('forgot.note')}
         </Text>
       </View>
       {step !== 'done' ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Back to sign in" onPress={() => goBackOrHome(router, '/login')}
+        <Pressable accessibilityRole="button" accessibilityLabel={t('shared.backToSignIn')} onPress={() => goBackOrHome(router, '/login')}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, marginTop: S.sm, paddingHorizontal: 4, alignSelf: 'flex-start', opacity: pressed ? 0.65 : 1 })}>
           <Icon name="arrowLeft" size={19} color={C.neutralIcon} />
-          <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600' }}>Back to sign in</Text>
+          <Text style={{ color: C.text, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600' }}>{t('shared.backToSignIn')}</Text>
         </Pressable>
       ) : null}
     </KeyboardScreen>

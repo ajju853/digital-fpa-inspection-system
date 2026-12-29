@@ -27,12 +27,41 @@ import { Scanner } from '../src/components/scanner';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
-  CHECK_LABELS, ChangeoverRecord, MANDATORY_CHECKS, PhotoKind,
-  blockerLabel, blockChangeover, clearChangeover, createChangeover,
+  ChangeoverRecord, MANDATORY_CHECKS, PhotoKind,
+  blockChangeover, clearChangeover, createChangeover,
   fetchChangeovers, patchChecks, unblockChangeover,
   uploadChangeoverPhoto,
   verifyBarcode, wizardStep,
 } from '../src/lib/changeover';
+import type { TranslationKey, Translator } from '../src/i18n';
+
+const CHECK_KEYS: Record<string, TranslationKey> = {
+  old_stock_removed: 'changeover.check.old_stock_removed',
+  bins_labels_purged: 'changeover.check.bins_labels_purged',
+  mould_tool_verified: 'changeover.check.mould_tool_verified',
+  material_verified: 'changeover.check.material_verified',
+  poka_yoke_checked: 'changeover.check.poka_yoke_checked',
+};
+const PHOTO_KEYS: Record<PhotoKind, TranslationKey> = {
+  EMPTY_LINE: 'changeover.photo.EMPTY_LINE',
+  NEW_LABEL: 'changeover.photo.NEW_LABEL',
+  TOOL_SETUP: 'changeover.photo.TOOL_SETUP',
+};
+/** Localized clear-blocker label (mirrors lib blockerLabel). */
+function blockerText(blocker: string, t: Translator): string {
+  if (blocker.startsWith('check:')) {
+    const key = CHECK_KEYS[blocker.slice(6)];
+    return key ? t(key) : blocker;
+  }
+  switch (blocker) {
+    case 'barcode_match_ok': return t('changeover.blockerBarcode');
+    case 'photo:EMPTY_LINE': return t('changeover.blockerEmptyLine');
+    case 'photo:NEW_LABEL': return t('changeover.blockerNewLabel');
+    case 'photos:min_2': return t('changeover.blockerMinPhotos');
+    case 'status:BLOCKED': return t('changeover.blockerBlocked');
+    default: return blocker;
+  }
+}
 
 const text = (fontSize: number, lineHeight: number) => ({
   fontSize, lineHeight, includeFontPadding: false as const,
@@ -40,8 +69,10 @@ const text = (fontSize: number, lineHeight: number) => ({
 const PHOTO_KINDS: PhotoKind[] = [
   'EMPTY_LINE', 'NEW_LABEL', 'TOOL_SETUP',
 ];
-const STEP_TITLES = ['Clear old', 'Barcode guard', 'Setup check',
-  '4-eyes sign'];
+const STEP_TITLE_KEYS: TranslationKey[] = [
+  'changeover.step1', 'changeover.step2', 'changeover.step3',
+  'changeover.step4',
+];
 /** Register filter buckets are disjoint: Open excludes Blocked
  * (server is_open includes BLOCKED), so KPI/segmented counts
  * partition the loaded records without double-counting. */
@@ -58,7 +89,7 @@ interface PartRow {
 }
 
 export default function Changeover() {
-  const { user } = useApp();
+  const { user, t } = useApp();
   const router = useRouter();
   const { isDaylight } = useTheme();
   const insets = useSafeAreaInsets();
@@ -102,7 +133,7 @@ export default function Changeover() {
       setMachines(m.data ?? []);
       setParts(p.data ?? []);
     } catch (e: any) {
-      showAlert('Could not load masters', safeErrorMessage(e));
+      showAlert(t('changeover.couldNotLoadMasters'), safeErrorMessage(e));
     }
   };
 
@@ -111,8 +142,8 @@ export default function Changeover() {
     const fromPart = parts.find((p) => p.id === form.from_part_id);
     const toRev = toPart?.revisions?.[0];
     if (!form.machine_id || !toPart || !toRev) {
-      showAlert('Select machine and new part',
-        'The new part needs a current revision to clear against.');
+      showAlert(t('changeover.selectMachinePart'),
+        t('changeover.selectMachinePartBody'));
       return;
     }
     setBusy(true);
@@ -129,7 +160,7 @@ export default function Changeover() {
       setDetail(record);
       load();
     } catch (e: any) {
-      showAlert('Could not start changeover', safeErrorMessage(e));
+      showAlert(t('changeover.couldNotStart'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
 
@@ -140,8 +171,8 @@ export default function Changeover() {
       const record = await verifyBarcode(detail.id, code.trim());
       setDetail(record);
       setBarcodeError(null);
-      showAlert('Barcode verified',
-        'New-part label matches part and revision.');
+      showAlert(t('changeover.barcodeVerified'),
+        t('changeover.barcodeVerifiedBody'));
     } catch (e: any) {
       // Bold red warning card stays on screen until a good scan.
       setBarcodeError(safeErrorMessage(e));
@@ -154,7 +185,7 @@ export default function Changeover() {
     try {
       setDetail(await patchChecks(detail.id, { [key]: value }));
     } catch (e: any) {
-      showAlert('Could not save check', safeErrorMessage(e));
+      showAlert(t('changeover.couldNotSaveCheck'), safeErrorMessage(e));
     }
   };
 
@@ -172,7 +203,7 @@ export default function Changeover() {
         result.assets[0].uri, result.assets[0].width);
       setDetail(await uploadChangeoverPhoto(detail.id, kind, uri));
     } catch (e: any) {
-      showAlert('Photo upload failed', safeErrorMessage(e));
+      showAlert(t('changeover.photoUploadFailed'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
 
@@ -182,12 +213,11 @@ export default function Changeover() {
     try {
       const record = await clearChangeover(detail.id);
       setDetail(record);
-      showAlert('Setup cleared',
-        'An approved FPA is still required before production '
-        + 'release.');
+      showAlert(t('changeover.setupCleared'),
+        t('changeover.setupClearedBody'));
       load();
     } catch (e: any) {
-      showAlert('Cannot clear yet', safeErrorMessage(e));
+      showAlert(t('changeover.cannotClear'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
 
@@ -198,7 +228,7 @@ export default function Changeover() {
       setDetail(await unblockChangeover(detail.id));
       load();
     } catch (e: any) {
-      showAlert('Could not unblock', safeErrorMessage(e));
+      showAlert(t('changeover.couldNotUnblock'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
 
@@ -211,7 +241,7 @@ export default function Changeover() {
       setBlockReason('');
       load();
     } catch (e: any) {
-      showAlert('Could not block', safeErrorMessage(e));
+      showAlert(t('changeover.couldNotBlock'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
 
@@ -240,7 +270,7 @@ export default function Changeover() {
         gap: 10, paddingHorizontal: S.md,
         paddingTop: insets.top + 8, paddingBottom: 6 }}>
         <Pressable accessibilityRole="button"
-          accessibilityLabel="Go back" hitSlop={6}
+          accessibilityLabel={t('qms.goBack')} hitSlop={6}
           onPress={() => goBackOrHome(router)}
           style={({ pressed }) => ({ width: 38, height: 38,
             borderRadius: 12, backgroundColor: C.card, borderWidth: 1,
@@ -254,16 +284,16 @@ export default function Changeover() {
             style={{ color: C.text, fontFamily: FONT.heading,
               fontWeight: '700', letterSpacing: -0.35,
               ...text(19, 24) }}>
-            Changeover clearance
+            {t('changeover.title')}
           </Text>
           <Text numberOfLines={1}
             style={{ color: C.muted, ...text(10.5, 14) }}>
-            Barcode guard · four-eyes sign-off
+            {t('changeover.subtitle')}
           </Text>
         </View>
         {canCreate && !detail && !creating ? (
           <Pressable accessibilityRole="button"
-            accessibilityLabel="Start changeover" hitSlop={6} onPress={openCreate}
+            accessibilityLabel={t('changeover.startA11y')} hitSlop={6} onPress={openCreate}
             style={({ pressed }) => ({ flexDirection: 'row',
               alignItems: 'center', gap: 4, minHeight: 38,
               borderRadius: 12, paddingHorizontal: 12, flexShrink: 0,
@@ -273,7 +303,7 @@ export default function Changeover() {
             <Icon name="plus" size={15} color="#121412" />
             <Text style={{ color: '#121412',
               fontFamily: FONT.semibold, fontWeight: '600',
-              ...text(13, 17) }}>Start</Text>
+              ...text(13, 17) }}>{t('changeover.start')}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -291,19 +321,19 @@ export default function Changeover() {
               <>
                 {/* KPI strip — real counts from loaded records. */}
                 <View accessible
-                  accessibilityLabel={`${counts.OPEN} open, `
-                    + `${counts.BLOCKED} blocked, `
-                    + `${counts.CLEARED} cleared changeovers`}
+                  accessibilityLabel={t('changeover.kpiA11y', {
+                    open: counts.OPEN, blocked: counts.BLOCKED,
+                    cleared: counts.CLEARED })}
                   style={{ flexDirection: 'row', backgroundColor: C.card,
                     borderWidth: 1, borderColor: C.border,
                     borderRadius: 16, paddingVertical: 12 }}>
                   {([
-                    { label: 'OPEN', value: counts.OPEN,
+                    { label: t('changeover.kpiOpen'), value: counts.OPEN,
                       color: C.text, dot: C.amber },
-                    { label: 'BLOCKED', value: counts.BLOCKED,
+                    { label: t('changeover.kpiBlocked'), value: counts.BLOCKED,
                       color: counts.BLOCKED ? C.ngDark : C.muted,
                       dot: C.ng },
-                    { label: 'CLEARED', value: counts.CLEARED,
+                    { label: t('changeover.kpiCleared'), value: counts.CLEARED,
                       color: counts.CLEARED ? C.okDark : C.muted,
                       dot: C.ok },
                   ] as const).map((k, i) => (
@@ -332,16 +362,16 @@ export default function Changeover() {
                   borderWidth: 1, borderColor: C.border,
                   padding: 3, gap: 3 }}>
                   {([
-                    { key: 'ALL', label: 'All' },
-                    { key: 'OPEN', label: 'Open' },
-                    { key: 'BLOCKED', label: 'Blocked' },
-                    { key: 'CLEARED', label: 'Cleared' },
+                    { key: 'ALL', label: t('changeover.filterAll') },
+                    { key: 'OPEN', label: t('changeover.filterOpen') },
+                    { key: 'BLOCKED', label: t('changeover.filterBlocked') },
+                    { key: 'CLEARED', label: t('changeover.filterCleared') },
                   ] as const).map((f) => {
                     const active = filter === f.key;
                     return (
                       <Pressable key={f.key} accessibilityRole="button"
-                        accessibilityLabel={`Filter ${f.label}, `
-                          + `${counts[f.key]} changeovers`}
+                        accessibilityLabel={t('changeover.filterA11y', {
+                          label: f.label, count: counts[f.key] })}
                         accessibilityState={{ selected: active }}
                         hitSlop={{ top: 6, bottom: 6 }}
                         onPress={() => setFilter(f.key)}
@@ -388,14 +418,20 @@ export default function Changeover() {
             ) : null}
             {records && visible.length === 0 ? (
               records.length === 0 ? (
-                <EmptyState icon="change4m" title="No changeovers"
+                <EmptyState icon="change4m"
+                  title={t('changeover.emptyTitle')}
                   hint={canCreate
-                    ? 'Tap Start when a machine switches part.'
-                    : 'No clearance is running on any machine.'} />
+                    ? t('changeover.emptyHintCreate')
+                    : t('changeover.emptyHintNone')} />
               ) : (
                 <EmptyState icon="change4m"
-                  title={`No ${filter.toLowerCase()} changeovers`}
-                  hint="Try the All filter." />
+                  title={t('changeover.emptyFilterTitle', {
+                    filter: t(filter === 'OPEN'
+                      ? 'changeover.filterOpen'
+                      : filter === 'BLOCKED'
+                        ? 'changeover.filterBlocked'
+                        : 'changeover.filterCleared').toLowerCase() })}
+                  hint={t('changeover.emptyFilterHint')} />
               )
             ) : null}
             {visible.map((r) => {
@@ -411,9 +447,11 @@ export default function Changeover() {
                 && r.from_revision_code !== r.to_revision_code;
               return (
                 <Pressable key={r.id} accessibilityRole="button"
-                  accessibilityLabel={`${r.is_open ? 'Resume' : 'View'} `
-                    + `${r.clearance_number}, `
-                    + `${r.status.replace(/_/g, ' ').toLowerCase()}`}
+                  accessibilityLabel={t(r.is_open
+                    ? 'changeover.resumeA11y' : 'changeover.viewA11y', {
+                    number: r.clearance_number,
+                    status: r.status.replace(/_/g, ' ')
+                      .toLowerCase() })}
                   onPress={() => { setDetail(r);
                     setBarcodeError(null); }}
                   style={({ pressed }) => ({
@@ -458,7 +496,9 @@ export default function Changeover() {
                           ...text(13, 17) }}>
                         {r.from_part_number ?? '—'}
                         {showFromRev
-                          ? ` Rev ${r.from_revision_code}` : ''}
+                          ? ` ${t('changeover.rev', {
+                              code: r.from_revision_code ?? '' })}`
+                          : ''}
                       </Text>
                       <Icon name="arrowRight" size={14}
                         color={C.neutralIcon} />
@@ -478,7 +518,8 @@ export default function Changeover() {
                             style={{ color: '#121412',
                               fontFamily: FONT.semibold,
                               fontWeight: '600', ...text(10.5, 14) }}>
-                            Rev {r.to_revision_code}
+                            {t('changeover.rev',
+                              { code: r.to_revision_code })}
                           </Text>
                         </View>
                       ) : null}
@@ -486,19 +527,21 @@ export default function Changeover() {
                     {/* 4-step progress from the real wizard state. */}
                     <View accessible
                       accessibilityLabel={cleared
-                        ? 'All 4 steps complete, setup cleared'
-                        : `Step ${ws} of 4, ${STEP_TITLES[ws - 1]}`}
+                          ? t('changeover.stepsCompleteA11y')
+                          : t('changeover.stepOfA11y', { step: ws,
+                              title: t(STEP_TITLE_KEYS[ws - 1]) })}
                       style={{ marginTop: 10 }}>
                       <Text style={{ color: blocked
                           ? C.ngDark : C.muted,
                         fontFamily: FONT.semibold, fontWeight: '600',
                         ...text(11.5, 15) }}>
-                        {cleared ? 'Cleared · FPA still required'
-                          : `Step ${ws}/4 · ${STEP_TITLES[ws - 1]}`}
+                        {cleared ? t('changeover.clearedFpa')
+                          : t('changeover.stepProgress', { step: ws,
+                              title: t(STEP_TITLE_KEYS[ws - 1]) })}
                       </Text>
                       <View style={{ flexDirection: 'row', gap: 4,
                         marginTop: 6 }}>
-                        {STEP_TITLES.map((title, i) => (
+                        {STEP_TITLE_KEYS.map((title, i) => (
                           <View key={title} style={{ flex: 1,
                             height: 5, borderRadius: 3,
                             backgroundColor: cleared || i < ws - 1
@@ -525,7 +568,8 @@ export default function Changeover() {
                           fontFamily: FONT.semibold, fontWeight: '600',
                           ...text(12, 16) }}>
                           {r.barcode_match_ok
-                            ? 'Barcode verified' : 'Barcode pending'}
+                            ? t('changeover.barcodeVerified')
+                            : t('changeover.barcodePending')}
                         </Text>
                       </View>
                       <View style={{ flexDirection: 'row',
@@ -540,14 +584,17 @@ export default function Changeover() {
                           fontFamily: FONT.semibold, fontWeight: '600',
                           fontVariant: ['tabular-nums'],
                           ...text(12, 16) }}>
-                          {checksDone}/{MANDATORY_CHECKS.length} checks
+                          {t('changeover.checksCount', {
+                            done: checksDone,
+                            total: MANDATORY_CHECKS.length })}
                         </Text>
                       </View>
                       <View style={{ flex: 1 }} />
                       <Text style={{ color: C.text,
                         fontFamily: FONT.semibold, fontWeight: '600',
                         ...text(13, 17) }}>
-                        {r.is_open ? 'Resume' : 'View'}
+                        {r.is_open ? t('changeover.resume')
+                          : t('changeover.view')}
                       </Text>
                       <Icon name="chevronRight" size={16}
                         color={C.neutralIcon} />
@@ -561,13 +608,13 @@ export default function Changeover() {
 
         {creating ? (
           <Card>
-            <SectionTitle>Start changeover</SectionTitle>
+            <SectionTitle>{t('changeover.startTitle')}</SectionTitle>
             <Text style={{ color: C.muted, ...text(13, 17) }}>
-              Machine
+              {t('changeover.machineLabel')}
             </Text>
             {machines.slice(0, 41).map((m) => (
               <Pressable key={m.id} accessibilityRole="button"
-                accessibilityLabel={`Machine ${m.code}`}
+                accessibilityLabel={t('changeover.machineA11y', { code: m.code })}
                 accessibilityState={{
                   selected: form.machine_id === m.id }}
                 onPress={() => setForm({ ...form, machine_id: m.id })}
@@ -576,16 +623,17 @@ export default function Changeover() {
                   color: form.machine_id === m.id ? C.text : C.muted,
                   fontFamily: FONT.semibold, fontWeight: '600',
                   ...text(15, 19) }}>
-                  {form.machine_id === m.id ? 'Selected: ' : ''}
+                  {form.machine_id === m.id
+                    ? t('changeover.selected') : ''}
                   {m.code} — {m.name}
                 </Text>
               </Pressable>
             ))}
             <Text style={{ color: C.muted, marginTop: 8,
-              ...text(13, 17) }}>Old part</Text>
+              ...text(13, 17) }}>{t('changeover.oldPart')}</Text>
             {parts.map((p) => (
               <Pressable key={`from-${p.id}`} accessibilityRole="button"
-                accessibilityLabel={`Old part ${p.part_number}`}
+                accessibilityLabel={t('changeover.oldPartA11y', { part: p.part_number })}
                 onPress={() => setForm({
                   ...form, from_part_id: p.id })}
                 style={{ minHeight: 48, justifyContent: 'center' }}>
@@ -594,32 +642,34 @@ export default function Changeover() {
                     ? C.text : C.muted,
                   fontFamily: FONT.semibold, fontWeight: '600',
                   ...text(15, 19) }}>
-                  {form.from_part_id === p.id ? 'Selected: ' : ''}
+                  {form.from_part_id === p.id
+                    ? t('changeover.selected') : ''}
                   {p.part_number}
                 </Text>
               </Pressable>
             ))}
             <Text style={{ color: C.muted, marginTop: 8,
-              ...text(13, 17) }}>New part</Text>
+              ...text(13, 17) }}>{t('changeover.newPart')}</Text>
             {parts.map((p) => (
               <Pressable key={`to-${p.id}`} accessibilityRole="button"
-                accessibilityLabel={`New part ${p.part_number}`}
+                accessibilityLabel={t('changeover.newPartA11y', { part: p.part_number })}
                 onPress={() => setForm({ ...form, to_part_id: p.id })}
                 style={{ minHeight: 48, justifyContent: 'center' }}>
                 <Text style={{
                   color: form.to_part_id === p.id ? C.text : C.muted,
                   fontFamily: FONT.semibold, fontWeight: '600',
                   ...text(15, 19) }}>
-                  {form.to_part_id === p.id ? 'Selected: ' : ''}
+                  {form.to_part_id === p.id
+                    ? t('changeover.selected') : ''}
                   {p.part_number}
                 </Text>
               </Pressable>
             ))}
-            <PrimaryButton title="Start clearance" loading={busy}
+            <PrimaryButton title={t('changeover.startClearance')} loading={busy}
               disabled={!form.machine_id || !form.to_part_id}
               onPress={create} />
             <View style={{ marginTop: 8 }}>
-              <GhostButton title="Cancel"
+              <GhostButton title={t('common.cancel')}
                 onPress={() => setCreating(false)} />
             </View>
           </Card>
@@ -627,7 +677,7 @@ export default function Changeover() {
 
         {detail ? (
           <>
-            <GhostButton title="Back to register"
+            <GhostButton title={t('changeover.backToRegister')}
               onPress={() => { setDetail(null); load(); }} />
             <Card>
               <Text style={{ color: C.text, fontFamily: FONT.heading,
@@ -635,15 +685,16 @@ export default function Changeover() {
                 {detail.clearance_number} · {detail.machine_code}
               </Text>
               <Text style={{ color: C.muted, ...text(14, 18) }}>
-                {detail.from_part_number ?? '—'} to{' '}
-                {detail.to_part_number ?? '—'}
+                {t('changeover.routeTo', {
+                  from: detail.from_part_number ?? '—',
+                  to: detail.to_part_number ?? '—' })}
                 {detail.to_revision_code
                   ? ` (${detail.to_revision_code})` : ''} ·{' '}
                 {detail.status.replace(/_/g, ' ')}
               </Text>
               <View style={{ flexDirection: 'row', gap: 6,
                 marginTop: 10, flexWrap: 'wrap' }}>
-                {STEP_TITLES.map((title, i) => (
+                {STEP_TITLE_KEYS.map((title, i) => (
                   <View key={title} style={{
                     borderRadius: 999, paddingHorizontal: 10,
                     paddingVertical: 5,
@@ -654,7 +705,8 @@ export default function Changeover() {
                       color: step === i + 1 ? C.amberDark : C.muted,
                       fontFamily: FONT.semibold, fontWeight: '600',
                       ...text(12, 15) }}>
-                      {i + 1}. {title}
+                      {t('changeover.stepChip',
+                        { n: i + 1, title: t(title) })}
                     </Text>
                   </View>
                 ))}
@@ -669,7 +721,7 @@ export default function Changeover() {
                   <Text style={{ color: C.ng, flex: 1,
                     fontFamily: FONT.heading, fontWeight: '700',
                     ...text(16, 20) }}>
-                    Wrong barcode — do not use this bin/label
+                    {t('changeover.wrongBarcode')}
                   </Text>
                 </View>
                 <Text style={{ color: C.text, marginTop: 6,
@@ -682,15 +734,13 @@ export default function Changeover() {
             {detail.is_open && canCreateChangeover(user)
               && !detail.barcode_match_ok ? (
               <Card>
-                <SectionTitle>Step 2 · Scan new-part barcode</SectionTitle>
+                <SectionTitle>{t('changeover.scanStepTitle')}</SectionTitle>
                 <Text style={{ color: C.muted, ...text(13, 17) }}>
-                  Label format PART_NUMBER|REVISION_CODE. Old-part,
-                  duplicate, unregistered and wrong-revision scans
-                  are rejected and audited.
+                  {t('changeover.scanHint')}
                 </Text>
                 <Scanner
-                  hint="Scan the new part / bin card label"
-                  manualLabel="New part barcode"
+                  hint={t('changeover.scannerHint')}
+                  manualLabel={t('changeover.manualLabel')}
                   onCode={(code) => onBarcode(code)} />
               </Card>
             ) : null}
@@ -699,17 +749,18 @@ export default function Changeover() {
                 <Text style={{ color: C.okDark,
                   fontFamily: FONT.semibold, fontWeight: '600',
                   ...text(14, 18) }}>
-                  Barcode verified: {detail.scanned_new_barcode}
+                  {t('changeover.barcodeVerifiedWith', {
+                    code: detail.scanned_new_barcode ?? '' })}
                 </Text>
               </Card>
             ) : null}
 
             {detail.is_open && canCreateChangeover(user) ? (
               <Card>
-                <SectionTitle>Steps 1 + 3 · Checks and proof photos</SectionTitle>
+                <SectionTitle>{t('changeover.checksStepTitle')}</SectionTitle>
                 {MANDATORY_CHECKS.map((key) => (
                   <Pressable key={key} accessibilityRole="checkbox"
-                    accessibilityLabel={CHECK_LABELS[key]}
+                    accessibilityLabel={t(CHECK_KEYS[key])}
                     accessibilityState={{
                       checked: detail.checks[key] }}
                     onPress={() => toggleCheck(
@@ -724,7 +775,7 @@ export default function Changeover() {
                         ? C.okDark : C.muted} />
                     <Text style={{ color: C.text, flex: 1,
                       ...text(15, 19) }}>
-                      {CHECK_LABELS[key]}
+                      {t(CHECK_KEYS[key])}
                     </Text>
                   </Pressable>
                 ))}
@@ -734,8 +785,10 @@ export default function Changeover() {
                   return (
                     <View key={kind} style={{ marginTop: 8 }}>
                       <GhostButton
-                        title={`${kind.replace(/_/g, ' ')} photo`
-                          + (count ? ` (${count})` : '')}
+                        title={count
+                          ? t('changeover.photoCount', {
+                              label: t(PHOTO_KEYS[kind]), count })
+                          : t(PHOTO_KEYS[kind])}
                         icon="camera"
                         onPress={() => capturePhoto(kind)} />
                     </View>
@@ -746,23 +799,22 @@ export default function Changeover() {
 
             {detail.is_open ? (
               <Card>
-                <SectionTitle>Step 4 · Four-eyes sign-off</SectionTitle>
+                <SectionTitle>{t('changeover.signStepTitle')}</SectionTitle>
                 {detail.clear_blockers.length > 0 ? (
                   <Text style={{ color: C.muted, ...text(14, 18) }}>
-                    Still needed:{' '}
-                    {detail.clear_blockers.map(blockerLabel)
-                      .join(', ')}
+                    {t('changeover.stillNeeded', {
+                      list: detail.clear_blockers
+                        .map((b) => blockerText(b, t)).join(', ') })}
                   </Text>
                 ) : (
                   <Text style={{ color: C.muted, ...text(14, 18) }}>
-                    All gates met. A QE/QM other than the requester
-                    must clear.
+                    {t('changeover.allGates')}
                   </Text>
                 )}
                 {canClearChangeover(user) ? (
                   <>
                     <View style={{ marginTop: 10 }}>
-                      <PrimaryButton title="Clear setup" icon="check"
+                      <PrimaryButton title={t('changeover.clearSetup')} icon="check"
                         loading={busy}
                         disabled={!detail.can_clear || isRequester}
                         onPress={clear} />
@@ -770,27 +822,25 @@ export default function Changeover() {
                     {isRequester ? (
                       <Text style={{ color: C.muted, marginTop: 6,
                         ...text(13, 17) }}>
-                        Four-eyes: you requested this clearance, so
-                        another QE/QM must sign off.
+                        {t('changeover.requesterNote')}
                       </Text>
                     ) : null}
                     {detail.status === 'BLOCKED' ? (
                       <View style={{ marginTop: 8 }}>
-                        <GhostButton title="Unblock line"
+                        <GhostButton title={t('changeover.unblockLine')}
                           onPress={unblock} />
                       </View>
                     ) : null}
-                    <Field label="Block reason" value={blockReason}
+                    <Field label={t('changeover.blockReason')} value={blockReason}
                       onChangeText={setBlockReason}
-                      placeholder="Wrong tool / mixing risk" />
-                    <GhostButton title="Block line" danger
+                      placeholder={t('changeover.blockReasonPlaceholder')} />
+                    <GhostButton title={t('changeover.blockLine')} danger
                       onPress={block} />
                   </>
                 ) : (
                   <Text style={{ color: C.muted, marginTop: 6,
                     ...text(13, 17) }}>
-                    Inspector/Admin cannot clear — QE/QM sign-off
-                    required.
+                    {t('changeover.cannotClearNote')}
                   </Text>
                 )}
               </Card>
@@ -800,8 +850,7 @@ export default function Changeover() {
                 <Text style={{ color: C.okDark,
                   fontFamily: FONT.semibold, fontWeight: '600',
                   ...text(15, 19) }}>
-                  Setup cleared. FPA requirement raised — an approved
-                  FPA is still required before production release.
+                  {t('changeover.clearedNote')}
                 </Text>
               </Card>
             ) : null}

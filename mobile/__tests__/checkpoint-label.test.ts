@@ -49,13 +49,18 @@ describe('NOT_CHECKED status tokens', () => {
 describe('detail checkpoints polish wiring', () => {
   const detail = fs.readFileSync(path.join(__dirname, '..', 'app', 'detail', '[id].tsx'), 'utf8');
   const ui = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'ui.tsx'), 'utf8');
+  const flow = fs.readFileSync(path.join(__dirname, '..', 'src/i18n/fragments/flow.ts'), 'utf8');
   it('uses parser, NOT_CHECKED pill, filters and progress from API counts', () => {
     expect(detail).toContain('formatCheckpointRow(item.code, item.label)');
     expect(detail).toContain("status={item.result_value || 'NOT_CHECKED'}");
-    expect(detail).toContain('checkedCount} / {enabled.length} checked');
-    expect(detail).toContain('Criteria unapproved');
-    expect(detail).toContain('Amber tag marks criteria awaiting QE/QM approval.');
-    expect(detail).toContain("'No NG checkpoints'");
+    expect(detail).toContain("t('detail.checkedCount', { checked: checkedCount, total: enabled.length })");
+    expect(flow).toContain('{checked} / {total} checked');
+    expect(detail).toContain("t('detail.criteriaUnapproved')");
+    expect(flow).toContain('Criteria unapproved');
+    expect(detail).toContain("t('detail.amberTagNote')");
+    expect(flow).toContain('Amber tag marks criteria awaiting QE/QM approval.');
+    expect(detail).toContain("t('detail.noNgCheckpoints')");
+    expect(flow).toContain('No NG checkpoints');
     expect(detail).not.toContain('{item.code} — {item.label}');
   });
   it('StatusPill carries 1px tinted border', () => {
