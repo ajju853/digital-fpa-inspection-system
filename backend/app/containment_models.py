@@ -63,6 +63,9 @@ class QuarantineRecord(Base, TimestampMixin):
         Index("ix_quarantine_status_created", "status", "created_at"),
         Index("ix_quarantine_inspection", "inspection_id"),
         Index("ix_quarantine_material_batch", "material_batch_id"),
+        # part_id list filter (containment_service.list_records);
+        # ix_quarantine_machine_part_batch leads with machine_id.
+        Index("ix_quarantine_part_created", "part_id", "created_at"),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True,
                                           default=_uuid)

@@ -7,6 +7,7 @@
  * use `useLayout()` / `useTabBarInset()` so the floating tab bar, its
  * raised Scan orb and the home-indicator inset are accounted for once.
  */
+import { useMemo } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -92,7 +93,13 @@ export function tabBarContentInset(bottomInset: number, layout?: Pick<Layout, 't
 
 export function useLayout(): Layout {
   const { width, height, fontScale } = useWindowDimensions();
-  return computeLayout(width, height, fontScale);
+  // Stable identity while dimensions are unchanged, so consumers can
+  // depend on the layout object in memos/callbacks without invalidating
+  // them on every unrelated re-render.
+  return useMemo(
+    () => computeLayout(width, height, fontScale),
+    [width, height, fontScale],
+  );
 }
 
 /** Scroll-content bottom padding for tab screens (see tabBarContentInset). */

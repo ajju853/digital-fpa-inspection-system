@@ -1,5 +1,5 @@
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from . import models
 from .config import Settings
@@ -35,6 +35,56 @@ def _area_machine_count(db: Session, area_id) -> int:
     return cache[area_id]
 
 
+def prefetch_area_machine_counts(db: Session, area_ids) -> None:
+    """Batch-fill the _area_machine_count cache for a page of machines:
+    one grouped query instead of one count query per distinct area.
+    Areas with no active machines cache as 0 (grouped query omits them)."""
+    cache = db.info.setdefault("_area_machine_counts", {})
+    missing = [a for a in dict.fromkeys(area_ids)
+               if a is not None and a not in cache]
+    if not missing:
+        return
+    for area_id in missing:
+        cache[area_id] = 0
+    rows = (db.query(models.Machine.area_id, func.count(models.Machine.id))
+            .filter(models.Machine.area_id.in_(missing),
+                    models.Machine.deleted_at.is_(None),
+                    models.Machine.is_active.is_(True))
+            .group_by(models.Machine.area_id).all())
+    for area_id, n in rows:
+        cache[area_id] = int(n)
+
+
+def prime_area_machine_counts(db: Session, counts: dict) -> None:
+    """Seed the area-count cache from counts the caller already queried
+    (e.g. /sync/reference-data's grouped count) so machine_out does not
+    re-query per area. Caller must pass the same active-only counts."""
+    db.info.setdefault("_area_machine_counts", {}).update(counts)
+
+
+def prefetch_machine_qr_codes(db: Session, machine_ids) -> None:
+    """Batch-load the current ACTIVE QR row per machine into the session
+    cache machine_out(include_qr=True) reads: one query for the page
+    instead of one per machine (41 on /machines + /sync/reference-data).
+    Newest ACTIVE row wins, same ordering as machine_out's fallback."""
+    cache = db.info.setdefault("_machine_qr_codes", {})
+    missing = [m for m in dict.fromkeys(machine_ids)
+               if m is not None and m not in cache]
+    if not missing:
+        return
+    for machine_id in missing:
+        cache[machine_id] = None
+    rows = (db.query(models.MachineQrCode)
+            .filter(models.MachineQrCode.machine_id.in_(missing),
+                    models.MachineQrCode.status == "ACTIVE")
+            .order_by(models.MachineQrCode.issued_at.desc(),
+                      models.MachineQrCode.created_at.desc(),
+                      models.MachineQrCode.id.desc()).all())
+    for qr in rows:  # newest first: first row per machine is current
+        if cache[qr.machine_id] is None:
+            cache[qr.machine_id] = qr
+
+
 def machine_out(db: Session, m: models.Machine, include_qr: bool = False,
                 viewer: models.User | None = None) -> dict:
     # SEC-FPA-021: the QR payload is a scan credential (anyone holding
@@ -57,12 +107,18 @@ def machine_out(db: Session, m: models.Machine, include_qr: bool = False,
     if include_qr:
         # Duplicate ACTIVE rows (concurrent regeneration): pick the
         # newest, same ordering as qr_labels/master label PDF, so every
-        # surface agrees on which payload is current.
-        qr = (db.query(models.MachineQrCode)
-              .filter_by(machine_id=m.id, status="ACTIVE")
-              .order_by(models.MachineQrCode.issued_at.desc(),
-                        models.MachineQrCode.created_at.desc(),
-                        models.MachineQrCode.id.desc()).first())
+        # surface agrees on which payload is current. List callers
+        # prefetch the page (prefetch_machine_qr_codes); a cache miss
+        # falls back to the same single-machine query.
+        qr_cache = db.info.get("_machine_qr_codes", {})
+        if m.id in qr_cache:
+            qr = qr_cache[m.id]
+        else:
+            qr = (db.query(models.MachineQrCode)
+                  .filter_by(machine_id=m.id, status="ACTIVE")
+                  .order_by(models.MachineQrCode.issued_at.desc(),
+                            models.MachineQrCode.created_at.desc(),
+                            models.MachineQrCode.id.desc()).first())
         if qr:
             out["qr_payload"] = qr_payload(qr.payload_token)
             # GAP-C2: expose the QR row id so admins can actually call
@@ -103,6 +159,36 @@ def checkpoint_version_out(cv: models.CheckpointVersion) -> dict:
             "config": cv.config or {}}
 
 
+def template_version_load_options():
+    """Eager loads template_version_out needs: checkpoint_versions
+    (selectin, no row multiplication) + each version's checkpoint.
+    Without these, serializing one version lazy-loads 1 + N_checkpoint
+    queries (21 for the seeded 20-checkpoint template)."""
+    return (selectinload(models.InspectionTemplateVersion.checkpoint_versions)
+            .joinedload(models.CheckpointVersion.checkpoint),)
+
+
+def published_template_versions(db: Session, template_ids) -> dict:
+    """Current PUBLISHED version per template in one query (+ selectin
+    checkpoint loads), keyed by template_id; templates with no
+    published version are absent. Highest version_number wins, matching
+    resolve_template_version (the old per-template .first() had no
+    ORDER BY, so duplicate PUBLISHED rows resolved by DB row order)."""
+    ids = [t for t in dict.fromkeys(template_ids) if t is not None]
+    if not ids:
+        return {}
+    rows = (db.query(models.InspectionTemplateVersion)
+            .options(*template_version_load_options())
+            .filter(models.InspectionTemplateVersion.template_id.in_(ids),
+                    models.InspectionTemplateVersion.status == "PUBLISHED")
+            .order_by(models.InspectionTemplateVersion.version_number.desc())
+            .all())
+    out: dict = {}
+    for tv in rows:  # highest version first per template
+        out.setdefault(tv.template_id, tv)
+    return out
+
+
 def template_version_out(tv: models.InspectionTemplateVersion) -> dict:
     return {"id": tv.id, "template_id": tv.template_id,
             "version_number": tv.version_number, "status": tv.status,
@@ -113,9 +199,35 @@ def template_version_out(tv: models.InspectionTemplateVersion) -> dict:
             "checkpoints": [checkpoint_version_out(cv) for cv in tv.checkpoint_versions]}
 
 
+def prefetch_grade_photos(db: Session, grade_ids) -> None:
+    """Batch-load active reference photos per grade into the session
+    cache grade_out reads: one query instead of one per grade
+    (/surface-grades, /sync/reference-data)."""
+    cache = db.info.setdefault("_grade_photos", {})
+    missing = [g for g in dict.fromkeys(grade_ids)
+               if g is not None and g not in cache]
+    if not missing:
+        return
+    for grade_id in missing:
+        cache[grade_id] = []
+    rows = (db.query(models.ReferencePhoto)
+            .filter(models.ReferencePhoto.surface_grade_id.in_(missing),
+                    models.ReferencePhoto.is_active.is_(True))
+            .order_by(models.ReferencePhoto.created_at,
+                      models.ReferencePhoto.id).all())
+    for photo in rows:
+        cache[photo.surface_grade_id].append(photo)
+
+
 def grade_out(db: Session, g: models.SurfaceGrade) -> dict:
-    photos = (db.query(models.ReferencePhoto)
-              .filter_by(surface_grade_id=g.id, is_active=True).all())
+    photo_cache = db.info.get("_grade_photos", {})
+    if g.id in photo_cache:
+        photos = photo_cache[g.id]
+    else:
+        photos = (db.query(models.ReferencePhoto)
+                  .filter_by(surface_grade_id=g.id, is_active=True)
+                  .order_by(models.ReferencePhoto.created_at,
+                            models.ReferencePhoto.id).all())
     return {"id": g.id, "code": g.code, "label": g.label, "description": g.description,
             "sort_order": g.sort_order, "is_active": g.is_active,
             # SEC-FPA-028: never expose the storage object_key; clients
@@ -158,6 +270,33 @@ def prefetch_inspection_counts(db: Session, inspection_ids) -> None:
                 .group_by(model.inspection_id).all())
         for inspection_id, n in rows:
             cache[inspection_id][key] = int(n)
+
+
+def prefetch_inspection_details(db: Session, inspection_ids) -> None:
+    """Batch-load the two per-inspection queries inspection_out
+    (detail=True) runs — quality reviews + gauge usages — for a page
+    of inspections (barcode-lookup returns detail for up to 100 rows:
+    was 200 queries). Cached in db.info like the counts prefetch;
+    a cache miss in inspection_out falls back to the single queries."""
+    from .gauge_models import GaugeUsage
+    ids = [i for i in dict.fromkeys(inspection_ids) if i is not None]
+    if not ids:
+        return
+    reviews_cache = db.info.setdefault("_inspection_reviews", {})
+    gauge_cache = db.info.setdefault("_inspection_gauge_usages", {})
+    missing = [i for i in ids if i not in reviews_cache]
+    if not missing:
+        return
+    for i in missing:
+        reviews_cache[i] = []
+        gauge_cache[i] = []
+    for review in (db.query(models.QualityReview)
+                   .filter(models.QualityReview.inspection_id.in_(missing))
+                   .order_by(models.QualityReview.created_at).all()):
+        reviews_cache[review.inspection_id].append(review)
+    for usage in (db.query(GaugeUsage)
+                  .filter(GaugeUsage.inspection_id.in_(missing)).all()):
+        gauge_cache[usage.inspection_id].append(usage)
 
 
 def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) -> dict:
@@ -214,9 +353,11 @@ def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) ->
         # checkpoint (empty for checkpoints measured without a gauge).
         from .gauge_models import GaugeUsage
         from .gauge_service import usage_out as _gauge_usage_out
-        _usage_by_cp = {u.inspection_checkpoint_id: u for u in
-                        db.query(GaugeUsage)
-                        .filter_by(inspection_id=insp.id).all()}
+        _gauge_cache = db.info.get("_inspection_gauge_usages", {})
+        _usages = (_gauge_cache[insp.id] if insp.id in _gauge_cache else
+                   db.query(GaugeUsage)
+                   .filter_by(inspection_id=insp.id).all())
+        _usage_by_cp = {u.inspection_checkpoint_id: u for u in _usages}
         out["gauge_usages"] = [_gauge_usage_out(u) for u in
                                _usage_by_cp.values()]
         out["checkpoints"] = [{
@@ -247,7 +388,10 @@ def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) ->
             "size_bytes": p.size_bytes, "sha256": p.sha256,
             "upload_status": p.upload_status, "caption": p.caption,
         } for p in insp.photos]
-        reviews = (db.query(models.QualityReview)
+        _reviews_cache = db.info.get("_inspection_reviews", {})
+        reviews = (_reviews_cache[insp.id]
+                   if insp.id in _reviews_cache else
+                   db.query(models.QualityReview)
                    .filter_by(inspection_id=insp.id)
                    .order_by(models.QualityReview.created_at).all())
         out["reviews"] = [{

@@ -100,19 +100,28 @@ export class ApiError extends Error {
 let refreshing: Promise<boolean> | null = null;
 async function tryRefresh(): Promise<boolean> {
   if (refreshing) return refreshing;
-  refreshing = (async () => {
-    const refresh = await tokens.getRefresh();
-    if (!refresh) return false;
+  const request = (async (): Promise<boolean> => {
+    // Everything inside try/finally: a getRefresh() rejection must not
+    // leave a permanently-rejected single-flight promise behind.
+    // Bounded by an abort timeout covering headers AND body — a hung
+    // refresh otherwise hangs every 401'd request behind it forever.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
     try {
+      const refresh = await tokens.getRefresh();
+      if (!refresh) return false;
       const base = await getBase();
-      const r = await fetch(`${base}/auth/refresh`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: refresh }) });
+      const r = await fetch(`${base}/auth/refresh`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: refresh }), signal: ctrl.signal });
       if (!r.ok) return false;
       const d = await r.json();
       if (d.access_token) { await tokens.save(d.access_token, d.refresh_token || refresh); return true; }
       return false;
-    } catch { return false; } finally { refreshing = null; }
+    } catch { return false; } finally { clearTimeout(timer); }
   })();
-  return refreshing;
+  refreshing = request;
+  const reset = () => { if (refreshing === request) refreshing = null; };
+  request.then(reset, reset);
+  return request;
 }
 interface Opts {
   method?: string; body?: any; idempotencyKey?: string; auth?: boolean;
@@ -134,19 +143,33 @@ export async function api<T = any>(path: string, opts: Opts = {}, retried = fals
     }
   }
   if (opts.fresh) {
+    const key = await getKey(path, opts);
+    // Evict this key and bump the generation BEFORE fetching: a GET
+    // already in flight for the same key started earlier, so it must
+    // neither be joined by later callers nor overwrite the fresh
+    // result in the cache when it lands after it.
+    cacheGeneration += 1;
     const generation = cacheGeneration;
+    getCache.delete(key);
+    inFlightGets.delete(key);
     const data = await apiInner<T>(path, opts, false);
     const ttlMs = ttlFor(path, opts);
     if (ttlMs > 0 && generation === cacheGeneration) {
-      await storeCached(path, opts, ttlMs, data);
+      storeCachedEntry(key, ttlMs, data);
     }
-    return data;
+    // Clone for the first caller too: joiners clone after awaiting the
+    // shared promise, and this caller's continuation is queued first,
+    // so returning the original would let it mutate joiners' data.
+    return cloneJson(data);
   }
   const key = await getKey(path, opts);
   const ttlMs = ttlFor(path, opts);
   if (ttlMs > 0) {
     const hit = getCache.get(key);
-    if (hit && Date.now() - hit.at < hit.ttlMs) {
+    // Honour the stricter of the stored TTL and this caller's TTL:
+    // cacheTtlMs:1000 must not be served a 5s-old entry just because
+    // an earlier caller cached it for 60s.
+    if (hit && Date.now() - hit.at < Math.min(hit.ttlMs, ttlMs)) {
       getCache.delete(key); getCache.set(key, hit); // LRU touch
       return cloneJson(hit.data) as T;
     }
@@ -164,7 +187,10 @@ export async function api<T = any>(path: string, opts: Opts = {}, retried = fals
     if (ttlMs > 0 && generation === cacheGeneration) {
       storeCachedEntry(key, ttlMs, data);
     }
-    return data;
+    // Clone for the first caller too: joiners clone after awaiting the
+    // shared promise, and this caller's continuation is queued first,
+    // so returning the original would let it mutate joiners' data.
+    return cloneJson(data);
   } finally {
     if (inFlightGets.get(key) === request) inFlightGets.delete(key);
   }
@@ -183,26 +209,30 @@ function storeCachedEntry(key: string, ttlMs: number, data: unknown): void {
     getCache.delete(oldest);
   }
 }
-async function storeCached(path: string, opts: Opts, ttlMs: number, data: unknown): Promise<void> {
-  storeCachedEntry(await getKey(path, opts), ttlMs, data);
-}
 async function apiInner<T = any>(path: string, opts: Opts = {}, retried = false): Promise<T> {
   const base = await getBase();
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
   if (opts.auth !== false) { const t = await tokens.getAccess(); if (t) headers.Authorization = `Bearer ${t}`; }
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 20000);
+  const timeoutMs = opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+    ? opts.timeoutMs : 20000;
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let res: Response;
   try {
     res = await fetch(`${base}${path}`, { method: opts.method ?? 'GET', headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined, signal: ctrl.signal });
-  } catch { throw new ApiError(0, 'NETWORK', 'Cannot reach server. Check connection / server URL.'); }
-  finally { clearTimeout(timer); }
+  } catch { clearTimeout(timer); throw new ApiError(0, 'NETWORK', 'Cannot reach server. Check connection / server URL.'); }
   if (res.status === 401 && !retried && opts.auth !== false) {
+    clearTimeout(timer);
     if (await tryRefresh()) return api<T>(path, opts, true);
     throw new ApiError(401, 'UNAUTHORIZED', 'Session expired. Please log in again.');
   }
-  const text = await res.text();
+  // Timer stays armed until the body is fully read: clearing it when
+  // headers arrive let a stalled body hang the caller forever.
+  let text: string;
+  try { text = await res.text(); }
+  catch { throw new ApiError(0, 'NETWORK', 'Cannot reach server. Check connection / server URL.'); }
+  finally { clearTimeout(timer); }
   let data: any = null; try { data = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
   if (!res.ok) {
     const err = data?.error ?? {};
@@ -212,20 +242,39 @@ async function apiInner<T = any>(path: string, opts: Opts = {}, retried = false)
 }
 export async function uploadPhoto(photoId: string, uri: string): Promise<any> {
   const base = await getBase();
-  const t = await tokens.getAccess();
   // Vault photos (FPA-QA-018) decrypt to a short-lived cache temp for
   // the multipart upload and are deleted right after; legacy cache
   // URIs upload as-is, and a purged legacy file throws
   // PhotoMissingError so the user is told to retake.
   const resolved = await resolvePhotoForUse(uri);
   try {
-    const form = new FormData();
-    form.append('file', { uri: resolved.uri, name: `photo_${photoId}.jpg`, type: 'image/jpeg' } as any);
-    let res: Response;
-    try { res = await fetch(`${base}/photos/${photoId}/upload`, { method: 'POST', headers: t ? { Authorization: `Bearer ${t}` } : {}, body: form }); }
-    catch { throw new ApiError(0, 'NETWORK', 'Photo upload failed — no connection.'); }
-    if (!res.ok) throw new ApiError(res.status, 'UPLOAD', 'Photo upload failed. Please retry.');
-    return await res.json().catch(() => ({}));
+    // Bounded (60s: photos on factory Wi-Fi) incl. body read, with the
+    // same refresh-on-401 retry as api() — an expired access token
+    // otherwise failed the upload outright, and a hung socket hung
+    // the sync drain behind it forever.
+    for (let attempt = 0; ; attempt += 1) {
+      const t = await tokens.getAccess();
+      const form = new FormData();
+      form.append('file', { uri: resolved.uri, name: `photo_${photoId}.jpg`, type: 'image/jpeg' } as any);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 60000);
+      let res: Response;
+      try {
+        res = await fetch(`${base}/photos/${photoId}/upload`, { method: 'POST', headers: t ? { Authorization: `Bearer ${t}` } : {}, body: form, signal: ctrl.signal });
+      } catch { clearTimeout(timer); throw new ApiError(0, 'NETWORK', 'Photo upload failed — no connection.'); }
+      if (res.status === 401 && attempt === 0) {
+        clearTimeout(timer);
+        if (await tryRefresh()) continue;
+        throw new ApiError(401, 'UNAUTHORIZED', 'Session expired. Please log in again.');
+      }
+      try {
+        if (!res.ok) throw new ApiError(res.status, 'UPLOAD', 'Photo upload failed. Please retry.');
+        return await res.json().catch(() => {
+          if (ctrl.signal.aborted) throw new ApiError(0, 'NETWORK', 'Photo upload failed — no connection.');
+          return {};
+        });
+      } finally { clearTimeout(timer); }
+    }
   } finally {
     clearApiCache(); // photo state changed server-side (or may have)
     await resolved.cleanup();

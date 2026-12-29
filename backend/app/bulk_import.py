@@ -313,9 +313,20 @@ def _validate_common(entity, row):
             row["errors"].append(
                 f"{KEY_FIELD[entity]}: invalid characters in code")
     # Formula-injection guard for values that later land in exports.
+    # Same start set as the export guards (_safe_cell / reports._safe:
+    # = + - @ | %), checked after stripping whitespace, C0/DEL control
+    # chars and a BOM — a "\x7f=cmd" / "\ufeff=cmd" / "-2+3" name used
+    # to preview valid and commit, relying solely on export escaping.
     for name, value in data.items():
-        if isinstance(value, str) and value[:1] in ("=", "+", "@"):
-            row["errors"].append(f"{name}: must not start with '{value[0]}'")
+        if not isinstance(value, str):
+            continue
+        stripped = "".join(
+            ch for ch in value
+            if ch not in "\t\r\n" and ord(ch) >= 32 and ord(ch) != 127
+            and ch != "\ufeff").lstrip(" \t\r\n")
+        if stripped[:1] in ("=", "+", "-", "@", "|", "%"):
+            row["errors"].append(
+                f"{name}: must not start with '{stripped[0]}'")
 
 
 def _area_lookup(db):
@@ -580,6 +591,7 @@ def _apply_machines(db, rows, mode, user, summary):
                 MachineDetails.machine_id.in_(
                     [m.id for m in existing.values()])).all()}
     new_objects = []
+    new_children = []
     area_ids = {}
     for row in applicable:
         data = row["data"]
@@ -598,7 +610,7 @@ def _apply_machines(db, rows, mode, user, summary):
                 is_active=data.get("active_status") is not False)
             existing[code] = machine
             new_objects.append(machine)
-            new_objects.append(models.MachineQrCode(
+            new_children.append(models.MachineQrCode(
                 machine_id=machine.id, payload_token=uuid.uuid4(),
                 status="ACTIVE", issued_by=user.id))
             summary["created"] += 1
@@ -620,12 +632,14 @@ def _apply_machines(db, rows, mode, user, summary):
             if details is None:
                 details = MachineDetails(machine_id=machine.id)
                 details_by_machine[machine.id] = details
-                new_objects.append(details)
+                new_children.append(details)
             if data.get("machine_type") is not None:
                 details.machine_type = data["machine_type"]
             if data.get("location") is not None:
                 details.location = data["location"]
     db.add_all(new_objects)
+    db.flush()  # parents first: FK enforcement (PG + SQLite pragma)
+    db.add_all(new_children)
     db.flush()
 
 
@@ -650,6 +664,7 @@ def _apply_parts(db, rows, mode, user, summary):
                 models.PartRevision.part_id.in_(part_ids)).all():
             revisions_by_part.setdefault(revision.part_id, []).append(revision)
     new_objects = []
+    new_children = []
     for row in applicable:
         data = row["data"]
         number = data["part_number"].upper()
@@ -675,7 +690,8 @@ def _apply_parts(db, rows, mode, user, summary):
                 part_id=part.id, revision_code=revision_code or "A",
                 is_current=True)
             revisions_by_part[part.id] = [revision]
-            new_objects += [part, revision]
+            new_objects.append(part)
+            new_children.append(revision)
             summary["created"] += 1
         elif mode == "create_or_update":
             # Never overwrite the part name silently: description/revision/
@@ -699,7 +715,7 @@ def _apply_parts(db, rows, mode, user, summary):
                         part_id=part.id, revision_code=code,
                         is_current=True)
                     revisions.append(revision)
-                    new_objects.append(revision)
+                    new_children.append(revision)
                 else:
                     revision.is_current = True
             # else: blank revision on update — current revision untouched.
@@ -713,12 +729,14 @@ def _apply_parts(db, rows, mode, user, summary):
             if details is None:
                 details = PartDetails(part_id=part.id)
                 details_by_part[part.id] = details
-                new_objects.append(details)
+                new_children.append(details)
             if data.get("product_category") is not None:
                 details.product_category = data["product_category"]
             if data.get("customer_reference") is not None:
                 details.customer_reference = data["customer_reference"]
     db.add_all(new_objects)
+    db.flush()  # parents first: FK enforcement
+    db.add_all(new_children)
     db.flush()
 
 
@@ -742,6 +760,7 @@ def _ensure_draft_version(db, user):
             rule_set_version=(tv.rule_set_version or 1) + 1,
             change_note="Created by checkpoint bulk import")
         db.add(draft)
+        db.flush()
         db.add_all(models.CheckpointVersion(
                 checkpoint_id=cv.checkpoint_id, template_version_id=draft.id,
                 label=cv.label, instruction=cv.instruction,
@@ -763,7 +782,9 @@ def _ensure_draft_version(db, user):
         status="DRAFT", rule_set=dict(models.DEFAULT_RULE_SET),
         rule_set_version=1,
         change_note="Created by checkpoint bulk import")
-    db.add_all([template, draft])
+    db.add(template)
+    db.flush()
+    db.add(draft)
     db.flush()
     return draft
 
@@ -810,6 +831,7 @@ def _apply_checkpoints(db, rows, mode, user, summary):
     db.flush()
 
     new_objects = []
+    new_children = []
     for row in applicable:
         data = row["data"]
         code = data["checkpoint_code"]
@@ -841,7 +863,7 @@ def _apply_checkpoints(db, rows, mode, user, summary):
                 label=data["checkpoint_name"], result_type="PASS_FAIL",
                 ng_values=["NG"], sort_order=data["sequence_number"],
                 config={})
-            new_objects.append(cv)
+            new_children.append(cv)
             existing_cv[code.upper()] = cv
         cv.label = data["checkpoint_name"]
         if data.get("description") is not None:
@@ -867,6 +889,8 @@ def _apply_checkpoints(db, rows, mode, user, summary):
         cv.config = config
         summary["created" if created else "updated"] += 1
     db.add_all(new_objects)
+    db.flush()  # parents first: FK enforcement
+    db.add_all(new_children)
     db.flush()
 
 
@@ -982,7 +1006,8 @@ def _safe_cell(value):
     # Strip C0/DEL controls (except tab/CR/LF handled below) so a
     # control-char prefix cannot smuggle a formula past the check.
     text = "".join(ch for ch in text
-                   if ch in "\t\r\n" or ord(ch) >= 32 and ord(ch) != 127)
+                   if (ch in "\t\r\n" or ord(ch) >= 32 and ord(ch) != 127)
+                   and ch != "\ufeff")
     # Same guard as app.reports._safe: leading whitespace must not smuggle
     # a formula past the check, and |/% are formula starts in some
     # spreadsheet apps (Lotus/legacy import modes).

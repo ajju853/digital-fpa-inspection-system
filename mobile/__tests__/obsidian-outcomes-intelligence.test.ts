@@ -54,8 +54,8 @@ describe('detail + offline', () => {
   });
   it('offline: amber pending banner, theme cards, inverted sync/red discard, lime Sync All', () => {
     const s = read('app/offline-drafts.tsx');
-    expect(s).toContain('PENDING SYNC — NOT APPROVED');
-    expect(s).toContain('Sync All Now (${pendingSync.total} pending)');
+    expect(s).toContain('Pending sync — not approved');
+    expect(s).toContain('Sync all now, ${pendingSync.total} pending');
     expect(s).toContain('backgroundColor: C.card');
     expect(s).toContain('confirmDiscard(item.localId');
     expect(s).toContain('retryOutboxOp(op.id)');

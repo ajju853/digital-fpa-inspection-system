@@ -136,3 +136,59 @@ describe('routes + tabs', () => {
     expect(src).toContain('Wrong barcode');
   });
 });
+
+describe('patrol screen polish', () => {
+  const s = fs.readFileSync(
+    path.join(__dirname, '..', 'app/patrol.tsx'), 'utf8');
+  it('compact header: 38x38 back radius12 hitSlop6, subtitle, shift pill', () => {
+    expect(s).toContain('width: 38, height: 38, borderRadius: 12');
+    expect(s).toContain('hitSlop={6}');
+    expect(s).toContain('2-hourly · running machines only');
+    // Amber when a shift is active, grey when none — never lime.
+    expect(s).toContain('backgroundColor: activeShift ? C.amberBg : C.slateBg');
+    expect(s).toContain("activeShift ?? (data ? 'No shift' : 'Shift…')");
+    expect(s).toContain('paddingTop: insets.top + 8');
+    expect(s).toContain('paddingBottom: insets.bottom + 24');
+  });
+  it('obsidian KPI hero: real counts, lime due>0, red missed>0', () => {
+    expect(s).toContain("isDaylight ? '#121412' : '#171A17'");
+    expect(s).toContain("isDaylight ? '#121412' : '#262B26'");
+    expect(s).toContain('borderRadius: 16, padding: 14');
+    expect(s).toContain("{ label: 'DUE NOW', value: data.due_count,");
+    expect(s).toContain("color: data.due_count > 0 ? '#DCFF00' : '#FFFFFF'");
+    expect(s).toContain("{ label: 'MISSED', value: data.missed_count,");
+    expect(s).toContain("color: data.missed_count > 0 ? '#FF7A70' : '#FFFFFF'");
+    expect(s).toContain(
+      "{ label: 'UPCOMING', value: data.upcoming_count, color: '#FFFFFF' }");
+    expect(s).toContain("fontVariant: ['tabular-nums']");
+  });
+  it('DEMO badge + interval line come from live config, never hardcoded', () => {
+    expect(s).toContain('config?.is_demo');
+    expect(s).toContain('config.interval_minutes');
+    expect(s).toContain('config.grace_minutes');
+    expect(s).toContain('config.reminder_before_minutes');
+    expect(s).not.toContain('120 min interval');
+  });
+  it('compact amber policy strip shows the server disclaimer exact', () => {
+    expect(s).toContain('backgroundColor: C.amberBg');
+    expect(s).toContain('{data.disclaimer}');
+    expect(s).not.toContain('DEMO/proposed defaults only, not an official');
+  });
+  it('framed empty state with tactile Refresh slots + sync icon', () => {
+    expect(s).toContain('No patrol slots');
+    expect(s).toContain('accessibilityLabel="Refresh slots"');
+    expect(s).toContain("refreshing ? 'Refreshing…' : 'Refresh slots'");
+    expect(s).toContain('<Icon name="sync" size={16} color="#121412" />');
+    expect(s).not.toContain('EmptyState');
+    expect(s).not.toContain('ScreenHeader');
+  });
+  it('API/RBAC/logic preserved: start, skip gate, checklist route', () => {
+    expect(s).toContain('fetchMyDue()');
+    expect(s).toContain('startPatrol(slot.id)');
+    expect(s).toContain('skipPatrol(skipFor.id, skipReason.trim())');
+    expect(s).toContain("slot.status === 'DUE' && canRunPatrol(user)");
+    expect(s).toContain('canSkipPatrol(user)');
+    expect(s).toContain("pathname: '/detail/[id]'");
+    expect(s).toContain('sortMyDue(data.items)');
+  });
+});

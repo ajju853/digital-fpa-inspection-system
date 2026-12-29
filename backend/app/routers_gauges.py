@@ -48,20 +48,23 @@ CERTIFICATE_TYPES = {"application/pdf": "pdf", "image/jpeg": "jpg",
 
 
 class GaugeCreate(schemas.RequestModel):
-    code: str
-    name: str
-    gauge_type: str
-    serial_number: str | None = None
+    # String bounds match the DB column widths (gauge_models.py) so
+    # overlong values are a 422 here, never a PostgreSQL truncation
+    # 500 (SQLite silently stored a 65-char code in String(64)).
+    code: str = Field(max_length=64)
+    name: str = Field(max_length=255)
+    gauge_type: str = Field(max_length=128)
+    serial_number: str | None = Field(default=None, max_length=128)
     range_min: float | None = Field(default=None, allow_inf_nan=False)
     range_max: float | None = Field(default=None, allow_inf_nan=False)
-    range_unit: str | None = None
+    range_unit: str | None = Field(default=None, max_length=32)
     resolution: float | None = Field(default=None, allow_inf_nan=False)
-    resolution_unit: str | None = None
+    resolution_unit: str | None = Field(default=None, max_length=32)
     # Optional initial calibration; all three together or none.
-    certificate_number: str | None = None
+    certificate_number: str | None = Field(default=None, max_length=128)
     last_calibration_date: date | None = None
     calibration_due_date: date | None = None
-    calibrated_by: str | None = None
+    calibrated_by: str | None = Field(default=None, max_length=255)
     is_active: bool = True
     notes: str | None = None
 
@@ -75,24 +78,24 @@ class GaugeCreate(schemas.RequestModel):
 
 
 class GaugePatch(schemas.RequestModel):
-    name: str | None = None
-    gauge_type: str | None = None
-    serial_number: str | None = None
+    name: str | None = Field(default=None, max_length=255)
+    gauge_type: str | None = Field(default=None, max_length=128)
+    serial_number: str | None = Field(default=None, max_length=128)
     range_min: float | None = Field(default=None, allow_inf_nan=False)
     range_max: float | None = Field(default=None, allow_inf_nan=False)
-    range_unit: str | None = None
+    range_unit: str | None = Field(default=None, max_length=32)
     resolution: float | None = Field(default=None, allow_inf_nan=False)
-    resolution_unit: str | None = None
+    resolution_unit: str | None = Field(default=None, max_length=32)
     is_active: bool | None = None
     notes: str | None = None
     expected_version: int | None = None
 
 
 class CalibrationCreate(schemas.RequestModel):
-    certificate_number: str
+    certificate_number: str = Field(max_length=128)
     calibration_date: date
     due_date: date
-    calibrated_by: str | None = None
+    calibrated_by: str | None = Field(default=None, max_length=255)
     notes: str | None = None
 
     @field_validator("certificate_number", mode="before")
@@ -648,14 +651,26 @@ def gauge_usage(gauge_id: uuid.UUID,
     total = query.count()
     rows = (query.order_by(GaugeUsage.used_at.desc(), GaugeUsage.id.desc())
             .offset((page - 1) * page_size).limit(page_size).all())
+    # Batched column-only lookups (was 2 full-row queries per usage
+    # row, up to 400 at page_size=200).
+    inspections = {}
+    checkpoints = {}
+    if rows:
+        inspections = {i.id: i for i in db.query(
+            models.Inspection.id, models.Inspection.inspection_number,
+            models.Inspection.status).filter(
+                models.Inspection.id.in_(
+                    {r.inspection_id for r in rows})).all()}
+        checkpoints = dict(db.query(
+            models.Checkpoint.id, models.Checkpoint.code).filter(
+                models.Checkpoint.id.in_(
+                    {r.checkpoint_id for r in rows})).all())
     data = []
     for row in rows:
         out = usage_out(row)
-        insp = db.query(models.Inspection).filter_by(
-            id=row.inspection_id).first()
-        cp = db.query(models.Checkpoint).filter_by(id=row.checkpoint_id).first()
+        insp = inspections.get(row.inspection_id)
         out["inspection_number"] = insp.inspection_number if insp else None
         out["inspection_status"] = insp.status if insp else None
-        out["checkpoint_code"] = cp.code if cp else None
+        out["checkpoint_code"] = checkpoints.get(row.checkpoint_id)
         data.append(out)
     return {"data": data, "total": total, "page": page, "page_size": page_size}

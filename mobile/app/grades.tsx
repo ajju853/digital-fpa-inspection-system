@@ -3,20 +3,36 @@ import React, { memo, useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, getBase, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
+import { goBackOrHome } from '../src/lib/navigation';
 import { Grade } from '../src/lib/types';
-import { Card, ErrorBox, IconTile, PrimaryButton, Screen, ScreenHeader, Skeleton, StickyFooter } from '../src/components/ui';
+import { Card, ErrorBox, IconTile, PrimaryButton, Screen, Skeleton, StickyFooter } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
-import { C, FONT, R, S } from '../src/theme';
+import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { GRADE_COLORS, GRADE_COLORS_ON_DARK } from '../src/lib/grades';
 import { KEYS, getJSON, setJSON } from '../src/lib/storage';
 import { AuthImage } from '../src/components/AuthImage';
 import { useTheme } from '../src/lib/themeContext';
 
-// Obsidian & Lime: segmented grade track (obsidian active in Daylight,
-// white active in Obsidian), lime hero, balanced reference gallery.
+// Industrial Obsidian + Acid-Lime + Daylight (PR #57 language):
+// machined segmented grade track, obsidian semantic hero (A green /
+// B amber / C red — never a loud lime empty card), balanced gallery.
+// QM owns grades:manage; QE is view-only, so setup copy says QM.
+const GRADE_BADGE: Record<string, { fg: string; bg: string; border: string }> = {
+  A: { fg: '#4ADE80', bg: 'rgba(74,222,128,0.12)', border: 'rgba(74,222,128,0.55)' },
+  B: { fg: '#FBBF24', bg: 'rgba(251,191,36,0.12)', border: 'rgba(251,191,36,0.55)' },
+  C: { fg: '#F87171', bg: 'rgba(248,113,113,0.12)', border: 'rgba(248,113,113,0.55)' },
+};
+/** Dark semantic dots that stay legible on the lime active segment. */
+const GRADE_DOT_ON_LIME: Record<string, string> = {
+  A: '#15803D', B: '#B45309', C: '#B4232A',
+};
+const text = (fontSize: number, lineHeight: number) => ({
+  fontSize, lineHeight, includeFontPadding: false as const,
+});
 type ReferencePhoto = NonNullable<Grade['reference_photos']>[number];
 const keyExtractor = (p: ReferencePhoto) => p.id;
 
@@ -29,12 +45,13 @@ const ReferencePhotoCell = memo(function ReferencePhotoCell({ item, base, tab, o
   const uri = item.url ? (item.url.startsWith('http') ? item.url : `${base}${item.url}`) : '';
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`Open Grade ${tab} reference photo`} style={{ flex: 1, maxWidth: '48%', margin: 4, minHeight: 48 }} onPress={() => onOpen(uri, `Grade ${tab} reference`)}>
-      <AuthImage uri={item.url?.startsWith('http') ? item.url : `${base}${item.url ?? ''}`} style={{ height: 150, borderRadius: 20, backgroundColor: C.card, borderWidth: 1, borderColor: C.border }} resizeMode="cover" />
+      <AuthImage uri={item.url?.startsWith('http') ? item.url : `${base}${item.url ?? ''}`} style={{ height: 150, borderRadius: 14, backgroundColor: C.card, borderWidth: 1, borderColor: C.border }} resizeMode="cover" />
     </Pressable>);
 });
 
 export default function Grades() {
   const { draft, setDraft } = useApp(); const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { isDaylight } = useTheme();
   const [grades, setGrades] = useState<Grade[]>([]); const [tab, setTab] = useState('A');
   const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
@@ -86,77 +103,142 @@ export default function Grades() {
   };
   return (
     <Screen>
-      <ScreenHeader title="Surface grade references" />
+      {/* Unified industrial header: 38x38 rounded-square back, tight
+          left title + 1-line subtitle, VIEW pill when read-only. */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10,
+        paddingHorizontal: S.md, paddingTop: insets.top + 8, paddingBottom: 6 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Go back"
+          hitSlop={6} onPress={() => goBackOrHome(router)}
+          style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 12,
+            backgroundColor: C.card, borderWidth: 1, borderColor: C.border,
+            alignItems: 'center', justifyContent: 'center',
+            opacity: pressed ? 0.8 : 1 })}>
+          <Icon name="arrowLeft" size={18} color={C.text} />
+        </Pressable>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={1.3}
+            style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700',
+              letterSpacing: -0.35, ...text(19, 24) }}>
+            Surface grades
+          </Text>
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.3}
+            style={{ color: C.muted, ...text(10.5, 14) }}>
+            Official A / B / C reference standards
+          </Text>
+        </View>
+        {!draft ? (
+          <View accessible accessibilityLabel="Read-only view"
+            style={{ backgroundColor: isDaylight ? '#121412' : '#DCFF00',
+              borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, flexShrink: 0 }}>
+            <Text maxFontSizeMultiplier={1.2}
+              style={{ color: isDaylight ? '#DCFF00' : '#121412',
+                fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.8,
+                ...text(10.5, 14) }}>VIEW</Text>
+          </View>) : null}
+      </View>
       <View style={{ padding: S.md, paddingTop: 0, paddingBottom: 0 }}>
-        <Text style={{ color: C.muted, marginTop: 2, marginBottom: 6, lineHeight: 19 }}>Compare the part surface with official A / B / C reference standards.</Text>
-        {/* Segmented pill track — active tab is obsidian in Daylight and
-            white in Obsidian, never white-on-white. */}
-        <View style={{ flexDirection: 'row', gap: 4, marginVertical: S.sm, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border, borderRadius: 999, padding: 4 }}>
+        {/* Machined segmented track (PR #57): sharp 12px recessed track,
+            obsidian active in Daylight, lime active in Obsidian. */}
+        <View style={{ flexDirection: 'row', gap: 3, marginVertical: S.sm,
+          backgroundColor: isDaylight ? '#E7EBE3' : '#101210',
+          borderWidth: 1, borderColor: C.border, borderRadius: 12, padding: 3 }}>
           {['A', 'B', 'C'].map((code) => {
             const g = gradeByCode.get(code);
             const selected = draft?.gradeId && g && draft.gradeId === g.id;
             const active = tab === code;
-            const activeText = isDaylight ? C.white : C.onNested;
+            const activeText = isDaylight ? '#FFFFFF' : '#121412';
             return (
               <Pressable key={code} accessibilityRole="button"
                 accessibilityLabel={`View Grade ${code} references${selected ? ', selected for this inspection' : ''}`}
-                accessibilityState={{ selected: active }} onPress={() => setTab(code)} hitSlop={4}
-                style={{ flex: 1, minHeight: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: active ? (isDaylight ? C.obsidian : C.white) : 'transparent' }}>
+                accessibilityState={{ selected: active }} onPress={() => setTab(code)} hitSlop={6}
+                style={{ flex: 1, minHeight: 36, borderRadius: 9, alignItems: 'center', justifyContent: 'center',
+                  backgroundColor: active ? (isDaylight ? '#121412' : '#DCFF00') : 'transparent' }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <View style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0,
-                    backgroundColor: active ? (isDaylight ? GRADE_COLORS_ON_DARK[code] : GRADE_COLORS[code]) : GRADE_COLORS[code] }} />
-                  <Text style={{ color: active ? activeText : C.muted, fontSize: 14.5, fontFamily: FONT.heading, fontWeight: '700', includeFontPadding: false }} numberOfLines={1}>Grade {code}</Text>
+                  <View style={{ width: 7, height: 7, borderRadius: 4, flexShrink: 0,
+                    backgroundColor: active
+                      ? (isDaylight ? GRADE_COLORS_ON_DARK[code] : GRADE_DOT_ON_LIME[code])
+                      : GRADE_COLORS[code] }} />
+                  <Text maxFontSizeMultiplier={1.3}
+                    style={{ color: active ? activeText : C.muted, fontFamily: FONT.heading, fontWeight: '700', ...text(14, 18) }} numberOfLines={1}>Grade {code}</Text>
                   {selected ? <Icon name="check" size={14} color={active ? activeText : C.neutralIcon} /> : null}
                 </View>
               </Pressable>);
           })}
         </View>
         {error ? <ErrorBox message={error} onRetry={load} /> : null}
-        {/* Selected-grade hero — acid-lime, black text, black check orb.
-            Backend decides final status. */}
+        {/* Obsidian semantic grade hero — A green / B amber / C red
+            badge, live photo count, QM setup honesty. Backend decides
+            final status; selecting here never auto-approves. */}
         {current ? (
-          <View style={{ backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.sm }}>
+          <View accessible
+            accessibilityLabel={`Grade ${tab}${current.name ? `, ${current.name}` : ''}, ${photos.length} reference photos, ${current.description ? 'criteria configured' : 'criteria pending'}${draft && draft.gradeId === current.id ? ', selected for this inspection' : ''}`}
+            style={{ backgroundColor: isDaylight ? '#121412' : '#171A17',
+              borderWidth: 1, borderColor: isDaylight ? '#121412' : '#262B26',
+              borderRadius: 16, paddingVertical: 14, paddingHorizontal: S.md, marginBottom: S.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <Text style={{ color: C.onPrimary, opacity: 0.68, fontSize: 11, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2 }}>
-                    {draft && draft.gradeId === current.id ? 'SELECTED FOR INSPECTION' : 'REFERENCE GRADE'}
+                  <Text maxFontSizeMultiplier={1.3}
+                    style={{ color: '#9CA39C', fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 1.2, ...text(10.5, 14) }}>
+                    {draft && draft.gradeId === current.id ? 'SELECTED FOR INSPECTION' : 'REFERENCE STANDARD'}
                   </Text>
                   {!draft ? (
-                    <View style={{ backgroundColor: 'rgba(18,20,18,0.14)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }}>
-                      <Text style={{ color: C.onPrimary, fontSize: 9.5, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.8, includeFontPadding: false }}>READ-ONLY</Text>
+                    <View style={{ backgroundColor: '#232823', borderWidth: 1, borderColor: '#2E332E', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }}>
+                      <Text maxFontSizeMultiplier={1.2} style={{ color: '#B0B5B0', fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.8, ...text(9.5, 12) }}>READ-ONLY</Text>
                     </View>) : null}
                 </View>
-                <Text style={{ color: C.onPrimary, fontSize: 24, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, marginTop: 2, lineHeight: 30 }} numberOfLines={2} ellipsizeMode="tail">
+                <Text maxFontSizeMultiplier={1.3}
+                  style={{ color: '#FFFFFF', fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, marginTop: 3, ...text(23, 28) }} numberOfLines={2} ellipsizeMode="tail">
                   Grade {tab}{current.name ? ` · ${current.name}` : ''}
                 </Text>
-                <Text style={{ color: C.onPrimary, opacity: 0.75, marginTop: 3, lineHeight: 20, fontFamily: FONT.semibold, fontWeight: '600' }}>
-                  {current.description || 'No criteria description configured yet — QE adds details on the Web Portal.'}
+                <Text maxFontSizeMultiplier={1.3}
+                  style={{ color: '#9CA39C', marginTop: 3, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], ...text(12.5, 17) }} numberOfLines={1}>
+                  {photos.length} reference photos · {current.description ? 'Criteria configured' : 'Criteria pending'}
                 </Text>
               </View>
-              <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <View style={{ width: 46, height: 46, borderRadius: 13, flexShrink: 0,
+                backgroundColor: GRADE_BADGE[tab]?.bg ?? 'rgba(156,163,156,0.12)',
+                borderWidth: 1.5, borderColor: GRADE_BADGE[tab]?.border ?? '#2E332E',
+                alignItems: 'center', justifyContent: 'center' }}>
                 {draft && draft.gradeId === current.id
-                  ? <Icon name="check" size={21} color={C.lime} />
-                  : <Text style={{ color: C.lime, fontSize: 19, fontFamily: FONT.heading, fontWeight: '700', includeFontPadding: false }}>{tab}</Text>}
+                  ? <Icon name="check" size={22} color={GRADE_BADGE[tab]?.fg ?? '#FFFFFF'} />
+                  : <Text maxFontSizeMultiplier={1.2} style={{ color: GRADE_BADGE[tab]?.fg ?? '#FFFFFF', fontFamily: FONT.heading, fontWeight: '700', ...text(20, 24) }}>{tab}</Text>}
               </View>
             </View>
+            {current.description ? (
+              <Text maxFontSizeMultiplier={1.3}
+                style={{ color: '#D4DBD4', marginTop: S.sm, ...text(13.5, 19) }}>
+                {current.description}
+              </Text>
+            ) : (
+              <View style={{ marginTop: S.sm, borderRadius: 10,
+                backgroundColor: 'rgba(251,191,36,0.12)',
+                borderWidth: 1, borderColor: 'rgba(251,191,36,0.35)',
+                paddingHorizontal: 11, paddingVertical: 9 }}>
+                <Text maxFontSizeMultiplier={1.3} style={{ color: '#FBBF24', ...text(12.5, 17) }}>
+                  <Text style={{ fontFamily: FONT.heading, fontWeight: '700' }}>QM setup pending: </Text>
+                  Quality Manager adds criteria &amp; photos on Web → Grades.
+                </Text>
+              </View>
+            )}
             {draft && current ? (draft.gradeId === current.id
-              ? <Text style={{ color: C.onPrimary, fontFamily: FONT.heading, fontWeight: '700', marginTop: S.sm }}>Grade {tab} selected for this inspection</Text>
+              ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: S.sm }}>
+                  <Icon name="checkCircle" size={17} color="#4ADE80" />
+                  <Text maxFontSizeMultiplier={1.3} style={{ color: '#FFFFFF', fontFamily: FONT.heading, fontWeight: '700', ...text(13.5, 18) }}>Selected for this inspection</Text>
+                </View>
               : <Pressable accessibilityRole="button" accessibilityLabel={`Select Grade ${tab} for this inspection`}
                   onPress={() => setDraft({ ...draft, gradeId: current.id })}
                   style={({ pressed }) => ({
-                    marginTop: S.md, minHeight: 54, borderRadius: R.pill, backgroundColor: C.obsidian,
-                    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
-                    paddingLeft: S.lg, paddingRight: 8, opacity: pressed ? 0.88 : 1,
+                    marginTop: S.md, minHeight: 48, borderRadius: 12, backgroundColor: C.primary,
+                    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+                    paddingHorizontal: S.md, opacity: pressed ? 0.88 : 1,
                   })}>
-                  <Text style={{ color: C.white, fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1, lineHeight: 19 }} numberOfLines={2}>Select Grade {tab} for this inspection</Text>
-                  <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    <Icon name="check" size={18} color={C.onPrimary} />
-                  </View>
+                  <Icon name="check" size={18} color={C.onPrimary} />
+                  <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontFamily: FONT.heading, fontWeight: '700', flexShrink: 1, ...text(14.5, 19) }} numberOfLines={2}>Select Grade {tab} for this inspection</Text>
                 </Pressable>)
               : null}
           </View>
-        ) : draft ? <Text style={{ color: C.muted, marginBottom: S.sm, lineHeight: 20 }}>Grade {tab} is not configured yet — QE setup pending.</Text> : null}
+        ) : draft ? <Text style={{ color: C.muted, marginBottom: S.sm, lineHeight: 20 }}>Grade {tab} is not configured yet — QM setup pending.</Text> : null}
       </View>
       <FlatList data={photos} keyExtractor={keyExtractor} numColumns={2}
         initialNumToRender={6} maxToRenderPerBatch={6} windowSize={7} updateCellsBatchingPeriod={50} removeClippedSubviews
@@ -174,25 +256,25 @@ export default function Grades() {
           <View style={{ width: '100%' }}>
             <View style={{ flexDirection: 'row', gap: S.sm }}>
               {[1, 2].map((slot) => (
-                <View key={slot} accessibilityLabel={`Photo slot ${slot}, awaiting QE upload`}
+                <View key={slot} accessibilityLabel={`Photo slot ${slot}, awaiting QM upload`}
                   style={{ flex: 1, height: 82, borderRadius: 14, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.border, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 8 }}>
                   <Icon name="image" size={20} color={C.neutralIcon} />
                   <Text style={{ color: C.text, fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600' }} numberOfLines={1}>Photo slot {slot}</Text>
-                  <Text style={{ color: C.faint, fontSize: 11 }} numberOfLines={1}>Awaiting QE upload</Text>
+                  <Text style={{ color: C.faint, fontSize: 11 }} numberOfLines={1}>Awaiting QM upload</Text>
                 </View>))}
             </View>
             <Card style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, padding: 12, backgroundColor: C.card, marginTop: S.sm }}>
               <IconTile name="tv" size={40} iconSize={20} bg={C.surfaceMuted} color={C.neutralIcon} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ color: C.text, fontSize: 14.5, fontFamily: FONT.heading, fontWeight: '700' }}>Upload via Web Portal</Text>
-                <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 17, marginTop: 2 }}>QE adds golden Grade A/B/C reference photos from Web → Grades.</Text>
+                <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 17, marginTop: 2 }}>QM adds golden Grade A/B/C reference photos from Web → Grades.</Text>
               </View>
             </Card>
           </View> )}
         ListFooterComponent={grades.length ? (
           <View style={{ marginTop: S.md }}>
             {/* Live A/B/C overview — real reference_photos counts only. */}
-            <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 18, overflow: 'hidden' }}>
+            <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 16, overflow: 'hidden' }}>
               {['A', 'B', 'C'].map((code, i) => {
                 const g = gradeByCode.get(code);
                 const count = g?.reference_photos?.length ?? 0;

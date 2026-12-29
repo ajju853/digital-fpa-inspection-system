@@ -1,31 +1,140 @@
 /** Supplier scorecard + SCAR view (SQM Phase 3 stack route,
  * 5 tabs unchanged). Read-only on mobile: scorecard config,
  * SCAR issue/reply/close stay QE/QM web flows. Null metrics
- * render "No Data" — zero/below-min lots, never a fake score. */
+ * render "No Data" — zero/below-min lots, never a fake score.
+ * Obsidian industrial: 38 back + VIEW pill, 4-col tier hero
+ * counted from the fetched cards, DEMO thresholds badge. */
 import React, { useCallback, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../src/lib/store';
 import { canViewSqmReports } from '../src/lib/roles';
+import { goBackOrHome } from '../src/lib/navigation';
+import { useTheme } from '../src/lib/themeContext';
 import {
-  Card, EmptyState, ErrorBox, Screen, ScreenHeader,
-  SectionTitle, Skeleton,
+  Card, ErrorBox, Screen, SectionTitle, Skeleton,
 } from '../src/components/ui';
+import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
   fetchScars, fetchScorecards, fmtMetric, tierLabel,
-  type Scar, type Scorecard,
+  type QualityTier, type Scar, type Scorecard,
 } from '../src/lib/sqm';
 
 const text = (fontSize: number, lineHeight: number) => ({
   fontSize, lineHeight, includeFontPadding: false as const,
 });
 
+/** Tier pill semantics: A green, B lime, C amber, CRITICAL red,
+ * UNRATED grey — never lime for a warning state. */
+function tierPill(tier: QualityTier) {
+  switch (tier) {
+    case 'A':
+      return { bg: C.okBg, border: C.ok, fg: C.okDark };
+    case 'B':
+      return { bg: C.primaryTint, border: C.primary, fg: C.primaryDeep };
+    case 'C':
+      return { bg: C.amberBg, border: C.amber, fg: C.amberDark };
+    case 'CRITICAL':
+      return { bg: C.ngBg, border: C.ng, fg: C.ngDark };
+    default: // UNRATED
+      return { bg: C.slateBg, border: C.border, fg: C.muted };
+  }
+}
+
+function Header({ subtitle }: { subtitle: string }) {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={{
+      flexDirection: 'row', alignItems: 'center', gap: 10,
+      paddingHorizontal: S.md, paddingTop: insets.top + 8,
+      paddingBottom: 6,
+    }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Go back"
+        hitSlop={6} onPress={() => goBackOrHome(router)}
+        style={({ pressed }) => ({
+          width: 38, height: 38, borderRadius: 12,
+          backgroundColor: C.card, borderWidth: 1,
+          borderColor: C.border, alignItems: 'center',
+          justifyContent: 'center', opacity: pressed ? 0.8 : 1,
+        })}>
+        <Icon name="arrowLeft" size={18} color={C.text} />
+      </Pressable>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text accessibilityRole="header" numberOfLines={1} style={{
+          color: C.text, fontFamily: FONT.heading, ...text(19, 24),
+          letterSpacing: -0.35,
+        }}>Supplier scorecard</Text>
+        <Text numberOfLines={1} style={{
+          color: C.muted, ...text(10.5, 14),
+        }}>{subtitle}</Text>
+      </View>
+      <View accessible
+        accessibilityLabel="View only, read-only on mobile"
+        style={{
+          flexDirection: 'row', alignItems: 'center', gap: 5,
+          borderRadius: 999, borderWidth: 1, borderColor: C.border,
+          backgroundColor: C.surfaceMuted,
+          paddingHorizontal: 10, paddingVertical: 5,
+        }}>
+        <Icon name="eye" size={13} color={C.muted} />
+        <Text style={{
+          color: C.muted, fontFamily: FONT.mono, letterSpacing: 0.8,
+          ...text(10.5, 14),
+        }}>VIEW</Text>
+      </View>
+    </View>
+  );
+}
+
+function FramedEmpty({ icon, title, hint }: {
+  icon: 'analytics' | 'clipboard'; title: string; hint: string;
+}) {
+  return (
+    <View accessible accessibilityLabel={`${title}. ${hint}`}
+      style={{
+        backgroundColor: C.card, borderWidth: 1,
+        borderColor: C.border, borderRadius: 16,
+        paddingHorizontal: 20, paddingVertical: 28,
+        alignItems: 'center', marginTop: S.sm,
+      }}>
+      <View style={{
+        width: 52, height: 52, borderRadius: 14,
+        backgroundColor: C.surfaceMuted, borderWidth: 1,
+        borderColor: C.border, alignItems: 'center',
+        justifyContent: 'center',
+      }}>
+        <Icon name={icon} size={26} color={C.muted} />
+      </View>
+      <Text style={{
+        color: C.text, fontFamily: FONT.heading, marginTop: 14,
+        textAlign: 'center', ...text(16, 21),
+      }}>{title}</Text>
+      <Text style={{
+        color: C.muted, marginTop: 5, textAlign: 'center',
+        ...text(12.5, 18),
+      }}>{hint}</Text>
+      <View style={{
+        borderRadius: 999, borderWidth: 1, borderColor: C.border,
+        backgroundColor: C.surfaceMuted, paddingHorizontal: 12,
+        paddingVertical: 6, marginTop: 16,
+      }}>
+        <Text style={{
+          color: C.muted, fontFamily: FONT.mono, letterSpacing: 0.6,
+          ...text(10, 14),
+        }}>READ-ONLY · VIEW MODE</Text>
+      </View>
+    </View>
+  );
+}
+
 export default function SupplierScorecard() {
   const { user } = useApp();
   const insets = useSafeAreaInsets();
+  const { isDaylight } = useTheme();
   const [cards, setCards] = useState<Scorecard[] | null>(null);
   const [scars, setScars] = useState<Scar[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -49,18 +158,40 @@ export default function SupplierScorecard() {
   if (!canViewSqmReports(user)) {
     return (
       <Screen>
-        <ScreenHeader title="Supplier scorecard"
-          subtitle="Vendor performance" />
-        <EmptyState icon="analytics" title="Not available"
-          hint="Supplier reports are for QE / QM / Administrator. IQC inspectors see lot verdicts in Incoming IQC." />
+        <Header subtitle="Vendor performance" />
+        <View style={{ padding: S.md }}>
+          <FramedEmpty icon="analytics" title="Not available"
+            hint="Supplier reports are for QE / QM / Administrator. IQC inspectors see lot verdicts in Incoming IQC." />
+        </View>
       </Screen>
     );
   }
 
+  const rows = cards ?? [];
+  const counters = [
+    { label: 'VENDORS', value: rows.length, color: '#FFFFFF' },
+    {
+      label: 'TIER A/B',
+      value: rows.filter((c) => c.tier === 'A' || c.tier === 'B').length,
+      color: '#DCFF00',
+    },
+    {
+      label: 'CRITICAL',
+      value: rows.filter((c) => c.tier === 'CRITICAL').length,
+      color: '#FF7A70',
+    },
+    {
+      label: 'UNRATED',
+      value: rows.filter((c) => c.tier === 'UNRATED').length,
+      color: '#B0B5B0',
+    },
+  ];
+  const demo = rows.some((c) => c.config_is_demo);
+  const disclaimer = rows.find((c) => c.disclaimer)?.disclaimer;
+
   return (
     <Screen>
-      <ScreenHeader title="Supplier scorecard"
-        subtitle="Decided IQC lots only · No Data = below minimum lots" />
+      <Header subtitle="Vendor performance · decided IQC lots only" />
       <ScrollView
         contentContainerStyle={{
           padding: S.md, paddingBottom: insets.bottom + S.lg,
@@ -70,58 +201,184 @@ export default function SupplierScorecard() {
         ) : null}
         {cards === null ? (
           <><Skeleton /><Skeleton /></>
-        ) : cards.length === 0 ? (
-          <EmptyState icon="analytics" title="No suppliers yet"
-            hint="Scorecards appear once suppliers and decided IQC lots exist." />
         ) : (
           <>
+            {/* Obsidian tier hero — counts from fetched cards only. */}
+            <View accessible
+              accessibilityLabel={counters
+                .map((c) => `${c.label.toLowerCase()} ${c.value}`)
+                .join(', ') + (demo ? '. DEMO thresholds.' : '')}
+              style={{
+                backgroundColor: isDaylight ? '#121412' : '#171A17',
+                borderWidth: 1,
+                borderColor: isDaylight ? '#121412' : '#262B26',
+                borderRadius: 16, padding: 14,
+              }}>
+              <View style={{
+                flexDirection: 'row', alignItems: 'center', gap: 8,
+              }}>
+                <Text style={{
+                  flex: 1, color: '#FFFFFF', fontFamily: FONT.heading,
+                  ...text(15.5, 20),
+                }}>Vendor tiers</Text>
+                {demo ? (
+                  <View style={{
+                    borderRadius: 999, borderWidth: 1,
+                    borderColor: 'rgba(251,191,36,0.4)',
+                    backgroundColor: 'rgba(251,191,36,0.14)',
+                    paddingHorizontal: 9, paddingVertical: 3,
+                  }}>
+                    <Text style={{
+                      color: '#FBBF24', fontFamily: FONT.mono,
+                      letterSpacing: 0.6, ...text(10, 14),
+                    }}>DEMO thresholds</Text>
+                  </View>
+                ) : null}
+              </View>
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+                {counters.map((c) => (
+                  <View key={c.label} style={{
+                    flex: 1, borderRadius: 10, borderWidth: 1,
+                    borderColor: c.label === 'CRITICAL' && c.value > 0
+                      ? 'rgba(255,59,48,0.45)' : '#262B26',
+                    backgroundColor: '#1A1E1A',
+                    paddingHorizontal: 8, paddingVertical: 8,
+                  }}>
+                    <Text numberOfLines={1} style={{
+                      color: '#9CA39C', fontFamily: FONT.mono,
+                      letterSpacing: 0.6, ...text(9, 12),
+                    }}>{c.label}</Text>
+                    <Text style={{
+                      color: c.color, fontFamily: FONT.heading,
+                      fontVariant: ['tabular-nums'], ...text(17, 22),
+                    }}>{c.value}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+
+            {/* No Data strip — exact rule, server disclaimer verbatim. */}
+            <View style={{
+              flexDirection: 'row', gap: 8, alignItems: 'flex-start',
+              backgroundColor: C.card, borderWidth: 1,
+              borderColor: C.border, borderRadius: 12,
+              paddingHorizontal: 11, paddingVertical: 9,
+              marginTop: 10,
+            }}>
+              <Icon name="info" size={15} color={C.muted} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: C.muted, ...text(11.5, 16) }}>
+                  Decided IQC lots only · No Data = below minimum lots
+                </Text>
+                {disclaimer ? (
+                  <Text style={{
+                    color: C.muted, marginTop: 2, ...text(11, 15),
+                  }}>{disclaimer}</Text>
+                ) : null}
+              </View>
+            </View>
+
             <SectionTitle>Scorecards</SectionTitle>
-            {cards.map((c) => (
-              <Card key={c.supplier_id}
-                style={{
-                  marginTop: S.sm, backgroundColor: C.card,
-                  borderColor: C.border,
-                }}>
-                <Text style={{
-                  color: C.text, fontFamily: FONT.heading,
-                  fontWeight: '700', ...text(16, 21),
-                }}>
-                  {c.supplier_code} · {c.supplier_name}
-                </Text>
-                <Text style={{
-                  color: c.tier === 'CRITICAL' ? C.ng : C.muted,
-                  marginTop: 4, ...text(13, 18),
-                }}>
-                  {tierLabel(c.tier)} · Score {c.score_label}
-                  {' · '}{c.decided_lots} decided lots
-                  {c.config_is_demo ? ' · DEMO config' : ''}
-                </Text>
-                <Text style={{
-                  color: C.muted, marginTop: 2, ...text(13, 18),
-                }}>
-                  Accept {fmtMetric(c.acceptance_rate)} · Reject{' '}
-                  {fmtMetric(c.rejection_rate)} · PPM{' '}
-                  {fmtMetric(c.defect_ppm, '')} · SCAR on-time{' '}
-                  {fmtMetric(c.on_time_scar_pct)}
-                </Text>
-                <Text style={{
-                  color: C.muted, marginTop: 2, ...text(13, 18),
-                }}>
-                  {c.open_scars} open SCAR
-                  {c.overdue_scars > 0
-                    ? ` (${c.overdue_scars} overdue)` : ''}
-                </Text>
-              </Card>
-            ))}
+            {rows.length === 0 ? (
+              <FramedEmpty icon="analytics" title="No suppliers yet"
+                hint="Scorecards appear once suppliers and decided IQC lots exist." />
+            ) : rows.map((c) => {
+              const pill = tierPill(c.tier);
+              const metrics = [
+                { label: 'Accept', value: fmtMetric(c.acceptance_rate) },
+                { label: 'Reject', value: fmtMetric(c.rejection_rate) },
+                { label: 'PPM', value: fmtMetric(c.defect_ppm, '') },
+                {
+                  label: 'SCAR on-time',
+                  value: fmtMetric(c.on_time_scar_pct),
+                },
+              ];
+              return (
+                <Card key={c.supplier_id}
+                  style={{
+                    marginTop: S.sm, backgroundColor: C.card,
+                    borderColor: c.tier === 'CRITICAL' ? C.ng : C.border,
+                  }}>
+                  <View style={{
+                    flexDirection: 'row', alignItems: 'center', gap: 8,
+                  }}>
+                    <Text numberOfLines={2} style={{
+                      flex: 1, color: C.text, fontFamily: FONT.heading,
+                      fontWeight: '700', ...text(16, 21),
+                    }}>
+                      {c.supplier_code} · {c.supplier_name}
+                    </Text>
+                    <View accessible
+                      accessibilityLabel={tierLabel(c.tier)}
+                      style={{
+                        borderRadius: 999, borderWidth: 1,
+                        borderColor: pill.border,
+                        backgroundColor: pill.bg,
+                        paddingHorizontal: 9, paddingVertical: 3,
+                      }}>
+                      <Text style={{
+                        color: pill.fg, fontFamily: FONT.mono,
+                        letterSpacing: 0.6, ...text(10.5, 14),
+                      }}>{c.tier === 'A' || c.tier === 'B'
+                        || c.tier === 'C'
+                        ? `TIER ${c.tier}` : c.tier}</Text>
+                    </View>
+                  </View>
+                  <Text style={{
+                    color: C.muted, marginTop: 4, ...text(13, 18),
+                  }}>
+                    Score {c.score_label} · {c.decided_lots} decided lots
+                    {c.config_is_demo ? ' · DEMO thresholds' : ''}
+                  </Text>
+                  <View style={{
+                    flexDirection: 'row', gap: 8, marginTop: 10,
+                  }}>
+                    {metrics.map((m) => (
+                      <View key={m.label} accessible
+                        accessibilityLabel={`${m.label} ${m.value}`}
+                        style={{
+                          flex: 1, borderRadius: 10, borderWidth: 1,
+                          borderColor: C.border,
+                          backgroundColor: C.surfaceMuted,
+                          paddingHorizontal: 8, paddingVertical: 7,
+                        }}>
+                        <Text numberOfLines={1} style={{
+                          color: C.muted, fontFamily: FONT.mono,
+                          letterSpacing: 0.4, ...text(9, 12),
+                        }}>{m.label}</Text>
+                        <Text numberOfLines={1} style={{
+                          color: m.value === 'No Data'
+                            ? C.muted : C.text,
+                          fontFamily: FONT.heading,
+                          fontVariant: ['tabular-nums'],
+                          ...text(13.5, 18),
+                        }}>{m.value}</Text>
+                      </View>
+                    ))}
+                  </View>
+                  <Text style={{
+                    color: c.overdue_scars > 0 ? C.ngDark : C.muted,
+                    marginTop: 8, ...text(13, 18),
+                  }}>
+                    {c.open_scars} open SCAR
+                    {c.open_scars === 1 ? '' : 's'}
+                    {c.overdue_scars > 0
+                      ? ` (${c.overdue_scars} overdue)` : ''}
+                  </Text>
+                </Card>
+              );
+            })}
+
             <SectionTitle>SCARs</SectionTitle>
             {scars.length === 0 ? (
-              <EmptyState icon="clipboard" title="No SCARs yet"
-                hint="SCARs issued from rejected IQC lots appear here with clean-lot effectiveness progress." />
+              <FramedEmpty icon="clipboard" title="0 Open SCARs"
+                hint="SCARs issued from rejected IQC lots appear here with clean-lot effectiveness progress. SCAR issue, reply and close stay QE/QM web flows." />
             ) : scars.map((s) => (
               <Card key={s.id}
                 style={{
                   marginTop: S.sm, backgroundColor: C.card,
-                  borderColor: C.border,
+                  borderColor: s.supplier_response_overdue
+                    ? C.ng : C.border,
                 }}>
                 <Text style={{
                   color: C.text, fontFamily: FONT.heading,
@@ -139,7 +396,7 @@ export default function SupplierScorecard() {
                   {s.defect_category ?? '—'}
                 </Text>
                 <Text style={{
-                  color: s.supplier_response_overdue ? C.ng : C.muted,
+                  color: s.supplier_response_overdue ? C.ngDark : C.muted,
                   marginTop: 2, ...text(13, 18),
                 }}>
                   {s.scar_discipline} · {s.severity} · effectiveness{' '}

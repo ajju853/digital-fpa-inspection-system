@@ -27,7 +27,7 @@ describe('hub hero polish — greeting role de-duplication', () => {
   });
 });
 
-describe('hub hero polish — header, ring, orbs, hero, bento', () => {
+describe('hub hero polish — header, ring, orbs, obsidian hero, admin bar', () => {
   it('calendar glyph is canonical Lucide geometry', () => {
     expect(icons).toContain('calendar: [');
     expect(icons).toContain('{ r: [3, 4, 18, 18, 2] }');
@@ -53,25 +53,54 @@ describe('hub hero polish — header, ring, orbs, hero, bento', () => {
     expect(home).toContain('onPress={() => setFilter(o.value)}');
   });
 
-  it('hero: eyebrow + status chip + 1-line machine/area title, no orphan Run', () => {
+  it('hero: obsidian card, status dot pill, lime only on arrow action', () => {
     expect(home).toContain("'Latest inspection'");
     expect(home).toContain('statusLabel(hero.status).toUpperCase()');
-    expect(home).toContain('backgroundColor: C.obsidian');
-    expect(home).toContain('color: C.primary, fontSize: 9');
-    expect(home).toContain('`${heroMachine} · ${shortArea}`');
+    expect(home).toContain("themeMode === 'daylight' ? '#121412' : '#171A17'");
+    expect(home).toContain('borderRadius: 18');
+    // Status-honest tones: grey Draft, green Approved, red Rejected, amber review.
+    expect(home).toContain("st === 'APPROVED' ? '#4ADE80'");
+    expect(home).toContain("st === 'REJECTED' ? '#FF8A80'");
+    expect(home).toContain("'#FBBF24'");
+    expect(home).toContain("'#9CA39C'; // DRAFT / CLOSED");
+    // Acid-lime reserved for the 38x38 arrow button, obsidian icon on it.
+    expect(home).toContain("width: 38, height: 38, borderRadius: 12, backgroundColor: '#DCFF00'");
+    expect(home).toContain('<Icon name="arrowRight" size={18} color="#121412" />');
+    // No full-lime hero background anymore.
+    expect(home).not.toContain('backgroundColor: C.primary, borderRadius: R.hero');
     expect(home).toContain("replace(/\\s+inspection\\s*$/i, '')");
     expect(home).not.toContain('} Run`');
-    expect(home).toContain('width: 38, height: 38, borderRadius: 19');
   });
 
-  it('bento: 4 distinct icons, compact 1-line cells', () => {
-    expect(home).toContain("norm(hero.status) === 'DRAFT' ? 'clipboard'");
-    expect(home).toContain("icon: 'machine' as IconName");
-    expect(home).toContain('areaIcon({ name: hero.area_name, code: heroMachine })');
-    expect(home).toContain("icon: 'calendar' as IconName");
+  it('hero meta strip never duplicates Status/Machine/Area from the header', () => {
+    expect(home).not.toContain("label: 'Status'");
+    expect(home).not.toContain("label: 'Machine'");
+    expect(home).not.toContain("label: 'Area'");
+    expect(home).not.toContain('bentoRows');
+    // Only new data: Part/Rev, Inspector, Date — omitted when absent.
+    expect(home).toContain("`PART · ${revLabel.toUpperCase()}`");
+    expect(home).toContain("label: 'INSPECTOR'");
+    expect(home).toContain("label: 'DATE (IST)'");
     expect(home).toContain('formatDateWithYearIST(hero.created_at)');
-    expect(home).toContain('paddingVertical: 10, paddingHorizontal: 11, minHeight: 64');
-    expect(home).not.toContain("icon: 'area' as IconName, iconColor: C.onNested, label: 'Area'");
+    // Revision dedupe: never "Rev Rev A".
+    expect(home).toContain('/^rev\\b/i.test(revRaw) ? revRaw : `Rev ${revRaw}`');
+  });
+
+  it('batch_lot renders even when area_name is present', () => {
+    // Bottom bar is gated on stats/batch only — not on area absence.
+    expect(home).toContain('{heroStats || hero.batch_lot ? (');
+    expect(home).toContain("{'Batch/Lot '}");
+    expect(home).toContain("{'OPEN ›'}");
+    expect(home).not.toContain("label: 'Batch lot'");
+  });
+
+  it('admin notice is a compact read-only bar with ADMIN badge', () => {
+    expect(home).toContain('Read-only on mobile');
+    expect(home).toContain("'Users & settings are on the web portal.'");
+    expect(home).toContain("'Creation is disabled for your role.'");
+    expect(home).toContain("isAdminOnly(user) ? 'ADMIN' : 'VIEW ONLY'");
+    expect(home).toContain('<Icon name="lock" size={17}');
+    expect(home).not.toContain('Administrator account: user & system management is on the web portal. Inspection creation is for');
   });
 
   it('feeds, reviewCount and a11y labels preserved', () => {

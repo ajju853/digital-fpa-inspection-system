@@ -54,11 +54,16 @@ describe('tab-bar scroll clearance incl. safe-area inset', () => {
 describe('always-visible back buttons', () => {
   it.each([
     ['app/machines.tsx', 'title="Machines"'],
-    ['app/offline-drafts.tsx', 'title="Offline drafts & sync"'],
   ])('%s renders ScreenHeader %s', (f, title) => {
     const s = read(f);
     expect(s).toContain('ScreenHeader');
     expect(s).toContain(`<ScreenHeader ${title}`);
+  });
+  it('app/offline-drafts.tsx renders compact custom header with back', () => {
+    const s = read('app/offline-drafts.tsx');
+    expect(s).toContain('accessibilityLabel="Go back"');
+    expect(s).toContain('goBackOrHome(router)');
+    expect(s).toContain('Offline drafts');
   });
   it('stack headers hidden so the in-page header is the only one', () => {
     const s = read('app/_layout.tsx');

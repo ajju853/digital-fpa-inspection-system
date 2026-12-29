@@ -344,18 +344,26 @@ def _shift_change_after(db: Session, machine_id, part_id, since):
 
 def _open_holds_for_gate(db: Session, machine_id, part_id=None,
                          batch_lot=None, part_revision_id=None,
-                         material_batch_id=None):
+                         material_batch_id=None, batch_codes=None):
     """Open quarantine holds blocking this gate key.
 
     A hold blocks when it matches by material lot, or when it is
     scoped to this machine — or is a pre-production IQC hold with
     machine_id NULL matching by part (+ batch/revision when named).
-    A hold for a different batch/revision never blocks this key."""
+    A hold for a different batch/revision never blocks this key.
+    batch_codes carries every alias of the resolved material lot
+    (internal lot code + supplier batch no): a manual hold keyed by
+    the supplier code (no material_batch_id link) still blocks a
+    release-check naming the internal code, and vice versa — the
+    same alias set _approved_candidates already matches on."""
     from . import containment_models as cm
     record = cm.QuarantineRecord
     scopes = []
     if material_batch_id:
         scopes.append(record.material_batch_id == material_batch_id)
+    codes = {_norm_lot(c) for c in (batch_codes or ()) if _norm_lot(c)}
+    if batch_lot:
+        codes.add(_norm_lot(batch_lot))
 
     def scoped(machine_clause, require_part):
         clauses = [machine_clause]
@@ -363,12 +371,11 @@ def _open_holds_for_gate(db: Session, machine_id, part_id=None,
             clauses.append(record.part_id == part_id)
         elif require_part:
             return None
-        if batch_lot:
-            wanted = _norm_lot(batch_lot)
+        if codes:
             clauses.append(or_(
-                func.lower(func.trim(record.batch_lot)) == wanted,
-                func.lower(func.trim(record.material_lot)) == wanted,
-                func.lower(func.trim(record.supplier_lot)) == wanted))
+                func.lower(func.trim(record.batch_lot)).in_(codes),
+                func.lower(func.trim(record.material_lot)).in_(codes),
+                func.lower(func.trim(record.supplier_lot)).in_(codes)))
         if part_revision_id:
             clauses.append(or_(
                 record.part_revision_id == part_revision_id,
@@ -550,7 +557,11 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
                 db, machine_id, part_id=effective_part_id,
                 batch_lot=batch_text,
                 part_revision_id=part_revision_id,
-                material_batch_id=effective_material_id))
+                material_batch_id=effective_material_id,
+                batch_codes=(
+                    (material_batch.internal_lot_code,
+                     material_batch.supplier_batch_no)
+                    if material_batch is not None else None)))
         open_changeovers, changeover_failed = _lookup_fail_closed(
             db, lambda: _open_changeovers_for_gate(
                 db, machine_id, part_id=effective_part_id))

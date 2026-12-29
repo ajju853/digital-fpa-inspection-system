@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { KEYS } from './storage';
 import { C, ThemeMode, applyThemeMode, parseThemeMode, resolveTheme } from '../theme';
@@ -26,12 +26,21 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
   // Swap live palette before children render so inline C.* styles follow.
   applyThemeMode(mode);
-  const setMode = (m: ThemeMode) => {
+  const setMode = useCallback((m: ThemeMode) => {
     setModeState(m);
     AsyncStorage.setItem(KEYS.theme, m).catch(() => { /* session-only */ });
-  };
+  }, []);
+  // Stable value identity per mode: hydration resolving to the already
+  // active mode (the common obsidian case) previously handed every
+  // useTheme() consumer a fresh object at startup and re-rendered the
+  // whole mounted tree once for no visual change. The palette only
+  // ever changes with `mode`, so [mode, setMode] is exact.
+  const value = useMemo<ThemeCtx>(() => ({
+    mode, colors: resolveTheme(mode) as typeof C,
+    isDaylight: mode === 'daylight', setMode,
+  }), [mode, setMode]);
   return (
-    <Ctx.Provider value={{ mode, colors: resolveTheme(mode) as typeof C, isDaylight: mode === 'daylight', setMode }}>
+    <Ctx.Provider value={value}>
       {children}
     </Ctx.Provider>
   );

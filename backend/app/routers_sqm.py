@@ -48,6 +48,21 @@ COA_TYPES = {"application/pdf": "pdf", "image/jpeg": "jpg",
              "image/png": "png"}
 
 
+def _validate_supplier_email(value):
+    # Same contract as user email (schemas._validate_user_email):
+    # blank means none; a non-blank value must look like a mailbox,
+    # never stored verbatim ("nope" was accepted and would silently
+    # break SCAR/supplier notifications).
+    if value is None:
+        return None
+    value = value.strip().lower()
+    if not value:
+        return None
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+        raise ValueError("must be a valid email address")
+    return value
+
+
 class SupplierIn(RequestModel):
     legal_name: str = Field(min_length=1, max_length=255)
     contact_person: str | None = Field(default=None, max_length=128)
@@ -63,6 +78,11 @@ class SupplierIn(RequestModel):
     approval_status: str | None = None
     supplier_code: str | None = None
 
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value):
+        return _validate_supplier_email(value)
+
 
 class SupplierPatch(RequestModel):
     version: int
@@ -77,6 +97,11 @@ class SupplierPatch(RequestModel):
     external_portal_enabled: bool | None = None
     approval_status: str | None = None
     supplier_code: str | None = None
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value):
+        return _validate_supplier_email(value)
 
 
 class SupplierStatusIn(RequestModel):

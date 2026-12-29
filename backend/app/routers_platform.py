@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi.responses import FileResponse
 from sqlalchemy import and_, case, exists, func, or_
 from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 
@@ -24,7 +25,10 @@ from .security import (DOWNLOAD_URL_TTL_SECONDS, sign_download_url,
 from .routers_master import storage_path
 from .schemas import as_utc, utc_iso
 from .serializers import (area_out, get_setting, grade_out, machine_out,
-                          part_out, template_version_out)
+                          part_out, prefetch_grade_photos,
+                          prefetch_machine_qr_codes,
+                          prime_area_machine_counts,
+                          published_template_versions, template_version_out)
 from .services import audit, normalize_barcode, notify, utcnow
 
 router = APIRouter(tags=["platform"])
@@ -185,11 +189,14 @@ def _dashboard_fingerprint(db: Session):
                      .order_by(models.Machine.id).all())
     users = tuple(db.query(models.User.id, models.User.full_name)
                   .order_by(models.User.id).all())
-    return (insp[0], str(insp[1]), cp[0], str(cp[1]),
-            reviews[0], str(reviews[1]),
-            tuple((str(a[0]), a[1], a[2], a[3]) for a in areas),
-            tuple((str(m[0]), m[1]) for m in machines),
-            tuple((str(u[0]), u[1]) for u in users))
+    fingerprint = (insp[0], str(insp[1]), cp[0], str(cp[1]),
+                   reviews[0], str(reviews[1]),
+                   tuple((str(a[0]), a[1], a[2], a[3]) for a in areas),
+                   tuple((str(m[0]), m[1]) for m in machines),
+                   tuple((str(u[0]), u[1]) for u in users))
+    # Labels ride along so a cache miss reuses these rows instead of
+    # re-querying areas/machines/users a second time in one request.
+    return fingerprint, (areas, machines, users)
 
 
 def _dashboard_cache_put(key, fingerprint, payload):
@@ -221,6 +228,21 @@ def _dashboard_date_bound(value: str | None, *, end: bool, field: str):
                        {"fields": {field: ["invalid date/datetime"]}})
 
 
+def _validate_dashboard_range(date_from, date_to, date_to_exclusive):
+    # Same rule as reports (_report_query): an inverted range is a
+    # 422, never a silently all-zero dashboard that looks like a
+    # real "no inspections" result. A date-only date_to bound is the
+    # NEXT IST midnight exclusive, so from=21st/to=20th is inverted
+    # even though the bounds compare equal-ish; an instant
+    # from == to stays valid (inclusive).
+    if date_from and date_to and (
+            date_to < date_from
+            or (date_to == date_from and date_to_exclusive)):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "date_to must not be before date_from",
+                       {"fields": {"query.date_to": ["before date_from"]}})
+
+
 def _zero_by_status() -> dict:
     return {s: 0 for s in models.INSPECTION_STATUSES}
 
@@ -233,8 +255,10 @@ def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
                                          field="query.date_from")
     date_to, date_to_exclusive = _dashboard_date_bound(
         date_to, end=True, field="query.date_to")
+    _validate_dashboard_range(date_from, date_to, date_to_exclusive)
     cache_key = (str(date_from), str(date_to), date_to_exclusive)
-    fingerprint = _dashboard_fingerprint(db)
+    fingerprint, (area_labels, machine_labels,
+                  user_labels) = _dashboard_fingerprint(db)
     cached = _DASHBOARD_CACHE.get(cache_key)
     if cached and cached[0] > time.monotonic() and cached[1] == fingerprint:
         return copy.deepcopy(cached[2])
@@ -268,13 +292,14 @@ def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
                          models.Inspection.machine_id,
                          models.Inspection.inspector_id,
                          models.Inspection.status).all())
-    machine_codes = dict(db.query(models.Machine.id, models.Machine.code).all())
-    inspector_names = dict(db.query(models.User.id, models.User.full_name).all())
-    areas = (db.query(models.ProductionArea)
-             .order_by(models.ProductionArea.sort_order).all())
+    machine_codes = dict(machine_labels)
+    inspector_names = dict(user_labels)
+    # (id, code, name, sort_order) from the fingerprint; sort_order
+    # ties keep id order (previously unspecified).
+    areas = sorted(area_labels, key=lambda a: (a[3], str(a[0])))
 
     by_status = _zero_by_status()
-    area_rows: dict = {a.id: _zero_by_status() for a in areas}
+    area_rows: dict = {a[0]: _zero_by_status() for a in areas}
     machine_map: dict[str, dict] = {}
     insp_map: dict[str, dict] = {}
     for area_id, machine_id, inspector_id, status, count in grouped:
@@ -343,10 +368,10 @@ def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
     ok = verdict_counts.get("PASS", 0)
     ng = verdict_counts.get("NG", 0)
 
-    by_area = [{"area_id": str(area.id), "code": area.code, "name": area.name,
-                "total": sum(area_rows.get(area.id, {}).values()),
-                "by_status": area_rows.get(area.id, _zero_by_status())}
-               for area in areas]
+    by_area = [{"area_id": str(area_id), "code": code, "name": name,
+                "total": sum(area_rows.get(area_id, {}).values()),
+                "by_status": area_rows.get(area_id, _zero_by_status())}
+               for area_id, code, name, _sort_order in areas]
     # Tie-breaks added for determinism; totals/figures unchanged (tie
     # order was previously unspecified).
     # No cap: capping at the 41 seeded machines silently dropped every
@@ -445,6 +470,7 @@ def ng_pareto(date_from: str | None = None, date_to: str | None = None,
                                          field="query.date_from")
     date_to, date_to_exclusive = _dashboard_date_bound(
         date_to, end=True, field="query.date_to")
+    _validate_dashboard_range(date_from, date_to, date_to_exclusive)
     query = (db.query(models.InspectionCheckpoint.checkpoint_id, func.count())
              .join(models.Inspection,
                    models.Inspection.id == models.InspectionCheckpoint.inspection_id)
@@ -845,13 +871,18 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
         inspections = _report_inspections(db, body.report_code, body.parameters, user)
         extra = None
         if body.report_code == "R9":
+            # FPA-kind only, like the R9 main sheet (_report_inspections):
+            # joining only for a date range let PATROL/CHANGEOVER NG
+            # verdicts inflate this summary so it never reconciled with
+            # the inspections listed in the same export.
             ng_query = (db.query(models.InspectionCheckpoint.checkpoint_id,
                                  func.count())
-                        .filter(models.InspectionCheckpoint.verdict == "NG"))
+                        .join(models.Inspection,
+                              models.Inspection.id ==
+                              models.InspectionCheckpoint.inspection_id)
+                        .filter(models.InspectionCheckpoint.verdict == "NG",
+                                models.Inspection.inspection_kind == "FPA"))
             if body.parameters.get("date_from") or body.parameters.get("date_to"):
-                ng_query = ng_query.join(
-                    models.Inspection,
-                    models.Inspection.id == models.InspectionCheckpoint.inspection_id)
                 for _k in ("date_from", "date_to"):
                     if body.parameters.get(_k):
                         _dt, _exclusive = _report_date_bound(
@@ -897,8 +928,9 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
             content = reports.build_excel(title, inspections, extra_sheets=extra)
             ext = "xlsx"
         else:
-            content = reports.build_pdf(title, inspections,
-                                        company_name=get_setting(db, "company.name", "") or "")
+            content = reports.build_pdf(
+                title, inspections, extra_sheets=extra,
+                company_name=get_setting(db, "company.name", "") or "")
             ext = "pdf"
         max_size = settings.report_max_size_bytes
         if max_size > 0 and len(content) > max_size:
@@ -1031,8 +1063,6 @@ def export_download(export_id: uuid.UUID,
     path = os.path.join(settings.storage_dir, e.object_key)
     if not os.path.exists(path):
         raise ApiError(404, "NOT_FOUND", "Report file missing")
-    with open(path, "rb") as fh:
-        content = fh.read()
     e.download_count += 1
     e.downloaded_at = utcnow()
     audit(db, user, "REPORT_DOWNLOADED", "report_export", e.id)
@@ -1040,9 +1070,13 @@ def export_download(export_id: uuid.UUID,
     media = ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
              if e.format == "EXCEL" else "application/pdf")
     ext = "xlsx" if e.format == "EXCEL" else "pdf"
-    return Response(content=content, media_type=media,
-                    headers={"Content-Disposition":
-                             f'attachment; filename="fpa-{e.report_code}-{e.id}.{ext}"'})
+    # Stream from disk: reading the whole file (up to the 25MB report
+    # cap, unbounded if the cap is disabled) into memory per download
+    # multiplies RAM under concurrent downloads.
+    return FileResponse(
+        path, media_type=media,
+        headers={"Content-Disposition":
+                 f'attachment; filename="fpa-{e.report_code}-{e.id}.{ext}"'})
 
 
 # ---------------- Audit / settings / sync / health ----------------
@@ -1160,15 +1194,47 @@ def patch_setting(key: str, body: schemas.SettingPatch,
     if row.value_type == "INT" and isinstance(v, int) and v < 0:
         raise ApiError(422, "VALIDATION_ERROR", "Setting value cannot be negative",
                        {"fields": {"value": ["must be >= 0"]}})
-    if key == "barcode.patterns" and isinstance(v, dict):
+    if key == "barcode.patterns":
+        # Consumers call patterns.get(barcode_type): a JSON list passed
+        # the generic JSON type check and then 500'd every barcode
+        # PUT/submit. Unknown keys were silently stored (a typo'd type
+        # name meant the intended format check never applied), and an
+        # empty regex matches every value, silently disabling the
+        # format check Quality thought they had configured.
+        if not isinstance(v, dict) or not set(v) <= {
+                "INTERNAL", "EXTERNAL", "BIN_CARD"}:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "barcode.patterns must be an object keyed by "
+                           "INTERNAL / EXTERNAL / BIN_CARD",
+                           {"fields": {"value": ["object with INTERNAL/"
+                                                  "EXTERNAL/BIN_CARD keys"]}})
         import re as _re
         for pat in v.values():
             if pat is not None:
+                if not isinstance(pat, str) or not pat.strip():
+                    raise ApiError(422, "VALIDATION_ERROR",
+                                   "Barcode pattern must be a non-empty "
+                                   "regex or null",
+                                   {"fields": {"value": ["non-empty regex or null"]}})
                 try:
                     _re.compile(pat)
                 except Exception:
                     raise ApiError(422, "VALIDATION_ERROR", "Invalid barcode regex",
                                    {"fields": {"value": ["invalid regex"]}})
+    if key == "barcode.duplicate_policy" and v not in (
+            "WARN", "REVIEW", "BLOCK"):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "barcode.duplicate_policy must be WARN, REVIEW or BLOCK",
+                       {"fields": {"value": ["WARN | REVIEW | BLOCK"]}})
+    if key in ("retention.years", "sync.reference_stale_hours",
+               "photos.max_bytes", "reports.retention_days") \
+            and isinstance(v, int) and v < 1:
+        # 0 is never a meaningful value for these (retention 0 years,
+        # max photo size 0 bytes blocking every upload, stale-after
+        # 0 hours); the generic INT check only rejected negatives.
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"Setting {key} must be at least 1",
+                       {"fields": {"value": ["must be >= 1"]}})
     # SEC-FPA-006: an Administrator alone must not disable the
     # four-eyes rule (that re-enables self-approval plant-wide) or
     # weaken lockout into uselessness. Re-enabling/tightening stays
@@ -1217,15 +1283,21 @@ def reference_data(user: models.User = Depends(get_current_user),
     parts = (db.query(models.Part).options(joinedload(models.Part.revisions))
              .filter(models.Part.deleted_at.is_(None), models.Part.is_active.is_(True)).all())
     grades = db.query(models.SurfaceGrade).order_by(models.SurfaceGrade.sort_order).all()
-    templates = []
-    for t in db.query(models.InspectionTemplate).filter_by(is_active=True).all():
-        tv = (db.query(models.InspectionTemplateVersion)
-              .filter_by(template_id=t.id, status="PUBLISHED").first())
-        if tv:
-            templates.append({"id": str(t.id), "code": t.code, "name": t.name,
-                              "area_id": str(t.area_id) if t.area_id else None,
-                              "part_id": str(t.part_id) if t.part_id else None,
-                              "published_version": template_version_out(tv)})
+    # Batched serializer inputs: this is the mobile offline-sync hot
+    # path — was 1 QR query/machine (41) + 1 photo query/grade +
+    # per-template version/checkpoint lazy loads (~21/template).
+    prime_area_machine_counts(db, counts)
+    prefetch_machine_qr_codes(db, [m.id for m in machines])
+    prefetch_grade_photos(db, [g.id for g in grades])
+    active_templates = (db.query(models.InspectionTemplate)
+                        .filter_by(is_active=True).all())
+    published = published_template_versions(
+        db, [t.id for t in active_templates])
+    templates = [{"id": str(t.id), "code": t.code, "name": t.name,
+                  "area_id": str(t.area_id) if t.area_id else None,
+                  "part_id": str(t.part_id) if t.part_id else None,
+                  "published_version": template_version_out(published[t.id])}
+                 for t in active_templates if t.id in published]
     return {"synced_at": utc_iso(utcnow()),
             "areas": [area_out(a, counts.get(a.id, 0)) for a in areas],
             "machines": [machine_out(db, m, include_qr=True, viewer=user) for m in machines],

@@ -25,7 +25,7 @@ describe('duplicate headings removed, chips kept', () => {
   it('grades: "Surface grade references" not repeated in body', () => {
     const s = read('app/grades.tsx');
     expect(s).not.toContain('>Surface grade references<');
-    expect(s).toContain('official A / B / C reference standards');
+    expect(s).toContain('Official A / B / C reference standards');
     expect(s).toContain('backend decides final inspection status');
   });
   it('summary: no "Summary" body heading, status chip row stays', () => {
@@ -85,7 +85,7 @@ describe('grades empty state + Grade C red + segmented track', () => {
     const s = read('app/grades.tsx');
     expect(s).toContain('Photo slot {slot}');
     expect(s).toContain("borderStyle: 'dashed'");
-    expect(s).toContain('minHeight: 40');
+    expect(s).toContain('minHeight: 36, borderRadius: 9');
     expect(s).not.toContain('height: 72');
     expect(s).not.toContain('<EmptyState');
   });
@@ -105,10 +105,8 @@ describe('summary Review & submit disabled state', () => {
   });
   it('sync-resolvable items do not block (offline-complete can queue)', () => {
     const s = read('app/summary.tsx');
-    // Shared hard-gate classification in completeness.ts (a
-    // never-captured photo_required photo blocks; captured-not-
-    // uploaded is sync-resolvable and does not).
-    expect(s).toContain('hardMissingItems(draft)');
+    expect(s).toContain("!m.includes('Not created on server')");
+    expect(s).toContain("!m.includes('not uploaded yet')");
     // Logic check against the real completeness source: an otherwise
     // complete offline draft only misses the server-creation item.
     const photo = (t: string) => ({ uri: `file://${t}.jpg`, photo_type: t, serverPhotoId: 'p1' });

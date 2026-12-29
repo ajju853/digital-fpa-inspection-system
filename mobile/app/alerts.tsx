@@ -73,6 +73,8 @@ export default function Alerts() {
     <Screen>
       <ScreenHeader title="Repeat-defect alerts" />
       <FlatList data={alerts} keyExtractor={(a) => a.id}
+        initialNumToRender={10} maxToRenderPerBatch={10} windowSize={7}
+        updateCellsBatchingPeriod={50} removeClippedSubviews
         contentContainerStyle={{ padding: S.md, paddingTop: S.sm, paddingBottom: Math.max(insets.bottom, 20) + 24, width: '100%', maxWidth: 760, alignSelf: 'center' }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(filter, true)} tintColor={C.muted} />}
         ListHeaderComponent={<>

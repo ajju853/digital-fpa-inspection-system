@@ -9,7 +9,7 @@ import {
 } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows,
-  errText, fmtDate, useToast,
+  errText, fmtDate, useDebouncedValue, useToast,
 } from '../ui';
 import {
   SEVERITIES, STAGES, STAGE_LABELS, addAction, advanceStage,
@@ -20,6 +20,7 @@ import {
   validateCreateNcr, verifyAction,
   type ActionType, type CapaAction, type NcrRecord, type Severity,
 } from '../ncr';
+import { cleanMachineDisplayName, cleanPartDisplayName, formatRevisionLabel } from '../displayLabels';
 
 interface MachineRow { id: string; code: string; name: string }
 interface PartRow { id: string; part_number: string; name: string }
@@ -50,12 +51,13 @@ export default function NcrCapa() {
     owner_id: '', due_date: '',
   });
 
+  const debouncedSearch = useDebouncedValue(search.trim());
   const list = useQuery({
-    queryKey: ['ncr', status, severity, search.trim()],
+    queryKey: ['ncr', status, severity, debouncedSearch],
     queryFn: () => fetchNcrs({
       status: status === 'ALL' ? undefined : status,
       severity: severity === 'ALL' ? undefined : severity,
-      q: search.trim() || undefined,
+      q: debouncedSearch || undefined,
     }),
     placeholderData: keepPreviousData,
   });
@@ -152,7 +154,7 @@ export default function NcrCapa() {
               </button>)}
           </>)} />
 
-      <div className="kpi-grid">
+      <div className="kpi-grid kpi-grid-5">
         {[
           ['Open NCRs', summary?.open_ncrs, 'clipboardList'],
           ['Major / Critical open', summary?.open_major_critical,
@@ -229,7 +231,7 @@ export default function NcrCapa() {
                   <td><span className="mono">{r.machine_code ?? '—'}</span>
                     <div className="td-sub mono">{r.part_number ?? '—'}
                       {r.revision_code
-                        ? ` · Rev ${r.revision_code}` : ''}</div></td>
+                        ? ` · ${formatRevisionLabel(r.revision_code)}` : ''}</div></td>
                   <td>{r.problem_statement}
                     {r.is_overdue && (
                       <span className="pill pill-warn"
@@ -263,7 +265,7 @@ export default function NcrCapa() {
                   <option value="">Select machine…</option>
                   {(machines.data?.data ?? []).map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.code} — {m.name}</option>))}
+                      {m.code} — {cleanMachineDisplayName(m.name, m.code).name}</option>))}
                 </select></div>
               <div className="field"><label htmlFor="ncr-part">Part</label>
                 <select id="ncr-part" className="input" value={form.part_id}
@@ -271,7 +273,7 @@ export default function NcrCapa() {
                   <option value="">Select part…</option>
                   {(parts.data?.data ?? []).map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.part_number} — {p.name}</option>))}
+                      {p.part_number} — {cleanPartDisplayName(p.name).name}</option>))}
                 </select></div>
               <div className="field"><label htmlFor="ncr-severity">Severity</label>
                 <select id="ncr-severity" className="input"
@@ -711,7 +713,7 @@ function PrintSheet({ record: d }: { record: NcrRecord }) {
       <table><tbody>
         <tr><th>Machine / Part</th>
           <td>{d.machine_code ?? '—'} / {d.part_number ?? '—'}
-            {d.revision_code ? ` Rev ${d.revision_code}` : ''}</td>
+            {d.revision_code ? ` ${formatRevisionLabel(d.revision_code)}` : ''}</td>
           <th>Status / Stage</th>
           <td>{d.status} / {d.current_stage} {d.stage_label ?? ''}</td></tr>
         <tr><th>Problem (D2)</th><td colSpan={3}>{d.problem_statement}</td></tr>

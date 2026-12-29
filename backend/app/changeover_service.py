@@ -374,6 +374,23 @@ def create_changeover(db: Session, user, payload: dict):
                  422, "VALIDATION_ERROR",
                  "Change event belongs to a different machine",
                  {"fields": {"change_event_id": ["machine mismatch"]}})
+        # The linked event's FpaRequirement is reused at clear time,
+        # so an event naming a different part/revision would link a
+        # requirement for the wrong part and leave the to-part with
+        # no FPA requirement after clearance.
+        if change_event.part_id is not None \
+                and change_event.part_id != to_part.id:
+            deny(db, user, "CREATE", None, "change_event_part",
+                 422, "VALIDATION_ERROR",
+                 "Change event belongs to a different part",
+                 {"fields": {"change_event_id": ["part mismatch"]}})
+        if change_event.part_revision_id is not None \
+                and change_event.part_revision_id != to_rev.id:
+            deny(db, user, "CREATE", None, "change_event_revision",
+                 422, "VALIDATION_ERROR",
+                 "Change event belongs to a different part revision",
+                 {"fields": {"change_event_id": [
+                     "revision mismatch"]}})
     record = cm.ChangeoverClearance(
         clearance_number=_next_number(db),
         client_event_id=client_event_id,
@@ -697,20 +714,43 @@ def _raise_fpa_requirement(db: Session, user,
     recorded for this clearance (idempotent client_event_id) and a
     PENDING requirement raised against it.
     """
+    def _reusable(req):
+        # Only an OPEN requirement for THIS machine/to-part/revision
+        # may be linked: reusing a FULFILLED/WAIVED one (or another
+        # part's) would clear the line with no pending FPA owed.
+        return bool(req is not None
+                    and req.status in tm.OPEN_REQUIREMENT_STATUSES
+                    and req.machine_id == record.machine_id
+                    and req.part_id in (None, record.to_part_id)
+                    and req.part_revision_id in (
+                        None, record.to_part_rev_id))
+
     if record.fpa_requirement_id:
-        return db.get(tm.FpaRequirement, record.fpa_requirement_id)
+        linked = db.get(tm.FpaRequirement, record.fpa_requirement_id)
+        if _reusable(linked):
+            return linked
+        record.fpa_requirement_id = None
     event = None
     if record.change_event_id:
-        event = db.get(tm.ProductionChangeEvent, record.change_event_id)
-        if event is not None:
+        candidate = db.get(tm.ProductionChangeEvent,
+                           record.change_event_id)
+        if candidate is not None:
             existing = (db.query(tm.FpaRequirement)
-                        .filter_by(change_event_id=event.id).first())
-            if existing is not None:
+                        .filter_by(change_event_id=candidate.id)
+                        .first())
+            if existing is None:
+                event = candidate  # raise the req against it below
+            elif _reusable(existing):
                 record.fpa_requirement_id = existing.id
                 return existing
+            # else: fall through and raise a fresh event+requirement
     if event is None:
+        client_event_id = f"changeover:{record.id}"
+        if db.query(tm.ProductionChangeEvent.id).filter_by(
+                client_event_id=client_event_id).first():
+            client_event_id = f"{client_event_id}:{uuid.uuid4().hex}"
         event = tm.ProductionChangeEvent(
-            client_event_id=f"changeover:{record.id}",
+            client_event_id=client_event_id,
             machine_id=record.machine_id, area_id=record.area_id,
             part_id=record.to_part_id,
             part_revision_id=record.to_part_rev_id,
@@ -772,6 +812,32 @@ def clear_changeover(db: Session, user, record_id, remarks=None,
              "four_eyes_photo_uploader", 403,
              "FOUR_EYES_VIOLATION",
              "Four-eyes: a proof-photo uploader cannot clear this "
+             "changeover; a second QE/QM must sign off")
+    # Preparer history from the audit trail: whoever attested the
+    # mandatory checks (or verified the barcode, even if a later
+    # re-scan overwrote barcode_verified_by) prepared the proof and
+    # cannot also be the clearer.
+    preparer_actions = {
+        action for (action,) in db.query(models.AuditLog.action)
+        .filter(models.AuditLog.entity_type
+                == "changeover_clearance",
+                models.AuditLog.entity_id == record.id,
+                models.AuditLog.actor_id == user.id,
+                models.AuditLog.action.in_(
+                    ("CHANGEOVER_CHECKS_UPDATED",
+                     "CHANGEOVER_BARCODE_VERIFIED"))).all()}
+    if "CHANGEOVER_CHECKS_UPDATED" in preparer_actions:
+        deny(db, user, "CLEAR", record.id,
+             "four_eyes_checks_preparer", 403,
+             "FOUR_EYES_VIOLATION",
+             "Four-eyes: whoever attested the mandatory checks "
+             "cannot clear this changeover; a second QE/QM must "
+             "sign off")
+    if "CHANGEOVER_BARCODE_VERIFIED" in preparer_actions:
+        deny(db, user, "CLEAR", record.id,
+             "four_eyes_barcode_verifier", 403,
+             "FOUR_EYES_VIOLATION",
+             "Four-eyes: the barcode verifier cannot clear this "
              "changeover; a second QE/QM must sign off")
     blockers = clear_blockers(record)
     # Legacy cross-clearance photo reuse (upload now rejects it).

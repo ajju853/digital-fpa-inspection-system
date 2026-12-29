@@ -6,10 +6,11 @@
  * requirement — it never approves the first piece. */
 import React, { useCallback, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { showAlert } from '../src/lib/alert';
+import { compressEvidencePhoto } from '../src/lib/photoCompress';
 import { api } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
 import {
@@ -17,8 +18,10 @@ import {
 } from '../src/lib/roles';
 import {
   Card, EmptyState, ErrorBox, Field, GhostButton, PrimaryButton,
-  Screen, ScreenHeader, SectionTitle, Skeleton,
+  Screen, SectionTitle, Skeleton, StatusPill,
 } from '../src/components/ui';
+import { goBackOrHome } from '../src/lib/navigation';
+import { useTheme } from '../src/lib/themeContext';
 import { Icon } from '../src/components/icons';
 import { Scanner } from '../src/components/scanner';
 import { C, FONT, S } from '../src/theme';
@@ -39,6 +42,14 @@ const PHOTO_KINDS: PhotoKind[] = [
 ];
 const STEP_TITLES = ['Clear old', 'Barcode guard', 'Setup check',
   '4-eyes sign'];
+/** Register filter buckets are disjoint: Open excludes Blocked
+ * (server is_open includes BLOCKED), so KPI/segmented counts
+ * partition the loaded records without double-counting. */
+type RegisterFilter = 'ALL' | 'OPEN' | 'BLOCKED' | 'CLEARED';
+const inBucket = (r: ChangeoverRecord, f: RegisterFilter) =>
+  f === 'ALL' ? true
+    : f === 'OPEN' ? r.is_open && r.status !== 'BLOCKED'
+    : r.status === f;
 
 interface MachineRow { id: string; code: string; name: string }
 interface PartRow {
@@ -48,7 +59,10 @@ interface PartRow {
 
 export default function Changeover() {
   const { user } = useApp();
+  const router = useRouter();
+  const { isDaylight } = useTheme();
   const insets = useSafeAreaInsets();
+  const [filter, setFilter] = useState<RegisterFilter>('ALL');
   const [records, setRecords] = useState<ChangeoverRecord[] | null>(
     null);
   const [detail, setDetail] = useState<ChangeoverRecord | null>(null);
@@ -154,8 +168,9 @@ export default function Changeover() {
     if (result.canceled || !result.assets[0]) return;
     setBusy(true);
     try {
-      setDetail(await uploadChangeoverPhoto(
-        detail.id, kind, result.assets[0].uri));
+      const uri = await compressEvidencePhoto(
+        result.assets[0].uri, result.assets[0].width);
+      setDetail(await uploadChangeoverPhoto(detail.id, kind, uri));
     } catch (e: any) {
       showAlert('Photo upload failed', safeErrorMessage(e));
     } finally { setBusy(false); }
@@ -203,11 +218,65 @@ export default function Changeover() {
   const step = detail ? wizardStep(detail) : 1;
   const isRequester = !!detail && !!user
     && detail.requested_by === user.id;
+  const canCreate = canCreateChangeover(user);
+  // KPI + segmented counts come from the loaded records only —
+  // never invented, never presented as a server total.
+  const counts: Record<RegisterFilter, number> = {
+    ALL: records?.length ?? 0,
+    OPEN: (records ?? []).filter((r) => inBucket(r, 'OPEN')).length,
+    BLOCKED: (records ?? [])
+      .filter((r) => inBucket(r, 'BLOCKED')).length,
+    CLEARED: (records ?? [])
+      .filter((r) => inBucket(r, 'CLEARED')).length,
+  };
+  const visible = (records ?? [])
+    .filter((r) => inBucket(r, filter));
 
   return (
     <Screen>
-      <ScreenHeader title="Changeover clearance"
-        subtitle="Anti-mix barcode guard · four-eyes sign-off" />
+      {/* Shared industrial header: 38 back, title/subtitle, and the
+          single lime +Start CTA (create roles, register view only). */}
+      <View style={{ flexDirection: 'row', alignItems: 'center',
+        gap: 10, paddingHorizontal: S.md,
+        paddingTop: insets.top + 8, paddingBottom: 6 }}>
+        <Pressable accessibilityRole="button"
+          accessibilityLabel="Go back" hitSlop={6}
+          onPress={() => goBackOrHome(router)}
+          style={({ pressed }) => ({ width: 38, height: 38,
+            borderRadius: 12, backgroundColor: C.card, borderWidth: 1,
+            borderColor: C.border, alignItems: 'center',
+            justifyContent: 'center', flexShrink: 0,
+            opacity: pressed ? 0.8 : 1 })}>
+          <Icon name="arrowLeft" size={18} color={C.text} />
+        </Pressable>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text accessibilityRole="header" numberOfLines={1}
+            style={{ color: C.text, fontFamily: FONT.heading,
+              fontWeight: '700', letterSpacing: -0.35,
+              ...text(19, 24) }}>
+            Changeover clearance
+          </Text>
+          <Text numberOfLines={1}
+            style={{ color: C.muted, ...text(10.5, 14) }}>
+            Barcode guard · four-eyes sign-off
+          </Text>
+        </View>
+        {canCreate && !detail && !creating ? (
+          <Pressable accessibilityRole="button"
+            accessibilityLabel="Start changeover" hitSlop={6} onPress={openCreate}
+            style={({ pressed }) => ({ flexDirection: 'row',
+              alignItems: 'center', gap: 4, minHeight: 38,
+              borderRadius: 12, paddingHorizontal: 12, flexShrink: 0,
+              backgroundColor: '#DCFF00', borderWidth: 1,
+              borderColor: '#DCFF00',
+              opacity: pressed ? 0.85 : 1 })}>
+            <Icon name="plus" size={15} color="#121412" />
+            <Text style={{ color: '#121412',
+              fontFamily: FONT.semibold, fontWeight: '600',
+              ...text(13, 17) }}>Start</Text>
+          </Pressable>
+        ) : null}
+      </View>
       <ScrollView contentContainerStyle={{
         padding: S.md, paddingBottom: insets.bottom + 24, gap: S.sm,
       }}>
@@ -217,34 +286,276 @@ export default function Changeover() {
 
         {!detail && !creating ? (
           <>
-            {canCreateChangeover(user) ? (
-              <PrimaryButton title="Start changeover" icon="change4m"
-                onPress={openCreate} />
-            ) : null}
             {records === null ? <Skeleton height={120} /> : null}
-            {records && records.length === 0 ? (
-              <EmptyState icon="change4m" title="No changeovers"
-                hint="Start a clearance when a machine switches part." />
+            {records ? (
+              <>
+                {/* KPI strip — real counts from loaded records. */}
+                <View accessible
+                  accessibilityLabel={`${counts.OPEN} open, `
+                    + `${counts.BLOCKED} blocked, `
+                    + `${counts.CLEARED} cleared changeovers`}
+                  style={{ flexDirection: 'row', backgroundColor: C.card,
+                    borderWidth: 1, borderColor: C.border,
+                    borderRadius: 16, paddingVertical: 12 }}>
+                  {([
+                    { label: 'OPEN', value: counts.OPEN,
+                      color: C.text, dot: C.amber },
+                    { label: 'BLOCKED', value: counts.BLOCKED,
+                      color: counts.BLOCKED ? C.ngDark : C.muted,
+                      dot: C.ng },
+                    { label: 'CLEARED', value: counts.CLEARED,
+                      color: counts.CLEARED ? C.okDark : C.muted,
+                      dot: C.ok },
+                  ] as const).map((k, i) => (
+                    <View key={k.label} style={{ flex: 1,
+                      paddingHorizontal: 14,
+                      borderLeftWidth: i ? 1 : 0,
+                      borderLeftColor: C.border }}>
+                      <View style={{ flexDirection: 'row',
+                        alignItems: 'center', gap: 5 }}>
+                        <View style={{ width: 6, height: 6,
+                          borderRadius: 3, backgroundColor: k.dot }} />
+                        <Text style={{ color: C.muted,
+                          fontFamily: FONT.mono, letterSpacing: 0.8,
+                          ...text(9.5, 13) }}>{k.label}</Text>
+                      </View>
+                      <Text style={{ color: k.color,
+                        fontFamily: FONT.heading, fontWeight: '700',
+                        fontVariant: ['tabular-nums'],
+                        ...text(20, 25) }}>{k.value}</Text>
+                    </View>
+                  ))}
+                </View>
+                {/* Segmented filter — shared industrial track. */}
+                <View style={{ flexDirection: 'row', borderRadius: 12,
+                  backgroundColor: isDaylight ? '#E8ECE4' : '#101210',
+                  borderWidth: 1, borderColor: C.border,
+                  padding: 3, gap: 3 }}>
+                  {([
+                    { key: 'ALL', label: 'All' },
+                    { key: 'OPEN', label: 'Open' },
+                    { key: 'BLOCKED', label: 'Blocked' },
+                    { key: 'CLEARED', label: 'Cleared' },
+                  ] as const).map((f) => {
+                    const active = filter === f.key;
+                    return (
+                      <Pressable key={f.key} accessibilityRole="button"
+                        accessibilityLabel={`Filter ${f.label}, `
+                          + `${counts[f.key]} changeovers`}
+                        accessibilityState={{ selected: active }}
+                        hitSlop={{ top: 6, bottom: 6 }}
+                        onPress={() => setFilter(f.key)}
+                        style={({ pressed }) => ({ flex: 1,
+                          minHeight: 36, borderRadius: 9,
+                          flexDirection: 'row', alignItems: 'center',
+                          justifyContent: 'center', gap: 5,
+                          paddingHorizontal: 4,
+                          backgroundColor: active
+                            ? (isDaylight ? '#121412' : '#DCFF00')
+                            : 'transparent',
+                          opacity: pressed ? 0.85 : 1 })}>
+                        <Text numberOfLines={1}
+                          maxFontSizeMultiplier={1.2}
+                          style={{ color: active
+                              ? (isDaylight ? '#FFFFFF' : '#121412')
+                              : C.muted,
+                            fontFamily: FONT.semibold,
+                            fontWeight: '600', ...text(11.5, 15) }}>
+                          {f.label}
+                        </Text>
+                        <View style={{ borderRadius: 5,
+                          paddingHorizontal: 5, paddingVertical: 1,
+                          flexShrink: 0, backgroundColor: active
+                            ? (isDaylight ? '#DCFF00' : '#121412')
+                            : C.surfaceMuted }}>
+                          <Text numberOfLines={1}
+                            maxFontSizeMultiplier={1.2}
+                            style={{ color: active
+                                ? (isDaylight ? '#121412' : '#DCFF00')
+                                : C.muted,
+                              fontFamily: FONT.heading,
+                              fontWeight: '700',
+                              fontVariant: ['tabular-nums'],
+                              ...text(11, 14) }}>
+                            {counts[f.key]}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </>
             ) : null}
-            {(records ?? []).map((r) => (
-              <Card key={r.id}
-                accessibilityLabel={`Open ${r.clearance_number}`}
-                onPress={() => { setDetail(r);
-                  setBarcodeError(null); }}>
-                <Text style={{ color: C.text,
-                  fontFamily: FONT.heading, fontWeight: '700',
-                  ...text(16, 20) }}>
-                  {r.clearance_number} · {r.machine_code ?? ''}
-                </Text>
-                <Text style={{ color: C.muted, ...text(13, 17) }}>
-                  {r.from_part_number ?? '—'} to{' '}
-                  {r.to_part_number ?? '—'}
-                  {r.to_revision_code
-                    ? ` (${r.to_revision_code})` : ''} ·{' '}
-                  {r.status.replace(/_/g, ' ')}
-                </Text>
-              </Card>
-            ))}
+            {records && visible.length === 0 ? (
+              records.length === 0 ? (
+                <EmptyState icon="change4m" title="No changeovers"
+                  hint={canCreate
+                    ? 'Tap Start when a machine switches part.'
+                    : 'No clearance is running on any machine.'} />
+              ) : (
+                <EmptyState icon="change4m"
+                  title={`No ${filter.toLowerCase()} changeovers`}
+                  hint="Try the All filter." />
+              )
+            ) : null}
+            {visible.map((r) => {
+              const ws = wizardStep(r);
+              const cleared = r.status === 'CLEARED';
+              const blocked = r.status === 'BLOCKED';
+              const checksDone = MANDATORY_CHECKS
+                .filter((k) => r.checks?.[k]).length;
+              // Revision dedupe: the lime chip carries the new-part
+              // revision once; the old revision shows only if it
+              // differs from it.
+              const showFromRev = !!r.from_revision_code
+                && r.from_revision_code !== r.to_revision_code;
+              return (
+                <Pressable key={r.id} accessibilityRole="button"
+                  accessibilityLabel={`${r.is_open ? 'Resume' : 'View'} `
+                    + `${r.clearance_number}, `
+                    + `${r.status.replace(/_/g, ' ').toLowerCase()}`}
+                  onPress={() => { setDetail(r);
+                    setBarcodeError(null); }}
+                  style={({ pressed }) => ({
+                    opacity: pressed ? 0.92 : 1,
+                    transform: [{ scale: pressed ? 0.988 : 1 }] })}>
+                  <View style={{ backgroundColor: C.card,
+                    borderWidth: 1,
+                    borderColor: blocked ? C.ng : C.border,
+                    borderRadius: 16, padding: 14 }}>
+                    <View style={{ flexDirection: 'row',
+                      alignItems: 'flex-start', gap: S.sm }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text numberOfLines={1}
+                          style={{ color: C.text,
+                            fontFamily: FONT.mono, fontWeight: '700',
+                            ...text(15, 19) }}>
+                          {r.clearance_number}
+                        </Text>
+                        <View style={{ flexDirection: 'row',
+                          alignItems: 'center', gap: 5, marginTop: 2 }}>
+                          <Icon name="machine" size={13}
+                            color={C.neutralIcon} />
+                          <Text numberOfLines={1}
+                            style={{ color: C.muted, flexShrink: 1,
+                              fontFamily: FONT.semibold,
+                              fontWeight: '600', ...text(12.5, 16) }}>
+                            {r.machine_code ?? '—'}
+                          </Text>
+                        </View>
+                      </View>
+                      <StatusPill status={r.status} />
+                    </View>
+                    {/* Route chip: old part -> new part, Rev in lime. */}
+                    <View style={{ flexDirection: 'row',
+                      alignItems: 'center', flexWrap: 'wrap', gap: 6,
+                      marginTop: 10, borderRadius: 10,
+                      backgroundColor: C.surfaceMuted,
+                      paddingHorizontal: 10, paddingVertical: 8 }}>
+                      <Text numberOfLines={1}
+                        style={{ color: C.muted, flexShrink: 1,
+                          fontFamily: FONT.semibold, fontWeight: '600',
+                          ...text(13, 17) }}>
+                        {r.from_part_number ?? '—'}
+                        {showFromRev
+                          ? ` Rev ${r.from_revision_code}` : ''}
+                      </Text>
+                      <Icon name="arrowRight" size={14}
+                        color={C.neutralIcon} />
+                      <Text numberOfLines={1}
+                        style={{ color: C.text, flexShrink: 1,
+                          fontFamily: FONT.heading, fontWeight: '700',
+                          ...text(13, 17) }}>
+                        {r.to_part_number ?? '—'}
+                      </Text>
+                      {r.to_revision_code ? (
+                        <View style={{ borderRadius: 6,
+                          paddingHorizontal: 6, paddingVertical: 2,
+                          flexShrink: 0,
+                          backgroundColor: '#DCFF00' }}>
+                          <Text numberOfLines={1}
+                            maxFontSizeMultiplier={1.2}
+                            style={{ color: '#121412',
+                              fontFamily: FONT.semibold,
+                              fontWeight: '600', ...text(10.5, 14) }}>
+                            Rev {r.to_revision_code}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    {/* 4-step progress from the real wizard state. */}
+                    <View accessible
+                      accessibilityLabel={cleared
+                        ? 'All 4 steps complete, setup cleared'
+                        : `Step ${ws} of 4, ${STEP_TITLES[ws - 1]}`}
+                      style={{ marginTop: 10 }}>
+                      <Text style={{ color: blocked
+                          ? C.ngDark : C.muted,
+                        fontFamily: FONT.semibold, fontWeight: '600',
+                        ...text(11.5, 15) }}>
+                        {cleared ? 'Cleared · FPA still required'
+                          : `Step ${ws}/4 · ${STEP_TITLES[ws - 1]}`}
+                      </Text>
+                      <View style={{ flexDirection: 'row', gap: 4,
+                        marginTop: 6 }}>
+                        {STEP_TITLES.map((title, i) => (
+                          <View key={title} style={{ flex: 1,
+                            height: 5, borderRadius: 3,
+                            backgroundColor: cleared || i < ws - 1
+                              ? C.ok
+                              : i === ws - 1
+                                ? (blocked ? C.ng
+                                  : isDaylight ? '#121412' : '#DCFF00')
+                                : C.card2 }} />
+                        ))}
+                      </View>
+                    </View>
+                    {/* Footer: barcode + checks + Resume/View. */}
+                    <View style={{ flexDirection: 'row',
+                      alignItems: 'center', gap: 14, marginTop: 10,
+                      paddingTop: 10, borderTopWidth: 1,
+                      borderTopColor: C.border }}>
+                      <View style={{ flexDirection: 'row',
+                        alignItems: 'center', gap: 5 }}>
+                        <Icon name="barcode" size={15}
+                          color={r.barcode_match_ok
+                            ? C.okDark : C.amberDark} />
+                        <Text style={{ color: r.barcode_match_ok
+                            ? C.okDark : C.amberDark,
+                          fontFamily: FONT.semibold, fontWeight: '600',
+                          ...text(12, 16) }}>
+                          {r.barcode_match_ok
+                            ? 'Barcode verified' : 'Barcode pending'}
+                        </Text>
+                      </View>
+                      <View style={{ flexDirection: 'row',
+                        alignItems: 'center', gap: 5 }}>
+                        <Icon name={checksDone === MANDATORY_CHECKS.length
+                            ? 'checkCircle' : 'clock'} size={15}
+                          color={checksDone === MANDATORY_CHECKS.length
+                            ? C.okDark : C.neutralIcon} />
+                        <Text style={{ color:
+                            checksDone === MANDATORY_CHECKS.length
+                              ? C.okDark : C.muted,
+                          fontFamily: FONT.semibold, fontWeight: '600',
+                          fontVariant: ['tabular-nums'],
+                          ...text(12, 16) }}>
+                          {checksDone}/{MANDATORY_CHECKS.length} checks
+                        </Text>
+                      </View>
+                      <View style={{ flex: 1 }} />
+                      <Text style={{ color: C.text,
+                        fontFamily: FONT.semibold, fontWeight: '600',
+                        ...text(13, 17) }}>
+                        {r.is_open ? 'Resume' : 'View'}
+                      </Text>
+                      <Icon name="chevronRight" size={16}
+                        color={C.neutralIcon} />
+                    </View>
+                  </View>
+                </Pressable>
+              );
+            })}
           </>
         ) : null}
 

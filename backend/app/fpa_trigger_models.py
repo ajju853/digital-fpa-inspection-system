@@ -133,6 +133,10 @@ class FpaRequirement(Base, TimestampMixin):
         UniqueConstraint("change_event_id", name="uq_fpa_req_change_event"),
         Index("ix_fpa_req_status_machine", "status", "machine_id"),
         Index("ix_fpa_req_machine_part_status", "machine_id", "part_id", "status"),
+        # Work-queue read filters status ORDER BY created_at DESC
+        # LIMIT n; status_machine cannot serve the ordering (single-
+        # status filter verified index-ordered, no temp B-tree).
+        Index("ix_fpa_req_status_created", "status", "created_at"),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
     change_event_id: Mapped[uuid.UUID] = mapped_column(

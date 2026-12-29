@@ -239,6 +239,20 @@ def close_blockers(db: Session, record: nm.NcrRecord) -> list[str]:
         blockers.append(
             f"{record.severity}: full 8D required — currently "
             f"{record.current_stage}, must reach D8")
+    # D3 containment must still stand at closure: clearing the
+    # summary after passing the D4 gate (same-stage field edit)
+    # cannot erase the containment record from a closing 8D.
+    contained = (
+        bool((record.containment_summary or "").strip())
+        or record.quarantine_id is not None
+        or any(a.action_type == "CONTAINMENT"
+               and a.status in ("DONE", "VERIFIED")
+               for a in actions))
+    if not contained:
+        blockers.append(
+            f"{record.severity}: D3 containment (summary, "
+            "quarantine hold, or done CONTAINMENT action) "
+            "is required")
     rows = _why_rows(db, record.id)
     if not _whys_valid(rows):
         blockers.append(
@@ -418,9 +432,13 @@ def get_action(db: Session, action_id) -> nm.CapaAction:
     return action
 
 
-def summary(db: Session) -> dict:
-    open_rows = (db.query(nm.NcrRecord)
-                 .filter(nm.NcrRecord.status == "OPEN").all())
+def summary(db: Session, *, exclude_scar=False) -> dict:
+    open_query = (db.query(nm.NcrRecord)
+                  .filter(nm.NcrRecord.status == "OPEN"))
+    if exclude_scar:
+        open_query = open_query.filter(
+            nm.NcrRecord.ncr_kind != "SUPPLIER_SCAR")
+    open_rows = open_query.all()
     today = today_ist()
     overdue_actions = (db.query(func.count(nm.CapaAction.id))
                        .filter(nm.CapaAction.status.in_(
@@ -462,7 +480,7 @@ def list_records(db: Session, *, status=None, severity=None, stage=None,
                  owner_id=None, machine_id=None, part_id=None,
                  overdue=False, q=None, page=1, page_size=50,
                  ncr_kind=None, supplier_id=None,
-                 scar_overdue=False):
+                 scar_overdue=False, exclude_scar=False):
     query = (db.query(nm.NcrRecord)
              .options(joinedload(nm.NcrRecord.machine),
                       joinedload(nm.NcrRecord.area),
@@ -501,6 +519,11 @@ def list_records(db: Session, *, status=None, severity=None, stage=None,
                            f"Unknown stage: {stage}",
                            {"fields": {"stage": ["unknown"]}})
         query = query.filter(nm.NcrRecord.current_stage == stage)
+    if exclude_scar:
+        # SCAR read scope (sqm:reports / sqm:scar_manage) also
+        # applies on the shared NCR list: an Inspector's ncr:read
+        # must not surface supplier defect/response records.
+        query = query.filter(nm.NcrRecord.ncr_kind != "SUPPLIER_SCAR")
     if ncr_kind:
         kind = str(ncr_kind).strip().upper()
         if kind not in nm.NCR_KINDS:
@@ -541,7 +564,7 @@ def list_records(db: Session, *, status=None, severity=None, stage=None,
             .offset((page - 1) * page_size).limit(page_size).all())
     return {"data": [record_out(db, r) for r in rows], "total": total,
             "page": page, "page_size": page_size,
-            "summary": summary(db)}
+            "summary": summary(db, exclude_scar=exclude_scar)}
 
 
 def my_actions(db: Session, user, *, include_done=False):
@@ -695,6 +718,22 @@ def create_ncr(db: Session, user, payload: dict):
         raise ApiError(422, "VALIDATION_ERROR", "Unknown source_type",
                        {"fields": {"source_type": [
                            "FPA_NG, PATROL_NG, REPEAT_ALERT or MANUAL"]}})
+    # Source labels are evidence, not free text: IQC_REJECT is
+    # reserved for SCARs issued from a rejected IQC lot, and
+    # FPA_NG / REPEAT_ALERT require the linked record they claim.
+    if source_type == "IQC_REJECT":
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "IQC_REJECT NCRs are supplier SCARs issued "
+                       "via POST /api/v1/sqm/scars",
+                       {"fields": {"source_type": ["use /sqm/scars"]}})
+    if source_type == "FPA_NG" and inspection is None:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "FPA_NG source requires inspection_id",
+                       {"fields": {"inspection_id": ["required"]}})
+    if source_type == "REPEAT_ALERT" and alert is None:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "REPEAT_ALERT source requires alert_id",
+                       {"fields": {"alert_id": ["required"]}})
 
     machine_id = (payload.get("machine_id")
                   or (inspection.machine_id if inspection else None)
@@ -743,6 +782,24 @@ def create_ncr(db: Session, user, payload: dict):
         raise ApiError(422, "VALIDATION_ERROR",
                        "part_id does not match part_revision_id",
                        {"fields": {"part_id": ["revision mismatch"]}})
+    # Linked source records must describe the same machine/part:
+    # an NCR cannot borrow an inspection/hold/alert from one
+    # part and file it against another.
+    if inspection is not None and inspection.part_revision is not None \
+            and inspection.part_revision.part_id != part.id:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "inspection_id belongs to a different part",
+                       {"fields": {"inspection_id": ["part mismatch"]}})
+    if quarantine is not None and quarantine.part_id is not None \
+            and quarantine.part_id != part.id:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "quarantine_id belongs to a different part",
+                       {"fields": {"quarantine_id": ["part mismatch"]}})
+    if alert is not None and alert.machine_id is not None \
+            and alert.machine_id != machine.id:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "alert_id belongs to a different machine",
+                       {"fields": {"alert_id": ["machine mismatch"]}})
 
     owner_id = payload.get("owner_id") or user.id
     _assignee_user(db, owner_id, "owner_id")
@@ -916,9 +973,11 @@ def advance_stage(db: Session, user, record_id, payload: dict):
                        {"fields": {"stage": ["D1..D8"]}})
     # Field updates ride along so a gate can be satisfied in the
     # same request (e.g. D7 note while entering D8).
+    fields_before = {}
     for field in ("problem_statement", "containment_summary",
                   "preventive_summary"):
         if payload.get(field) is not None:
+            fields_before[field] = getattr(record, field)
             setattr(record, field,
                     _clean(payload[field], field,
                            required=(field == "problem_statement")))
@@ -970,10 +1029,11 @@ def advance_stage(db: Session, user, record_id, payload: dict):
     record.version += 1
     db.flush()
     audit(db, user, "NCR_STAGE_ADVANCED", "ncr_record", record.id,
-          before={"current_stage": before},
+          before={"current_stage": before, **fields_before},
           after={"current_stage": target,
                  "ncr_number": record.ncr_number,
-                 "severity": record.severity})
+                 "severity": record.severity,
+                 **{f: getattr(record, f) for f in fields_before}})
     return _load(db, record.id)
 
 
@@ -1152,9 +1212,17 @@ def add_action(db: Session, user, record_id, payload: dict):
     # effectiveness verdict: PASS/MONITORING is invalidated, and
     # a FAIL is cleared only into NOT_CHECKED — closure still
     # needs this action verified (and PASS re-earned for full
-    # 8D), never the old plan.
-    invalidated = (_invalidate_effectiveness(record, clear_fail=True)
-                   if action_type == "CORRECTIVE" else False)
+    # 8D), never the old plan. On a QUICK_CAPA SCAR the basis is
+    # the verified correction/containment too, so adding one
+    # during clean-lot monitoring restarts the window instead
+    # of counting lots while it is still unverified.
+    basis_types = (("CORRECTION", "CONTAINMENT", "CORRECTIVE")
+                   if record.is_scar and not _requires_full(record)
+                   else ("CORRECTIVE",))
+    invalidated = (_invalidate_effectiveness(
+                       record,
+                       clear_fail=(action_type == "CORRECTIVE"))
+                   if action_type in basis_types else False)
     record.version += 1
     db.flush()
     audit(db, user, "CAPA_ACTION_CREATED", "ncr_record", record.id,
@@ -1499,6 +1567,7 @@ def close_ncr(db: Session, user, record_id, payload: dict):
                  "severity": record.severity,
                  "current_stage": record.current_stage,
                  "effectiveness_status": record.effectiveness_status,
+                 "preventive_summary": record.preventive_summary,
                  "closure_note": record.closure_note,
                  "quarantine_id": (str(record.quarantine_id)
                                    if record.quarantine_id else None)})

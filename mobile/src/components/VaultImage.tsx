@@ -5,10 +5,10 @@
 import React, { useEffect, useState } from 'react';
 import { Image, ImageProps } from 'react-native';
 import { isVaultUri, resolvePhotoForUse } from '../lib/photoVault';
-import { isRemoteImageUri } from '../lib/authImage';
+import { imagePropsEqual, isRemoteImageUri } from '../lib/authImage';
 import { AuthImage, ImagePlaceholder } from './AuthImage';
 
-export function VaultImage(
+function VaultImageInner(
   { uri, ...props }: { uri: string } & Omit<ImageProps, 'source'>,
 ) {
   const [displayUri, setDisplayUri] = useState<string | null>(
@@ -43,3 +43,5 @@ export function VaultImage(
   // changes, so image-preview zoom is unaffected.
   return <Image resizeMethod="resize" fadeDuration={0} {...props} source={{ uri: displayUri }} onError={() => setFailed(true)} />;
 }
+
+export const VaultImage = React.memo(VaultImageInner, imagePropsEqual);

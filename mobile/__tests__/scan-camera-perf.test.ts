@@ -5,6 +5,7 @@ const read = (p: string) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8
 const scanner = read('src/components/scanner.tsx');
 const scan = read('app/(tabs)/scan.tsx');
 const camera = read('app/camera.tsx');
+const photoCompress = read('src/lib/photoCompress.ts');
 
 describe('scan/camera perf — camera released on blur, stable props', () => {
   it('scanner unmounts CameraView on blur/pause and resets torch', () => {
@@ -36,8 +37,10 @@ describe('scan/camera perf — camera released on blur, stable props', () => {
   });
 
   it('compress keeps 1600px-max JPEG rule but never upscales', () => {
-    expect(camera).toContain('sourceWidth <= 1600 ? []');
-    expect(camera).toContain('compress: 0.72');
+    expect(photoCompress).toContain('EVIDENCE_MAX_WIDTH = 1600');
+    expect(photoCompress).toContain('EVIDENCE_JPEG_QUALITY = 0.72');
+    expect(photoCompress).toContain('sourceWidth <= EVIDENCE_MAX_WIDTH');
+    expect(camera).toContain('compressEvidencePhoto as compress');
     expect(camera).toContain('captureWidthRef.current = pic.width');
     expect(camera).toContain('captureWidthRef.current = r.assets[0].width');
   });

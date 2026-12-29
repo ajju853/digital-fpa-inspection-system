@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
@@ -77,8 +78,10 @@ def build_excel(title: str, inspections: list, extra_sheets: dict | None = None)
         cell.fill = header_fill
     for insp in inspections:
         ws.append([_safe(v) for v in inspection_row(insp)])
-    for col in ws.columns:
-        ws.column_dimensions[col[0].column_letter].width = 18
+    # Widths by letter: iterating ws.columns materializes a tuple of
+    # every cell (rows x 14) just to read the first cell's letter.
+    for idx in range(1, len(HEADERS) + 1):
+        ws.column_dimensions[get_column_letter(idx)].width = 18
     ws.freeze_panes = "A5"
     ws.auto_filter.ref = f"A4:N{4 + len(inspections)}"
     for sheet_name, (headers, rows) in (extra_sheets or {}).items():
@@ -91,22 +94,64 @@ def build_excel(title: str, inspections: list, extra_sheets: dict | None = None)
     return buf.getvalue()
 
 
-def build_pdf(title: str, inspections: list, company_name: str = "") -> bytes:
+# Helvetica is a WinAnsi (cp1252) font: characters outside cp1252
+# (Devanagari names, the rupee sign) silently rendered as black
+# squares. Map common symbols to readable ASCII and replace anything
+# else unencodable with "?" (footnoted in the PDF), mirroring
+# sqm_service._pdf_safe_text.
+_PDF_SYMBOL_MAP = {
+    "₹": "Rs. ", "✓": "OK", "✗": "NG",
+    "✘": "NG", "→": "->", "≥": ">=",
+    "≤": "<=", "≠": "!=", "×": "x",
+}
+
+
+def _pdf_text(value) -> tuple[str, bool]:
+    """(text, replaced?) — text guaranteed cp1252-encodable."""
+    text = "" if value is None else str(value)
+    for symbol, replacement in _PDF_SYMBOL_MAP.items():
+        text = text.replace(symbol, replacement)
+    out, replaced = [], False
+    for ch in text:
+        try:
+            out.append(ch.encode("cp1252").decode("cp1252"))
+        except UnicodeEncodeError:
+            out.append("?")
+            replaced = True
+    return "".join(out), replaced
+
+
+def build_pdf(title: str, inspections: list, company_name: str = "",
+              extra_sheets: dict | None = None) -> bytes:
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
     width, height = A4
     generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    replaced = False
+
+    def draw(x, y, text):
+        nonlocal replaced
+        safe, was_replaced = _pdf_text(text)
+        replaced = replaced or was_replaced
+        c.drawString(x, y, safe)
+
+    def footnote():
+        if replaced:
+            c.setFont("Helvetica-Oblique", 8)
+            draw(15 * mm, 12 * mm,
+                 "Note: '?' marks characters the PDF font cannot "
+                 "render; see the Excel export for exact text.")
 
     def header(page_title: str):
         y = height - 18 * mm
         c.setFont("Helvetica-Bold", 15)
-        c.drawString(15 * mm, y, company_name or "Digital FPA Inspection System")
+        draw(15 * mm, y, company_name or "Digital FPA Inspection System")
         y -= 8 * mm
         c.setFont("Helvetica-Bold", 12)
-        c.drawString(15 * mm, y, page_title)
+        draw(15 * mm, y, page_title)
         y -= 6 * mm
         c.setFont("Helvetica", 9)
-        c.drawString(15 * mm, y, f"Report generated: {generated}")
+        draw(15 * mm, y, f"Report generated: {generated}")
         return y - 8 * mm
 
     if len(inspections) == 1:
@@ -135,7 +180,7 @@ def build_pdf(title: str, inspections: list, company_name: str = "") -> bytes:
         ]
         c.setFont("Helvetica", 10)
         for line in lines:
-            c.drawString(15 * mm, y, line[:110])
+            draw(15 * mm, y, line[:110])
             y -= 6 * mm
         results = sorted(insp.checkpoint_results,
                          key=lambda r: r.snapshot.get("sort_order", 99) if r.snapshot else 99)
@@ -145,15 +190,16 @@ def build_pdf(title: str, inspections: list, company_name: str = "") -> bytes:
                 y = header(title + " (continued)")
                 c.setFont("Helvetica", 10)
             label = (r.snapshot or {}).get("label", r.checkpoint.code)
-            c.drawString(15 * mm, y,
+            draw(15 * mm, y,
                          f"{r.checkpoint.code}  {label[:52]:<52}  {r.verdict:<5}  "
                          f"{(r.result_value or '')[:18]}  {(r.remark or '')[:30]}")
             y -= 5.5 * mm
+        footnote()
         c.showPage()
     else:
         y = header(title)
         c.setFont("Helvetica", 9)
-        c.drawString(15 * mm, y, f"Total inspections: {len(inspections)}")
+        draw(15 * mm, y, f"Total inspections: {len(inspections)}")
         y -= 7 * mm
         for insp in inspections:
             if y < 18 * mm:
@@ -161,10 +207,30 @@ def build_pdf(title: str, inspections: list, company_name: str = "") -> bytes:
                 y = header(title + " (continued)")
                 c.setFont("Helvetica", 9)
             row = inspection_row(insp)
-            c.drawString(15 * mm, y,
+            draw(15 * mm, y,
                          f"{row[0]:<18} {row[1]:<13} {str(row[2])[:16]:<17} {row[4]:<10} "
                          f"{str(row[5])[:16]:<17} {str(row[7])[:20]}")
             y -= 5.5 * mm
+        footnote()
+        c.showPage()
+    # Summary sheets (R9 "NG by checkpoint") ride along in Excel;
+    # the PDF previously dropped them, so a checkpoint-wise report
+    # contained no checkpoint-wise summary at all.
+    for sheet_name, (headers, rows) in (extra_sheets or {}).items():
+        y = header(f"{title} — {sheet_name}")
+        c.setFont("Helvetica-Bold", 9)
+        draw(15 * mm, y, "  ".join(f"{h:<24}" for h in headers))
+        y -= 6 * mm
+        c.setFont("Helvetica", 9)
+        for row in rows:
+            if y < 18 * mm:
+                footnote()
+                c.showPage()
+                y = header(f"{title} — {sheet_name} (continued)")
+                c.setFont("Helvetica", 9)
+            draw(15 * mm, y, "  ".join(f"{str(v):<24}" for v in row))
+            y -= 5.5 * mm
+        footnote()
         c.showPage()
     c.save()
     return buf.getvalue()

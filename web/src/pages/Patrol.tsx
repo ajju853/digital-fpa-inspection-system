@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { downloadBlob } from '../api';
+import { cleanMachineDisplayName } from '../displayLabels';
 import { useAuth } from '../auth';
 import {
   canConfigPatrol, canRunPatrol, canSkipPatrol,
@@ -177,7 +178,7 @@ export default function Patrol() {
                       <td><b>{m.machine_code}</b>
                         <div style={{ color: 'var(--muted)',
                                       fontSize: 12 }}>
-                          {m.machine_name}
+                          {cleanMachineDisplayName(m.machine_name, m.machine_code).name}
                         </div>
                       </td>
                       <td>{m.area_code ?? '—'}</td>

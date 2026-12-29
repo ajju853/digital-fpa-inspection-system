@@ -475,12 +475,19 @@ def get_supplier(db, supplier_id, user=None):
             .filter_by(supplier_id=supplier.id)
             .order_by(sm.MaterialBatch.created_at.desc())
             .limit(50).all())
+    # open_lots counts every pending lot (as list_suppliers does);
+    # `lots` above is only the 50-row recent_lots window, so
+    # counting from it silently capped the badge at 50.
+    open_lots = int(db.query(func.count(sm.MaterialBatch.id))
+                    .filter(sm.MaterialBatch.supplier_id
+                            == supplier.id,
+                            sm.MaterialBatch.iqc_status
+                            == "PENDING_IQC").scalar() or 0)
     out = supplier_out(
         supplier,
         materials_count=sum(1 for m in materials
                             if m.approval_status != "SUSPENDED"),
-        open_lots=sum(1 for b in lots
-                      if b.iqc_status == "PENDING_IQC"),
+        open_lots=open_lots,
         include_pii=can_see_supplier_pii(user))
     out["materials"] = [material_out(m) for m in materials]
     out["recent_lots"] = [batch_out(b) for b in lots]
@@ -1099,6 +1106,34 @@ def create_grn(db, user, payload):
     lot_seq = _next_code(db, sm.MaterialBatch.internal_lot_code,
                          f"MAT-{year}-", r"MAT-\d{4}-(\d+)")
     received_at = payload.get("received_at") or _now()
+    if isinstance(received_at, str):
+        try:
+            received_at = datetime.fromisoformat(
+                received_at.replace("Z", "+00:00"))
+        except ValueError:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "received_at must be an ISO datetime",
+                {"fields": {"received_at": ["invalid datetime"]}})
+    # Normalize to aware UTC before storage (naive assumed UTC):
+    # on SQLite an aware IST value is stored with its offset
+    # stripped and NO conversion, which both falsifies the
+    # receipt instant and makes an idempotent replay of the same
+    # payload 409 against its own timestamp.
+    if received_at.tzinfo is None:
+        received_at = received_at.replace(tzinfo=timezone.utc)
+    else:
+        received_at = received_at.astimezone(timezone.utc)
+    # A receipt cannot be future-dated (24h device-clock-skew
+    # allowance, as for client timestamps elsewhere): a 2099
+    # received_at would corrupt scorecard periods, FIFO order
+    # and expiry ageing. Past receipts stay allowed (paper GRN /
+    # offline sync digitized late).
+    if received_at > _now() + timedelta(hours=24):
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            "received_at cannot be in the future",
+            {"fields": {"received_at": ["in the future"]}})
     grn = sm.GrnReceipt(
         grn_number=f"GRN-{year}-{grn_seq:04d}",
         client_event_id=client_event_id,
@@ -2771,13 +2806,23 @@ def compute_scorecard(db, supplier, *, date_from=None, date_to=None,
             if lot is None or lot.material_category != category:
                 continue
         scars.append(record)
+    # A SCAR counts once its outcome is known: due date reached
+    # (responded late or still overdue) OR response already
+    # received by period end/now. An early response must count
+    # as on-time immediately — counting only past-due SCARs made
+    # early replies invisible while late ones counted at once,
+    # understating on_time_scar_pct and the composite.
     due_scars = [s for s in scars
                  if s.supplier_response_due_at
                  and (not start or _aware(
                      s.supplier_response_due_at) >= start)
-                 and (_aware(s.supplier_response_due_at) < end
-                      if end else _aware(
-                          s.supplier_response_due_at) <= now)]
+                 and ((_aware(s.supplier_response_due_at) < end
+                       if end else _aware(
+                           s.supplier_response_due_at) <= now)
+                      or (s.supplier_response_received_at
+                          and _aware(
+                              s.supplier_response_received_at)
+                          <= as_of))]
     on_time = sum(
         1 for s in due_scars
         if s.supplier_response_received_at
@@ -3272,6 +3317,14 @@ def log_supplier_response(db, user, scar_id, payload):
             raise ApiError(422, "VALIDATION_ERROR",
                            "received_at cannot be in the future",
                            {"fields": {"received_at": ["future"]}})
+        # A reply cannot predate the SCAR it answers: backdating
+        # would falsify the on-time/overdue record.
+        if record.created_at and received_at < _aware(
+                record.created_at):
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "received_at cannot be before the SCAR was issued",
+                {"fields": {"received_at": ["before SCAR issue"]}})
     record.supplier_response_summary = summary
     record.supplier_response_received_at = received_at
     record.supplier_response_logged_by = user.id
@@ -3380,37 +3433,70 @@ def close_scar(db, user, scar_id, payload):
     return closed
 
 
+# SCAR-overdue outbox bounds (patrol pattern): poison / no-recipient
+# rows terminally FAILED after this many attempts instead of being
+# retried on every sweep (incl. every lazy list_scars read) forever
+# and head-of-line blocking the capped dispatch batch.
+SQM_OUTBOX_MAX_ATTEMPTS = 5
+SQM_OUTBOX_DISPATCH_BATCH = 200
+SQM_OVERDUE_SCAN_CHUNK = 200
+
+
 def sweep_scar_overdue(db, *, now=None):
     """Enqueue + dispatch overdue-response reminders through the
     DB outbox. Dedupe key = SCAR + due date + role, so repeated
-    sweeps/restarts never double-remind. Returns counts."""
+    sweeps/restarts never double-remind. Returns counts.
+
+    Bounded like the patrol outbox: the overdue scan is chunked
+    (id/number/due columns only, one bulk dedupe lookup per chunk
+    instead of two queries per SCAR), dispatch is batch-capped
+    oldest-first, each row dispatches in its own SAVEPOINT (a
+    poison row rolls back only itself and never blocks later rows
+    or poisons the caller's transaction), and failed/no-recipient
+    rows stop retrying at SQM_OUTBOX_MAX_ATTEMPTS.
+    """
     from sqlalchemy.exc import IntegrityError
     from . import ncr_models as nm
     now = now or _now()
-    overdue = (db.query(nm.NcrRecord)
-               .filter(nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
-                       nm.NcrRecord.status == "OPEN",
-                       nm.NcrRecord.supplier_response_due_at
-                       .isnot(None),
-                       nm.NcrRecord.supplier_response_due_at < now,
-                       nm.NcrRecord.supplier_response_received_at
-                       .is_(None))
-               .all())
+    overdue_count = 0
     enqueued = 0
-    for record in overdue:
-        due = _aware(record.supplier_response_due_at)
-        for role in ("QUALITY_ENGINEER", "QUALITY_MANAGER"):
-            key = (f"scar-overdue:{record.id}:"
-                   f"{due.date().isoformat()}:{role}")
-            if db.query(sm.SqmNotificationOutbox.id).filter_by(
-                    dedupe_key=key).first():
+    offset = 0
+    while True:
+        chunk = (db.query(nm.NcrRecord.id, nm.NcrRecord.ncr_number,
+                          nm.NcrRecord.supplier_response_due_at)
+                 .filter(nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
+                         nm.NcrRecord.status == "OPEN",
+                         nm.NcrRecord.supplier_response_due_at
+                         .isnot(None),
+                         nm.NcrRecord.supplier_response_due_at < now,
+                         nm.NcrRecord.supplier_response_received_at
+                         .is_(None))
+                 .order_by(nm.NcrRecord.supplier_response_due_at,
+                           nm.NcrRecord.id)
+                 .offset(offset).limit(SQM_OVERDUE_SCAN_CHUNK).all())
+        if not chunk:
+            break
+        overdue_count += len(chunk)
+        offset += len(chunk)
+        wanted = {}
+        for record_id, ncr_number, due_at in chunk:
+            due = _aware(due_at)
+            for role in ("QUALITY_ENGINEER", "QUALITY_MANAGER"):
+                key = (f"scar-overdue:{record_id}:"
+                       f"{due.date().isoformat()}:{role}")
+                wanted[key] = (record_id, ncr_number, due, role)
+        existing = {key for (key,) in db.query(
+            sm.SqmNotificationOutbox.dedupe_key).filter(
+                sm.SqmNotificationOutbox.dedupe_key.in_(
+                    list(wanted))).all()}
+        for key, (record_id, ncr_number, due, role) in wanted.items():
+            if key in existing:
                 continue
             row = sm.SqmNotificationOutbox(
-                dedupe_key=key, ncr_id=record.id,
+                dedupe_key=key, ncr_id=record_id,
                 kind="SCAR_OVERDUE", target_role=role,
-                title=f"{record.ncr_number} supplier response "
-                      "overdue",
-                body=(f"Supplier response for {record.ncr_number} "
+                title=f"{ncr_number} supplier response overdue",
+                body=(f"Supplier response for {ncr_number} "
                       f"was due {due:%d/%m/%Y} and has not been "
                       "logged. Follow up with the supplier and "
                       "log the reply (internal-only V1)."),
@@ -3422,69 +3508,94 @@ def sweep_scar_overdue(db, *, now=None):
                 enqueued += 1
             except IntegrityError:
                 continue
+        if len(chunk) < SQM_OVERDUE_SCAN_CHUNK:
+            break
     dispatched = 0
     pending = (db.query(sm.SqmNotificationOutbox)
                .filter_by(status="PENDING")
-               .order_by(sm.SqmNotificationOutbox.created_at)
-               .limit(200).all())
+               .order_by(sm.SqmNotificationOutbox.created_at,
+                         sm.SqmNotificationOutbox.id)
+               .limit(SQM_OUTBOX_DISPATCH_BATCH).all())
     for row in pending:
-        # Re-check at dispatch time: a response logged (or SCAR
-        # closed / due date moved) since enqueue means this
-        # reminder must NOT go out. Stale rows are FAILED with
-        # the reason, never silently SENT.
-        record = db.get(nm.NcrRecord, row.ncr_id)
-        still_overdue = bool(
-            record is not None and record.is_scar
-            and record.status == "OPEN"
-            and record.supplier_response_due_at is not None
-            and _aware(record.supplier_response_due_at) < now
-            and record.supplier_response_received_at is None
-            and row.dedupe_key == (
-                f"scar-overdue:{record.id}:"
-                f"{_aware(record.supplier_response_due_at).date().isoformat()}"
-                f":{row.target_role}"))
-        if not still_overdue:
-            row.status = "FAILED"
-            row.attempts += 1
-            row.last_error = ("superseded: SCAR no longer "
-                              "response-overdue at dispatch")
-            continue
-        # SENT only when at least one active recipient actually
-        # gets the notification; an empty role stays PENDING.
-        recipients = (db.query(models.User)
-                      .join(models.UserRole,
-                            models.UserRole.user_id
-                            == models.User.id)
-                      .join(models.Role,
-                            models.Role.id
-                            == models.UserRole.role_id)
-                      .filter(models.Role.code == row.target_role,
-                              models.User.is_active.is_(True))
-                      .all())
-        if not recipients:
-            row.attempts += 1
-            row.last_error = (f"no active recipients for role "
-                              f"{row.target_role}")
-            continue
+        row_id = row.id
         try:
-            for recipient in recipients:
-                notify(db, recipient.id, "SCAR_OVERDUE",
-                       row.title, row.body,
-                       entity_type="ncr_record",
-                       entity_id=row.ncr_id,
-                       dedupe_key=f"{row.dedupe_key}:{recipient.id}")
-            row.status = "SENT"
-            row.attempts += 1
-            row.sent_at = _now()
-            row.last_error = None
+            with db.begin_nested():
+                if (row.attempts or 0) >= SQM_OUTBOX_MAX_ATTEMPTS:
+                    row.status = "FAILED"
+                    row.last_error = (row.last_error
+                                      or "max_attempts_exceeded")[:500]
+                    db.flush()
+                    continue
+                # Re-check at dispatch time: a response logged (or
+                # SCAR closed / due date moved) since enqueue means
+                # this reminder must NOT go out. Stale rows are
+                # FAILED with the reason, never silently SENT.
+                record = db.get(nm.NcrRecord, row.ncr_id)
+                still_overdue = bool(
+                    record is not None and record.is_scar
+                    and record.status == "OPEN"
+                    and record.supplier_response_due_at is not None
+                    and _aware(record.supplier_response_due_at) < now
+                    and record.supplier_response_received_at is None
+                    and row.dedupe_key == (
+                        f"scar-overdue:{record.id}:"
+                        f"{_aware(record.supplier_response_due_at).date().isoformat()}"
+                        f":{row.target_role}"))
+                if not still_overdue:
+                    row.status = "FAILED"
+                    row.attempts = (row.attempts or 0) + 1
+                    row.last_error = ("superseded: SCAR no longer "
+                                      "response-overdue at dispatch")
+                    db.flush()
+                    continue
+                # SENT only when at least one active recipient
+                # actually gets the notification; an empty role
+                # retries up to the attempt cap, then FAILED.
+                recipient_ids = [uid for (uid,) in (
+                    db.query(models.User.id)
+                    .join(models.UserRole,
+                          models.UserRole.user_id == models.User.id)
+                    .join(models.Role,
+                          models.Role.id == models.UserRole.role_id)
+                    .filter(models.Role.code == row.target_role,
+                            models.User.is_active.is_(True))
+                    .order_by(models.User.id).all())]
+                if not recipient_ids:
+                    row.attempts = (row.attempts or 0) + 1
+                    row.last_error = (
+                        f"no active recipients for role "
+                        f"{row.target_role}")
+                    if row.attempts >= SQM_OUTBOX_MAX_ATTEMPTS:
+                        row.status = "FAILED"
+                    db.flush()
+                    continue
+                for recipient_id in recipient_ids:
+                    notify(db, recipient_id, "SCAR_OVERDUE",
+                           row.title, row.body,
+                           entity_type="ncr_record",
+                           entity_id=row.ncr_id,
+                           dedupe_key=f"{row.dedupe_key}:{recipient_id}")
+                row.status = "SENT"
+                row.attempts = (row.attempts or 0) + 1
+                row.sent_at = _now()
+                row.last_error = None
+                db.flush()
             dispatched += 1
-        except Exception as exc:  # stays PENDING for next sweep
-            row.attempts += 1
+        except Exception as exc:
+            # Savepoint rollback undid this row's partial
+            # notifications and expired ORM state; re-fetch before
+            # recording the failed attempt (capped, then FAILED).
+            row = db.get(sm.SqmNotificationOutbox, row_id)
+            if row is None or row.status != "PENDING":
+                continue
+            row.attempts = (row.attempts or 0) + 1
             row.last_error = str(exc)[:500]
+            if row.attempts >= SQM_OUTBOX_MAX_ATTEMPTS:
+                row.status = "FAILED"
+            db.flush()
     db.flush()
-    return {"overdue_scars": len(overdue), "enqueued": enqueued,
+    return {"overdue_scars": overdue_count, "enqueued": enqueued,
             "dispatched": dispatched}
-
 
 def _tighten_supplier_material(db, user, batch, reason):
     """Drop the ASL mapping(s) for this supplier+part to
@@ -3623,6 +3734,20 @@ def on_iqc_decided(db, user, iqc):
         closed_before = (record.status == "CLOSED"
                          and record.closed_at
                          and _aware(record.closed_at) < decided_at)
+        if monitoring or closed_before:
+            # Symmetric with the clean-lot rule: a lot RECEIVED
+            # before the effectiveness window opened predates
+            # the corrective action, so its late NG decision is
+            # not a recurrence and must not re-open the SCAR
+            # (nor escalate it via the repeat branch below).
+            window_start = (record.effectiveness_started_at
+                            or record.closed_at)
+            received_at = _aware(
+                batch.grn.received_at if batch.grn
+                else batch.created_at)
+            if (window_start and received_at
+                    and received_at <= _aware(window_start)):
+                continue
         if monitoring or closed_before:
             record.status = "OPEN"
             record.closed_by = None

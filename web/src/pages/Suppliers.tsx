@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { downloadBlob } from '../api';
 import { useAuth } from '../auth';
 import {
@@ -7,7 +7,7 @@ import {
 } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows,
-  errText, fmtDate, useToast,
+  TruncationBanner, errText, fmtDate, useDebouncedValue, useToast,
 } from '../ui';
 import {
   CATEGORY_LABELS, MATERIAL_CATEGORIES, MODE_LABELS,
@@ -63,12 +63,14 @@ export default function Suppliers() {
     storage_bin: '', invoice_no: '', po_no: '', waiver_reason: '',
   });
 
+  const debouncedSearch = useDebouncedValue(search);
   const list = useQuery({
-    queryKey: ['sqm-suppliers', search, statusFilter],
+    queryKey: ['sqm-suppliers', debouncedSearch, statusFilter],
     queryFn: () => fetchSuppliers({
-      search: search || undefined,
+      search: debouncedSearch || undefined,
       status: statusFilter || undefined,
     }),
+    placeholderData: keepPreviousData,
   });
   const detail = useQuery({
     queryKey: ['sqm-supplier', selectedId],
@@ -233,6 +235,9 @@ export default function Suppliers() {
         </div>
       </div>
 
+      <TruncationBanner shown={list.data?.data.length}
+        total={list.data?.total} label="suppliers"
+        hint="Search or filter by status to narrow the list." />
       {list.isLoading ? <SkeletonRows /> : list.isError ? (
         <ErrorState error={list.error} onRetry={() => list.refetch()} />
       ) : suppliers.length === 0 ? (
@@ -495,6 +500,9 @@ export default function Suppliers() {
                     </tbody>
                   </table></div>
                 )}
+                <TruncationBanner shown={grns.data?.data.length}
+                  total={grns.data?.total} label="GRNs"
+                  hint="Older GRNs beyond this cap are not shown." />
                 {(grns.data?.data ?? []).map((g) => (
                   <div key={g.id} className="hint"
                     style={{ marginTop: 8 }}>

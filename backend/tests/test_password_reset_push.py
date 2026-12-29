@@ -27,22 +27,30 @@ def _make_user(username="reset.user", email="reset.user@example.com",
     db = SessionLocal()
     try:
         # Module-scoped DB reset: clear leftovers from earlier tests.
-        for stale in db.query(models.User).filter(
-                models.User.username == username).all():
-            db.query(models.PasswordResetToken).filter_by(user_id=stale.id).delete()
-            db.query(models.PushDispatchLog).filter_by(user_id=stale.id).delete()
-            db.query(models.Notification).filter_by(user_id=stale.id).delete()
-            db.query(models.PushDevice).filter_by(user_id=stale.id).delete()
-            db.query(models.RefreshToken).filter_by(user_id=stale.id).delete()
-            stale.roles = []
-            db.delete(stale)
-        db.flush()
+        # Reuse the stale row instead of deleting it: with SQLite
+        # foreign_keys=ON, audit/other FK children block user deletion.
         role = db.query(models.Role).filter_by(code="INSPECTOR").first()
-        user = models.User(username=username, full_name="Reset User",
-                           email=email, password_hash=hash_password(password),
-                           is_active=active, must_change_password=False)
-        user.roles = [role]
-        db.add(user)
+        user = db.query(models.User).filter(
+            models.User.username == username).first()
+        if user is not None:
+            db.query(models.PasswordResetToken).filter_by(user_id=user.id).delete()
+            db.query(models.PushDispatchLog).filter_by(user_id=user.id).delete()
+            db.query(models.Notification).filter_by(user_id=user.id).delete()
+            db.query(models.PushDevice).filter_by(user_id=user.id).delete()
+            db.query(models.RefreshToken).filter_by(user_id=user.id).delete()
+            user.full_name = "Reset User"
+            user.email = email
+            user.password_hash = hash_password(password)
+            user.is_active = active
+            user.must_change_password = False
+            user.roles = [role]
+        else:
+            user = models.User(username=username, full_name="Reset User",
+                               email=email,
+                               password_hash=hash_password(password),
+                               is_active=active, must_change_password=False)
+            user.roles = [role]
+            db.add(user)
         db.commit()
         return user.id
     finally:

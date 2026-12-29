@@ -2,9 +2,9 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
+import { compressEvidencePhoto as compress } from '../src/lib/photoCompress';
 import { CameraView, CameraViewType, useCameraPermissions } from '../src/components/cameraView';
 import * as ImagePicker from 'expo-image-picker';
-import * as ImageManipulator from 'expo-image-manipulator';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { api, uploadPhoto, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
@@ -20,16 +20,9 @@ import { validPhotoType, validReturnTo, validUuidParam } from '../src/lib/deepli
 
 const FLEX1 = { flex: 1 } as const;
 
-export async function compress(uri: string, sourceWidth?: number): Promise<string> {
-  try {
-    // Evidence rule is a 1600px-max JPEG. Resizing an already-smaller
-    // image UP to 1600 only inflates the vault file and upload, so
-    // skip the resize pass then; format/quality normalisation stays.
-    const actions = sourceWidth && sourceWidth <= 1600 ? [] : [{ resize: { width: 1600 } }];
-    const r = await ImageManipulator.manipulateAsync(uri, actions, { compress: 0.72, format: ImageManipulator.SaveFormat.JPEG });
-    return r.uri;
-  } catch { return uri; }
-}
+// 1600px-max JPEG rule lives in lib/photoCompress, shared with the
+// NCR/changeover/IQC proof-photo flows.
+export { compress };
 
 // Memoised so busy toggles / draft edits don't re-render (and
 // re-decrypt) every attached-photo thumbnail.

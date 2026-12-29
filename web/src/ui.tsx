@@ -335,3 +335,40 @@ export function initials(name: string): string {
     .slice(0, 2);
   return letters.length ? letters.join('').toUpperCase() : '?';
 }
+
+/* ---------- performance helpers ---------- */
+/** Debounce a fast-changing value (search typing) so server-side
+ * search fires once per pause, not once per keystroke. The raw value
+ * still drives the input itself; only the query key uses this. */
+export function useDebouncedValue<T>(value: T, delayMs = 300): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(t);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+/** True when a capped page (e.g. page_size=200) hides rows. */
+export function isTruncated(shown: number | undefined,
+  total: number | undefined): boolean {
+  return (total ?? 0) > (shown ?? 0);
+}
+
+/** Warn instead of silently truncating a capped list at 200 rows:
+ * rows beyond the cap are invisible (and, for pending queues,
+ * unactionable) until the user narrows the filter. Mirrors the
+ * existing Parts/Machines/Users banners. */
+export function TruncationBanner({ shown, total, label, hint }: {
+  shown: number | undefined; total: number | undefined;
+  label: string; hint: string;
+}) {
+  if (!isTruncated(shown, total)) return null;
+  return (
+    <div className="banner banner-warn" role="alert"
+      style={{ marginBottom: 14 }}>
+      <Icon name="alertTriangle" size={18} />
+      <div><b>Showing first {shown} of {total} {label}</b>{hint}</div>
+    </div>
+  );
+}

@@ -112,6 +112,24 @@ def _require(db, user, permission, action, record_id=None):
                  f"Missing permission: {permission}")
 
 
+def _can_read_scar(user):
+    """SCAR read scope mirrors /sqm/scars (sqm:reports /
+    sqm:scar_manage): ncr:read alone (Inspector) must not read
+    supplier defect/response records through the shared NCR
+    routes. Own assigned CAPA work stays visible via
+    /ncr/my-actions + complete."""
+    return bool({"sqm:reports", "sqm:scar_manage"}
+                & user_permissions(user))
+
+
+def _require_scar_read(db, user, record, action):
+    if record.is_scar and not _can_read_scar(user):
+        svc.deny(db, user, action, record.id,
+                 "scar_read_scope", 403, "FORBIDDEN",
+                 "Supplier SCAR records require sqm:reports or "
+                 "sqm:scar_manage")
+
+
 @router.post("/ncr", response_model=dict, status_code=201)
 def create_ncr(body: NcrCreate, response: Response,
                user: models.User = Depends(get_current_user),
@@ -146,7 +164,8 @@ def list_ncr(status: str | None = None,
     return svc.list_records(
         db, status=status, severity=severity, stage=stage,
         owner_id=owner_id, machine_id=machine_id, part_id=part_id,
-        overdue=overdue, q=q, page=page, page_size=page_size)
+        overdue=overdue, q=q, page=page, page_size=page_size,
+        exclude_scar=not _can_read_scar(user))
 
 
 @router.get("/ncr/my-actions", response_model=dict)
@@ -169,8 +188,9 @@ def get_ncr(record_id: uuid.UUID,
             user: models.User = Depends(
                 require_permission("ncr:read")),
             db: Session = Depends(get_db)):
-    return svc.record_out(db, svc.get_record(db, record_id),
-                          detail=True)
+    record = svc.get_record(db, record_id)
+    _require_scar_read(db, user, record, "READ")
+    return svc.record_out(db, record, detail=True)
 
 
 @router.patch("/ncr/{record_id}/stage", response_model=dict)
@@ -290,6 +310,10 @@ def download_action_evidence(
         db: Session = Depends(get_db)):
     """Auth-gated (ncr:read) evidence download: the stored photo
     key is never a public URL, and bytes are sha256-verified."""
+    _require_scar_read(db, user,
+                       svc.get_record(db, svc.get_action(
+                           db, action_id).ncr_id),
+                       "EVIDENCE_READ")
     action, content = svc.get_action_evidence(db, action_id)
     ext = {"image/jpeg": "jpg", "image/png": "png",
            "image/webp": "webp"}.get(action.evidence_content_type,

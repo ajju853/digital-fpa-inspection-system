@@ -6,7 +6,7 @@ import { useAuth } from '../auth';
 import { canCreateHold, canManageNcr, canMoveHold, canReleaseHold } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows,
-  errText, fmtDate, useToast,
+  errText, fmtDate, useDebouncedValue, useToast,
 } from '../ui';
 import {
   canDisposeRecord, createHold, dispositionLabel, disposeHold,
@@ -14,6 +14,7 @@ import {
   statusLabel, statusPillClass, validateCreateHold, validateDispose,
   type Disposition, type QuarantineRecord,
 } from '../containment';
+import { cleanMachineDisplayName, cleanPartDisplayName, formatRevisionLabel } from '../displayLabels';
 
 interface MachineRow { id: string; code: string; name: string }
 interface PartRow {
@@ -56,11 +57,12 @@ export default function Containment() {
     disposition: Disposition; qty: string; remarks: string;
   }>({ disposition: 'RELEASE', qty: '', remarks: '' });
 
+  const debouncedSearch = useDebouncedValue(search.trim());
   const list = useQuery({
-    queryKey: ['containment', status, search.trim(), agingOnly],
+    queryKey: ['containment', status, debouncedSearch, agingOnly],
     queryFn: () => fetchContainment({
       status: status === 'ALL' ? undefined : status,
-      q: search.trim() || undefined, aging_over_24h: agingOnly,
+      q: debouncedSearch || undefined, aging_over_24h: agingOnly,
     }),
     placeholderData: keepPreviousData,
   });
@@ -222,7 +224,7 @@ export default function Containment() {
                   </td>
                   <td><span className="mono">{r.machine_code ?? '—'}</span>
                     <div className="td-sub mono">{r.part_number ?? '—'}
-                      {r.revision_code ? ` · Rev ${r.revision_code}` : ''}</div></td>
+                      {r.revision_code ? ` · ${formatRevisionLabel(r.revision_code)}` : ''}</div></td>
                   <td className="mono">{r.batch_lot}</td>
                   <td className="num">{r.qty_remaining} {r.qty_unit}
                     <div className="td-sub">of {r.qty_initial}</div></td>
@@ -285,14 +287,14 @@ export default function Containment() {
                   onChange={(e) => setForm({ ...form, machine_id: e.target.value })}>
                   <option value="">Select machine…</option>
                   {(machines.data?.data ?? []).map((m) => (
-                    <option key={m.id} value={m.id}>{m.code} — {m.name}</option>))}
+                    <option key={m.id} value={m.id}>{m.code} — {cleanMachineDisplayName(m.name, m.code).name}</option>))}
                 </select></div>
               <div className="field"><label htmlFor="hold-part">Part</label>
                 <select id="hold-part" className="input" value={form.part_id}
                   onChange={(e) => setForm({ ...form, part_id: e.target.value })}>
                   <option value="">Select part…</option>
                   {(parts.data?.data ?? []).map((p) => (
-                    <option key={p.id} value={p.id}>{p.part_number} — {p.name}</option>))}
+                    <option key={p.id} value={p.id}>{p.part_number} — {cleanPartDisplayName(p.name).name}</option>))}
                 </select></div>
               <div className="field"><label htmlFor="hold-batch">Batch / lot (mandatory)</label>
                 <input id="hold-batch" className="input mono" maxLength={128}

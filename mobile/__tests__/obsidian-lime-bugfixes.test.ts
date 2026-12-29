@@ -35,9 +35,14 @@ describe('tab clearance + headers', () => {
     expect(read('app/(tabs)/scan.tsx')).toContain('paddingBottom: tabBarInset');
   });
   it('checklist/settings/areas/grades/alerts use safe-area back header', () => {
-    for (const f of ['app/checklist.tsx', 'app/settings.tsx', 'app/areas.tsx', 'app/grades.tsx', 'app/alerts.tsx']) {
+    for (const f of ['app/checklist.tsx', 'app/settings.tsx', 'app/areas.tsx', 'app/alerts.tsx']) {
       expect(read(f)).toContain('<ScreenHeader');
     }
+    // grades: unified industrial header (38x38 back + safe-area inset)
+    const g = read('app/grades.tsx');
+    expect(g).toContain('width: 38, height: 38, borderRadius: 12');
+    expect(g).toContain('paddingTop: insets.top + 8');
+    expect(g).toContain('accessibilityLabel="Go back"');
     expect(read('src/components/ui.tsx')).toContain('insets.top + 8');
     expect(read('src/components/ui.tsx')).toContain('accessibilityLabel="Go back"');
   });

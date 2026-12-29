@@ -177,18 +177,27 @@ def _is_effective(sample: GoldenSample, today: date | None = None) -> bool:
                  or sample.effective_date <= (today or date.today())))
 
 
-def _out(db: Session, s: GoldenSample) -> dict:
-    part = db.query(models.Part).filter_by(id=s.part_id).first()
-    rev = db.query(models.PartRevision).filter_by(id=s.part_revision_id).first()
-    approver = (db.query(models.User).filter_by(id=s.approved_by).first()
-                if s.approved_by else None)
-    creator = db.query(models.User).filter_by(id=s.created_by).first()
+def _out(db: Session, s: GoldenSample, labels: dict | None = None) -> dict:
+    # labels (from _out_many) carries batched part/revision/user names;
+    # without it, resolve this sample's four lookups directly.
+    if labels is None:
+        part = db.query(models.Part).filter_by(id=s.part_id).first()
+        rev = db.query(models.PartRevision).filter_by(
+            id=s.part_revision_id).first()
+        approver = (db.query(models.User).filter_by(id=s.approved_by).first()
+                    if s.approved_by else None)
+        creator = db.query(models.User).filter_by(id=s.created_by).first()
+        labels = {"part_number": part.part_number if part else None,
+                  "part_revision_code": rev.revision_code if rev else None,
+                  "created_by_name": creator.full_name if creator else None,
+                  "approved_by_name": (approver.full_name
+                                       if approver else None)}
     return {
         "id": str(s.id),
         "part_id": str(s.part_id),
-        "part_number": part.part_number if part else None,
+        "part_number": labels["part_number"],
         "part_revision_id": str(s.part_revision_id),
-        "part_revision_code": rev.revision_code if rev else None,
+        "part_revision_code": labels["part_revision_code"],
         "view_label": s.view_label,
         "revision_number": s.revision_number,
         "reference_description": s.reference_description,
@@ -201,9 +210,9 @@ def _out(db: Session, s: GoldenSample) -> dict:
         "original_filename": s.original_filename,
         "content_url": f"/api/v1/golden-samples/{s.id}/content",
         "created_by": str(s.created_by),
-        "created_by_name": creator.full_name if creator else None,
+        "created_by_name": labels["created_by_name"],
         "approved_by": str(s.approved_by) if s.approved_by else None,
-        "approved_by_name": approver.full_name if approver else None,
+        "approved_by_name": labels["approved_by_name"],
         "approved_at": utc_iso(s.approved_at) if s.approved_at else None,
         "superseded_by_id": str(s.superseded_by_id) if s.superseded_by_id else None,
         "superseded_at": utc_iso(s.superseded_at) if s.superseded_at else None,
@@ -213,6 +222,31 @@ def _out(db: Session, s: GoldenSample) -> dict:
         "updated_at": utc_iso(s.updated_at),
         "visual_aid_only": True,
     }
+
+
+def _out_many(db: Session, rows: list[GoldenSample]) -> list[dict]:
+    """List serializer: 3 batched column-only lookups for the page
+    instead of _out's 4 full-row queries per sample."""
+    if not rows:
+        return []
+    part_numbers = dict(db.query(models.Part.id, models.Part.part_number)
+                        .filter(models.Part.id.in_(
+                            {r.part_id for r in rows})).all())
+    revision_codes = dict(db.query(models.PartRevision.id,
+                                   models.PartRevision.revision_code)
+                          .filter(models.PartRevision.id.in_(
+                              {r.part_revision_id for r in rows})).all())
+    user_ids = {r.created_by for r in rows} | {
+        r.approved_by for r in rows if r.approved_by}
+    user_names = dict(db.query(models.User.id, models.User.full_name)
+                      .filter(models.User.id.in_(user_ids)).all())
+    return [_out(db, r, labels={
+        "part_number": part_numbers.get(r.part_id),
+        "part_revision_code": revision_codes.get(r.part_revision_id),
+        "created_by_name": user_names.get(r.created_by),
+        "approved_by_name": (user_names.get(r.approved_by)
+                             if r.approved_by else None)})
+        for r in rows]
 
 
 def _get_part(db: Session, part_id: uuid.UUID) -> models.Part:
@@ -315,7 +349,7 @@ def list_golden_samples(
                            GoldenSample.revision_number.desc()).all())
     if not _is_quality(user):
         rows = [r for r in rows if _is_effective(r)]
-    return {"data": [_out(db, r) for r in rows], "total": len(rows)}
+    return {"data": _out_many(db, rows), "total": len(rows)}
 
 
 @router.get("/parts/{part_id}/golden-samples/effective",
@@ -333,7 +367,7 @@ def effective_golden_samples(
                        status="APPROVED")
             .order_by(GoldenSample.view_label).all())
     rows = [r for r in rows if _is_effective(r)]
-    return {"data": [_out(db, r) for r in rows], "total": len(rows),
+    return {"data": _out_many(db, rows), "total": len(rows),
             "visual_aid_only": True}
 
 
@@ -358,7 +392,7 @@ def golden_sample_history(
                     GoldenSample.part_revision_id == s.part_revision_id,
                     _same_view(s.view_label))
             .order_by(GoldenSample.revision_number.desc()).all())
-    return {"data": [_out(db, r) for r in rows], "total": len(rows)}
+    return {"data": _out_many(db, rows), "total": len(rows)}
 
 
 @router.get("/golden-samples/{sample_id}/content",
@@ -557,9 +591,11 @@ def supersede_golden_sample(
 
 
 # ---------------- comparison evidence ----------------
-def _evidence_out(db: Session, e: GoldenComparisonEvidence) -> dict:
-    photo = db.query(models.InspectionPhoto).filter_by(
-        id=e.inspection_photo_id).first()
+def _evidence_out(db: Session, e: GoldenComparisonEvidence,
+                  photo=None, _photo_resolved: bool = False) -> dict:
+    if not _photo_resolved:
+        photo = db.query(models.InspectionPhoto).filter_by(
+            id=e.inspection_photo_id).first()
     return {
         "id": str(e.id),
         "inspection_id": str(e.inspection_id),
@@ -704,4 +740,14 @@ def list_comparison_evidence(
     rows = (db.query(GoldenComparisonEvidence)
             .filter_by(inspection_id=insp.id)
             .order_by(GoldenComparisonEvidence.created_at).all())
-    return {"data": [_evidence_out(db, r) for r in rows], "total": len(rows)}
+    # One batched photo lookup instead of one query per evidence row.
+    photos = {}
+    if rows:
+        photos = {p.id: p for p in db.query(
+            models.InspectionPhoto.id, models.InspectionPhoto.photo_type,
+            models.InspectionPhoto.sha256).filter(
+                models.InspectionPhoto.id.in_(
+                    {r.inspection_photo_id for r in rows})).all()}
+    return {"data": [_evidence_out(db, r, photo=photos.get(
+        r.inspection_photo_id), _photo_resolved=True) for r in rows],
+        "total": len(rows)}

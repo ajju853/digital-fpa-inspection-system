@@ -328,57 +328,96 @@ export default function Pending() {
   }, [user?.id, isReviewer, base, gradeCodes, comment, busyId, isDaylight, onCommentChange, review, onOpenDetail, onOpenPhoto]);
   // Header/footer/empty are memoized so a comment keystroke does not
   // rebuild them (FlatList re-renders these whenever identity changes).
-  const listHeader = useMemo(() => (<>
+  const listHeader = useMemo(() => {
+    // Honest loaded-row counts for the segmented track (never invented:
+    // Rejected/Review count only rows actually loaded; '+' = hasMore).
+    const rejectedLoaded = items.filter((i) => i.status === 'REJECTED').length;
+    const reviewLoaded = items.filter((i) => ['UNDER_REVIEW', 'PENDING', 'SUBMITTED'].includes(i.status)).length;
+    const filterCounts: Record<string, string> = {
+      ALL: total != null ? String(total) : hasMore ? `${items.length}+` : String(items.length),
+      REJECTED: `${rejectedLoaded}${hasMore ? '+' : ''}`,
+      REVIEW: `${reviewLoaded}${hasMore ? '+' : ''}`,
+    };
+    const draftsPill = canInspect ? (
+      <Pressable accessibilityRole="button" accessibilityLabel={drafts.length ? `My drafts & sync queue (${drafts.length})` : 'Offline drafts & sync queue'}
+        onPress={() => router.push('/offline-drafts')} hitSlop={8}
+        style={({ pressed }) => ({ minHeight: 32, borderRadius: R.pill, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, alignSelf: 'flex-start', opacity: pressed ? 0.85 : 1 })}>
+        <Icon name="wifiOff" size={15} color={C.neutralIcon} />
+        <Text numberOfLines={1} style={{ color: C.text, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600' }}>Drafts & sync{drafts.length ? ` (${drafts.length})` : ''}</Text>
+      </Pressable>
+    ) : null;
+    return (<>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
             <Pressable accessibilityRole="button" accessibilityLabel="Go back"
-              onPress={() => goBackOrHome(router)}
-              style={({ pressed }) => ({ width: 48, height: 48, flexShrink: 0, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1 })}>
-              <Icon name="arrowLeft" size={21} color={C.text} />
+              onPress={() => goBackOrHome(router)} hitSlop={6}
+              style={({ pressed }) => ({ width: 38, height: 38, flexShrink: 0, borderRadius: 12, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1 })}>
+              <Icon name="arrowLeft" size={19} color={C.text} />
             </Pressable>
-            <Text accessibilityRole="header" numberOfLines={1} style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, lineHeight: 28, flex: 1, textAlign: 'center' }}>{title}</Text>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text accessibilityRole="header" numberOfLines={1} style={{ color: C.text, fontSize: 19, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.35, lineHeight: 24 }}>{title}</Text>
+              <Text numberOfLines={1} style={{ color: C.muted, fontSize: 10.5, lineHeight: 14 }}>{queueView ? 'Awaiting quality decision' : 'Local & server drafts'}</Text>
+            </View>
             <View accessible accessibilityLabel={total != null ? `${total} open in total` : hasMore ? `${items.length} shown, more available` : `${items.length} open`}
-              style={{ backgroundColor: hasOpen ? C.amberBg : C.surfaceMuted, borderWidth: 1, borderColor: hasOpen ? C.amber : C.border, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 4, minHeight: 28, justifyContent: 'center', flexShrink: 0 }}>
+              style={{ backgroundColor: hasOpen ? C.amberBg : C.surfaceMuted, borderWidth: 1, borderColor: hasOpen ? C.amber : C.border, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 4, minHeight: 28, flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: hasOpen ? C.amber : C.muted }} />
               <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ color: hasOpen ? C.amberDark : C.muted, fontSize: 13, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{openCount}</Text>
             </View>
           </View>
           {isReviewer ? (
             <View accessible accessibilityLabel="Four-eyes active: you cannot review your own inspections."
-              style={{ flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, marginTop: S.sm }}>
-              <Icon name="review" size={18} color={C.neutralIcon} />
-              <Text style={{ color: C.muted, fontSize: 13, flex: 1, lineHeight: 18 }}><Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600' }}>Four-eyes active:</Text> you cannot review your own inspections.</Text>
+              style={{ flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 12, paddingHorizontal: 11, paddingVertical: 9, marginTop: 11 }}>
+              <View style={{ width: 28, height: 28, borderRadius: 8, backgroundColor: C.surfaceMuted, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon name="review" size={15} color={C.neutralIcon} />
+              </View>
+              <Text numberOfLines={1} style={{ color: C.muted, fontSize: 13, flex: 1, lineHeight: 17 }}><Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600' }}>Four-eyes active</Text> · Not your own</Text>
             </View>
           ) : queueView ? (
-            <Text style={{ color: C.muted, marginTop: 6, lineHeight: 20 }}>Read-only queue view — decisions are for Quality Engineer / Quality Manager.</Text>
+            <View accessible accessibilityLabel="Read-only queue. Decisions are by Quality Engineer or Quality Manager."
+              style={{ flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 12, paddingHorizontal: 11, paddingVertical: 9, marginTop: 11 }}>
+              <View style={{ width: 28, height: 28, borderRadius: 8, backgroundColor: C.surfaceMuted, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon name="lock" size={15} color={C.neutralIcon} />
+              </View>
+              <Text numberOfLines={1} style={{ color: C.muted, fontSize: 13, flex: 1, lineHeight: 17 }}><Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600' }}>Read-only queue</Text> · QE / QM decide</Text>
+              <View style={{ backgroundColor: '#121412', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3, flexShrink: 0 }}>
+                <Text maxFontSizeMultiplier={1.2} style={{ color: '#DCFF00', fontSize: 10, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.8 }}>VIEW</Text>
+              </View>
+            </View>
           ) : (
             <Text style={{ color: C.muted, marginTop: 6, lineHeight: 20 }}>{canInspect ? `${drafts.length} local draft(s) on this device.` : isAdminOnly(user) ? 'Administrator accounts do not create or review inspections. User & system management is on the web portal.' : 'Your account cannot create or review inspections. Ask Admin/QM if you need access.'}</Text>
           )}
           {(canInspect || queueView) ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: S.sm, marginBottom: S.md, flexWrap: 'nowrap' }}>
-              {canInspect ? (
-                <Pressable accessibilityRole="button" accessibilityLabel={drafts.length ? `My drafts & sync queue (${drafts.length})` : 'Offline drafts & sync queue'}
-                  onPress={() => router.push('/offline-drafts')} hitSlop={8}
-                  style={({ pressed }) => ({ minHeight: 32, borderRadius: R.pill, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, opacity: pressed ? 0.85 : 1 })}>
-                  <Icon name="wifiOff" size={15} color={C.neutralIcon} />
-                  <Text numberOfLines={1} style={{ color: C.text, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600' }}>Drafts & sync{drafts.length ? ` (${drafts.length})` : ''}</Text>
-                </Pressable>
+            <View style={{ marginTop: S.sm, marginBottom: S.md, gap: S.sm }}>
+              {draftsPill}
+              {queueView ? (
+                <View style={{ flexDirection: 'row', borderRadius: 12, backgroundColor: isDaylight ? '#E8ECE4' : '#101210', borderWidth: 1, borderColor: C.border, padding: 3, gap: 3 }}>
+                  {([
+                    { key: 'ALL', label: 'All', dot: null },
+                    { key: 'REJECTED', label: 'Rejected', dot: '#DC2626' },
+                    { key: 'REVIEW', label: 'Review', dot: '#D97706' },
+                  ] as const).map((f) => {
+                    const active = statusFilter === f.key;
+                    const count = filterCounts[f.key];
+                    return (
+                      <Pressable key={f.key} accessibilityRole="button"
+                        accessibilityLabel={`Filter ${f.label}, ${count}${hasMore && f.key !== 'ALL' ? ' from loaded rows' : ''}`}
+                        accessibilityState={{ selected: active }} onPress={() => setStatusFilter(f.key)} hitSlop={6}
+                        style={({ pressed }) => ({ flex: 1, minHeight: 36, borderRadius: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 4, backgroundColor: active ? (isDaylight ? '#121412' : '#DCFF00') : 'transparent', opacity: pressed ? 0.85 : 1 })}>
+                        {!active && f.dot ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: f.dot, flexShrink: 0 }} /> : null}
+                        <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={{ color: active ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>{f.label}</Text>
+                        <View style={{ backgroundColor: active ? (isDaylight ? '#DCFF00' : '#121412') : C.surfaceMuted, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1, flexShrink: 0 }}>
+                          <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={{ color: active ? (isDaylight ? '#121412' : '#DCFF00') : C.muted, fontSize: 11, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: false }}>{count}</Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
               ) : null}
-              {queueView ? ([
-                { key: 'ALL', label: 'All' }, { key: 'REJECTED', label: 'Rejected' }, { key: 'REVIEW', label: 'Review' },
-              ] as const).map((f) => {
-                const active = statusFilter === f.key;
-                return (
-                  <Pressable key={f.key} accessibilityRole="button" accessibilityLabel={`Filter ${f.label}`}
-                    accessibilityState={{ selected: active }} onPress={() => setStatusFilter(f.key)} hitSlop={8}
-                    style={({ pressed }) => ({ height: 30, borderRadius: R.pill, borderWidth: 1, borderColor: active ? (isDaylight ? '#121412' : C.white) : C.border, backgroundColor: active ? (isDaylight ? '#121412' : C.white) : C.card, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, opacity: pressed ? 0.85 : 1 })}>
-                    <Text numberOfLines={1} style={{ color: active ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', includeFontPadding: false }}>{f.label}</Text>
-                  </Pressable>
-                );
-              }) : null}
             </View>
           ) : <View style={{ marginBottom: S.md }} />}
           {error ? <ErrorBox message={error} onRetry={() => load({ force: true })} /> : null}
-        </>),
-    [title, total, hasMore, items.length, hasOpen, openCount, isReviewer, queueView,
+        </>);
+  },
+    [title, total, hasMore, items, hasOpen, openCount, isReviewer, queueView,
      canInspect, drafts.length, statusFilter, isDaylight, error, load, router, user]);
   const listEmpty = useMemo(() => (loading ? <><Skeleton /><Skeleton /></> : error ? null
           : items.length && queueView && statusFilter !== 'ALL'

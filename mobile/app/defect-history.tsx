@@ -63,6 +63,8 @@ export default function DefectHistory() {
       <Stack.Screen options={{ headerShown: false }} />
       <ScreenHeader title="Defect history" />
       <FlatList data={rows} keyExtractor={(r, i) => `${r.inspection_id}-${r.checkpoint_code ?? ''}-${i}`}
+        initialNumToRender={10} maxToRenderPerBatch={10} windowSize={7}
+        updateCellsBatchingPeriod={50} removeClippedSubviews
         contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load({}, true)} tintColor={C.muted} />}
         ListHeaderComponent={<>

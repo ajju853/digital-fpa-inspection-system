@@ -529,6 +529,12 @@ class AuditLog(Base):
     __table_args__ = (Index("ix_audit_entity", "entity_type", "entity_id", "created_at"),
                       Index("ix_audit_actor", "actor_id", "created_at"),
                       Index("ix_audit_action", "action", "created_at"),
+                      # Unfiltered / date-range / cursor list + hash-chain
+                      # verify order by (created_at, id); the three
+                      # indexes above all lead with a filter column, so
+                      # the default newest-first page scanned + sorted
+                      # this append-only (fastest-growing) table.
+                      Index("ix_audit_created_id", "created_at", "id"),
                       Index("uq_audit_prev_hash", "prev_hash", unique=True))
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
     actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)

@@ -381,6 +381,60 @@ def deny(db: Session, user, action: str, record_id, reason: str,
     raise ApiError(status_code, code, message, details or {})
 
 
+def _check_create_replay(db, user, existing, payload, raw_qty):
+    """Scoped create replay, mirroring move/dispose: a known
+    client_event_id is a duplicate success ONLY for the same actor
+    re-sending the same hold. A different actor, or any provided
+    field that disagrees with the recorded hold, is a 409 (audited)
+    — never a false success handing back somebody else's hold.
+    Omitted fields are not compared (inspection-prefill creates
+    legitimately omit machine/part/batch)."""
+    def mismatch():
+        deny(db, user, "CREATE", existing.id, "client_event_mismatch",
+             409, "CONFLICT",
+             "client_event_id was already used for a different "
+             "actor or payload")
+    if existing.held_by != user.id:
+        mismatch()
+    for field in ("inspection_id", "ncr_id", "machine_id", "area_id",
+                  "part_id", "part_revision_id"):
+        provided = payload.get(field)
+        if provided is not None \
+                and str(provided) != str(getattr(existing, field)):
+            mismatch()
+    for field in ("batch_lot", "material_lot", "supplier_lot",
+                  "internal_barcode", "external_barcode",
+                  "bin_card_barcode"):
+        provided = payload.get(field)
+        if provided is not None and str(provided).strip().casefold() \
+                != str(getattr(existing, field) or "").strip().casefold():
+            mismatch()
+    location = payload.get("current_location") or payload.get("location")
+    if location is not None:
+        # Compare with the original HOLD_IN location, not the current
+        # one — the hold may legitimately have been moved since.
+        hold_in = (db.query(cm.QuarantineMovement)
+                   .filter_by(quarantine_id=existing.id,
+                              movement_type="HOLD_IN").first())
+        original = hold_in.to_location if hold_in else \
+            existing.current_location
+        if str(location).strip() != original:
+            mismatch()
+    if payload.get("reason") is not None \
+            and str(payload["reason"]).strip() != existing.reason:
+        mismatch()
+    unit = payload.get("qty_unit")
+    if unit is not None and str(unit).strip().upper() != existing.qty_unit:
+        mismatch()
+    if raw_qty is not None:
+        try:
+            qty = _qty(raw_qty, "qty_initial", unit=existing.qty_unit)
+        except ApiError:
+            mismatch()
+        if qty != Decimal(str(existing.qty_initial)):
+            mismatch()
+
+
 def create_hold(db: Session, user, payload: dict):
     """Returns (record, replayed). Caller commits."""
     client_event_id = _clean(payload.get("client_event_id"),
@@ -391,6 +445,7 @@ def create_hold(db: Session, user, payload: dict):
     existing = (db.query(cm.QuarantineRecord)
                 .filter_by(client_event_id=client_event_id).first())
     if existing is not None:
+        _check_create_replay(db, user, existing, payload, raw_qty)
         return _load(db, existing.id), True
 
     inspection = None
@@ -451,6 +506,23 @@ def create_hold(db: Session, user, payload: dict):
         raise ApiError(422, "VALIDATION_ERROR",
                        "part_id does not match part_revision_id",
                        {"fields": {"part_id": ["revision mismatch"]}})
+    if inspection is not None:
+        # The hold must stay scoped to the source inspection's gate
+        # key (like the machine/batch checks): overriding part or
+        # revision would file the hold where the release gate for
+        # the inspection's part+revision never sees it.
+        if revision is not None \
+                and revision.id != inspection.part_revision_id:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "part_revision_id does not match the inspection revision",
+                {"fields": {"part_revision_id": ["inspection mismatch"]}})
+        if inspection.part_revision is not None \
+                and part.id != inspection.part_revision.part_id:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "part_id does not match the inspection part",
+                {"fields": {"part_id": ["inspection mismatch"]}})
 
     # Lot/batch traceability is mandatory: payload wins, else the
     # source inspection's batch_lot; neither -> 422, never a hold
@@ -541,6 +613,7 @@ def create_hold(db: Session, user, payload: dict):
             winner = (db.query(cm.QuarantineRecord)
                       .filter_by(client_event_id=client_event_id).first())
             if winner is not None:
+                _check_create_replay(db, user, winner, payload, raw_qty)
                 return _load(db, winner.id), True
             record = None
     if record is None:

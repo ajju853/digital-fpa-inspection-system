@@ -62,16 +62,35 @@ def list_machines_for_labels(db: Session) -> list[dict]:
                 .filter(models.Machine.is_active.is_(True),
                         models.Machine.deleted_at.is_(None))
                 .order_by(models.Machine.code).all())
+    # One batched QR query for the whole list (was _active_qr +
+    # _latest_qr_status per machine: 44 queries for 41 machines).
+    # Newest-first ordering matches _active_qrs/_latest_qr_status, so
+    # the first ACTIVE row per machine is current and the first row
+    # overall is the latest status.
+    active_by_machine: dict = {}
+    latest_status_by_machine: dict = {}
+    if machines:
+        qr_rows = (db.query(models.MachineQrCode)
+                   .filter(models.MachineQrCode.machine_id.in_(
+                       [m.id for m in machines]))
+                   .order_by(models.MachineQrCode.issued_at.desc(),
+                             models.MachineQrCode.created_at.desc(),
+                             models.MachineQrCode.id.desc()).all())
+        for qr in qr_rows:
+            latest_status_by_machine.setdefault(qr.machine_id, qr.status)
+            if qr.status == "ACTIVE":
+                active_by_machine.setdefault(qr.machine_id, qr)
     out = []
     for m in machines:
-        qr = _active_qr(db, m.id)
+        qr = active_by_machine.get(m.id)
         out.append({
             "id": str(m.id), "code": m.code, "name": m.name,
             "is_active": m.is_active,
             "area": ({"id": str(m.area.id), "code": m.area.code,
                       "name": m.area.name} if m.area else None),
             "area_name": m.area.name if m.area else None,
-            "qr_status": qr.status if qr else _latest_qr_status(db, m.id),
+            "qr_status": qr.status if qr else
+            latest_status_by_machine.get(m.id, "NONE"),
             "has_active_qr": qr is not None,
             "qr_payload": qr_payload(qr.payload_token) if qr else None,
         })

@@ -16,8 +16,8 @@ describe('Users page (area 11)', () => {
   it('deactivated users can be reactivated, search hits the server', () => {
     expect(usersSrc).toContain('Reactivate');
     expect(usersSrc).toContain("body: { is_active: true }");
-    expect(usersSrc).toContain("q: search.trim() || undefined");
-    expect(usersSrc).toContain("queryKey: ['users', search.trim()]");
+    expect(usersSrc).toContain("q: debouncedSearch || undefined");
+    expect(usersSrc).toContain("queryKey: ['users', debouncedSearch]");
   });
   it('create form: required/length attrs + show-hide password field', () => {
     expect(usersSrc).toContain('minLength={3} maxLength={64}');

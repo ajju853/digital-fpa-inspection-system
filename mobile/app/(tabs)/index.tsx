@@ -1,7 +1,8 @@
 /** Screen 5 — FPA Hub (Obsidian Lime): title + real today ring count,
- * 5 circular filter orbs (lime active, the single filter row), lime hero for the latest real inspection matching the
- * filter with a 2x2 white bento. Real data only — checkpoint stats and
- * bento cells render only when the payload actually carries them. */
+ * 5 circular filter orbs (lime active, the single filter row), status-honest
+ * Obsidian hero for the latest real inspection matching the filter.
+ * Real data only — meta cells render only when the payload carries them,
+ * and never duplicate the status/machine/area already in the header. */
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
@@ -188,45 +189,40 @@ export default function Home() {
     { label: 'Done', value: doneToday },
     { label: queued ? `Drafts · ${queued} to sync` : 'Drafts offline', value: drafts.length },
   ], [today.length, doneToday, queued, drafts.length]);
-  // Hero checkpoint stats + bento: real payload fields only. The list
-  // endpoint returns checkpoints/photos empty, so stats are omitted
-  // rather than invented (no fake 20/19/1). themeMode is a dependency
-  // because the bento/stats embed live-palette colours.
-  const { heroStats, heroMachine, heroTitle, bentoRows } = useMemo(() => {
+  // Hero checkpoint stats + non-redundant meta strip: real payload
+  // fields only. The list endpoint returns checkpoints/photos empty, so
+  // stats are omitted rather than invented (no fake 20/19/1). The strip
+  // NEVER repeats Status/Machine/Area — those are already in the header
+  // pill/title. themeMode is a dependency because the status tone embeds
+  // live-palette colours.
+  const { heroStats, heroMachine, shortArea, heroMeta, heroTone } = useMemo(() => {
     const heroRows: any[] = hero ? [...(hero.checkpoints ?? []), ...(hero.results ?? [])] : [];
     let ok = 0; let ng = 0;
     for (const r of heroRows) {
       const v = r?.result_value || r?.verdict;
       if (v === 'OK') ok += 1; else if (v === 'NG') ng += 1;
     }
-    const stats = heroRows.length ? [
-      { label: 'Checkpoints', value: heroRows.length, color: C.onPrimary },
-      { label: 'OK Passed', value: ok, color: C.onPrimary },
-      { label: 'NG Found', value: ng, color: '#9E1B22' }, // dark red on lime hero (both themes)
-    ] : null;
+    const stats = heroRows.length ? { ok, ng, total: heroRows.length } : null;
     const heroMachine = hero ? cleanMachineName(hero.machine?.code || hero.machine?.name || hero.machine_name || '') : '';
     // "Firewall Inspection" -> "Firewall" when paired with a machine code.
     const shortArea = (hero?.area_name ?? '').replace(/\s+inspection\s*$/i, '').trim();
-    const heroTitle = heroMachine && shortArea ? `${heroMachine} · ${shortArea}` : heroMachine || shortArea || 'Latest inspection';
-    const bento: { icon: IconName; iconColor: string; label: string; value: string }[] = hero ? [
-      {
-        icon: (norm(hero.status) === 'APPROVED' ? 'checkCircle' : norm(hero.status) === 'REJECTED' ? 'xCircle' : norm(hero.status) === 'DRAFT' ? 'clipboard' : 'clock') as IconName,
-        iconColor: norm(hero.status) === 'APPROVED' ? C.ok : norm(hero.status) === 'REJECTED' ? C.ng : norm(hero.status) === 'DRAFT' ? C.onNestedMuted : '#B45309', // dark amber icon on nested-white bento (both themes)
-        label: 'Status', value: statusLabel(hero.status),
-      },
-      ...(heroMachine ? [{ icon: 'machine' as IconName, iconColor: C.onNested, label: 'Machine', value: heroMachine }] : []),
-      ...(hero.area_name
-        ? [{ icon: areaIcon({ name: hero.area_name, code: heroMachine }), iconColor: C.onNested, label: 'Area', value: shortArea }]
-        : hero.batch_lot ? [{ icon: 'part' as IconName, iconColor: C.onNested, label: 'Batch lot', value: hero.batch_lot }] : []),
-      ...(hero.created_at
-        ? [{ icon: 'calendar' as IconName, iconColor: C.onNested, label: 'Date', value: formatDateWithYearIST(hero.created_at) }]
-        : hero.inspector?.full_name || hero.inspector_name
-          ? [{ icon: 'profile' as IconName, iconColor: C.onNested, label: 'Inspector', value: hero.inspector?.full_name || hero.inspector_name || '' }] : []),
-    ].slice(0, 4) : [];
-    return {
-      heroStats: stats, heroMachine, heroTitle,
-      bentoRows: Array.from({ length: Math.ceil(bento.length / 2) }, (_, r) => bento.slice(r * 2, r * 2 + 2)),
-    };
+    const revRaw = (hero?.part?.revision_code ?? '').trim();
+    const revLabel = revRaw ? (/^rev\b/i.test(revRaw) ? revRaw : `Rev ${revRaw}`) : '';
+    const partValue = hero?.part?.part_number ?? '';
+    const partLabel = revLabel ? `PART · ${revLabel.toUpperCase()}` : 'PART / REV';
+    const inspectorValue = hero?.inspector?.full_name || hero?.inspector_name || '';
+    const dateValue = hero?.created_at ? formatDateWithYearIST(hero.created_at) : '';
+    const meta: { label: string; value: string; mono?: boolean }[] = [
+      ...(partValue ? [{ label: partLabel, value: partValue, mono: true }] : []),
+      ...(inspectorValue ? [{ label: 'INSPECTOR', value: inspectorValue }] : []),
+      ...(dateValue ? [{ label: 'DATE (IST)', value: dateValue, mono: true }] : []),
+    ];
+    const st = norm(hero?.status);
+    const tone = st === 'APPROVED' ? '#4ADE80'
+      : st === 'REJECTED' ? '#FF8A80'
+      : st === 'UNDER_REVIEW' || st === 'PENDING' || st === 'SUBMITTED' ? '#FBBF24'
+      : '#9CA39C'; // DRAFT / CLOSED — calm grey, never lime
+    return { heroStats: stats, heroMachine, shortArea, heroMeta: meta, heroTone: tone };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- themeMode busts colour-bearing memo on palette swap
   }, [hero, themeMode]);
   const openInspection = useCallback((id: string) => router.push({ pathname: '/detail/[id]', params: { id } }), [router]);
@@ -293,44 +289,45 @@ export default function Home() {
               accessibilityLabel={`Open latest inspection ${hero.inspection_number || draftLabel(hero as any)}, status ${statusLabel(hero.status)}`}
               onPress={() => router.push({ pathname: '/detail/[id]', params: { id: hero.id } })}
               style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.94 : 1 })}>
-              <View style={{ backgroundColor: C.primary, borderRadius: R.hero, paddingVertical: 14, paddingHorizontal: S.md }}>
+              <View style={{ backgroundColor: themeMode === 'daylight' ? '#121412' : '#171A17', borderWidth: 1, borderColor: themeMode === 'daylight' ? '#121412' : '#262B26', borderRadius: 18, paddingVertical: 14, paddingHorizontal: S.md }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                      <Text numberOfLines={1} style={{ color: C.onPrimary, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], flexShrink: 1 }}>{hero.inspection_number || 'Latest inspection'}</Text>
-                      <View style={{ backgroundColor: C.obsidian, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, flexShrink: 0 }}>
-                        <Text style={{ color: C.primary, fontSize: 9, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.6, includeFontPadding: false }}>{statusLabel(hero.status).toUpperCase()}</Text>
+                      <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={{ color: '#9CA39C', fontSize: 10.5, fontFamily: FONT.monoSemibold, letterSpacing: 1, textTransform: 'uppercase', fontVariant: ['tabular-nums'], flexShrink: 1, lineHeight: 14, includeFontPadding: false }}>{hero.inspection_number || 'Latest inspection'}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#232823', borderWidth: 1, borderColor: '#2E332E', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, flexShrink: 0 }}>
+                        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: heroTone }} />
+                        <Text maxFontSizeMultiplier={1.25} style={{ color: heroTone, fontSize: 9.5, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.6, lineHeight: 12, includeFontPadding: false }}>{statusLabel(hero.status).toUpperCase()}</Text>
                       </View>
                     </View>
-                    <Text style={{ color: C.onPrimary, fontSize: 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, lineHeight: 24, marginTop: 3 }} numberOfLines={1} ellipsizeMode="tail">
-                      {heroTitle}
+                    <Text style={{ color: '#FFFFFF', fontSize: 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, lineHeight: 25, marginTop: 4, includeFontPadding: false }} numberOfLines={1} ellipsizeMode="tail">
+                      {heroMachine || shortArea || 'Latest inspection'}{heroMachine && shortArea ? <Text style={{ color: '#9CA39C', fontSize: 15, fontFamily: FONT.semibold, fontWeight: '600' }}>{` · ${shortArea}`}</Text> : null}
                     </Text>
                   </View>
-                  <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    <Icon name="arrowRight" size={18} color={C.lime} />
+                  <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: '#DCFF00', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Icon name="arrowRight" size={18} color="#121412" />
                   </View>
                 </View>
-                {heroStats ? (
-                  <View style={{ flexDirection: 'row', gap: S.lg, marginTop: 12 }}>
-                    {heroStats.map((s) => (
-                      <View key={s.label}>
-                        <Text style={{ color: C.onPrimary, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600' }}>{s.label}</Text>
-                        <Text style={{ color: s.color, fontSize: 21, fontFamily: FONT.heading, fontWeight: '700', fontVariant: ['tabular-nums'], marginTop: 1 }}>{s.value}</Text>
+                {heroMeta.length ? (
+                  <View style={{ flexDirection: 'row', gap: 8, borderTopWidth: 1, borderTopColor: '#242924', marginTop: 12, paddingTop: 10 }}>
+                    {heroMeta.map((cell) => (
+                      <View key={cell.label} style={{ flex: cell.label.startsWith('PART') ? 1.25 : cell.label === 'INSPECTOR' ? 1.1 : 1.05, minWidth: 0 }}>
+                        <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={{ color: '#8A918A', fontSize: 9.5, fontFamily: FONT.monoSemibold, letterSpacing: 0.8, lineHeight: 13, includeFontPadding: false }}>{cell.label}</Text>
+                        <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.25} style={{ color: '#FFFFFF', fontSize: 11.5, fontFamily: cell.mono ? FONT.monoSemibold : FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], marginTop: 2, lineHeight: 17, includeFontPadding: false }}>{cell.value}</Text>
                       </View>))}
                   </View>) : null}
-                {/* 2x2 white bento — real fields only. */}
-                <View style={{ gap: 8, marginTop: 10 }}>
-                  {bentoRows.map((row, r) => (
-                    <View key={r} style={{ flexDirection: 'row', gap: 8, alignItems: 'stretch' }}>
-                      {row.map((cell) => (
-                        <View key={cell.label} style={{ flex: 1, backgroundColor: C.nested, borderRadius: 16, paddingVertical: 10, paddingHorizontal: 11, minHeight: 64 }}>
-                          <Icon name={cell.icon} size={19} color={cell.iconColor} />
-                          <Text style={{ color: C.onNested, fontSize: 15, fontFamily: FONT.heading, fontWeight: '700', marginTop: 5, lineHeight: 18 }} numberOfLines={1}>{cell.value}</Text>
-                          <Text style={{ color: C.onNestedMuted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 1 }}>{cell.label}</Text>
-                        </View>))}
-                      {row.length === 1 ? <View style={{ flex: 1 }} /> : null}
-                    </View>))}
-                </View>
+                {heroStats || hero.batch_lot ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, backgroundColor: '#1A1E1A', borderWidth: 1, borderColor: '#262C26', borderRadius: 10, paddingHorizontal: 11, paddingVertical: 8, marginTop: 11 }}>
+                    {heroStats ? (
+                      <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={{ flex: 1, color: '#C9CFC9', fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], lineHeight: 17, includeFontPadding: false }}>
+                        {`${heroStats.ok} OK · `}<Text style={{ color: heroStats.ng ? '#FF8A80' : '#C9CFC9' }}>{`${heroStats.ng} NG`}</Text>{` · ${heroStats.total} checks`}
+                      </Text>
+                    ) : (
+                      <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.25} style={{ flex: 1, color: '#9CA39C', fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600', lineHeight: 17, includeFontPadding: false }}>
+                        {'Batch/Lot '}<Text style={{ color: '#FFFFFF', fontFamily: FONT.monoSemibold, fontVariant: ['tabular-nums'] }}>{hero.batch_lot}</Text>
+                      </Text>
+                    )}
+                    <Text maxFontSizeMultiplier={1.25} style={{ color: '#DCFF00', fontSize: 11, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.6, flexShrink: 0, lineHeight: 14, includeFontPadding: false }}>{'OPEN ›'}</Text>
+                  </View>) : null}
               </View>
             </Pressable>) : null}
           {canInspect ? <Pressable accessibilityRole="button" accessibilityLabel="Scan machine QR" onPress={() => router.push('/(tabs)/scan')}
@@ -343,7 +340,20 @@ export default function Home() {
             <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="arrowRight" size={19} color={C.white} />
             </View>
-          </Pressable> : <Card style={{ marginTop: S.md, backgroundColor: C.card, borderColor: C.border }}><Text style={{ color: C.muted, lineHeight: 20 }}>{isAdminOnly(user) ? 'Administrator account: user & system management is on the web portal. Inspection creation is for Inspector / QE / QM, and review is QE / QM only.' : 'Inspection creation is not enabled for your account. Creation is for Inspector / QE / QM with create permission; review is QE / QM only.'}</Text></Card>}
+          </Pressable> : (
+            <View accessible accessibilityLabel={isAdminOnly(user) ? 'Read-only on mobile. Users and settings are on the web portal. Admin account.' : 'Read-only on mobile. Creation is disabled for your role.'}
+              style={{ marginTop: S.md, flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 14, padding: 12 }}>
+              <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon name="lock" size={17} color={C.neutralIcon} />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={{ color: C.text, fontSize: 14.5, fontFamily: FONT.heading, fontWeight: '700', lineHeight: 19, includeFontPadding: false }}>Read-only on mobile</Text>
+                <Text numberOfLines={2} style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.medium, fontWeight: '500', marginTop: 1, lineHeight: 17, includeFontPadding: false }}>{isAdminOnly(user) ? 'Users & settings are on the web portal.' : 'Creation is disabled for your role.'}</Text>
+              </View>
+              <View style={{ backgroundColor: '#121412', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, flexShrink: 0 }}>
+                <Text maxFontSizeMultiplier={1.25} style={{ color: '#DCFF00', fontSize: 9.5, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.7, lineHeight: 12, includeFontPadding: false }}>{isAdminOnly(user) ? 'ADMIN' : 'VIEW ONLY'}</Text>
+              </View>
+            </View>)}
           {queueView ? (
             <Card accessibilityLabel={reviewCount != null ? `Review queue, ${reviewCount} ${isReviewer ? 'awaiting your decision' : 'awaiting QE/QM decision (read-only)'}` : 'Review queue'}
               onPress={() => router.push('/(tabs)/pending')}

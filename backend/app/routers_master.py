@@ -15,8 +15,12 @@ from .deps import ApiError, get_current_user, require_permission
 from .security import escape_like, parse_qr_payload, qr_payload
 from .schemas import utc_iso
 from .serializers import (area_out, checkpoint_version_out, grade_out,
-                          machine_out, part_out, resolve_template_version,
-                          template_version_out)
+                          machine_out, part_out,
+                          prefetch_area_machine_counts,
+                          prefetch_grade_photos, prefetch_machine_qr_codes,
+                          published_template_versions,
+                          resolve_template_version,
+                          template_version_load_options, template_version_out)
 from .services import audit, is_placeholder_label, is_production_env, utcnow
 from .upload_validation import InvalidImageError, sanitize_image_bytes
 
@@ -65,6 +69,10 @@ def list_machines(page: int = Query(1, ge=1, le=100000), page_size: int = Query(
     total = query.count()
     rows = (query.order_by(models.Machine.code)
             .offset((page - 1) * page_size).limit(page_size).all())
+    # Batch the per-machine QR lookup + per-area counts machine_out
+    # needs (was 1 QR query per row, up to page_size=200).
+    prefetch_machine_qr_codes(db, [m.id for m in rows])
+    prefetch_area_machine_counts(db, [m.area_id for m in rows])
     return {"data": [machine_out(db, m, include_qr=True, viewer=user) for m in rows],
             "total": total, "page": page, "page_size": page_size}
 
@@ -76,7 +84,10 @@ def create_machine(body: schemas.MachineCreate, response: Response,
     if not db.query(models.ProductionArea).filter_by(id=body.area_id).first():
         raise ApiError(422, "VALIDATION_ERROR", "Unknown production area",
                        {"fields": {"area_id": ["not found"]}})
-    if db.query(models.Machine).filter_by(code=body.code).first():
+    # Case-insensitive like template code / username / gauge code:
+    # "ASM-01" and "asm-01" must not coexist as look-alike machines.
+    if db.query(models.Machine).filter(
+            func.lower(models.Machine.code) == body.code.lower()).first():
         raise ApiError(422, "VALIDATION_ERROR", "Machine code already exists",
                        {"fields": {"code": ["duplicate"]}})
     m = models.Machine(area_id=body.area_id, code=body.code, name=body.name,
@@ -273,7 +284,9 @@ def list_parts(page: int = Query(1, ge=1, le=100000), page_size: int = Query(50,
 def create_part(body: schemas.PartCreate, response: Response,
                 user: models.User = Depends(require_permission("parts:manage")),
                 db: Session = Depends(get_db)):
-    if db.query(models.Part).filter_by(part_number=body.part_number).first():
+    if db.query(models.Part).filter(
+            func.lower(models.Part.part_number)
+            == body.part_number.lower()).first():
         raise ApiError(422, "VALIDATION_ERROR", "Part number already exists",
                        {"fields": {"part_number": ["duplicate"]}})
     p = models.Part(part_number=body.part_number, name=body.name, description=body.description)
@@ -319,7 +332,10 @@ def create_revision(part_id: uuid.UUID, body: schemas.RevisionCreate,
                  models.Part.deleted_at.is_(None)).first())
     if not p:
         raise ApiError(404, "NOT_FOUND", "Part not found")
-    if db.query(models.PartRevision).filter_by(part_id=p.id, revision_code=body.revision_code).first():
+    if db.query(models.PartRevision).filter(
+            models.PartRevision.part_id == p.id,
+            func.lower(models.PartRevision.revision_code)
+            == body.revision_code.lower()).first():
         raise ApiError(422, "VALIDATION_ERROR", "Revision already exists",
                        {"fields": {"revision_code": ["duplicate"]}})
     if body.make_current:
@@ -341,15 +357,17 @@ def create_revision(part_id: uuid.UUID, body: schemas.RevisionCreate,
 @router.get("/inspection-templates", response_model=list[schemas.TemplateOut])
 def list_templates(user: models.User = Depends(require_permission("templates:read")),
                    db: Session = Depends(get_db)):
-    out = []
-    for t in db.query(models.InspectionTemplate).order_by(models.InspectionTemplate.code).all():
-        tv = (db.query(models.InspectionTemplateVersion)
-              .filter_by(template_id=t.id, status="PUBLISHED").first())
-        out.append({"id": t.id, "code": t.code, "name": t.name,
-                    "description": t.description, "area_id": t.area_id,
-                    "part_id": t.part_id, "is_active": t.is_active,
-                    "published_version": template_version_out(tv) if tv else None})
-    return out
+    templates = (db.query(models.InspectionTemplate)
+                 .order_by(models.InspectionTemplate.code).all())
+    # One batched published-version query (+ selectin checkpoints)
+    # instead of per-template version + checkpoint lazy loads.
+    published = published_template_versions(db, [t.id for t in templates])
+    return [{"id": t.id, "code": t.code, "name": t.name,
+             "description": t.description, "area_id": t.area_id,
+             "part_id": t.part_id, "is_active": t.is_active,
+             "published_version": (template_version_out(published[t.id])
+                                   if t.id in published else None)}
+            for t in templates]
 
 
 @router.post("/inspection-templates", response_model=schemas.TemplateOut, status_code=201)
@@ -387,6 +405,7 @@ def list_template_versions(template_id: uuid.UUID,
     if not db.query(models.InspectionTemplate).filter_by(id=template_id).first():
         raise ApiError(404, "NOT_FOUND", "Template not found")
     rows = (db.query(models.InspectionTemplateVersion)
+            .options(*template_version_load_options())
             .filter_by(template_id=template_id)
             .order_by(models.InspectionTemplateVersion.version_number).all())
     return [template_version_out(tv) for tv in rows]
@@ -433,7 +452,9 @@ def create_template_version(template_id: uuid.UUID, response: Response,
 def get_template_version(version_id: uuid.UUID,
                          user: models.User = Depends(require_permission("templates:read")),
                          db: Session = Depends(get_db)):
-    tv = db.query(models.InspectionTemplateVersion).filter_by(id=version_id).first()
+    tv = (db.query(models.InspectionTemplateVersion)
+          .options(*template_version_load_options())
+          .filter_by(id=version_id).first())
     if not tv:
         raise ApiError(404, "NOT_FOUND", "Template version not found")
     return template_version_out(tv)
@@ -633,8 +654,10 @@ def list_checkpoints(user: models.User = Depends(require_permission("checkpoints
 # ---------------- Surface grades & reference photos ----------------
 @router.get("/surface-grades", response_model=list[schemas.GradeOut])
 def list_grades(user: models.User = Depends(require_permission("grades:read")), db: Session = Depends(get_db)):
-    return [grade_out(db, g) for g in db.query(models.SurfaceGrade)
-            .order_by(models.SurfaceGrade.sort_order).all()]
+    grades = (db.query(models.SurfaceGrade)
+              .order_by(models.SurfaceGrade.sort_order).all())
+    prefetch_grade_photos(db, [g.id for g in grades])
+    return [grade_out(db, g) for g in grades]
 
 
 @router.patch("/surface-grades/{grade_id}", response_model=schemas.GradeOut)

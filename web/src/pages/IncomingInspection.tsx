@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../auth';
 import { canInspectIqc, canManageScar, canReleaseBatch } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows,
-  errText, fmtDate, useToast,
+  TruncationBanner, errText, fmtDate, useDebouncedValue, useToast,
 } from '../ui';
 import {
   IQC_PHOTO_KINDS, MODE_LABELS, createIqc, fetchBatches,
@@ -71,13 +71,15 @@ export default function IncomingInspection() {
     queryFn: () => fetchIqcList({}),
     enabled: tab === 'active',
   });
+  const debouncedSearch = useDebouncedValue(search);
   const register = useQuery({
-    queryKey: ['iqc-register', search, statusFilter],
+    queryKey: ['iqc-register', debouncedSearch, statusFilter],
     queryFn: () => fetchBatches({
-      search: search || undefined,
+      search: debouncedSearch || undefined,
       iqc_status: statusFilter || undefined,
     }),
     enabled: tab === 'register',
+    placeholderData: keepPreviousData,
   });
   const detail = useQuery({
     queryKey: ['iqc-detail', selectedIqc],
@@ -265,11 +267,15 @@ export default function IncomingInspection() {
           ))}
       </div>
 
-      {tab === 'pending' && (pending.isLoading ? <SkeletonRows />
+      {tab === 'pending' && (<>
+        <TruncationBanner shown={pending.data?.data.length}
+          total={pending.data?.total} label="pending lots"
+          hint="Lots beyond this cap are waiting but not shown — clear pending IQC to reveal them." />
+        {pending.isLoading ? <SkeletonRows />
         : pending.isError
           ? <ErrorState error={pending.error}
               onRetry={() => pending.refetch()} />
-          : batchTable(pending.data?.data ?? [], 'pending'))}
+          : batchTable(pending.data?.data ?? [], 'pending')}</>)}
 
       {tab === 'register' && (
         <>
@@ -284,6 +290,9 @@ export default function IncomingInspection() {
                 <option key={s} value={s}>{s}</option>))}
             </select>
           </div>
+          <TruncationBanner shown={register.data?.data.length}
+            total={register.data?.total} label="lots"
+            hint="Search or filter by status to narrow the register." />
           {register.isLoading ? <SkeletonRows />
             : register.isError
               ? <ErrorState error={register.error}
@@ -294,6 +303,9 @@ export default function IncomingInspection() {
 
       {tab === 'active' && (
         <>
+          <TruncationBanner shown={active.data?.data.length}
+            total={active.data?.total} label="active IQC inspections"
+            hint="Inspections beyond this cap are not shown." />
           {active.isLoading ? <SkeletonRows />
             : active.isError
               ? <ErrorState error={active.error}

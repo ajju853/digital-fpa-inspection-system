@@ -1938,3 +1938,26 @@ textarea[id^="cp-instruction-"],textarea[id^="cp-criteria-"]{
   .print-sheet table{width:100%;border-collapse:collapse}
   .print-sheet th,.print-sheet td{border:1px solid #999;padding:4px 6px;text-align:left;color:#000}
 }
+
+/* Polish 2026-12-29: containment banner clip, NCR KPI orphan,
+   sidebar/login focus, KPI ellipsis wrap on narrow. */
+.banner{flex-wrap:wrap}
+.banner .btn{flex:0 1 auto}
+@media(max-width:640px){.banner .btn{flex:1 1 160px}}
+.pill{max-width:100%}
+.kpi-grid-5{grid-template-columns:repeat(5,1fr)}
+@media(max-width:1180px){.kpi-grid-5{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:640px){.kpi-grid-5{grid-template-columns:1fr 1fr}}
+:root[data-theme="daylight"] .shell .sidebar :focus-visible{outline-color:#fff}
+:root[data-theme="daylight"] .shell .sidebar .nav-item.active:focus-visible{outline-color:#121412}
+.login-card-white :focus-visible{outline-color:#121412}
+@media(max-width:560px){.kpi-sub{white-space:normal;overflow:visible;text-overflow:clip}}
+/* Responsive polish: form-grid phone rule was cascade-dead (later
+   base rule won); modal/row actions wrap at 320-360. */
+@media(max-width:560px){
+  .form-grid{grid-template-columns:minmax(0,1fr)}
+  .modal{padding:20px}
+}
+.modal-foot{flex-wrap:wrap}
+.row-actions{flex-wrap:wrap}
+td .row-actions{flex-wrap:nowrap}

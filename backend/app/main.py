@@ -263,6 +263,13 @@ def startup():
 _PUBLIC_OPERATIONS = {("GET", "/api/v1/health"), ("GET", "/api/v1/ready"),
                       ("POST", "/api/v1/auth/login"),
                       ("POST", "/api/v1/auth/refresh"),
+                      # Password reset + logout authenticate by the
+                      # token in the body, not a bearer header; they
+                      # never return 401/403 (verified by unauth
+                      # sweep), so documenting those was wrong.
+                      ("POST", "/api/v1/auth/forgot-password"),
+                      ("POST", "/api/v1/auth/reset-password"),
+                      ("POST", "/api/v1/auth/logout"),
                       # Unauthenticated TV feed (sanitized payload);
                       # documenting 401/403 for it was wrong.
                       ("GET", "/api/v1/dashboard/shop-floor/public")}

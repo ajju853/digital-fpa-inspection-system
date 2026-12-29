@@ -230,7 +230,7 @@ export default function Dashboard() {
           <Kpi icon="clipboardList" label="Open Drafts" value={num(s.DRAFT ?? 0)} delay={140} color="#4A4F4A"
             onClick={() => navigate(inspectionsPath('DRAFT', kpiCreatedFrom))}
             sub={<>Not yet submitted</>} />
-          <Kpi icon="x" label="Rejected" value={num(s.REJECTED ?? 0)} delay={210} color="#E5484D" valueColor="#D92D20"
+          <Kpi icon="x" label="Rejected" value={num(s.REJECTED ?? 0)} delay={210} color="#B4232A" valueColor="#D92D20"
             onClick={() => navigate(inspectionsPath('REJECTED', kpiCreatedFrom))}
             sub={<>{num(d.ok_vs_ng.NG)} NG verdicts · action required</>} />
         </div>
@@ -251,17 +251,17 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="chip-row">
-            <span className="pill pill-warn">
+            <span className={`pill ${incoming.data.iqc_pending_count > 0 ? 'pill-warn' : 'pill-muted'}`}>
               {incoming.data.iqc_pending_count} pending IQC</span>
-            <span className="pill pill-ng">
+            <span className={`pill ${incoming.data.iqc_rejected_today > 0 ? 'pill-ng' : 'pill-muted'}`}>
               {incoming.data.iqc_rejected_today} rejected today</span>
-            <span className="pill pill-warn">
+            <span className={`pill ${incoming.data.iqc_on_hold_count > 0 ? 'pill-warn' : 'pill-muted'}`}>
               {incoming.data.iqc_on_hold_count} on hold</span>
             <span className="pill pill-muted">
               {incoming.data.open_scars} open SCAR
               {incoming.data.overdue_scars > 0
                 ? ` (${incoming.data.overdue_scars} overdue)` : ''}</span>
-            <span className="pill pill-ok">
+            <span className={`pill ${incoming.data.decided_lots > 0 ? 'pill-ok' : 'pill-muted'}`}>
               Lot acceptance {fmtMetric(incoming.data.acceptance_rate)}
               {' '}of {incoming.data.decided_lots} decided</span>
           </div>

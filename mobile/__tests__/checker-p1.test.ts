@@ -37,7 +37,7 @@ describe('review queue pagination / drafts / comment / guard / error', () => {
     expect(s).toContain('moreError');
   });
   it('reviewer who can inspect keeps drafts entry', () => {
-    expect(s).toContain('{canInspect ? (');
+    expect(s).toContain('const draftsPill = canInspect ? (');
     expect(s).toContain('My drafts & sync queue (${drafts.length})');
     expect(s).not.toContain('{!isReviewer ? <View');
   });
@@ -99,8 +99,8 @@ describe('submit / barcode / checklist / settings / offline / detail', () => {
     const s = read('app/detail/[id].tsx');
     expect(s).toContain("api<any>('/surface-grades')");
     expect(s).toContain('insp.part?.part_number');
-    expect(s).toContain("['Submitted', insp.submitted_at");
-    expect(s).toContain("['Created', insp.created_at");
-    expect(s).toContain('Selected (code unavailable)');
+    expect(s).toContain("label: 'SUBMITTED (IST)'");
+    expect(s).toContain('formatDateTimeShortIST(insp.created_at)');
+    expect(s).toContain('• Selected');
   });
 });

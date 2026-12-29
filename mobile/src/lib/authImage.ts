@@ -41,3 +41,29 @@ export function serverImageSource(
 
 export const isRemoteImageUri = (uri: string | null | undefined): boolean =>
   !!uri && /^https?:\/\//i.test(uri);
+
+/** React.memo comparator for AuthImage/VaultImage. Every call site
+ * passes an inline style object, so default memo (Object.is per
+ * prop) would never bail out and photo grids re-rendered every
+ * cell on any parent state change. Compare style by shallow value
+ * (theme colour changes still re-render: the colour string in the
+ * style differs) and every other prop by identity — a changed
+ * callback/label/uri always re-renders. Non-flat styles (arrays,
+ * registered styles) fall back to identity. */
+export function imagePropsEqual(
+  prev: Record<string, unknown>, next: Record<string, unknown>,
+): boolean {
+  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
+  for (const key of keys) {
+    const a = prev[key]; const b = next[key];
+    if (Object.is(a, b)) continue;
+    if (key !== 'style' || !isFlatStyle(a) || !isFlatStyle(b)) return false;
+    const aKeys = Object.keys(a); const bKeys = Object.keys(b);
+    if (aKeys.length !== bKeys.length) return false;
+    if (!aKeys.every((k) => Object.is(a[k], b[k]))) return false;
+  }
+  return true;
+}
+
+const isFlatStyle = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);

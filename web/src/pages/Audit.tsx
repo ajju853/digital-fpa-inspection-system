@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { api, qs } from '../api';
 import { useAuth } from '../auth';
 import { can } from '../permissions';
-import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, fmtDate, fmtDay } from '../ui';
+import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, fmtDate, fmtDay, useDebouncedValue } from '../ui';
 import type { AuditLog, CursorPage, Page, User } from '../types';
 import { auditActorLabel } from '../listFilters';
 import {
@@ -22,16 +22,18 @@ export default function Audit() {
   const resetPage = () => setCursors([null]);
   const invalidRange = auditDateRangeInvalid(dateFrom, dateTo);
   // Server-side filters: search matches action/entity/actor name/username.
+  const debouncedSearch = useDebouncedValue(search.trim());
   const q = useQuery({
     enabled: !invalidRange,
-    queryKey: ['audit', cursor, search, entityType, dateFrom, dateTo],
+    queryKey: ['audit', cursor, debouncedSearch, entityType, dateFrom, dateTo],
     queryFn: () => api<CursorPage<AuditLog>>(`/audit-logs${qs({
       limit: 50, cursor: cursor ?? undefined,
-      search: search.trim() || undefined,
+      search: debouncedSearch || undefined,
       entity_type: entityType || undefined,
       date_from: dateFrom ? `${dateFrom}T00:00:00+05:30` : undefined,
       date_to: dateTo ? `${dateTo}T23:59:59+05:30` : undefined,
     })}`),
+    placeholderData: keepPreviousData,
   });
   // The audit API now returns actor_name; the users list is only a
   // fallback for rows from older responses.

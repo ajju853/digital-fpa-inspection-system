@@ -3,6 +3,7 @@ import {
   keepPreviousData, useMutation, useQuery, useQueryClient,
 } from '@tanstack/react-query';
 import { api } from '../api';
+import { cleanMachineDisplayName } from '../displayLabels';
 import { useAuth } from '../auth';
 import {
   canClearChangeover, canCreateChangeover,
@@ -245,7 +246,7 @@ export default function Changeover() {
               <option value="">Select machine</option>
               {(machines.data?.data ?? []).map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.code} — {m.name}
+                  {m.code} — {cleanMachineDisplayName(m.name, m.code).name}
                 </option>
               ))}
             </select>

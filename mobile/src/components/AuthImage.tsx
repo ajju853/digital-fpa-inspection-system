@@ -7,7 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, ImageProps, Text, View } from 'react-native';
 import { getBase } from '../lib/api';
 import { tokens } from '../lib/storage';
-import { AuthImageSource, serverImageSource } from '../lib/authImage';
+import { AuthImageSource, imagePropsEqual, serverImageSource } from '../lib/authImage';
 import { Icon } from './icons';
 import { C, FONT } from '../theme';
 
@@ -47,7 +47,7 @@ function resolveCreds(): Promise<{ base: string; token: string | null }> {
   return credsInFlight;
 }
 
-export function AuthImage(
+function AuthImageInner(
   { uri, ...props }: { uri: string } & Omit<ImageProps, 'source'>,
 ) {
   const [source, setSource] = useState<AuthImageSource | null>(null);
@@ -91,3 +91,7 @@ export function AuthImage(
     </View>
   );
 }
+
+/** Memoised with a style-value comparator (see lib/authImage):
+ * grid parents re-render on busy/tab state, cells must not. */
+export const AuthImage = React.memo(AuthImageInner, imagePropsEqual);

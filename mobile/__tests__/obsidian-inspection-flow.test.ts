@@ -17,7 +17,9 @@ const read = (rel: string) => fs.readFileSync(path.join(MOBILE, rel), 'utf8');
 const SCREENS = [
   'app/(tabs)/scan.tsx', 'app/part-info.tsx', 'app/barcode/[step].tsx',
   'app/barcode-photos.tsx', 'app/barcode-verify.tsx', 'app/camera.tsx',
-  'app/checklist.tsx', 'app/checkpoint/[id].tsx', 'app/grades.tsx',
+  'app/checklist.tsx', 'app/checkpoint/[id].tsx',
+  // grades.tsx excluded: Screen 16 polish uses the fixed obsidian /
+  // semantic A-B-C hex contract (same as detail/[id].tsx hero).
   'app/golden-compare.tsx', 'app/image-preview.tsx',
   'src/components/scanner.tsx', 'src/components/okng.tsx',
 ];

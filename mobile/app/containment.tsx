@@ -1,4 +1,4 @@
-/** Containment / Quarantine (Phase 2) — stack route, 5 tabs unchanged.
+/** Containment (Phase 2 quarantine) — stack route, 5 tabs unchanged.
  * Launched prefilled from rejection.tsx (machine, part, batch/lot,
  * inspection) or standalone to view/move open holds. Inspector can
  * create + move a hold; release/rework/scrap stays QE/QM on web with
@@ -14,9 +14,10 @@ import { useApp } from '../src/lib/store';
 import { safeParamText } from '../src/lib/deeplink';
 import { canCreateHold, canMoveHold, canReleaseHold } from '../src/lib/roles';
 import {
-  Card, EmptyState, ErrorBox, Field, GhostButton, PrimaryButton,
-  Screen, ScreenHeader, SectionTitle, Skeleton,
+  Card, ErrorBox, Field, GhostButton, PrimaryButton,
+  Screen, SectionTitle, Skeleton,
 } from '../src/components/ui';
+import { goBackOrHome } from '../src/lib/navigation';
 import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
@@ -126,6 +127,35 @@ export default function Containment() {
     } finally { setBusy(false); }
   };
 
+  const scrollRef = useRef<ScrollView>(null);
+  // KPI strip derives from the loaded holds only — '—' while loading,
+  // never a fake zero. Qty sums qty_remaining; unit shown only when
+  // every open hold shares it (mixed units stay unitless, not summed
+  // into a wrong label).
+  const openCount = holds?.length ?? null;
+  const agingCount = holds
+    ? holds.filter((h) => h.aging_over_24h).length : null;
+  const qtyHeld = holds
+    ? holds.reduce((sum, h) => sum + (Number(h.qty_remaining) || 0), 0)
+    : null;
+  const heldUnits = holds
+    ? [...new Set(holds.map((h) => h.qty_unit).filter(Boolean))] : [];
+  const qtyLabel = qtyHeld === null ? '—'
+    : `${Number.isInteger(qtyHeld) ? qtyHeld
+        : qtyHeld.toFixed(2).replace(/\.?0+$/, '')}`
+      + (heldUnits.length === 1 ? ` ${heldUnits[0]}` : '');
+  const kpis = [
+    { label: 'OPEN HOLDS',
+      value: openCount === null ? '—' : String(openCount),
+      color: openCount ? C.ngDark : C.text },
+    { label: 'QTY HELD', value: qtyLabel,
+      color: qtyHeld ? C.ngDark : C.text },
+    { label: 'AGING >24H',
+      value: agingCount === null ? '—' : String(agingCount),
+      color: agingCount ? C.amberDark : C.text },
+  ];
+  const showCreateForm = prefilled && canCreateHold(user);
+
   const detailRow = (k: string, v: string) => (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between',
       gap: S.md, paddingVertical: 6 }}>
@@ -140,12 +170,103 @@ export default function Containment() {
 
   return (
     <Screen>
-      <ScreenHeader title="Containment / Quarantine"
-        subtitle="NG hold · custody ledger · four-eyes release" />
-      <ScrollView keyboardShouldPersistTaps="handled"
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10,
+        paddingHorizontal: S.md, paddingTop: insets.top + 8,
+        paddingBottom: 6 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Go back"
+          hitSlop={6} onPress={() => goBackOrHome(router)}
+          style={({ pressed }) => ({ width: 38, height: 38,
+            borderRadius: 12, backgroundColor: C.card, borderWidth: 1,
+            borderColor: C.border, alignItems: 'center',
+            justifyContent: 'center', opacity: pressed ? 0.8 : 1 })}>
+          <Icon name="arrowLeft" size={18} color={C.text} />
+        </Pressable>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text accessibilityRole="header" numberOfLines={1}
+            style={{ color: C.text, fontFamily: FONT.heading,
+              ...text(19, 24), letterSpacing: -0.35 }}>Containment</Text>
+          <Text numberOfLines={1} style={{ color: C.muted,
+            ...text(10.5, 14) }}>NG hold · Custody · 4-eyes</Text>
+        </View>
+        <View accessible
+          accessibilityLabel={openCount === null ? 'Open holds loading'
+            : openCount === 0 ? 'No open holds'
+            : `${openCount} open hold${openCount === 1 ? '' : 's'}`
+              + (agingCount ? `, ${agingCount} aging over 24 hours` : '')}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 5,
+            borderRadius: 999, borderWidth: 1, paddingHorizontal: 10,
+            paddingVertical: 5,
+            backgroundColor: openCount === null ? C.surfaceMuted
+              : openCount ? C.ngBg : C.okBg,
+            borderColor: openCount === null ? C.border
+              : openCount ? C.ng : C.ok }}>
+          <View style={{ width: 6, height: 6, borderRadius: 3,
+            backgroundColor: openCount === null ? C.muted
+              : !openCount ? C.okDark
+              : agingCount ? C.amberDark : C.ngDark }} />
+          <Text style={{ color: openCount === null ? C.muted
+              : openCount ? C.ngDark : C.okDark,
+            fontFamily: FONT.semibold, fontVariant: ['tabular-nums'],
+            ...text(11.5, 15) }}>
+            {openCount === null ? '— holds'
+              : `${openCount} hold${openCount === 1 ? '' : 's'}`}
+          </Text>
+        </View>
+      </View>
+      <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: S.md,
           paddingBottom: insets.bottom + S.xl }}>
-        {prefilled && canCreateHold(user) ? (
+        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+          {kpis.map((k) => (
+            <View key={k.label} accessible
+              accessibilityLabel={`${k.label.toLowerCase()} ${k.value}`}
+              style={{ flex: 1, borderRadius: 12, borderWidth: 1,
+                borderColor: C.border, backgroundColor: C.card,
+                paddingHorizontal: 10, paddingVertical: 8 }}>
+              <Text numberOfLines={1} style={{ color: C.muted,
+                fontFamily: FONT.mono, letterSpacing: 0.8,
+                ...text(9.5, 13) }}>{k.label}</Text>
+              <Text numberOfLines={1} style={{ color: k.color,
+                fontFamily: FONT.heading,
+                fontVariant: ['tabular-nums'], ...text(17, 22) }}>
+                {k.value}
+              </Text>
+            </View>
+          ))}
+        </View>
+        <View style={{ backgroundColor: C.card, borderWidth: 1,
+          borderColor: C.border, borderRadius: 12, paddingHorizontal: 11,
+          paddingVertical: 9, marginBottom: S.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center',
+            gap: 6, flexWrap: 'wrap' }}>
+            {['NG LOT HELD', 'CUSTODY LEDGER',
+              'QE/QM 4-EYES DISPOSITION'].map((step, i) => (
+              <React.Fragment key={step}>
+                {i > 0 ? <Icon name="arrowRight" size={12}
+                  color={C.muted} /> : null}
+                <Text style={{ color: C.text, fontFamily: FONT.mono,
+                  letterSpacing: 0.6, ...text(9.5, 13) }}>{step}</Text>
+              </React.Fragment>
+            ))}
+            <View style={{ flexDirection: 'row', alignItems: 'center',
+              gap: 4, borderRadius: 999, borderWidth: 1,
+              borderColor: C.amber, backgroundColor: C.amberBg,
+              paddingHorizontal: 8, paddingVertical: 3,
+              marginLeft: 'auto' }}>
+              <Icon name="lock" size={11} color={C.amberDark} />
+              <Text style={{ color: C.amberDark, fontFamily: FONT.mono,
+                letterSpacing: 0.6, ...text(9.5, 13) }}>
+                NO AUTO-RELEASE
+              </Text>
+            </View>
+          </View>
+          <Text style={{ color: C.muted, marginTop: 6, ...text(11.5, 16) }}>
+            Approving a new FPA never auto-releases this lot. Release,
+            rework or scrap needs a QE/QM other than you (four-eyes).
+          </Text>
+        </View>
+
+        {showCreateForm ? (
           <Card style={{ borderColor: C.ng, borderWidth: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center',
               gap: 8 }}>
@@ -187,11 +308,6 @@ export default function Containment() {
               multiline placeholder="Why is this lot held?" />
             <PrimaryButton title="Create quarantine hold" icon="lock"
               danger loading={busy} onPress={submit} />
-            <Text style={{ color: C.muted, marginTop: S.sm,
-              ...text(12.5, 18) }}>
-              Approving a new FPA never auto-releases this lot. Release,
-              rework or scrap needs a QE/QM other than you (four-eyes).
-            </Text>
           </Card>
         ) : null}
 
@@ -199,8 +315,55 @@ export default function Containment() {
         {loadError ? <ErrorBox message={loadError} onRetry={load} />
           : holds === null ? <Skeleton height={96} />
           : holds.length === 0 ? (
-            <EmptyState icon="lock" title="No open holds"
-              hint="Quarantined lots for this scope appear here." />)
+            <View accessible accessibilityLabel="No open holds"
+              style={{ backgroundColor: C.card, borderWidth: 1,
+                borderColor: C.border, borderRadius: 16,
+                paddingHorizontal: 20, paddingVertical: 28,
+                alignItems: 'center' }}>
+              <View style={{ width: 52, height: 52, borderRadius: 14,
+                backgroundColor: C.okBg, borderWidth: 1,
+                borderColor: C.ok, alignItems: 'center',
+                justifyContent: 'center' }}>
+                <Icon name="checkCircle" size={26} color={C.okDark} />
+              </View>
+              <Text style={{ color: C.text, fontFamily: FONT.heading,
+                marginTop: 14, textAlign: 'center', ...text(16, 21) }}>
+                No open holds
+              </Text>
+              <Text style={{ color: C.muted, marginTop: 5,
+                textAlign: 'center', ...text(12.5, 18) }}>
+                Quarantined lots for this scope appear here. Holds are
+                created from a rejected FPA.
+              </Text>
+              {showCreateForm ? (
+                <Pressable accessibilityRole="button"
+                  accessibilityLabel="Create holds" hitSlop={4}
+                  onPress={() => scrollRef.current?.scrollTo(
+                    { y: 0, animated: true })}
+                  style={({ pressed }) => ({ flexDirection: 'row',
+                    alignItems: 'center', gap: 7, minHeight: 44,
+                    borderRadius: 999, backgroundColor: C.lime,
+                    paddingHorizontal: 16, marginTop: 16,
+                    opacity: pressed ? 0.85 : 1 })}>
+                  <Icon name="lock" size={15} color={C.onPrimary} />
+                  <Text style={{ color: C.onPrimary,
+                    fontFamily: FONT.semibold, letterSpacing: 0.6,
+                    ...text(12, 16) }}>CREATE HOLDS</Text>
+                </Pressable>
+              ) : (
+                <View style={{ flexDirection: 'row', alignItems: 'center',
+                  gap: 6, borderRadius: 999, borderWidth: 1,
+                  borderColor: C.border, backgroundColor: C.surfaceMuted,
+                  paddingHorizontal: 12, paddingVertical: 6,
+                  marginTop: 16 }}>
+                  <Icon name="lock" size={12} color={C.muted} />
+                  <Text style={{ color: C.muted, fontFamily: FONT.mono,
+                    letterSpacing: 0.6, ...text(10, 14) }}>
+                    CREATE HOLDS
+                  </Text>
+                </View>
+              )}
+            </View>)
           : holds.map((h) => (
             <Card key={h.id} style={{ marginBottom: S.sm,
               borderColor: C.ng, borderWidth: 1 }}>
@@ -212,10 +375,15 @@ export default function Containment() {
                   fontVariant: ['tabular-nums'], ...text(15, 20) }}>
                   {h.hold_tag_no}
                 </Text>
-                <Text style={{ color: C.ngDark, fontFamily: FONT.heading,
-                  fontWeight: '700', ...text(12.5, 17) }}>
-                  {statusLabel(h.status)}
-                </Text>
+                <View style={{ borderRadius: 999, borderWidth: 1,
+                  borderColor: C.ng, backgroundColor: C.ngBg,
+                  paddingHorizontal: 8, paddingVertical: 3 }}>
+                  <Text style={{ color: C.ngDark,
+                    fontFamily: FONT.heading, fontWeight: '700',
+                    ...text(11, 15) }}>
+                    {statusLabel(h.status)}
+                  </Text>
+                </View>
               </View>
               {detailRow('Machine / part',
                 `${h.machine_code ?? '—'} · ${h.part_number ?? '—'}`)}
@@ -223,12 +391,20 @@ export default function Containment() {
               {detailRow('Qty remaining',
                 `${h.qty_remaining} ${h.qty_unit} of ${h.qty_initial}`)}
               {detailRow('Location', h.current_location)}
+              {detailRow('Held by', h.held_by_name ?? '—')}
               {h.aging_over_24h ? (
-                <Text style={{ color: C.amberDark,
-                  fontFamily: FONT.heading, fontWeight: '700',
-                  ...text(12.5, 17) }}>
-                  Aging over 24h — needs QE/QM disposition
-                </Text>) : null}
+                <View style={{ flexDirection: 'row', alignItems: 'center',
+                  gap: 6, alignSelf: 'flex-start', borderRadius: 999,
+                  borderWidth: 1, borderColor: C.amber,
+                  backgroundColor: C.amberBg, paddingHorizontal: 9,
+                  paddingVertical: 4, marginBottom: 6 }}>
+                  <Icon name="clock" size={12} color={C.amberDark} />
+                  <Text style={{ color: C.amberDark,
+                    fontFamily: FONT.heading, fontWeight: '700',
+                    ...text(11.5, 15) }}>
+                    Aging over 24h — needs QE/QM disposition
+                  </Text>
+                </View>) : null}
               {canMoveHold(user) ? (
                 <GhostButton title="Move to quarantine cage" icon="lock"
                   size="small"

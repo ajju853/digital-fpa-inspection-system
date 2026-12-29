@@ -363,30 +363,38 @@ def dispatch_outbox(db: Session, limit: int = 200) -> int:
     sent = 0
     for row in rows:
         row_id = row.id
-        if (row.attempts or 0) >= MAX_OUTBOX_ATTEMPTS:
-            row.status = "FAILED"
-            row.last_error = (row.last_error
-                              or "max_attempts_exceeded")[:500]
-            db.flush()
-            continue
-        stale = _outbox_still_relevant(db, row)
-        if stale is not None:
-            row.status = "FAILED"
-            row.attempts = (row.attempts or 0) + 1
-            row.last_error = stale[:500]
-            db.flush()
-            continue
-        if _role_recipient_count(db, row.target_role) == 0:
-            # Nobody to alert: never claim SENT. Retry on later
-            # sweeps (a user may be activated) up to the cap.
-            row.attempts = (row.attempts or 0) + 1
-            row.last_error = f"no_recipients:{row.target_role}"[:500]
-            if row.attempts >= MAX_OUTBOX_ATTEMPTS:
-                row.status = "FAILED"
-            db.flush()
-            continue
+        # EVERY per-row step (relevance/recipient pre-checks too, not
+        # just notify) runs inside the row's SAVEPOINT + try: a
+        # poison row whose pre-check raises must count as one failed
+        # attempt and move on, never abort the batch / caller's
+        # transaction and head-of-line block every later alert on
+        # every subsequent sweep.
         try:
             with db.begin_nested():
+                if (row.attempts or 0) >= MAX_OUTBOX_ATTEMPTS:
+                    row.status = "FAILED"
+                    row.last_error = (row.last_error
+                                      or "max_attempts_exceeded")[:500]
+                    db.flush()
+                    continue
+                stale = _outbox_still_relevant(db, row)
+                if stale is not None:
+                    row.status = "FAILED"
+                    row.attempts = (row.attempts or 0) + 1
+                    row.last_error = stale[:500]
+                    db.flush()
+                    continue
+                if _role_recipient_count(db, row.target_role) == 0:
+                    # Nobody to alert: never claim SENT. Retry on
+                    # later sweeps (a user may be activated) up to
+                    # the cap.
+                    row.attempts = (row.attempts or 0) + 1
+                    row.last_error = \
+                        f"no_recipients:{row.target_role}"[:500]
+                    if row.attempts >= MAX_OUTBOX_ATTEMPTS:
+                        row.status = "FAILED"
+                    db.flush()
+                    continue
                 notify_role(db, row.target_role, f"PATROL_{row.kind}",
                             row.title, row.body,
                             entity_type="patrol_schedule",
@@ -444,20 +452,22 @@ def _final_patrol_verdict(db: Session, inspection) -> str | None:
         return "COMPLETED_OK"
     if inspection.status not in ("REJECTED", "CLOSED"):
         return None
-    dispositions = [action for (action,) in (
-        db.query(models.QualityReview.action)
-        .filter_by(inspection_id=inspection.id)
-        .filter(models.QualityReview.action.notin_(
-            ("COMMENT", "REQUEST_REVISION")))
-        .order_by(models.QualityReview.created_at.desc(),
-                  models.QualityReview.id.desc()).all())]
-    for action in dispositions:
-        if action == "REJECT_CONFIRM":
-            return "COMPLETED_NG"
-        if action == "APPROVE":
-            return "COMPLETED_OK"
-        if action == "ESCALATE":
-            break  # re-review opened; no final verdict from history
+    # Only the newest decisive disposition matters (COMMENT /
+    # REQUEST_REVISION / CLOSE never decide): one bounded row, not
+    # the inspection's whole review history, per slot per sweep.
+    latest = (db.query(models.QualityReview.action)
+              .filter_by(inspection_id=inspection.id)
+              .filter(models.QualityReview.action.in_(
+                  ("REJECT_CONFIRM", "APPROVE", "ESCALATE")))
+              .order_by(models.QualityReview.created_at.desc(),
+                        models.QualityReview.id.desc())
+              .limit(1).scalar())
+    if latest == "REJECT_CONFIRM":
+        return "COMPLETED_NG"
+    if latest == "APPROVE":
+        return "COMPLETED_OK"
+    # ESCALATE (or none): re-review opened / no disposition yet, so
+    # no final verdict from history; fall through.
     if inspection.status == "REJECTED":
         return None  # auto-rejected, awaiting QE confirmation
     # CLOSED is terminal even without a disposition (closed from
@@ -832,33 +842,68 @@ def maybe_sync(db: Session, source: str = "lazy") -> dict:
     return sync_patrol_slots(db, force=False, source=source)
 
 
+_sweep_lock = threading.Lock()
+_sweep_thread: threading.Thread | None = None
+# Floor for the sweep cadence: a zero/negative/tiny interval would
+# turn Event.wait() into a busy loop hammering the DB (retry storm
+# against a failing database included).
+MIN_SWEEP_INTERVAL_SECONDS = 10
+MAX_SWEEP_BACKOFF_SECONDS = 900
+
+
 def start_background_sweep(interval_seconds: int = 60) -> bool:
     """Optional daemon sweep (ENABLE_BACKGROUND_SWEEP=1).
 
     The DB outbox + unique slot key make this safe alongside
-    lazy-on-read syncs and across restarts; default OFF.
+    lazy-on-read syncs and across restarts; default OFF. At most
+    one sweep thread per process (repeat startup calls are no-ops,
+    not duplicate sweepers contending on the same rows), the
+    interval is clamped to a sane floor, and consecutive failures
+    back off exponentially (capped) instead of retrying at full
+    cadence forever against a broken DB.
     """
+    global _sweep_thread
     if os.environ.get("ENABLE_BACKGROUND_SWEEP") != "1":
         return False
+    try:
+        interval = int(interval_seconds)
+    except (TypeError, ValueError):
+        interval = 60
+    interval = max(MIN_SWEEP_INTERVAL_SECONDS, interval)
+    with _sweep_lock:
+        if _sweep_thread is not None and _sweep_thread.is_alive():
+            return False
 
-    def _loop():
-        from .database import SessionLocal
-        while True:
-            try:
-                db = SessionLocal()
+        def _loop():
+            import logging
+            from .database import SessionLocal
+            log = logging.getLogger("fpa.patrol_sweep")
+            failures = 0
+            while True:
                 try:
-                    sync_patrol_slots(db, force=True,
-                                      source="background")
-                    db.commit()
-                finally:
-                    db.close()
-            except Exception:
-                pass
-            threading.Event().wait(interval_seconds)
+                    db = SessionLocal()
+                    try:
+                        sync_patrol_slots(db, force=True,
+                                          source="background")
+                        db.commit()
+                    finally:
+                        db.close()
+                    failures = 0
+                    delay = interval
+                except Exception:
+                    failures += 1
+                    delay = min(
+                        interval * (2 ** min(failures, 4)),
+                        MAX_SWEEP_BACKOFF_SECONDS)
+                    log.exception(
+                        "patrol background sweep failed "
+                        "(consecutive=%d); retrying in %ds",
+                        failures, delay)
+                threading.Event().wait(delay)
 
-    thread = threading.Thread(target=_loop, daemon=True,
-                              name="patrol-sweep")
-    thread.start()
+        _sweep_thread = threading.Thread(target=_loop, daemon=True,
+                                         name="patrol-sweep")
+        _sweep_thread.start()
     return True
 
 
@@ -1133,12 +1178,12 @@ def patrol_missed_by_machine(db: Session,
     patrol_missed_count (previously all-time, so the TV total and
     per-machine badges disagreed)."""
     now = aware(now_utc) or datetime.now(timezone.utc)
+    # Aggregate in SQL: one row per machine, never every missed
+    # slot in scope loaded into Python on each TV refresh.
     rows = (_missed_query(db, now)
-            .with_entities(pm.PatrolSchedule.machine_id).all())
-    out: dict = {}
-    for (machine_id,) in rows:
-        out[machine_id] = out.get(machine_id, 0) + 1
-    return out
+            .with_entities(pm.PatrolSchedule.machine_id, func.count())
+            .group_by(pm.PatrolSchedule.machine_id).all())
+    return {machine_id: int(count) for machine_id, count in rows}
 
 
 # ---------------- actions ----------------

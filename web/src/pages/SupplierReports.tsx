@@ -7,7 +7,7 @@ import {
 } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, PageHead, SkeletonRows,
-  errText, fmtDate, useToast,
+  TruncationBanner, errText, fmtDate, useToast,
 } from '../ui';
 import {
   closeScar, createScorecardConfig, downloadScarPdf,
@@ -300,7 +300,11 @@ export default function SupplierReports() {
                 </table></div>
               ))}
 
-      {tab === 'SCARS' && (scars.isLoading
+      {tab === 'SCARS' && (<>
+        <TruncationBanner shown={scars.data?.data.length}
+          total={scars.data?.total} label="SCARs"
+          hint="SCARs beyond this cap are not shown." />
+        {scars.isLoading
         ? <SkeletonRows rows={5} />
         : scars.isError
           ? <ErrorState error={scars.error}
@@ -385,7 +389,7 @@ export default function SupplierReports() {
                   ))}
                 </tbody>
               </table></div>
-            ))}
+            )}</>)}
 
       {tab === 'TRACE' && (
         <div>

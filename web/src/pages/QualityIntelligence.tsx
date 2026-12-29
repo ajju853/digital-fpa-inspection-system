@@ -1,10 +1,12 @@
-import { useEffect, useState, type MouseEvent } from 'react';
+import { Suspense, lazy, useEffect, useState, type MouseEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { useAuth } from '../auth';
-import FpaTriggersTab from './FpaTriggersTab';
+// Tab-only (644 lines): code-split so Alerts/Health/Handover users
+// never download it. Default export, same props (none).
+const FpaTriggersTab = lazy(() => import('./FpaTriggersTab'));
 import { canManageAlerts, canManageHandover } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonCards, SkeletonRows,
@@ -72,7 +74,11 @@ export default function QualityIntelligence() {
       {tab === 'alerts' && <AlertsTab canManage={manageAlerts} />}
       {tab === 'health' && <HealthTab />}
       {tab === 'handover' && <HandoverTab canManage={manageHandover} meId={user?.id} />}
-      {tab === 'change-fpa' && <FpaTriggersTab />}
+      {tab === 'change-fpa' && (
+        <Suspense fallback={<SkeletonRows rows={4} />}>
+          <FpaTriggersTab />
+        </Suspense>
+      )}
     </>
   );
 }

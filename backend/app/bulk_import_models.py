@@ -40,6 +40,9 @@ class ImportJob(Base):
             "mode IN ('create_only','create_or_update')",
             name="ck_import_jobs_mode"),
         Index("ix_import_jobs_uploader_created", "uploaded_by", "created_at"),
+        # History read filters entity_type IN (...) ORDER BY created_at
+        # DESC; without this it scans rows carrying parsed_rows JSON.
+        Index("ix_import_jobs_entity_created", "entity_type", "created_at"),
         Index("ix_import_jobs_sha_entity", "file_sha256", "entity_type"),
         # Atomic idempotency guard: at most one COMMITTED job per
         # (uploader, entity, exact file). The preview/commit duplicate

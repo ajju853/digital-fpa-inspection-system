@@ -136,8 +136,28 @@ describe('ncr mobile helpers', () => {
     expect(screen).toContain('includeFontPadding: false');
     expect(screen).toContain('insets.bottom');
     expect(screen).toContain('lineHeight');
-    expect(screen).toContain('My assigned actions');
     expect(screen).toContain('photo proof');
+    // Shared industrial polish: 38px back + title/subtitle + right
+    // Clear/count pill, KPI strip (QUEUED amber), 4-eyes badge,
+    // segmented lists (only selected renders), framed green-check
+    // empties, desktop-first 8D footer.
+    expect(screen).toContain('width: 38, height: 38');
+    expect(screen).toContain("clear ? 'Clear' : `${attention} open`");
+    for (const kpi of ['MY ACTIONS', 'OPEN NCRS', 'QUEUED']) {
+      expect(screen).toContain(kpi);
+    }
+    expect(screen).toContain('amber: queued.length > 0');
+    expect(screen).toContain('4-EYES');
+    expect(screen).toContain("label: 'My actions'");
+    expect(screen).toContain("label: 'Open NCRs'");
+    expect(screen).toContain("tab === 'actions'");
+    expect(screen).toContain('framedEmpty(');
+    expect(screen).toContain('backgroundColor: C.okBg');
+    expect(screen).toContain('desktop-first on the web');
+    // Offline queue / photo / complete logic stays wired as before.
+    expect(screen).toContain('compressEvidencePhoto(');
+    expect(screen).toContain('completeActionOfflineSafe(');
+    expect(screen).toContain('flushQueue()');
     const lib = fs.readFileSync(
       path.join(root, 'src/lib/ncr.ts'), 'utf8');
     expect(lib).toContain('persistCapturedPhoto');

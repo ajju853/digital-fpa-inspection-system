@@ -13,6 +13,8 @@ jest.mock('../src/lib/storage', () => ({
   setJSON: jest.fn(async () => undefined),
   tokens: { getAccess: jest.fn(async () => null) },
 }));
+import * as fs from 'fs';
+import * as path from 'path';
 import { fmtMetric, tierLabel } from '../src/lib/sqm';
 import {
   canCloseScar, canConfigScorecard, canManageScar,
@@ -52,5 +54,55 @@ describe('SQM Phase 3 mobile mirror', () => {
     expect(tierLabel('UNRATED')).toBe('Unrated');
     expect(tierLabel('CRITICAL')).toBe('Critical');
     expect(tierLabel('A')).toBe('Tier A');
+  });
+});
+
+describe('supplier scorecard polish', () => {
+  const s = fs.readFileSync(
+    path.join(__dirname, '..', 'app/supplier-scorecard.tsx'), 'utf8');
+  it('shared industrial header: 38 back, title/subtitle, VIEW pill', () => {
+    expect(s).toContain('width: 38, height: 38, borderRadius: 12');
+    expect(s).toContain('hitSlop={6}');
+    expect(s).toContain('Supplier scorecard');
+    expect(s).toContain('Vendor performance · decided IQC lots only');
+    expect(s).toContain('>VIEW</Text>');
+    expect(s).not.toContain('ScreenHeader');
+  });
+  it('obsidian 4-col hero counted from cards, CRITICAL red', () => {
+    expect(s).toContain("label: 'VENDORS', value: rows.length");
+    expect(s).toContain("label: 'TIER A/B'");
+    expect(s).toContain("c.tier === 'A' || c.tier === 'B'");
+    expect(s).toContain("label: 'CRITICAL'");
+    expect(s).toContain("color: '#FF7A70'");
+    expect(s).toContain("label: 'UNRATED'");
+    expect(s).toContain("isDaylight ? '#121412' : '#171A17'");
+  });
+  it('DEMO thresholds badge + exact No Data strip, no fake scores', () => {
+    expect(s).toContain('DEMO thresholds');
+    expect(s).toContain('rows.some((c) => c.config_is_demo)');
+    expect(s).toContain(
+      'Decided IQC lots only · No Data = below minimum lots');
+    expect(s).toContain('Score {c.score_label}');
+    expect(s).not.toContain('composite_score');
+  });
+  it('framed empties: 0 Open SCARs, read-only', () => {
+    expect(s).toContain('title="0 Open SCARs"');
+    expect(s).toContain('READ-ONLY · VIEW MODE');
+    expect(s).toContain('No suppliers yet');
+  });
+  it('tier pills A green B lime C amber CRITICAL red UNRATED grey', () => {
+    expect(s).toContain('bg: C.okBg, border: C.ok, fg: C.okDark');
+    expect(s).toContain(
+      'bg: C.primaryTint, border: C.primary, fg: C.primaryDeep');
+    expect(s).toContain('bg: C.amberBg, border: C.amber, fg: C.amberDark');
+    expect(s).toContain('bg: C.ngBg, border: C.ng, fg: C.ngDark');
+    expect(s).toContain('bg: C.slateBg, border: C.border, fg: C.muted');
+  });
+  it('metric row Accept/Reject/PPM/SCAR on-time via fmtMetric', () => {
+    expect(s).toContain("{ label: 'Accept', value: fmtMetric(c.acceptance_rate) }");
+    expect(s).toContain("{ label: 'Reject', value: fmtMetric(c.rejection_rate) }");
+    expect(s).toContain("{ label: 'PPM', value: fmtMetric(c.defect_ppm, '') }");
+    expect(s).toContain("label: 'SCAR on-time'");
+    expect(s).toContain('value: fmtMetric(c.on_time_scar_pct)');
   });
 });

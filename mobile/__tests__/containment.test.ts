@@ -68,3 +68,58 @@ describe('containment helpers', () => {
     expect(screen).toContain('lineHeight');
   });
 });
+
+describe('containment polish (shared industrial)', () => {
+  const screen = fs.readFileSync(
+    path.join(__dirname, '..', 'app/containment.tsx'), 'utf8');
+
+  it('compact header: title, exact subtitle, holds pill green 0 / red >0', () => {
+    expect(screen).toContain('width: 38, height: 38');
+    expect(screen).toContain('hitSlop={6}');
+    expect(screen).toContain('>Containment</Text>');
+    expect(screen).toContain('NG hold · Custody · 4-eyes');
+    expect(screen).not.toContain('Containment / Quarantine');
+    // Pill tone: neutral while loading (never a fake green zero),
+    // green at 0, red above 0 with an amber dot when aging.
+    expect(screen).toContain('openCount === null ? C.surfaceMuted');
+    expect(screen).toContain('openCount ? C.ngBg : C.okBg');
+    expect(screen).toContain('openCount ? C.ng : C.ok');
+    expect(screen).toContain('agingCount ? C.amberDark : C.ngDark');
+  });
+
+  it('KPI strip derives from loaded holds, no fake counts', () => {
+    expect(screen).toContain("{ label: 'OPEN HOLDS'");
+    expect(screen).toContain("{ label: 'QTY HELD', value: qtyLabel");
+    expect(screen).toContain("{ label: 'AGING >24H'");
+    expect(screen).toContain('holds.filter((h) => h.aging_over_24h)');
+    expect(screen).toContain('Number(h.qty_remaining)');
+    expect(screen).toContain("openCount === null ? '—'");
+  });
+
+  it('custody strip exact + NO AUTO-RELEASE badge', () => {
+    expect(screen).toContain("'NG LOT HELD', 'CUSTODY LEDGER'");
+    expect(screen).toContain("'QE/QM 4-EYES DISPOSITION'");
+    expect(screen).toContain('NO AUTO-RELEASE');
+    expect(screen).toContain(
+      'Approving a new FPA never auto-releases this lot.');
+    expect(screen).toContain("detailRow('Held by', h.held_by_name");
+  });
+
+  it('framed empty: green check tile + CREATE HOLDS pill', () => {
+    expect(screen).toContain('name="checkCircle" size={26} color={C.okDark}');
+    expect(screen).toContain('backgroundColor: C.okBg');
+    expect(screen).toContain('CREATE HOLDS');
+    expect(screen).toContain('Holds are');
+    expect(screen).toContain('created from a rejected FPA.');
+    expect(screen).not.toContain('EmptyState');
+    // shieldCheck stays brand-only (icon-system rule); check carries it.
+    expect(screen).not.toContain('shieldCheck');
+  });
+
+  it('create/move logic untouched', () => {
+    expect(screen).toContain('const created = await createHold(input);');
+    expect(screen).toContain('await moveHold(moveTarget.id, moveLocation.trim()');
+    expect(screen).toContain('validateCreateHold(input)');
+    expect(screen).toContain('client_event_id: clientEventId.current');
+  });
+});

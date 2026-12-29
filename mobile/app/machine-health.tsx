@@ -173,6 +173,8 @@ export default function MachineHealthScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       <ScreenHeader title="Machine health" />
       <FlatList data={ranking} keyExtractor={(r) => r.machine_id}
+        initialNumToRender={10} maxToRenderPerBatch={10} windowSize={7}
+        updateCellsBatchingPeriod={50} removeClippedSubviews
         contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(period, true)} tintColor={C.muted} />}
         ListHeaderComponent={<>

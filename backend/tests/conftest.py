@@ -94,7 +94,20 @@ def _reset_db_per_module(client):
     from app.intelligence.common import ensure_defaults
 
     engine.dispose()
-    Base.metadata.drop_all(bind=engine)
+    # FK enforcement is ON for app connections (app/database.py), but
+    # quarantine_records.ncr_id <-> ncr_records.quarantine_id is an FK
+    # cycle: with linked rows present, DROP TABLE on either side
+    # violates the other side's FK, so drop_all cannot order its way
+    # out. Disable enforcement for the drop only, on an AUTOCOMMIT
+    # connection (the pragma is a no-op inside a transaction), then
+    # restore it before the connection returns to the pool.
+    with engine.connect().execution_options(
+            isolation_level="AUTOCOMMIT") as conn:
+        conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        try:
+            Base.metadata.drop_all(bind=conn)
+        finally:
+            conn.exec_driver_sql("PRAGMA foreign_keys=ON")
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:

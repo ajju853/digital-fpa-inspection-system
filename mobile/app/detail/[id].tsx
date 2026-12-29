@@ -15,7 +15,8 @@ import { C, FONT, R, S } from '../../src/theme';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { AuthImage } from '../../src/components/AuthImage';
 import { validUuidParam } from '../../src/lib/deeplink';
-import { formatDateTimeIST } from '../../src/lib/dates';
+import { formatDateTimeIST, formatDateTimeShortIST } from '../../src/lib/dates';
+import { cleanMachineName } from '../../src/lib/draftLabel';
 
 type Tab = 'checkpoints' | 'barcodes' | 'evidence';
 type CpFilter = 'ALL' | 'OK' | 'PENDING' | 'NG';
@@ -145,15 +146,10 @@ export default function Detail() {
   const inspectorName = insp.inspector?.full_name || insp.inspector_name || '';
   const initials = inspectorName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || 'FPA';
   const barcodeCount = (insp.barcodes ?? []).length;
-  // Denominator is ALL enabled checkpoints, never just the checked
-  // subset: 1 OK with 19 pending is 5.0% passed, not "100%".
-  // Pending is always named in the summary while any remain.
-  const passRate = enabled.length > 0 ? `${((okCount / enabled.length) * 100).toFixed(1)}%` : '—';
-  const passSummary = enabled.length === 0 ? 'no checkpoints loaded'
-    : pendingCount > 0
-      ? `passed of ${enabled.length} · ${pendingCount} pending${ngCount ? ` · ${ngCount} defect${ngCount === 1 ? '' : 's'} flagged` : ''}`
-      : ngCount > 0 ? `pass rate · ${ngCount} defect${ngCount === 1 ? '' : 's'} flagged`
-      : 'all checks passed';
+  const passRate = checkedCount > 0 ? `${((okCount / checkedCount) * 100).toFixed(1)}%` : '—';
+  const passSummary = ngCount > 0 ? `pass rate · ${ngCount} defect${ngCount === 1 ? '' : 's'} flagged`
+    : enabled.length > 0 && pendingCount === 0 ? 'all checks passed'
+    : enabled.length === 0 ? 'no checkpoints loaded' : `${checkedCount} of ${enabled.length} checked`;
   const gaugePill = ngCount > 0
     ? { label: 'NG · Action req.', bg: isDaylight ? '#FEF2F2' : 'rgba(255,59,48,0.11)', fg: C.ngDark, bd: isDaylight ? '#FCA5A5' : 'rgba(255,59,48,0.38)' }
     : enabled.length > 0 && pendingCount === 0
@@ -163,57 +159,109 @@ export default function Detail() {
   const stripTiles: { icon: IconName; value: string; label: string; a11y: string; onPress: () => void }[] = [
     { icon: 'template', value: `${checkedCount}/${enabled.length}`, label: 'Checklist', a11y: `Checkpoints, ${enabled.length} recorded. Show checkpoints.`, onPress: () => setTab('checkpoints') },
     { icon: 'barcode', value: `${barcodeCount}/3`, label: 'Barcodes', a11y: `Barcodes, ${barcodeCount} recorded. Show barcodes.`, onPress: () => setTab('barcodes') },
-    { icon: 'review', value: gradeCode ? gradeCode : insp.surface_grade_id ? 'Verified' : 'Pending', label: 'Grade / ID', a11y: `Grade / ID, ${gradeCode ? `grade ${gradeCode}` : insp.surface_grade_id ? 'grade selected' : 'grade pending'}. Show checkpoints.`, onPress: () => setTab('checkpoints') },
+    { icon: 'review', value: gradeCode ? gradeCode : insp.surface_grade_id ? 'Verified' : 'Pending', label: 'Grade / ID', a11y: `Reviews, ${(insp.reviews ?? []).length} recorded. Show checkpoints.`, onPress: () => setTab('checkpoints') },
     { icon: 'image', value: `${evidenceCount} Files`, label: 'Photos', a11y: `Evidence photos, ${evidenceCount} recorded. Show evidence.`, onPress: () => setTab('evidence') },
   ];
   const narrowStrip = winW <= 360;
+  const machineKicker = [insp.machine?.code, cleanMachineName(insp.machine?.name || insp.machine_name)].filter(Boolean).join(' · ');
+  const revRaw = (insp.part?.revision_code || '').trim();
+  const revLabel = revRaw ? (/^rev\b/i.test(revRaw) ? revRaw : `Rev ${revRaw}`) : '';
+  const gradePill = gradeCode === 'A'
+    ? { label: '• Grade A', bg: C.okBg, fg: C.okDark, bd: isDaylight ? '#BBF7D0' : 'rgba(74,222,128,0.28)' }
+    : gradeCode
+      ? { label: `• Grade ${gradeCode}`, bg: C.amberBg, fg: C.amberDark, bd: C.amber }
+      : insp.surface_grade_id
+        ? { label: '• Selected', bg: C.surfaceMuted, fg: C.muted, bd: C.border }
+        : { label: '• Not selected', bg: C.amberBg, fg: C.amberDark, bd: C.amber };
   return (
-    <Screen><Stack.Screen options={{ headerShown: false }} /><ScreenHeader title="Inspection detail" /><FlatList data={tab === 'checkpoints' ? filteredCheckpoints : []} keyExtractor={keyExtractor}
+    <Screen><Stack.Screen options={{ headerShown: false }} /><ScreenHeader title="Inspection detail" right={<StatusPill status={insp.status} />} /><FlatList data={tab === 'checkpoints' ? filteredCheckpoints : []} keyExtractor={keyExtractor}
       initialNumToRender={10} maxToRenderPerBatch={10} windowSize={7} updateCellsBatchingPeriod={50} removeClippedSubviews
       contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: 40 }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
       ListHeaderComponent={<>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm }}>
-          <View accessible accessibilityLabel={inspectorName ? `Inspector ${inspectorName}` : 'Inspector'}
-            style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 14 }}>{initials}</Text>
+        {/* Obsidian identity hero — machine, part, revision, owner. */}
+        <View accessible accessibilityLabel={`Inspection ${insp.inspection_number || 'draft'}, ${machineKicker || 'machine not recorded'}${insp.area_name ? `, ${insp.area_name}` : ''}, part ${insp.part?.part_number || 'not recorded'}${revLabel ? `, ${revLabel}` : ''}, inspector ${inspectorName || 'not recorded'}`}
+          style={{ backgroundColor: isDaylight ? '#121412' : '#171A17', borderWidth: 1, borderColor: isDaylight ? '#121412' : '#262B26', borderRadius: 16, padding: 14 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={{ flex: 1, color: '#DCFF00', fontFamily: FONT.monoSemibold, fontSize: 10.5, lineHeight: 14, letterSpacing: 1, textTransform: 'uppercase', includeFontPadding: false }}>
+              {machineKicker || 'Machine not recorded'}
+            </Text>
+            {insp.area_name ? <View style={{ backgroundColor: '#232823', borderWidth: 1, borderColor: '#2E332E', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3, flexShrink: 0 }}>
+              <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={{ color: '#D6DBD6', fontFamily: FONT.semibold, fontSize: 11, lineHeight: 14, includeFontPadding: false }}>{insp.area_name}</Text>
+            </View> : null}
           </View>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.6 }}>Batch Number</Text>
-            <Text style={{ color: C.text, fontSize: 18, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.3, lineHeight: 23, fontVariant: ['tabular-nums'] }} numberOfLines={2} ellipsizeMode="tail">
-              {insp.batch_lot || insp.inspection_number || 'Inspection'}
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, marginTop: 8 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.25}
+                style={{ color: '#FFFFFF', fontFamily: FONT.heading, fontSize: 21, lineHeight: 27, letterSpacing: -0.3, fontVariant: ['tabular-nums'], includeFontPadding: false }}>
+                {insp.part?.part_number || insp.inspection_number || 'Inspection'}
+              </Text>
+              {insp.part?.name ? <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.25}
+                style={{ color: '#B0B5B0', fontFamily: FONT.body, fontSize: 12.5, lineHeight: 17, marginTop: 2, includeFontPadding: false }}>{insp.part.name}</Text> : null}
+            </View>
+            {revLabel ? <View style={{ backgroundColor: '#DCFF00', borderRadius: 8, paddingHorizontal: 9, paddingVertical: 4, flexShrink: 0, marginTop: 2 }}>
+              <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={{ color: '#121412', fontFamily: FONT.semibold, fontSize: 12, lineHeight: 15, fontVariant: ['tabular-nums'], includeFontPadding: false }}>{revLabel}</Text>
+            </View> : null}
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, paddingTop: 11, borderTopWidth: 1, borderTopColor: '#232823' }}>
+            <View accessible accessibilityLabel={inspectorName ? `Inspector ${inspectorName}` : 'Inspector not recorded'}
+              style={{ width: 24, height: 24, borderRadius: 7, backgroundColor: '#232823', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Text maxFontSizeMultiplier={1.1} style={{ color: '#DCFF00', fontFamily: FONT.monoSemibold, fontSize: 10, lineHeight: 13, includeFontPadding: false }}>{initials}</Text>
+            </View>
+            <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.25}
+              style={{ flex: 1, color: '#FFFFFF', fontFamily: FONT.semibold, fontSize: 13, lineHeight: 17, includeFontPadding: false }}>{inspectorName || '—'}</Text>
+            <Text numberOfLines={1} maxFontSizeMultiplier={1.25}
+              style={{ color: '#B0B5B0', fontFamily: FONT.mono, fontSize: 11, lineHeight: 14, fontVariant: ['tabular-nums'], includeFontPadding: false }}>
+              {insp.inspection_number || 'Draft · Unsubmitted'}
             </Text>
           </View>
-          <StatusPill status={insp.status} />
         </View>
-        <Text style={{ color: C.muted, marginTop: 6, lineHeight: 20 }} numberOfLines={3}>
-          {insp.inspection_number || 'Draft inspection'}
-          {insp.machine?.name || insp.machine_name ? ` · ${insp.machine?.name || insp.machine_name}` : ''}
-          {insp.area_name ? ` · ${insp.area_name}` : ''}
-          {inspectorName ? ` · ${inspectorName}` : ''}
-        </Text>
         {(insp.status_reasons ?? []).map((r, i) => (
-          <View key={`${r.code}-${i}`} style={{ flexDirection: 'row', gap: 7, marginTop: 6, alignItems: 'flex-start' }}>
+          <View key={`${r.code}-${i}`} style={{ flexDirection: 'row', gap: 7, marginTop: 8, alignItems: 'flex-start' }}>
             <Icon name="alertTriangle" size={16} color={C.amberDark} />
-            <Text style={{ color: C.amberDark, fontFamily: FONT.semibold, fontWeight: '600', flex: 1, lineHeight: 19 }}>{r.message}</Text>
+            <Text style={{ color: C.amberDark, fontFamily: FONT.semibold, flex: 1, lineHeight: 19, includeFontPadding: false }}>{r.message}</Text>
           </View>))}
-        {/* Part / grade / dates — only fields the API actually returns. */}
-        <Card style={{ marginTop: S.md }}>
-          {[
-            ['Part', insp.part?.part_number ? `${insp.part.part_number}${insp.part.name ? ` · ${insp.part.name}` : ''}${insp.part.revision_code ? ` · ${/^rev/i.test(insp.part.revision_code) ? insp.part.revision_code : `Rev ${insp.part.revision_code}`}` : ''}` : ''],
-            ['Surface grade', gradeCode ? `Grade ${gradeCode}` : insp.surface_grade_id ? 'Selected (code unavailable)' : 'Not selected'],
-            ['Grade note', insp.grade_note || ''],
-            ['Created', insp.created_at ? formatDateTimeIST(insp.created_at) : ''],
-            ['Submitted', insp.submitted_at ? formatDateTimeIST(insp.submitted_at) : ''],
-            ['Closed', insp.closed_at ? formatDateTimeIST(insp.closed_at) : ''],
-            ['Last updated', insp.updated_at ? formatDateTimeIST(insp.updated_at) : ''],
-          ].filter(([, v]) => v).map(([k, v], i, arr) => (
-            <View key={k} accessible accessibilityLabel={`${k}: ${v}`}
-              style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: S.md, paddingVertical: 7, borderTopWidth: i ? 1 : 0, borderTopColor: C.border }}>
-              <Text style={{ color: C.muted, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600' }}>{k}</Text>
-              <Text style={{ color: C.text, fontSize: 14, fontFamily: FONT.heading, fontWeight: '700', flex: 1, textAlign: 'right', lineHeight: 19, fontVariant: ['tabular-nums'] }}>{v}</Text>
+        {/* Machined 2x2 spec sheet — batch never falls back to part no. */}
+        <View style={{ marginTop: S.md, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 16, overflow: 'hidden' }}>
+          <View style={{ flexDirection: 'row' }}>
+            <View accessible accessibilityLabel={`Batch / Lot: ${insp.batch_lot?.trim() || 'Not entered'}`}
+              style={{ flex: 1, padding: 12, borderRightWidth: 1, borderRightColor: C.border }}>
+              <Text maxFontSizeMultiplier={1.25} style={{ color: C.muted, fontFamily: FONT.monoSemibold, fontSize: 9.5, lineHeight: 13, letterSpacing: 1, includeFontPadding: false }}>BATCH / LOT</Text>
+              <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.25}
+                style={{ color: insp.batch_lot?.trim() ? C.text : C.muted, fontFamily: FONT.monoSemibold, fontSize: 13.5, lineHeight: 18, marginTop: 4, fontVariant: ['tabular-nums'], includeFontPadding: false }}>
+                {insp.batch_lot?.trim() || 'Not entered'}
+              </Text>
+            </View>
+            <View accessible accessibilityLabel={`Surface grade: ${gradePill.label.replace('• ', '')}`} style={{ flex: 1, padding: 12 }}>
+              <Text maxFontSizeMultiplier={1.25} style={{ color: C.muted, fontFamily: FONT.monoSemibold, fontSize: 9.5, lineHeight: 13, letterSpacing: 1, includeFontPadding: false }}>SURFACE GRADE</Text>
+              <View style={{ alignSelf: 'flex-start', marginTop: 4, backgroundColor: gradePill.bg, borderWidth: 1, borderColor: gradePill.bd, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
+                <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={{ color: gradePill.fg, fontFamily: FONT.semibold, fontSize: 11.5, lineHeight: 15, includeFontPadding: false }}>{gradePill.label}</Text>
+              </View>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: C.border }}>
+            {([
+              { label: 'CREATED (IST)', value: formatDateTimeShortIST(insp.created_at) || '—' },
+              { label: 'UPDATED (IST)', value: formatDateTimeShortIST(insp.updated_at) || '—' },
+            ]).map((cell, i) => (
+              <View key={cell.label} accessible accessibilityLabel={`${cell.label}: ${cell.value}`}
+                style={{ flex: 1, padding: 12, borderRightWidth: i ? 0 : 1, borderRightColor: C.border }}>
+                <Text maxFontSizeMultiplier={1.25} style={{ color: C.muted, fontFamily: FONT.monoSemibold, fontSize: 9.5, lineHeight: 13, letterSpacing: 1, includeFontPadding: false }}>{cell.label}</Text>
+                <Text numberOfLines={1} maxFontSizeMultiplier={1.25}
+                  style={{ color: C.text, fontFamily: FONT.monoSemibold, fontSize: 13.5, lineHeight: 18, marginTop: 4, fontVariant: ['tabular-nums'], includeFontPadding: false }}>{cell.value}</Text>
+              </View>))}
+          </View>
+          {([
+            insp.submitted_at ? { label: 'SUBMITTED (IST)', value: formatDateTimeShortIST(insp.submitted_at) } : null,
+            insp.closed_at ? { label: 'CLOSED (IST)', value: formatDateTimeShortIST(insp.closed_at) } : null,
+            insp.grade_note ? { label: 'GRADE NOTE', value: insp.grade_note } : null,
+          ].filter(Boolean) as { label: string; value: string }[]).map((row) => (
+            <View key={row.label} accessible accessibilityLabel={`${row.label}: ${row.value}`}
+              style={{ paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: 1, borderTopColor: C.border }}>
+              <Text maxFontSizeMultiplier={1.25} style={{ color: C.muted, fontFamily: FONT.monoSemibold, fontSize: 9.5, lineHeight: 13, letterSpacing: 1, includeFontPadding: false }}>{row.label}</Text>
+              <Text maxFontSizeMultiplier={1.25} style={{ color: C.text, fontFamily: FONT.body, fontSize: 13, lineHeight: 18, marginTop: 3, fontVariant: ['tabular-nums'], includeFontPadding: false }}>{row.value}</Text>
             </View>))}
-        </Card>
+        </View>
         {/* Inspection readiness card — data-first industrial redesign. */}
         <View style={{ marginTop: S.md, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 12 }}>
           {/* Machined segmented track with embedded live counts. */}

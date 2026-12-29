@@ -241,6 +241,9 @@ export default function ShiftHandoverScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       <ScreenHeader title="Shift handover" />
       <FlatList data={handovers} keyExtractor={(h) => h.id}
+        // No removeClippedSubviews: header holds the remarks TextInput.
+        initialNumToRender={8} maxToRenderPerBatch={8} windowSize={7}
+        updateCellsBatchingPeriod={50}
         contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={C.muted} />}
         ListHeaderComponent={<>

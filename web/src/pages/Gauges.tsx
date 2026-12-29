@@ -4,7 +4,7 @@ import { api, apiBlob, downloadBlob, qs } from '../api';
 import { useAuth } from '../auth';
 import { canManageGauges } from '../permissions';
 import {
-  EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, fmtDate, fmtDay, useToast,
+  EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, fmtDate, fmtDay, useDebouncedValue, useToast,
 } from '../ui';
 import type { Page } from '../types';
 import {
@@ -43,15 +43,16 @@ export default function Gauges() {
   const certInput = useRef<HTMLInputElement>(null);
 
   const windowDays = Math.max(0, Math.min(3650, Number(withinDays) || 0));
+  const debouncedSearch = useDebouncedValue(search.trim());
   const gauges = useQuery({
-    queryKey: ['gauges', tab, windowDays, tab === 'all' ? search.trim() : '',
+    queryKey: ['gauges', tab, windowDays, tab === 'all' ? debouncedSearch : '',
       tab === 'all' ? statusFilter : ''],
     queryFn: () => tab === 'expired'
       ? api<Page<Gauge>>(`/gauges/expired${qs({ page_size: 200 })}`)
       : tab === 'upcoming'
         ? api<Page<Gauge>>(`/gauges/upcoming${qs({ within_days: windowDays, page_size: 200 })}`)
         : api<Page<Gauge>>(`/gauges${qs({
-            page_size: 200, q: search.trim() || undefined,
+            page_size: 200, q: debouncedSearch || undefined,
             status: statusFilter === 'ALL' ? undefined : statusFilter,
           })}`),
     enabled: tab === 'all' || manage,

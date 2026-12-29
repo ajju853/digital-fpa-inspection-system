@@ -64,6 +64,12 @@ class RequestModel(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+# Optimistic-lock token: a real JSON integer only. Pydantic lax mode
+# coerced "3" and 3.0 to 3 (and True to 1), so a client bug that
+# stringifies the version silently passed the lock check instead of
+# failing loudly like containment's StrictVersion already does.
+StrictVersion = Annotated[int, Field(strict=True, ge=1)]
+
 
 class ErrorBody(BaseModel):
     code: str
@@ -80,7 +86,10 @@ class ErrorResponse(BaseModel):
 class LoginRequest(RequestModel):
     # SEC-FPA-025: bounded inputs — an unbounded password feeds Argon2
     # (CPU/memory DoS) and an unbounded username bloats limiter keys.
-    username: str = Field(min_length=1, max_length=64)
+    # Stripped like user creation strips it: " admin " (mobile keyboard
+    # autocorrect/space) must log in as "admin", not 401.
+    username: Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=64)]
     password: str = Field(min_length=1, max_length=128)
     device_id: str | None = Field(default=None, max_length=128)
 
@@ -142,9 +151,42 @@ class ChangePasswordRequest(RequestModel):
         return _validate_new_password(value)
 
 
+def _validate_user_email(value: str | None) -> str | None:
+    """Normalize an optional user email; blank means "no email".
+
+    Previously any string was stored verbatim ("not-an-email", ""),
+    which silently breaks password-reset delivery for that account
+    and makes the case-insensitive forgot-password lookup match a
+    mailbox nobody owns. Blank normalizes to None (the web form sends
+    ``trim() || null``; API clients sending "" get the same result
+    instead of a stored empty string that then collides as a
+    "duplicate email" for the next blank)."""
+    if value is None:
+        return None
+    value = value.strip().lower()
+    if not value:
+        return None
+    import re
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+        raise ValueError("must be a valid email address")
+    return value
+
+
+def _blank_to_none(value: str | None) -> str | None:
+    if value is None:
+        return None
+    value = value.strip()
+    return value or None
+
+
 class UserCreate(RequestModel):
-    username: str = Field(min_length=3, max_length=64)
-    full_name: str = Field(min_length=1, max_length=255)
+    # Stripped before length checks: "   " previously passed min_length
+    # and was stored as username "" (an account that can never log
+    # in); a blank full_name rendered as an empty actor everywhere.
+    username: Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=3, max_length=64)]
+    full_name: Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=255)]
     # Admin-set temporary password: min 12 (SEC-FPA-005); denylist is
     # enforced when the user replaces it (must_change_password=True).
     password: str = Field(min_length=12, max_length=128)
@@ -152,12 +194,33 @@ class UserCreate(RequestModel):
     employee_id: str | None = Field(default=None, max_length=64)
     roles: list[str] = Field(default=["INSPECTOR"], max_length=10)
 
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value):
+        return _validate_user_email(value)
+
+    @field_validator("employee_id")
+    @classmethod
+    def _employee_id(cls, value):
+        return _blank_to_none(value)
+
 
 class UserPatch(RequestModel):
-    full_name: str | None = Field(default=None, max_length=255)
+    full_name: Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=255)] | None = None
     email: str | None = Field(default=None, max_length=255)
     employee_id: str | None = Field(default=None, max_length=64)
     is_active: bool | None = None
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value):
+        return _validate_user_email(value)
+
+    @field_validator("employee_id")
+    @classmethod
+    def _employee_id(cls, value):
+        return _blank_to_none(value)
 
 
 class RolesAssign(RequestModel):
@@ -415,12 +478,15 @@ class InspectionCreate(RequestModel):
     id: uuid.UUID | None = None
     machine_id: uuid.UUID
     part_revision_id: uuid.UUID
-    batch_lot: str | None = None
+    # batch_lot / device_id are String(128) in the DB: overlong is a
+    # 422 here, never a PostgreSQL truncation 500 at insert (SQLite
+    # silently stored 200-char values).
+    batch_lot: str | None = Field(default=None, max_length=128)
     # SQM-2: active material lot (scan/pick internal_lot_code);
     # unapproved/expired/wrong-part lot -> 409, audited.
     material_batch_id: uuid.UUID | None = None
     client_created_at: datetime | None = None
-    device_id: str | None = None
+    device_id: str | None = Field(default=None, max_length=128)
 
     @field_validator("client_created_at")
     @classmethod
@@ -431,7 +497,7 @@ class InspectionCreate(RequestModel):
 class InspectionPatch(RequestModel):
     # Presence is significant (model_fields_set, FPA-QA-006): an explicit
     # null clears the field on a DRAFT; omitting it leaves it unchanged.
-    batch_lot: str | None = None
+    batch_lot: str | None = Field(default=None, max_length=128)
     material_batch_id: uuid.UUID | None = None
     surface_grade_id: uuid.UUID | None = None
     grade_note: str | None = None
@@ -440,7 +506,7 @@ class InspectionPatch(RequestModel):
     # overwrite). Kept optional in the schema so state/ownership/
     # field-validation errors keep their precedence; mobile always
     # sends the version it loaded, web does not call these routes.
-    expected_version: int | None = Field(default=None, ge=1)
+    expected_version: StrictVersion | None = None
 
 
 class CheckpointResultItem(RequestModel):
@@ -456,12 +522,36 @@ class CheckpointResultItem(RequestModel):
     # accepting the measurement — there is no bypass field.
     gauge_id: uuid.UUID | None = None
     gauge_code: str | None = None
-    measurement_unit: str | None = None
+    # gauge_usages.measurement_unit is String(32): bound it here so an
+    # overlong unit is a 422, not a PostgreSQL truncation 500.
+    measurement_unit: str | None = Field(default=None, max_length=32)
+
+    @field_validator("numeric_value", mode="before")
+    @classmethod
+    def _numeric_is_number(cls, value):
+        # A measurement is a JSON number: True coerced to 1.0 and
+        # "5.5" to 5.5 in lax mode, silently recording a value the
+        # inspector never entered.
+        if isinstance(value, (bool, str)):
+            raise ValueError("numeric_value must be a number")
+        return value
+
+    @field_validator("numeric_value")
+    @classmethod
+    def _numeric_within_column(cls, value):
+        # inspection_checkpoints.numeric_value is Numeric(14, 4):
+        # |value| must stay below 10^10 or PostgreSQL raises a numeric
+        # field overflow 500 at insert (SQLite stored 1e20 happily).
+        if value is not None and abs(value) >= 10_000_000_000:
+            raise ValueError(
+                "numeric_value exceeds the measurable range "
+                "(max 9999999999.9999)")
+        return value
 
 
 class CheckpointResultsRequest(RequestModel):
     results: list[CheckpointResultItem] = Field(max_length=100)
-    expected_version: int | None = Field(default=None, ge=1)  # SEC-FPA-003: handler-required
+    expected_version: StrictVersion | None = None  # SEC-FPA-003: handler-required
 
 
 class BarcodeItem(RequestModel):
@@ -501,11 +591,11 @@ class BarcodeItem(RequestModel):
 
 class BarcodesRequest(RequestModel):
     barcodes: list[BarcodeItem] = Field(max_length=20)
-    expected_version: int | None = Field(default=None, ge=1)  # SEC-FPA-003: handler-required
+    expected_version: StrictVersion | None = None  # SEC-FPA-003: handler-required
 
 
 class SubmitRequest(RequestModel):
-    expected_version: int | None = Field(default=None, ge=1)  # SEC-FPA-003: handler-required
+    expected_version: StrictVersion | None = None  # SEC-FPA-003: handler-required
 
 
 class InspectionOut(BaseModel):
@@ -577,7 +667,7 @@ class ReviewRequest(RequestModel):
     # SEC-FPA-020: optional for current web/mobile review clients
     # (neither sends it); enforced when present. The backend atomic
     # claim on (status, version) applies regardless.
-    expected_version: int | None = Field(default=None, ge=1)
+    expected_version: StrictVersion | None = None
 
 
 class ReviewResponse(BaseModel):

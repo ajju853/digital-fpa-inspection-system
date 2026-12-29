@@ -37,7 +37,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import and_, case, exists, func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from . import models
 from .database import Base, get_db
@@ -79,7 +79,17 @@ def _latest_inspection_per_machine(db: Session) -> dict:
                   models.Inspection.id.desc())).label("rn")
     sub = (db.query(models.Inspection.id.label("iid"), rn)
            .filter(models.Inspection.inspection_kind == "FPA").subquery())
+    # load_only the columns the payload reads; full ORM rows drag
+    # every JSON/text column of the latest inspection per machine
+    # into each 15s TV poll.
     rows = (db.query(models.Inspection)
+            .options(load_only(models.Inspection.id,
+                               models.Inspection.machine_id,
+                               models.Inspection.inspection_number,
+                               models.Inspection.status,
+                               models.Inspection.submitted_at,
+                               models.Inspection.created_at,
+                               models.Inspection.updated_at))
             .join(sub, sub.c.iid == models.Inspection.id)
             .filter(sub.c.rn == 1).all())
     return {r.machine_id: r for r in rows}
@@ -233,12 +243,22 @@ def _iqc_counts(db: Session) -> dict:
 def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
     now = datetime.now(timezone.utc)
     areas = (db.query(models.ProductionArea)
+             .options(load_only(models.ProductionArea.id,
+                                models.ProductionArea.code,
+                                models.ProductionArea.name,
+                                models.ProductionArea.sort_order))
              .order_by(models.ProductionArea.sort_order,
                        models.ProductionArea.code).all())
     # Soft-deleted machines are gone from every other surface; the TV
     # must not count/show them either (41-machine board integrity).
     # Inactive-but-not-deleted machines still show as INACTIVE.
     machines = (db.query(models.Machine)
+                .options(load_only(models.Machine.id,
+                                   models.Machine.area_id,
+                                   models.Machine.code,
+                                   models.Machine.name,
+                                   models.Machine.is_active,
+                                   models.Machine.deleted_at))
                 .filter(models.Machine.deleted_at.is_(None))
                 .order_by(models.Machine.code).all())
     latest = _latest_inspection_per_machine(db)
@@ -330,6 +350,17 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
     ng_rows = (db.query(models.InspectionCheckpoint, models.Inspection,
                         models.Machine, models.ProductionArea,
                         models.Checkpoint)
+               .options(load_only(models.InspectionCheckpoint.id,
+                                  models.InspectionCheckpoint.updated_at),
+                        load_only(models.Inspection.id,
+                                  models.Inspection.inspection_number,
+                                  models.Inspection.status,
+                                  models.Inspection.submitted_at),
+                        load_only(models.Machine.id, models.Machine.code),
+                        load_only(models.ProductionArea.id,
+                                  models.ProductionArea.code),
+                        load_only(models.Checkpoint.id,
+                                  models.Checkpoint.code))
                .join(models.Inspection,
                      models.Inspection.id ==
                      models.InspectionCheckpoint.inspection_id)

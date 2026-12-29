@@ -27,8 +27,6 @@ import {
 } from '../voice/queue';
 import { VoiceSource } from '../voice/transcript';
 import { applyLocaleFonts } from '../theme';
-import { flushQueue as flushNcrQueue } from './ncr';
-import { flushIqcQueue } from './sqm';
 
 export interface SaveVoiceRemarkArgs {
   inspectionLocalId: string; inspectionServerId?: string | null;
@@ -128,12 +126,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // IMP-09: boot must always reach ready — a storage/auth failure must
     // never leave the app stuck on the splash/loading state.
     try {
+    // Access-token read (SecureStore/keystore) runs in parallel with
+    // the AsyncStorage records instead of after them — boot latency is
+    // the slowest single read, not their sum. getAccess never throws.
     const [savedDrafts, savedOutbox, savedLang, savedUser, savedVoiceQueue,
-      savedQuarantine] = await Promise.all([
+      savedQuarantine, accessToken] = await Promise.all([
       getJSON<Draft[]>(KEYS.drafts, []), getJSON<OutboxOp[]>(KEYS.outbox, []),
       getJSON<Locale>(KEYS.lang, 'en'), getJSON<User | null>(KEYS.userCache, null),
       getJSON<QueuedVoiceRemark[]>(KEYS.voiceQueue, []),
-      getJSON<Quarantine>(KEYS.quarantine, [])]);
+      getJSON<Quarantine>(KEYS.quarantine, []),
+      tokens.getAccess()]);
     applyLocaleFonts(normalizeLocale(savedLang)); setLangState(normalizeLocale(savedLang));
     let current = {
       drafts: savedDrafts, outbox: recoverStuckSending(savedOutbox),
@@ -141,8 +143,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     let nextQuarantine = savedQuarantine;
     let me: User | null = null;
-    const t = await tokens.getAccess();
-    if (t) {
+    if (accessToken) {
       // Fast 5s timeout (IMP-09): a hung/slow server must not block
       // startup; abort surfaces as a network error, so the offline
       // cached-user fallback below still applies.
@@ -672,26 +673,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // quarantined work (refs hold only this session's active queues).
   useEffect(() => {
     if (!ready || !user) return;
-    const ownerId = user.id;
     const attempt = () => {
       if (logoutInProgressRef.current) return;
       if (shouldAutoSync({
         drafts: draftsRef.current, outbox: outboxRef.current,
         voiceQueue: voiceQueueRef.current,
       })) void syncNow().catch(() => { /* stays queued; timer retries */ });
-      // NCR CAPA completions + IQC submissions queued offline sync
-      // globally too — not only when their screens regain focus.
-      // Owner-scoped (quarantine): only this user's stamped items
-      // flush, never another user's or legacy unstamped items, and
-      // the flush stops if the session changes mid-run. Failed
-      // (deterministic 4xx) NCR items are not retried on the timer;
-      // the NCR screen's explicit flush retries those.
-      const isCurrent = () => !logoutInProgressRef.current
-        && userRef.current?.id === ownerId;
-      void flushNcrQueue({ ownerId, skipFailed: true, isCurrent })
-        .catch(() => { /* stays queued; timer retries */ });
-      void flushIqcQueue({ ownerId, isCurrent })
-        .catch(() => { /* stays queued; timer retries */ });
     };
     attempt();
     const sub = AppState.addEventListener('change', (s) => {
@@ -715,7 +702,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Separation of duties (QA-01): ADMINISTRATOR cannot review inspections.
   const isReviewer = useMemo(() => canReview(user), [user]);
   const canInspect = useMemo(() => canInspectFn(user), [user]);
-  const value: Ctx = { user, ready, lang, setLang, t, checkpointTranslations, voiceQueue, saveVoiceRemark, login, logout, refreshUser, draft, setDraft, drafts, outbox, syncNow, queueSubmit, retryOutboxOp, submitDraft, discardDraft, storageError, clearStorageError, pendingSync, isReviewer, canInspect, online, setOnline };
+  // Memoised context value: every callback above is useCallback-stable,
+  // so the value identity now changes only when a state field actually
+  // changes. Previously a fresh object per provider render (theme
+  // switch re-rendering the shell, no-op setOnline/setStorageError)
+  // re-rendered all ~44 useApp() consumers, incl. mounted tab screens.
+  const value = useMemo<Ctx>(() => ({
+    user, ready, lang, setLang, t, checkpointTranslations, voiceQueue,
+    saveVoiceRemark, login, logout, refreshUser, draft, setDraft, drafts,
+    outbox, syncNow, queueSubmit, retryOutboxOp, submitDraft, discardDraft,
+    storageError, clearStorageError, pendingSync, isReviewer, canInspect,
+    online, setOnline,
+  }), [user, ready, lang, setLang, t, checkpointTranslations, voiceQueue,
+    saveVoiceRemark, login, logout, refreshUser, draft, setDraft, drafts,
+    outbox, syncNow, queueSubmit, retryOutboxOp, submitDraft, discardDraft,
+    storageError, clearStorageError, pendingSync, isReviewer, canInspect,
+    online]);
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }
 export { newId, newIdempotencyKey };

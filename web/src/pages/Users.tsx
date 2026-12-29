@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, qs } from '../api';
 import { useAuth } from '../auth';
 import { ROLE_LABELS, canManageUsers } from '../permissions';
-import { EmptyState, ErrorState, Icon, Modal, PageHead, PasswordField, SkeletonRows, errText, initials, useToast } from '../ui';
+import { EmptyState, ErrorState, Icon, Modal, PageHead, PasswordField, SkeletonRows, errText, initials, useDebouncedValue, useToast } from '../ui';
 import type { Page, Role, User } from '../types';
 
 export default function Users() {
@@ -20,9 +20,11 @@ export default function Users() {
   // Server-side search (username/full name) so users beyond the first
   // page are findable; key includes the term so it never poisons the
   // plain ['users'] cache the Audit page falls back to.
+  const debouncedSearch = useDebouncedValue(search.trim());
   const users = useQuery({
-    queryKey: ['users', search.trim()],
-    queryFn: () => api<Page<User>>(`/users${qs({ page_size: 200, q: search.trim() || undefined })}`),
+    queryKey: ['users', debouncedSearch],
+    queryFn: () => api<Page<User>>(`/users${qs({ page_size: 200, q: debouncedSearch || undefined })}`),
+    placeholderData: keepPreviousData, // no skeleton flash per keystroke
   });
   const roles = useQuery({ queryKey: ['roles'], queryFn: () => api<Role[]>('/roles') });
   const invalidate = () => qc.invalidateQueries({ queryKey: ['users'] });

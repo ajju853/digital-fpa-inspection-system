@@ -302,6 +302,8 @@ class IqcInspection(Base, TimestampMixin):
         Index("ix_iqc_batch", "batch_id"),
         Index("ix_iqc_verdict_decided", "verdict", "decided_at"),
         Index("ix_iqc_supplier", "supplier_id"),
+        # inspector_id is a list_iqc filter; list order is created_at.
+        Index("ix_iqc_inspector_created", "inspector_id", "created_at"),
         CheckConstraint(
             "sample_qty >= 0 AND inspected_qty >= 0 AND "
             "rejected_qty >= 0 AND rejected_qty <= inspected_qty",

@@ -82,11 +82,11 @@ describe('lime restraint', () => {
     // Approved shop_floor_tv_improved design supersedes lime restraint
     // on the TV only: lime logo/first-pass/active chip/inspecting,
     // LIVE stays semantic green, total stays white.
-    expect(tvCss).toContain('#D8FF00');
+    expect(tvCss).toContain('#DCFF00');
     expect(tvCss).toContain('.tv-conn-live{color:#4ADE80');
     expect(tvCss).toContain('.tv-count.total b{color:#fff}');
-    expect(tvCss).toContain('.tv-chip.active{background:#D8FF00');
-    expect(tvCss).toContain('border-color:rgba(216,255,0,.68)');
+    expect(tvCss).toContain('.tv-chip.active{background:#DCFF00');
+    expect(tvCss).toContain('border-color:rgba(220,255,0,.68)');
   });
   it('hero is the one lime surface on the dashboard', () => {
     expect(dashCss).toContain('.dash-hero{background:#DCFF00');

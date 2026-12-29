@@ -33,15 +33,17 @@ describe('auth 422 field errors are surfaced, not misattributed', () => {
 
 describe('offline sync state', () => {
   const s = read('app/offline-drafts.tsx');
-  it('ALL SYNCED is green with check, pending stays amber', () => {
-    expect(s).toContain('pendingSync.hasPending ? C.amberBg : C.okBg');
-    expect(s).toContain("'checkCircle'");
+  it('vault synced is green with check, pending stays amber', () => {
+    expect(s).toContain('pending ? C.amberBg : C.okBg');
+    expect(s).toContain('name="checkCircle"');
+    expect(s).toContain('Vault up to date');
   });
-  it('Sync All disabled when nothing pending', () => {
-    expect(s).toContain('disabled={!pendingSync.hasPending}');
+  it('Sync disabled when nothing pending', () => {
+    expect(s).toContain('disabled={!pending || busy}');
   });
   it('back header present', () => {
-    expect(s).toContain('<ScreenHeader title="Offline drafts & sync" />');
+    expect(s).toContain('accessibilityLabel="Go back"');
+    expect(s).toContain('Local vault & sync queue');
   });
 });
 
@@ -87,7 +89,7 @@ describe('lime restraint + layout fixes', () => {
   });
   it('grades pill compact, hero-only lime, odd photo not stretched', () => {
     const s = read('app/grades.tsx');
-    expect(s).toContain('minHeight: 40');
+    expect(s).toContain('minHeight: 36, borderRadius: 9');
     expect(s).not.toContain('height: 72');
     expect(s).not.toContain('color={C.primary}');
     expect(s).toContain("maxWidth: '48%'");

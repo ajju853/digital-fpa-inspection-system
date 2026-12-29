@@ -71,6 +71,9 @@ class NcrRecord(Base, TimestampMixin):
         Index("ix_ncr_kind_supplier_status", "ncr_kind", "supplier_id",
               "status"),
         Index("ix_ncr_material_batch", "material_batch_id"),
+        # part_id is a list/report filter (ncr_service.list_records,
+        # SQM SCAR aging) but led no index; list order is created_at.
+        Index("ix_ncr_part_created", "part_id", "created_at"),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True,
                                           default=_uuid)

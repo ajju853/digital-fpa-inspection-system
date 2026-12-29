@@ -480,6 +480,14 @@ def reset_password(body: schemas.ResetPasswordRequest, request: Request,
         raise ApiError(422, "VALIDATION_ERROR",
                        f"New password {policy_error}",
                        {"fields": {"new_password": [policy_error]}})
+    if verify_password(body.new_password, user.password_hash):
+        # Same rule as change-password: resetting to the current
+        # password must not clear must_change_password while leaving
+        # the admin-known temporary password valid. The token is NOT
+        # consumed, so the user can retry with a different password.
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "New password must differ from the current password",
+                       {"fields": {"new_password": ["must differ from current password"]}})
     now = utcnow()
     row.used_at = now
     # Any other outstanding tokens for this user die with this reset.

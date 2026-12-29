@@ -87,8 +87,8 @@ describe('detail green check + padding', () => {
 describe('offline sync + profile pending + scan back + DEF-014', () => {
   it('sync muted/disabled at 0, back header, missing pills capped', () => {
     const s = read('app/offline-drafts.tsx');
-    expect(s).toContain('disabled={!pendingSync.hasPending}');
-    expect(s).toContain('<ScreenHeader title="Offline drafts & sync" />');
+    expect(s).toContain('disabled={!pending || busy}');
+    expect(s).toContain('Offline drafts');
     expect(s).toContain('slice(0, 3)');
     expect(s).toContain('more missing');
   });

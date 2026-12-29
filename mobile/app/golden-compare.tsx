@@ -248,7 +248,7 @@ export default function GoldenCompare() {
                       <View style={{ alignSelf: 'flex-start', backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
                         <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>GOLDEN</Text>
                       </View>
-                      {refSource ? <Image source={refSource} resizeMode="contain" onError={() => setRefSource(null)}
+                      {refSource ? <Image source={refSource} resizeMode="contain" resizeMethod="resize" fadeDuration={0} onError={() => setRefSource(null)}
                         accessibilityLabel={`Golden sample — ${sample.view_label} rev ${sample.revision_number}`}
                         style={{ height: 220, borderRadius: 16, backgroundColor: C.obsidian }} />
                         : <ImagePlaceholder style={{ height: 220, borderRadius: 16 }} label="Golden photo unavailable" />}
@@ -260,7 +260,7 @@ export default function GoldenCompare() {
                       <View style={{ alignSelf: 'flex-start', backgroundColor: C.nested, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
                         <Text maxFontSizeMultiplier={1.3} style={{ color: C.onNested, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>LIVE</Text>
                       </View>
-                      <Image source={{ uri: capturedUri }} resizeMode="contain"
+                      <Image source={{ uri: capturedUri }} resizeMode="contain" resizeMethod="resize" fadeDuration={0}
                         accessibilityLabel="Captured photo (original, unmodified)"
                         style={{ height: 220, borderRadius: 16, backgroundColor: C.obsidian }} />
                       <Text style={{ color: C.muted, fontSize: 12, marginTop: 8, lineHeight: 17 }} numberOfLines={2}>
@@ -325,7 +325,7 @@ export default function GoldenCompare() {
                       <View style={{ alignSelf: 'flex-start', backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 9, paddingVertical: 3, marginBottom: 8 }}>
                         <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>GOLDEN</Text>
                       </View>
-                      <Image source={refSource} resizeMode="contain" onError={() => setRefSource(null)}
+                      <Image source={refSource} resizeMode="contain" resizeMethod="resize" fadeDuration={0} onError={() => setRefSource(null)}
                         accessibilityLabel={`Golden sample — ${sample.view_label} rev ${sample.revision_number}`}
                         style={{ height: 300, borderRadius: 16, backgroundColor: C.obsidian }} />
                     </View>

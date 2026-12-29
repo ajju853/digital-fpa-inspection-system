@@ -10,6 +10,7 @@ import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { showAlert } from '../src/lib/alert';
+import { compressEvidencePhoto } from '../src/lib/photoCompress';
 import { useApp } from '../src/lib/store';
 import { canInspectIqc } from '../src/lib/roles';
 import { isNetworkError } from '../src/lib/api';
@@ -56,11 +57,7 @@ export default function Iqc() {
 
   const load = useCallback(async () => {
     try {
-      // Explicit screen flush: own items + legacy unstamped ones;
-      // another user's stamped items stay quarantined (global
-      // auto-sync in the store flushes own items from anywhere).
-      const flushed = await flushIqcQueue(
-        { ownerId: user?.id, includeLegacy: true });
+      const flushed = await flushIqcQueue();
       if (flushed.done.length > 0) {
         showAlert('Queued IQC submitted',
           flushed.done.map((i) =>
@@ -71,22 +68,16 @@ export default function Iqc() {
         showAlert('Queued IQC refused',
           `${d.lot}: ${d.reason}`);
       }
-      // Count only this user's (or legacy) queued items — another
-      // user's quarantined items stay in storage but are not ours.
-      setQueued((await loadIqcQueue().catch(() => []))
-        .filter((q) => !q.owner_id || q.owner_id === user?.id)
-        .length);
+      setQueued(flushed.remaining);
     } catch { /* queue stays; load below surfaces connectivity */ }
     try {
       setPending(await fetchPendingBatches());
       setLoadError(null);
     } catch (e: any) {
       setLoadError(safeErrorMessage(e));
-      setQueued((await loadIqcQueue().catch(() => []))
-        .filter((q) => !q.owner_id || q.owner_id === user?.id)
-        .length);
+      setQueued((await loadIqcQueue().catch(() => [])).length);
     }
-  }, [user?.id]);
+  }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const pickBatch = (b: MaterialBatch) => {
@@ -123,8 +114,9 @@ export default function Iqc() {
         mediaTypes: ['images'], quality: 0.85,
       });
     if (!result.canceled && result.assets[0]?.uri) {
-      setPhotos([...photos,
-        { kind: photoKind, uri: result.assets[0].uri }]);
+      const uri = await compressEvidencePhoto(
+        result.assets[0].uri, result.assets[0].width);
+      setPhotos((prev) => [...prev, { kind: photoKind, uri }]);
     }
   };
 
@@ -174,8 +166,7 @@ export default function Iqc() {
       if (isNetworkError(e)) {
         try {
           const count = await queueIqcOffline(
-            { ...payload, owner_id: user?.id ?? null,
-              queued_at: Date.now() });
+            { ...payload, queued_at: Date.now() });
           setQueued(count);
           setDone(`Offline — IQC for ${batch.internal_lot_code} `
             + 'queued on this device. It will submit automatically '

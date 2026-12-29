@@ -7,10 +7,31 @@ const s = fs.readFileSync(path.join(__dirname, '..', 'app/(tabs)/pending.tsx'), 
 describe('review queue overhaul', () => {
   it('header count never truncates: fixed back, flex title, shrink-0 pill', () => {
     expect(s).toContain("`${items.length}+ open`");
-    expect(s).toContain('width: 48, height: 48, flexShrink: 0');
-    expect(s).toContain("flex: 1, textAlign: 'center'");
+    // Machined 38x38 rounded-square back (hitSlop keeps >=48 tap target),
+    // left-aligned title + subtitle, amber dot count pill.
+    expect(s).toContain('width: 38, height: 38, flexShrink: 0, borderRadius: 12');
+    expect(s).toContain('hitSlop={6}');
+    expect(s).not.toContain("lineHeight: 28, flex: 1, textAlign: 'center'");
+    expect(s).toContain("'Awaiting quality decision'");
     expect(s).toContain('borderColor: hasOpen ? C.amber : C.border');
     expect(s).not.toContain('+ shown`');
+  });
+  it('compact read-only strip + machined segmented filter track with honest counts', () => {
+    expect(s).toContain('Read-only queue');
+    expect(s).toContain('QE / QM decide');
+    expect(s).not.toContain('Read-only queue view — decisions are for');
+    expect(s).toContain('>VIEW</Text>');
+    expect(s).toContain('name="lock"');
+    // Segmented track: daylight/obsidian surfaces, active inversion,
+    // status dots, count chips from loaded rows only.
+    expect(s).toContain("isDaylight ? '#E8ECE4' : '#101210'");
+    expect(s).toContain("active ? (isDaylight ? '#121412' : '#DCFF00')");
+    expect(s).toContain("dot: '#DC2626'");
+    expect(s).toContain("dot: '#D97706'");
+    expect(s).toContain("items.filter((i) => i.status === 'REJECTED').length");
+    expect(s).toContain('from loaded rows');
+    // Drafts pill sits on its own row above the track (never squeezes it).
+    expect(s).toContain('{draftsPill}');
   });
   it('four-eyes banner once in header, filter chips client-side', () => {
     expect(s.match(/Four-eyes active/g)).toHaveLength(2); // label + visible

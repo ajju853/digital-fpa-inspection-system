@@ -8,7 +8,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, File, Header, Query, Request, Response, UploadFile
 from sqlalchemy import func, or_, text, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from . import models, schemas
 from .config import get_settings
@@ -24,7 +24,9 @@ from .routers_master import storage_path
 from .upload_validation import InvalidImageError, sanitize_image_bytes
 from .schemas import as_utc, utc_iso
 from .serializers import (get_setting, inspection_out,
-                          prefetch_inspection_counts, resolve_template_version)
+                          prefetch_inspection_counts,
+                          prefetch_inspection_details,
+                          resolve_template_version)
 from .gauge_models import Gauge, GaugeUsage
 from .gauge_service import (gauge_required, record_usage,
                             validate_gauge_for_checkpoint)
@@ -191,6 +193,16 @@ def _same_measurement(a, b) -> bool:
         return a is None and b is None
     return float(a) == float(b)
 
+def _detail_collection_options():
+    """Collections inspection_out(detail=True) reads, selectin-loaded:
+    joinedloading 3 collections multiplies rows (checkpoints x
+    barcodes x photos) for the ORM to de-duplicate."""
+    return (selectinload(models.Inspection.checkpoint_results)
+            .joinedload(models.InspectionCheckpoint.checkpoint),
+            selectinload(models.Inspection.barcodes),
+            selectinload(models.Inspection.photos))
+
+
 def _load_inspection(db: Session, inspection_id: uuid.UUID) -> models.Inspection | None:
     return (db.query(models.Inspection)
             .options(joinedload(models.Inspection.machine),
@@ -199,10 +211,7 @@ def _load_inspection(db: Session, inspection_id: uuid.UUID) -> models.Inspection
                      .joinedload(models.PartRevision.part),
                      joinedload(models.Inspection.inspector),
                      joinedload(models.Inspection.surface_grade),
-                     joinedload(models.Inspection.checkpoint_results)
-                     .joinedload(models.InspectionCheckpoint.checkpoint),
-                     joinedload(models.Inspection.barcodes),
-                     joinedload(models.Inspection.photos))
+                     *_detail_collection_options())
             .filter(models.Inspection.id == inspection_id).populate_existing().first())
 
 
@@ -336,6 +345,29 @@ def _claim_evidence_change(db, user, insp) -> None:
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        f"Inspection is {fresh.status}; photos of "
                        "submitted inspections cannot be changed")
+
+
+def _revision_chain_ids(db: Session, inspection_id) -> set:
+    """All inspection ids in this record's correction chain (original
+    + every superseding revision, transitively). A revision draft
+    copies the original's barcodes verbatim, so duplicate detection
+    must not flag the chain's own labels: with a REVIEW/REJECT
+    duplicate policy every corrected record would be forced back to
+    review/rejection by its own original. Labels on inspections
+    outside the chain still warn as before."""
+    chain = {inspection_id}
+    frontier = {inspection_id}
+    while frontier:
+        rows = (db.query(models.InspectionRevision.inspection_id,
+                         models.InspectionRevision.superseding_inspection_id)
+                .filter(or_(
+                    models.InspectionRevision.inspection_id.in_(frontier),
+                    models.InspectionRevision.superseding_inspection_id
+                    .in_(frontier))).all())
+        frontier = {x for row in rows for x in row
+                    if x is not None and x not in chain}
+        chain |= frontier
+    return chain
 
 
 def _snapshot(cv: models.CheckpointVersion) -> dict:
@@ -981,7 +1013,8 @@ def put_barcodes(inspection_id: uuid.UUID, body: schemas.BarcodesRequest,
         valid_format = validate_barcode_format(normalized, patterns.get(item.barcode_type))
         duplicate = (db.query(models.InspectionBarcode)
                      .filter(models.InspectionBarcode.normalized_value == normalized,
-                             models.InspectionBarcode.inspection_id != insp.id).first())
+                             models.InspectionBarcode.inspection_id.notin_(
+                                 _revision_chain_ids(db, insp.id))).first())
         validation = ("INVALID_FORMAT" if not valid_format
                       else "DUPLICATE_WARNING" if duplicate else "VALID")
         row = existing.get(item.barcode_type)
@@ -1034,13 +1067,15 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
     # inspection or Quality tightens barcode.patterns afterwards.
     # The submit decision must use today's format + duplicate state.
     patterns = get_setting(db, "barcode.patterns", {}) or {}
+    chain_ids = _revision_chain_ids(db, insp.id)
     for b in insp.barcodes:
         if not validate_barcode_format(b.normalized_value,
                                        patterns.get(b.barcode_type)):
             b.validation_status = "INVALID_FORMAT"
         elif db.query(models.InspectionBarcode).filter(
                 models.InspectionBarcode.normalized_value == b.normalized_value,
-                models.InspectionBarcode.inspection_id != insp.id).first():
+                models.InspectionBarcode.inspection_id.notin_(
+                    chain_ids)).first():
             b.validation_status = "DUPLICATE_WARNING"
         else:
             b.validation_status = "VALID"
@@ -1399,11 +1434,7 @@ def barcode_lookup(value: str = Query(...),
              .filter(models.InspectionBarcode.normalized_value == normalized)
              .distinct()
              .options(*_list_load_options(),
-                      joinedload(models.Inspection.checkpoint_results)
-                      .joinedload(models.InspectionCheckpoint.checkpoint),
-                      joinedload(models.Inspection.barcodes),
-                      joinedload(models.Inspection.photos),
-                      joinedload(models.Inspection.surface_grade)))
+                      *_detail_collection_options()))
     if cursor:
         cursor_created, cursor_id = decode_created_id_cursor(cursor)
         query = query.filter(or_(models.Inspection.created_at < cursor_created,
@@ -1416,6 +1447,8 @@ def barcode_lookup(value: str = Query(...),
                        lambda r: created_id_cursor(r.created_at, r.id))
     # Traceability lookup returns the full record: barcodes, checkpoints
     # and photos included (detail=True), not the list summary shape.
+    # Batch reviews + gauge usages for the page (2 queries, not 2/row).
+    prefetch_inspection_details(db, [r.id for r in page["data"]])
     page["data"] = [inspection_out(db, r, detail=True) for r in page["data"]]
     return page
 
@@ -1965,6 +1998,12 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
             inspector_id=insp.inspector_id, status="DRAFT",
             inspection_kind=getattr(insp, "inspection_kind", None) or "FPA",
             surface_grade_id=insp.surface_grade_id, batch_lot=insp.batch_lot,
+            # Genealogy + grade evidence carry into the correction:
+            # dropping material_batch_id severed the Supplier->GRN->
+            # Batch->IQC->FPA link (and its release-gate traceability)
+            # on every revision, and grade_note was silently lost.
+            material_batch_id=insp.material_batch_id,
+            grade_note=insp.grade_note,
             revision_number=max([insp.revision_number, *prior_numbers]) + 1)
         db.add(new_insp)
         db.flush()

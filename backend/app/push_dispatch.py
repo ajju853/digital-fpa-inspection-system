@@ -87,6 +87,16 @@ def get_sender(env=None) -> PushSender:
     return SandboxPushSender()
 
 
+# Bound fan-out per notification: device registration is unbounded
+# (a user/script can register arbitrarily many device_ids), so an
+# uncapped dispatch would write one log row + sender call per
+# registered device on EVERY notification (role alerts multiply
+# this by recipients). Most-recently-updated devices win; a real
+# user has a handful.
+MAX_PUSH_DEVICES_PER_NOTIFICATION = 10
+MAX_DISPATCH_DETAIL_CHARS = 500
+
+
 def dispatch_notification(db: Session, notification: models.Notification,
                           sender: PushSender | None = None) -> int:
     """Dispatch one in-app notification to the user's active devices.
@@ -101,7 +111,9 @@ def dispatch_notification(db: Session, notification: models.Notification,
     sender = sender or get_sender()
     devices = (db.query(models.PushDevice)
                .filter_by(user_id=notification.user_id, is_active=True)
-               .all())
+               .order_by(models.PushDevice.updated_at.desc(),
+                         models.PushDevice.id.desc())
+               .limit(MAX_PUSH_DEVICES_PER_NOTIFICATION).all())
     if not devices:
         notification.push_status = "NOT_REQUIRED"
         return 0
@@ -116,7 +128,8 @@ def dispatch_notification(db: Session, notification: models.Notification,
             notification_id=notification.id, user_id=notification.user_id,
             device_id=device.device_id, platform=device.platform,
             provider=result.provider, status=result.status,
-            detail=result.detail))
+            detail=(result.detail or "")[:MAX_DISPATCH_DETAIL_CHARS]
+            or None))
         statuses.append(result.status)
     notification.push_attempts = (notification.push_attempts or 0) + len(devices)
     if "SENT" in statuses:
