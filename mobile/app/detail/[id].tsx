@@ -1,11 +1,10 @@
 /** Screen 24 — Inspection detail: checkpoints, barcodes, photos, reviews.
- * Obsidian & Acid-Lime Orbital: batch header, lime-outline tabs, SVG
- * lime-ellipse orbital with 4 live nodes, real stats, lime Evidence +
- * white NG Notes bento. All counts from the API record. */
+ * Factory-grade readiness card: machined segmented tabs with counts,
+ * segmented pass-rate gauge, labelled evidence strip, tabular KPIs and
+ * NG-first alert tiles. All counts from the API record. */
 import React, { memo, useCallback, useMemo, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import Svg, { Ellipse } from 'react-native-svg';
 import { api, getBase } from '../../src/lib/api';
 import { Checkpoint, Inspection } from '../../src/lib/types';
 import { Card, EmptyState, ErrorBox, Screen, ScreenHeader, Skeleton, StatusPill } from '../../src/components/ui';
@@ -87,7 +86,7 @@ export default function Detail() {
   const [error, setError] = useState(''); const [base, setBase] = useState('');
   const [tab, setTab] = useState<Tab>('checkpoints');
   const [cpFilter, setCpFilter] = useState<CpFilter>('ALL');
-  const { isDaylight } = useTheme();
+  const { isDaylight } = useTheme(); const { width: winW } = useWindowDimensions();
   const [gradeCode, setGradeCode] = useState('');
   const load = useCallback(async () => {
     setLoading(true); setError(''); setBase(await getBase());
@@ -113,10 +112,10 @@ export default function Detail() {
   // refreshes no longer re-scan checkpoints several times per render.
   const derived = useMemo(() => {
     const enabled = (insp?.checkpoints ?? []).filter((c) => c.is_enabled !== false);
-    let okCount = 0; let ngCount = 0; let ngNotes = 0;
+    let okCount = 0; let ngCount = 0; let ngNotes = 0; const ngCodes: string[] = [];
     for (const c of enabled) {
       if (c.result_value === 'OK') okCount += 1;
-      else if (c.result_value === 'NG') { ngCount += 1; if (c.remark) ngNotes += 1; }
+      else if (c.result_value === 'NG') { ngCount += 1; ngCodes.push(formatCheckpointRow(c.code, c.label).code); if (c.remark) ngNotes += 1; }
     }
     const checkedCount = okCount + ngCount;
     const pendingCount = enabled.length - checkedCount;
@@ -125,7 +124,7 @@ export default function Detail() {
         : cpFilter === 'NG' ? c.result_value === 'NG'
           : c.result_value !== 'OK' && c.result_value !== 'NG');
     return {
-      enabled, okCount, ngCount, checkedCount, pendingCount, filteredCheckpoints, ngNotes,
+      enabled, okCount, ngCount, checkedCount, pendingCount, filteredCheckpoints, ngNotes, ngCodes,
       hasUnapproved: enabled.some((c) => /\[UNAPPROVED\]/i.test(c.label || '')),
       cpFilters: [
         { key: 'ALL' as CpFilter, label: 'All', count: enabled.length },
@@ -141,22 +140,28 @@ export default function Detail() {
   ), [filteredLength, isDaylight]);
   if (loading && !insp) return <Screen><Stack.Screen options={{ headerShown: false }} /><ScreenHeader title="Inspection detail" /><View style={{ paddingHorizontal: S.md, paddingTop: S.sm }}><Skeleton height={120} /><Skeleton /><Skeleton /></View></Screen>;
   if (!insp) return <Screen><Stack.Screen options={{ headerShown: false }} /><ScreenHeader title="Inspection detail" /><View style={{ paddingHorizontal: S.md, paddingTop: S.sm }}>{error ? <ErrorBox message={error} onRetry={load} /> : null}<EmptyState icon="inspections" title="Inspection not found" /></View></Screen>;
-  const { enabled, okCount, ngCount, checkedCount, pendingCount, filteredCheckpoints, hasUnapproved, cpFilters, ngNotes } = derived;
+  const { enabled, okCount, ngCount, checkedCount, pendingCount, filteredCheckpoints, hasUnapproved, cpFilters, ngNotes, ngCodes } = derived;
   const evidenceCount = (insp.photos ?? []).length;
   const inspectorName = insp.inspector?.full_name || insp.inspector_name || '';
   const initials = inspectorName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || 'FPA';
-  // 4 orbital nodes — each is a live control for its section.
-  const nodes: { icon: IconName; label: string; onPress: () => void; style: object; dark?: boolean }[] = [
-    { icon: 'barcode', label: `Barcodes, ${(insp.barcodes ?? []).length} recorded`, onPress: () => setTab('barcodes'), style: { left: 18, top: 26 } },
-    { icon: 'review', label: `Reviews, ${(insp.reviews ?? []).length} recorded`, onPress: () => setTab('checkpoints'), style: { right: 18, top: 26 }, dark: true },
-    { icon: 'template', label: `Checkpoints, ${enabled.length} recorded`, onPress: () => setTab('checkpoints'), style: { left: 18, bottom: 26 }, dark: true },
-    { icon: 'image', label: `Evidence photos, ${evidenceCount} recorded`, onPress: () => setTab('evidence'), style: { right: 18, bottom: 26 } },
+  const barcodeCount = (insp.barcodes ?? []).length;
+  const passRate = checkedCount > 0 ? `${((okCount / checkedCount) * 100).toFixed(1)}%` : '—';
+  const passSummary = ngCount > 0 ? `pass rate · ${ngCount} defect${ngCount === 1 ? '' : 's'} flagged`
+    : enabled.length > 0 && pendingCount === 0 ? 'all checks passed'
+    : enabled.length === 0 ? 'no checkpoints loaded' : `${checkedCount} of ${enabled.length} checked`;
+  const gaugePill = ngCount > 0
+    ? { label: 'NG · Action req.', bg: isDaylight ? '#FEF2F2' : 'rgba(255,59,48,0.11)', fg: C.ngDark, bd: isDaylight ? '#FCA5A5' : 'rgba(255,59,48,0.38)' }
+    : enabled.length > 0 && pendingCount === 0
+      ? { label: '100% PASS', bg: C.okBg, fg: C.okDark, bd: isDaylight ? '#BBF7D0' : 'rgba(74,222,128,0.28)' }
+      : { label: 'In Progress', bg: C.amberBg, fg: C.amberDark, bd: C.amber };
+  const tabCounts: Record<Tab, number> = { checkpoints: enabled.length, barcodes: barcodeCount, evidence: evidenceCount };
+  const stripTiles: { icon: IconName; value: string; label: string; a11y: string; onPress: () => void }[] = [
+    { icon: 'template', value: `${checkedCount}/${enabled.length}`, label: 'Checklist', a11y: `Checkpoints, ${enabled.length} recorded. Show checkpoints.`, onPress: () => setTab('checkpoints') },
+    { icon: 'barcode', value: `${barcodeCount}/3`, label: 'Barcodes', a11y: `Barcodes, ${barcodeCount} recorded. Show barcodes.`, onPress: () => setTab('barcodes') },
+    { icon: 'review', value: gradeCode ? gradeCode : insp.surface_grade_id ? 'Verified' : 'Pending', label: 'Grade / ID', a11y: `Reviews, ${(insp.reviews ?? []).length} recorded. Show checkpoints.`, onPress: () => setTab('checkpoints') },
+    { icon: 'image', value: `${evidenceCount} Files`, label: 'Photos', a11y: `Evidence photos, ${evidenceCount} recorded. Show evidence.`, onPress: () => setTab('evidence') },
   ];
-  const stat = (label: string, value: number, color: string) => (
-    <View accessible accessibilityLabel={`${label}: ${value}`} style={{ flex: 1 }}>
-      <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>{label}</Text>
-      <Text style={{ color, fontSize: 24, fontFamily: FONT.heading, fontWeight: '700', marginTop: 2, fontVariant: ['tabular-nums'] }}>{value}</Text>
-    </View>);
+  const narrowStrip = winW <= 360;
   return (
     <Screen><Stack.Screen options={{ headerShown: false }} /><ScreenHeader title="Inspection detail" /><FlatList data={tab === 'checkpoints' ? filteredCheckpoints : []} keyExtractor={keyExtractor}
       initialNumToRender={10} maxToRenderPerBatch={10} windowSize={7} updateCellsBatchingPeriod={50} removeClippedSubviews
@@ -204,72 +209,124 @@ export default function Detail() {
               <Text style={{ color: C.text, fontSize: 14, fontFamily: FONT.heading, fontWeight: '700', flex: 1, textAlign: 'right', lineHeight: 19, fontVariant: ['tabular-nums'] }}>{v}</Text>
             </View>))}
         </Card>
-        {/* Tabs — white active pill (lime restraint). */}
-        <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.md }}>
-          {TABS.map((t) => {
-            const active = tab === t.key;
-            return (
-              <Pressable key={t.key} accessibilityRole="button" accessibilityLabel={`Show ${t.label}`}
-                accessibilityState={{ selected: active }} onPress={() => setTab(t.key)}
+        {/* Inspection readiness card — data-first industrial redesign. */}
+        <View style={{ marginTop: S.md, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 12 }}>
+          {/* Machined segmented track with embedded live counts. */}
+          <View style={{ flexDirection: 'row', gap: 3, backgroundColor: isDaylight ? '#EEF1EC' : '#101210', borderWidth: 1, borderColor: C.border, borderRadius: 10, padding: 3 }}>
+            {TABS.map((t) => {
+              const active = tab === t.key;
+              return (
+                <Pressable key={t.key} accessibilityRole="button" accessibilityLabel={`Show ${t.label}, ${tabCounts[t.key]}`}
+                  accessibilityState={{ selected: active }} onPress={() => setTab(t.key)}
+                  style={({ pressed }) => ({
+                    flex: t.key === 'checkpoints' ? 1.3 : 1, minHeight: 48, borderRadius: 8, paddingHorizontal: 4,
+                    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5,
+                    backgroundColor: active ? (isDaylight ? '#121412' : '#DCFF00') : 'transparent',
+                    opacity: pressed ? 0.8 : 1,
+                  })}>
+                  <Text numberOfLines={1} style={{ color: active ? (isDaylight ? '#FFFFFF' : '#121412') : C.muted, fontFamily: FONT.semibold, fontSize: 11, lineHeight: 14, includeFontPadding: false }}>{t.label}</Text>
+                  <View style={{ borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1, backgroundColor: active ? (isDaylight ? '#DCFF00' : '#121412') : C.surfaceMuted }}>
+                    <Text style={{ color: active ? (isDaylight ? '#121412' : '#DCFF00') : C.muted, fontFamily: FONT.monoSemibold, fontSize: 10.5, lineHeight: 14, fontVariant: ['tabular-nums'], includeFontPadding: false }}>{tabCounts[t.key]}</Text>
+                  </View>
+                </Pressable>);
+            })}
+          </View>
+          {/* Segmented pass-rate gauge — one segment per enabled checkpoint. */}
+          <View accessible accessibilityLabel={`Checkpoint verification: ${passRate} ${passSummary}. ${okCount} OK, ${ngCount} NG${ngCodes.length ? ` (${ngCodes.join(', ')})` : ''}, ${pendingCount} pending.`}
+            style={{ marginTop: 10, backgroundColor: isDaylight ? '#F7F9F5' : '#111311', borderWidth: 1, borderColor: C.border, borderRadius: 11, padding: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: C.muted, fontFamily: FONT.monoSemibold, fontSize: 10, lineHeight: 13, letterSpacing: 1.1, includeFontPadding: false }}>CHECKPOINT VERIFICATION</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, flexWrap: 'wrap', marginTop: 3 }}>
+                  <Text style={{ color: C.text, fontFamily: FONT.monoSemibold, fontSize: 22, lineHeight: 28, fontVariant: ['tabular-nums'], includeFontPadding: false }}>{passRate}</Text>
+                  <Text style={{ color: C.muted, fontFamily: FONT.body, fontSize: 12, lineHeight: 16, includeFontPadding: false }}>{passSummary}</Text>
+                </View>
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderColor: gaugePill.bd, backgroundColor: gaugePill.bg, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, flexShrink: 0 }}>
+                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: gaugePill.fg }} />
+                <Text style={{ color: gaugePill.fg, fontFamily: FONT.semibold, fontSize: 11, lineHeight: 14, includeFontPadding: false }}>{gaugePill.label}</Text>
+              </View>
+            </View>
+            {enabled.length ? <>
+              <View style={{ flexDirection: 'row', gap: 3, marginTop: 10 }}>
+                {enabled.map((c) => {
+                  const st = c.result_value === 'OK' ? 'ok' : c.result_value === 'NG' ? 'ng' : 'pending';
+                  return <View key={c.checkpoint_id} style={{ flex: 1, height: 14, borderRadius: 3,
+                    backgroundColor: st === 'ok' ? C.ok : st === 'ng' ? C.ng : C.surfaceMuted,
+                    borderWidth: st === 'ng' ? 1.5 : 1,
+                    borderColor: st === 'ng' ? C.ngDark : C.border }} />;
+                })}
+              </View>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8, marginTop: 6 }}>
+                <Text style={{ color: C.faint, fontFamily: FONT.mono, fontSize: 10, lineHeight: 13, includeFontPadding: false }}>{formatCheckpointRow(enabled[0]!.code, enabled[0]!.label).code}</Text>
+                <Text numberOfLines={1} style={{ flex: 1, textAlign: 'center', color: ngCount ? C.ngDark : C.muted, fontFamily: FONT.monoSemibold, fontSize: 10.5, lineHeight: 14, fontVariant: ['tabular-nums'], includeFontPadding: false }}>
+                  {okCount} OK · {ngCount} NG{ngCodes.length ? ` (${ngCodes.join(', ')})` : ''}{pendingCount ? ` · ${pendingCount} pending` : ''}
+                </Text>
+                <Text style={{ color: C.faint, fontFamily: FONT.mono, fontSize: 10, lineHeight: 13, includeFontPadding: false }}>{formatCheckpointRow(enabled[enabled.length - 1]!.code, enabled[enabled.length - 1]!.label).code}</Text>
+              </View>
+            </> : <Text style={{ color: C.muted, fontFamily: FONT.body, fontSize: 12.5, lineHeight: 17, marginTop: 8, includeFontPadding: false }}>No checkpoints loaded yet</Text>}
+          </View>
+          {/* Labelled 4-column evidence strip (2x2 on narrow screens). */}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+            {stripTiles.map((tile) => (
+              <Pressable key={tile.label} accessibilityRole="button" accessibilityLabel={tile.a11y} onPress={tile.onPress}
                 style={({ pressed }) => ({
-                  minHeight: 48, justifyContent: 'center', borderRadius: R.pill, paddingHorizontal: 16,
-                  borderWidth: 1.5, borderColor: active ? C.text : C.border,
-                  backgroundColor: active ? C.text : C.card, opacity: pressed ? 0.8 : 1,
+                  flexBasis: narrowStrip ? '48%' : '23%', flexGrow: 1, minHeight: 52, borderRadius: 10,
+                  borderWidth: 1, borderColor: C.border, backgroundColor: C.card,
+                  paddingHorizontal: 7, paddingVertical: 8, opacity: pressed ? 0.8 : 1,
                 })}>
-                <Text style={{ color: active ? C.bg : C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13 }}>{t.label}</Text>
-              </Pressable>);
-          })}
-        </View>
-        {/* Orbital centrepiece — neutral ellipses + 4 live nodes. */}
-        <View style={{ height: 210, marginTop: S.sm, alignItems: 'center', justifyContent: 'center' }}>
-          <Svg width={230} height={190} viewBox="0 0 230 190">
-            {[0, 60, 120].map((deg) => (
-              <Ellipse key={deg} cx={115} cy={95} rx={92} ry={38}
-                fill={C.text} fillOpacity={0.05} stroke={C.neutralIcon} strokeOpacity={0.45} strokeWidth={1.5}
-                transform={`rotate(${deg} 115 95)`} />
-            ))}
-          </Svg>
-          {nodes.map((n) => (
-            <Pressable key={n.label} accessibilityRole="button" accessibilityLabel={n.label} onPress={n.onPress}
-              style={({ pressed }) => ({
-                position: 'absolute', width: 48, height: 48, minHeight: 48, borderRadius: 24,
-                alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1,
-                backgroundColor: n.dark ? C.card : C.surfaceMuted,
-                borderWidth: 1, borderColor: C.border,
-                ...n.style,
-              })}>
-              <Icon name={n.icon} size={21} color={C.text} />
-            </Pressable>))}
-        </View>
-        <View style={{ flexDirection: 'row', gap: S.md }}>
-          {stat('Checkpoints', enabled.length, C.text)}
-          {stat('OK Passed', okCount, C.text)}
-          {stat('NG Found', ngCount, ngCount ? C.ng : C.text)}
-        </View>
-        {/* Evidence / NG Notes bento — real counts, tap to open the section. */}
-        <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.md }}>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Evidence, ${evidenceCount} photos. Show evidence.`}
-            onPress={() => setTab('evidence')}
-            style={({ pressed }) => ({ flex: 1, minHeight: 96, borderRadius: 24, padding: S.md, backgroundColor: C.primary, opacity: pressed ? 0.9 : 1 })}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={{ color: C.onPrimary, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 14 }}>Evidence</Text>
-              <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: C.obsidian, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="arrowRight" size={15} color={C.lime} />
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Icon name={tile.icon} size={13} color={C.neutralIcon} />
+                  <Text numberOfLines={1} style={{ color: C.text, fontFamily: FONT.monoSemibold, fontSize: 9.5, lineHeight: 13, fontVariant: ['tabular-nums'], includeFontPadding: false }}>{tile.value}</Text>
+                </View>
+                <Text numberOfLines={1} style={{ color: C.muted, fontFamily: FONT.body, fontSize: 11, lineHeight: 14, marginTop: 2, includeFontPadding: false }}>{tile.label}</Text>
+              </Pressable>))}
+          </View>
+          {/* 3-column tabular KPI row. */}
+          <View style={{ flexDirection: 'row', marginTop: 12, borderTopWidth: 1, borderTopColor: C.border, paddingTop: 10 }}>
+            {([
+              { label: 'TOTAL CHECKS', value: enabled.length, color: C.text },
+              { label: 'OK PASSED', value: okCount, color: C.okDark },
+              { label: 'NG FOUND', value: ngCount, color: ngCount ? C.ngDark : C.muted },
+            ]).map((k, i) => (
+              <View key={k.label} accessible accessibilityLabel={`${k.label}: ${k.value}`}
+                style={{ flex: 1, paddingLeft: i ? 12 : 0, borderLeftWidth: i ? 1 : 0, borderLeftColor: C.border }}>
+                <Text style={{ color: C.muted, fontFamily: FONT.monoSemibold, fontSize: 9.5, lineHeight: 13, letterSpacing: 1, includeFontPadding: false }}>{k.label}</Text>
+                <Text style={{ color: k.color, fontFamily: FONT.monoSemibold, fontSize: 24, lineHeight: 31, marginTop: 2, fontVariant: ['tabular-nums'], includeFontPadding: false }}>{k.value}</Text>
+              </View>))}
+          </View>
+          {/* Bottom action tiles — NG alert louder than evidence. */}
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Evidence, ${evidenceCount} photos. Show evidence.`}
+              onPress={() => setTab('evidence')}
+              style={({ pressed }) => ({ flex: 1, minHeight: 96, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: C.border, backgroundColor: isDaylight ? '#F7F9F5' : '#1D211D', opacity: pressed ? 0.85 : 1 })}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <Text numberOfLines={1} style={{ flex: 1, color: C.muted, fontFamily: FONT.monoSemibold, fontSize: 9, lineHeight: 12, letterSpacing: 0.6, includeFontPadding: false }}>EVIDENCE PHOTOS</Text>
+                <View style={{ width: 28, height: 28, borderRadius: 8, borderWidth: 1, borderColor: C.border, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="arrowRight" size={14} color={C.text} />
+                </View>
               </View>
-            </View>
-            <Text style={{ color: C.onPrimary, fontSize: 30, fontFamily: FONT.heading, fontWeight: '700', marginTop: 8, fontVariant: ['tabular-nums'] }}>{evidenceCount}</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={`NG notes, ${ngNotes} remarks. Show checkpoints.`}
-            onPress={() => setTab('checkpoints')}
-            style={({ pressed }) => ({ flex: 1, minHeight: 96, borderRadius: 24, padding: S.md, backgroundColor: C.card, opacity: pressed ? 0.9 : 1 })}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 14 }}>NG Notes</Text>
-              <View style={{ width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="arrowRight" size={15} color={C.text} />
+              <Text style={{ color: C.text, fontSize: 28, fontFamily: FONT.monoSemibold, lineHeight: 36, marginTop: 6, fontVariant: ['tabular-nums'], includeFontPadding: false }}>{evidenceCount}</Text>
+              <Text style={{ color: C.muted, fontFamily: FONT.body, fontSize: 11.5, lineHeight: 15, includeFontPadding: false }}>View gallery</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={`NG notes, ${ngNotes} remarks. Show checkpoints.`}
+              onPress={() => { setTab('checkpoints'); setCpFilter('NG'); }}
+              style={({ pressed }) => ({ flex: 1, minHeight: 96, borderRadius: 12, padding: 12, borderWidth: 1,
+                borderColor: ngNotes ? (isDaylight ? '#FCA5A5' : 'rgba(255,59,48,0.38)') : C.border,
+                backgroundColor: ngNotes ? (isDaylight ? '#FEF2F2' : 'rgba(255,59,48,0.11)') : (isDaylight ? '#F7F9F5' : '#1D211D'),
+                opacity: pressed ? 0.85 : 1 })}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <Text numberOfLines={1} style={{ flex: 1, color: ngNotes ? C.ngDark : C.muted, fontFamily: FONT.monoSemibold, fontSize: 8.5, lineHeight: 11, letterSpacing: 0.4, includeFontPadding: false }}>NG NOTES · REVIEW</Text>
+                <View style={{ width: 28, height: 28, borderRadius: 8, borderWidth: 1, borderColor: ngNotes ? C.ng : C.border, backgroundColor: ngNotes ? C.ng : C.card, alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="arrowRight" size={14} color={ngNotes ? C.onNg : C.text} />
+                </View>
               </View>
-            </View>
-            <Text style={{ color: C.text, fontSize: 30, fontFamily: FONT.heading, fontWeight: '700', marginTop: 8, fontVariant: ['tabular-nums'] }}>{ngNotes}</Text>
-          </Pressable>
+              <Text style={{ color: ngNotes ? C.ngDark : C.text, fontSize: 28, fontFamily: FONT.monoSemibold, lineHeight: 36, marginTop: 6, fontVariant: ['tabular-nums'], includeFontPadding: false }}>{ngNotes}</Text>
+              <Text numberOfLines={1} style={{ color: ngNotes ? C.ngDark : C.muted, fontFamily: FONT.semibold, fontSize: 11.5, lineHeight: 15, includeFontPadding: false }}>
+                {ngNotes ? `Fix / Inspect ${ngCodes[0] ?? ''}`.trim() : 'No defects flagged'}
+              </Text>
+            </Pressable>
+          </View>
         </View>
         {tab === 'barcodes' ? ((insp.barcodes ?? []).length ? <Card style={{ marginTop: S.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
