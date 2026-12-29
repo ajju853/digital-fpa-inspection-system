@@ -175,6 +175,28 @@ export default function PartInfo() {
   }, [setDraft]);
   const selectedPartId = draft?.part?.id;
   const selectedRevisionId = draft?.revision?.id;
+  // Keep the selected row visible: selecting a part reloads the
+  // repeat-defect panel + release-gate badge in the list header, which
+  // grows the header and pushes a bottom-row selection under the
+  // sticky footer ("sabse niche wala gayab ho jata hai"). Scroll the
+  // selected row back into view — immediately, and again after the
+  // header settles.
+  const listRef = useRef<FlatList<Part>>(null);
+  useEffect(() => {
+    if (!selectedPartId) return;
+    const index = filtered.findIndex((p) => p.id === selectedPartId);
+    if (index < 0) return;
+    const scroll = () => {
+      try { listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.9 }); }
+      catch { /* onScrollToIndexFailed handles the fallback */ }
+    };
+    scroll();
+    const timer = setTimeout(scroll, 450);
+    return () => clearTimeout(timer);
+    // filtered identity changes on search typing — only re-scroll when
+    // the selection itself changes, not on every keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPartId]);
   const filteredLength = filtered.length;
   const renderItem = useCallback(({ item, index }: { item: Part; index: number }) => (
     <PartRow item={item} first={index === 0} last={index === filteredLength - 1}
@@ -312,9 +334,11 @@ export default function PartInfo() {
   };
   return (
     <Screen><KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)} style={{ flex: 1 }}>
-    <FlatList data={filtered} keyExtractor={keyExtractor} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+    <FlatList ref={listRef} data={filtered} keyExtractor={keyExtractor} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      style={{ flex: 1 }}
+      onScrollToIndexFailed={(info) => listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true })}
       initialNumToRender={12} maxToRenderPerBatch={10} windowSize={7} updateCellsBatchingPeriod={50} removeClippedSubviews
-      contentContainerStyle={{ padding: S.md, paddingBottom: S.md }}
+      contentContainerStyle={{ padding: S.md, paddingBottom: 24 }}
       ListHeaderComponent={<>
         {/* Selected-machine hero — acid-lime, black text, black check orb.
             Headline is the machine code alone (no orphan "01" wrap). */}

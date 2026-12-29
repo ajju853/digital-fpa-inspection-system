@@ -302,6 +302,11 @@ async function wipeLocalDataInner() {
         { idempotent: true });
     }
   } catch { /* native module absent (web/old binary): key shred still applies */ }
+  // Plaintext preview temps + derived subkeys must not survive logout.
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    await require('./photoVault').clearPhotoPreviewCache();
+  } catch { /* vault module absent: key shred below still applies */ }
   keyCache = null; keyPromise = null;
   // Best-effort EVERY step: one failing delete (e.g. SecureStore error
   // clearing a token) must not abort the wipe and leave the encryption

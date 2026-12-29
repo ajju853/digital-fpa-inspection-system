@@ -61,6 +61,16 @@ describe('part-info screen wiring', () => {
     expect(s).toContain('validateBatchLot(draft.batchLot)');
     expect(s).toContain('RepeatDefectWarningPanel');
   });
+  it('bottom part stays visible: list flexes above footer and selection scrolls into view', () => {
+    // FlatList without flex:1 sized to full content and the last rows
+    // hid under the sticky footer; selecting the bottom part also grew
+    // the header (warning panel/gate reload) and pushed it out of view.
+    expect(s).toContain('style={{ flex: 1 }}');
+    expect(s).toContain('ref={listRef}');
+    expect(s).toContain('scrollToIndex({ index, animated: true, viewPosition: 0.9 })');
+    expect(s).toContain('onScrollToIndexFailed');
+    expect(s).toContain('paddingBottom: 24');
+  });
   it('hero headline is machine code, one line, no orphan wrap', () => {
     expect(s).toContain('draft.machine.code || cleanMachine.name');
     expect(s).toContain('numberOfLines={1}');
