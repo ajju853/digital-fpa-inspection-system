@@ -79,7 +79,7 @@ describe('scanner + barcode gates', () => {
 describe('camera + evidence', () => {
   it('encrypted-vault lime pill, white shutter with lime ring, vault logic untouched', () => {
     const s = read('app/camera.tsx');
-    expect(s).toContain('ENCRYPTED VAULT');
+    expect(s).toContain("t('camera.encryptedVault')");
     expect(s).toContain('backgroundColor: C.white');
     expect(s).toContain('borderColor: C.primary');
     expect(s).toContain('persistCapturedPhoto');

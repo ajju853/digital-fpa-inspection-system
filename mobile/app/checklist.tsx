@@ -23,6 +23,7 @@ import { C, FONT, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { checkpointLabel } from '../src/i18n';
 import { LanguageSelector } from '../src/components/LanguageSelector';
+import { WEB_NO_OUTLINE } from '../src/lib/layout';
 import { checkpointNeedsGauge } from '../src/lib/gauges';
 import { buildCheckpointResultsPayload } from '../src/lib/offlineSync';
 import { keyboardBehavior } from '../src/lib/layout';
@@ -93,11 +94,11 @@ const ChecklistRow = memo(function ChecklistRow({
             placeholder={t('checklist.ngRemarkInline')}
             placeholderTextColor={C.faint}
             multiline
-            style={{
+            style={[{
               minHeight: 48, borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8,
               borderColor: result?.remark?.trim() ? C.border : C.ng, backgroundColor: C.inputBg,
               color: C.text, fontSize: 14, textAlignVertical: 'top',
-            }} />
+            }, WEB_NO_OUTLINE]} />
           {!result?.remark?.trim() ? (
             <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 12, marginTop: 5 }}>
               {t('checklist.ngRemarkMissing')}

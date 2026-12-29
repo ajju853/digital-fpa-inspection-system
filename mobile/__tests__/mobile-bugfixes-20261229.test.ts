@@ -284,7 +284,7 @@ describe('patrol inspection -> checklist draft hydration', () => {
     const s = read('app/part-info.tsx');
     expect(s).toContain('if (prepared.serverId)');
     expect(s).toContain("method: 'PATCH'");
-    expect(s).toContain('Part cannot be changed');
+    expect(s).toContain("t('partInfo.partLockedBody')");
   });
 });
 
@@ -421,11 +421,12 @@ describe('detail readiness pass rate / Grade-ID a11y', () => {
     const s = read('app/detail/[id].tsx');
     expect(s).toContain('okCount / enabled.length');
     expect(s).not.toContain('okCount / checkedCount');
-    expect(s).toContain('pendingCount} pending');
+    expect(s).toContain("t('detail.passedOf', { total: enabled.length, pending: pendingCount");
   });
   it('Grade / ID tile a11y matches its visible label/value', () => {
     const s = read('app/detail/[id].tsx');
-    expect(s).toContain('Grade / ID, ${gradeCode');
+    expect(s).toContain("a11y: t('detail.gradeIdA11y'");
+    expect(s).toContain("label: t('detail.gradeId')");
     expect(s).not.toContain('Reviews, ${(insp.reviews');
   });
 });

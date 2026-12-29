@@ -246,7 +246,9 @@ export async function uploadPhoto(photoId: string, uri: string): Promise<any> {
   // the multipart upload and are deleted right after; legacy cache
   // URIs upload as-is, and a purged legacy file throws
   // PhotoMissingError so the user is told to retake.
-  const resolved = await resolvePhotoForUse(uri);
+  // preview:true reuses the temp seeded at capture (no re-decrypt of
+  // the photo we just encrypted); cleanup only releases the ref.
+  const resolved = await resolvePhotoForUse(uri, undefined, { preview: true });
   try {
     // Bounded (60s: photos on factory Wi-Fi) incl. body read, with the
     // same refresh-on-401 retry as api() — an expired access token

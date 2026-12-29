@@ -52,6 +52,95 @@ const MAGIC_V2 = utf8Encode('FPV2');
 const derive = (master: Uint8Array, label: string) =>
   hmacSha256(master, utf8Encode(label));
 
+/* --- Speed layer (no security change) ---------------------------------
+ * Pure-JS AES+HMAC over a 1600px photo is the slow part of every
+ * thumbnail mount. Three caches cut repeat work without weakening
+ * SEC-FPA-015 / FPA-QA-018:
+ *  1. Subkeys derived once per master key (byte-compared), cleared
+ *     on wipe.
+ *  2. Single-flight existing-key lookup per filesystem (native fs is
+ *     a singleton, so 4 concurrent VaultImages share one SecureStore
+ *     IPC instead of 4).
+ *  3. Bounded in-memory preview LRU (16) of decrypted cache temps,
+ *     ref-counted: grid thumbnails + the immediate upload reuse the
+ *     temp seeded at capture / first decrypt instead of re-decrypting
+ *     the full photo on every mount/navigation back. Plaintext temps
+ *     live only in cacheDirectory, are deleted on eviction, and the
+ *     whole cache is cleared (files deleted) by wipeLocalData on
+ *     logout. Default resolvePhotoForUse (upload/sync paths) still
+ *     decrypts fresh unless the caller opts into preview reuse. */
+let subkeyCache: { master: Uint8Array; enc: Uint8Array; mac: Uint8Array } | null = null;
+function subkeys(master: Uint8Array) {
+  const hit = subkeyCache;
+  if (hit && hit.master.length === master.length
+    && hit.master.every((b, i) => b === master[i])) return hit;
+  subkeyCache = {
+    master: Uint8Array.from(master),
+    enc: derive(master, 'fpa-photo-enc-v1'),
+    mac: derive(master, 'fpa-photo-mac-v1'),
+  };
+  return subkeyCache;
+}
+const keyInFlight = new WeakMap<object, Promise<Uint8Array | null>>();
+function existingKeySingleFlight(deps: PhotoVaultDeps): Promise<Uint8Array | null> {
+  const pending = keyInFlight.get(deps.fs);
+  if (pending) return pending;
+  const run = (deps.getExistingKey ? deps.getExistingKey() : deps.getKey())
+    .finally(() => { if (keyInFlight.get(deps.fs) === run) keyInFlight.delete(deps.fs); });
+  keyInFlight.set(deps.fs, run);
+  return run;
+}
+interface PreviewEntry {
+  tmpUri: string; fs: PhotoFileSystem; refs: number; evictPending: boolean;
+}
+const PREVIEW_CACHE_MAX = 16;
+const previewCache = new Map<string, PreviewEntry>();
+const previewInFlight = new Map<string, Promise<PreviewEntry>>();
+async function deleteTemp(fs: PhotoFileSystem, tmpUri: string) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await fs.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
+    const info = await fs.getInfoAsync(tmpUri).catch(() => null);
+    if (!info?.exists) return;
+  }
+}
+function cachePreview(vaultUri: string, entry: PreviewEntry) {
+  previewCache.delete(vaultUri);
+  previewCache.set(vaultUri, entry);
+  while (previewCache.size > PREVIEW_CACHE_MAX) {
+    const oldest = previewCache.entries().next().value as [string, PreviewEntry];
+    previewCache.delete(oldest[0]);
+    if (oldest[1].refs > 0) oldest[1].evictPending = true;
+    else void deleteTemp(oldest[1].fs, oldest[1].tmpUri);
+  }
+}
+function releasePreview(entry: PreviewEntry) {
+  entry.refs = Math.max(0, entry.refs - 1);
+  if (entry.refs === 0 && entry.evictPending) void deleteTemp(entry.fs, entry.tmpUri);
+}
+/** Logout/wipe: drop subkeys + delete every cached plaintext temp. */
+export async function clearPhotoPreviewCache(): Promise<void> {
+  subkeyCache = null;
+  const entries = [...previewCache.values()];
+  previewCache.clear();
+  previewInFlight.clear();
+  await Promise.all(entries.map((e) => deleteTemp(e.fs, e.tmpUri)));
+}
+/** Test/observability hook: current preview-cache occupancy. */
+export const photoPreviewCacheSize = (): number => previewCache.size;
+/* Heavy pure-JS decrypts run at most 2 at a time so a 4-photo grid
+ * cannot freeze the JS thread (InteractionManager equivalent that
+ * also works in Jest/node). */
+let decryptActive = 0;
+const decryptWaiters: Array<() => void> = [];
+async function withDecryptSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (decryptActive >= 2) await new Promise<void>((r) => decryptWaiters.push(r));
+  decryptActive += 1;
+  try { return await fn(); } finally {
+    decryptActive -= 1;
+    decryptWaiters.shift()?.();
+  }
+}
+
 export class PhotoMissingError extends Error {
   uri: string;
   constructor(uri: string) {
@@ -133,9 +222,9 @@ function encryptPhotoBytes(
   master: Uint8Array, plain: Uint8Array, photoId: string,
 ): Uint8Array {
   const iv = randomBytes(16); // fail-closed CSPRNG (lib/crypto.ts)
-  const ct = aes256CtrCrypt(derive(master, 'fpa-photo-enc-v1'), iv, plain);
+  const ct = aes256CtrCrypt(subkeys(master).enc, iv, plain);
   const mac = hmacSha256(
-    derive(master, 'fpa-photo-mac-v1'),
+    subkeys(master).mac,
     macInputFor(DOMAIN_V2, photoId, iv, ct));
   const out = new Uint8Array(4 + 16 + 32 + ct.length);
   out.set(MAGIC_V2, 0); out.set(iv, 4); out.set(mac, 20); out.set(ct, 52);
@@ -154,7 +243,7 @@ function decryptPhotoBytes(
   const ct = isV2 ? sealed.subarray(52) : sealed.subarray(48);
   if (sealed.length < (isV2 ? 52 : 48)) throw new IntegrityError();
   const expected = hmacSha256(
-    derive(master, 'fpa-photo-mac-v1'),
+    subkeys(master).mac,
     isV2
       ? macInputFor(DOMAIN_V2, photoId, iv, ct)
       : macInputFor(DOMAIN, null, iv, ct));
@@ -162,7 +251,7 @@ function decryptPhotoBytes(
   for (let i = 0; i < 32; i += 1) diff |= expected[i] ^ mac[i];
   if (diff !== 0) throw new IntegrityError();
   return {
-    plain: aes256CtrCrypt(derive(master, 'fpa-photo-enc-v1'), iv, ct),
+    plain: aes256CtrCrypt(subkeys(master).enc, iv, ct),
     legacy: !isV2,
   };
 }
@@ -177,6 +266,7 @@ function decryptPhotoBytes(
 export async function persistCapturedPhoto(
   uri: string, clientPhotoId: string,
   deps: PhotoVaultDeps = defaultPhotoVaultDeps(),
+  opts?: { seedPreview?: boolean },
 ): Promise<string> {
   if (isVaultUri(uri) || isRemoteOrBlob(uri)) return uri;
   const { fs } = deps;
@@ -185,7 +275,8 @@ export async function persistCapturedPhoto(
   if (!info.exists) throw new PhotoMissingError(uri);
   const plainB64 = await fs.readAsStringAsync(uri, { encoding: 'base64' });
   const master = await deps.getKey();
-  const sealed = encryptPhotoBytes(master, base64Decode(plainB64),
+  const plain = base64Decode(plainB64);
+  const sealed = encryptPhotoBytes(master, plain,
     clientPhotoId.replace(/[^A-Za-z0-9_-]/g, '_') || 'photo');
   const dir = `${fs.documentDirectory}${VAULT_DIR}`;
   await fs.makeDirectoryAsync(dir, { intermediates: true });
@@ -199,6 +290,16 @@ export async function persistCapturedPhoto(
   // encrypted vault file is the only stored copy. Best-effort: some
   // picker URIs are not deletable, and the vault copy already exists.
   await fs.deleteAsync(uri, { idempotent: true }).catch(() => {});
+  if (opts?.seedPreview && fs.cacheDirectory) {
+    // Seed the preview LRU from the bytes already in hand so the
+    // grid thumbnail + immediate upload reuse this temp instead of
+    // decrypting the photo we just encrypted. Best-effort only.
+    try {
+      const tmpUri = `${fs.cacheDirectory}${safeId}-${hexEncode(randomBytes(6))}.jpg`;
+      await fs.writeAsStringAsync(tmpUri, base64Encode(plain), { encoding: 'base64' });
+      cachePreview(vaultUri, { tmpUri, fs, refs: 0, evictPending: false });
+    } catch { /* thumbnail will decrypt on demand */ }
+  }
   return vaultUri;
 }
 
@@ -207,12 +308,18 @@ export async function persistCapturedPhoto(
 export async function decryptVaultPhotoToCache(
   vaultUri: string, deps: PhotoVaultDeps = defaultPhotoVaultDeps(),
 ): Promise<string> {
+  // Key lookup before the decrypt slot so queued decrypts also share
+  // the single in-flight SecureStore read.
+  const master = await existingKeySingleFlight(deps);
+  return withDecryptSlot(() => decryptVaultPhotoInner(vaultUri, deps, master));
+}
+async function decryptVaultPhotoInner(
+  vaultUri: string, deps: PhotoVaultDeps, master: Uint8Array | null,
+): Promise<string> {
   const { fs } = deps;
   const info = await fs.getInfoAsync(vaultUri);
   if (!info.exists) throw new PhotoMissingError(vaultUri);
   const sealedB64 = await fs.readAsStringAsync(vaultUri, { encoding: 'base64' });
-  const master = deps.getExistingKey
-    ? await deps.getExistingKey() : await deps.getKey();
   if (!master) throw new IntegrityError(); // key wiped (logout): file is shredded by design
   const { plain, legacy } = decryptPhotoBytes(
     master, base64Decode(sealedB64), vaultStem(vaultUri));
@@ -244,7 +351,27 @@ export async function decryptVaultPhotoToCache(
  */
 export async function resolvePhotoForUse(
   uri: string, deps: PhotoVaultDeps = defaultPhotoVaultDeps(),
+  opts?: { preview?: boolean },
 ): Promise<{ uri: string; cleanup: () => Promise<void> }> {
+  if (isVaultUri(uri) && opts?.preview) {
+    let entry = previewCache.get(uri);
+    if (entry) { cachePreview(uri, entry); } // LRU touch
+    else {
+      let pending = previewInFlight.get(uri);
+      if (!pending) {
+        pending = decryptVaultPhotoToCache(uri, deps).then((tmpUri) => {
+          const created: PreviewEntry = { tmpUri, fs: deps.fs, refs: 0, evictPending: false };
+          cachePreview(uri, created);
+          return created;
+        }).finally(() => { previewInFlight.delete(uri); });
+        previewInFlight.set(uri, pending);
+      }
+      entry = await pending;
+    }
+    entry.refs += 1;
+    const held = entry;
+    return { uri: held.tmpUri, cleanup: async () => releasePreview(held) };
+  }
   if (isVaultUri(uri)) {
     const tmp = await decryptVaultPhotoToCache(uri, deps);
     return {
@@ -271,6 +398,12 @@ export async function deleteVaultPhoto(
   uri: string, deps: PhotoVaultDeps = defaultPhotoVaultDeps(),
 ): Promise<void> {
   if (!isVaultUri(uri)) return;
+  const cached = previewCache.get(uri);
+  if (cached) {
+    previewCache.delete(uri);
+    if (cached.refs > 0) cached.evictPending = true;
+    else await deleteTemp(cached.fs, cached.tmpUri);
+  }
   await deps.fs.deleteAsync(uri, { idempotent: true });
 }
 

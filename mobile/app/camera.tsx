@@ -1,11 +1,11 @@
 /** Screen 17 — Camera capture: compress → POST photos → multipart upload */
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { compressEvidencePhoto as compress } from '../src/lib/photoCompress';
 import { CameraView, CameraViewType, useCameraPermissions } from '../src/components/cameraView';
 import * as ImagePicker from 'expo-image-picker';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { api, uploadPhoto, isNetworkError } from '../src/lib/api';
 import { useApp } from '../src/lib/store';
 import { Card, EmptyState, GhostButton, IconTile, PrimaryButton, Screen, StickyFooter } from '../src/components/ui';
@@ -26,16 +26,21 @@ export { compress };
 
 // Memoised so busy toggles / draft edits don't re-render (and
 // re-decrypt) every attached-photo thumbnail.
-const PhotoTile = React.memo(function PhotoTile({ item, uploadedLabel, localLabel, onOpen }: {
-  item: { uri: string; photo_type: string; serverPhotoId?: string };
+const PhotoTile = React.memo(function PhotoTile({ item, index, uploadedLabel, localLabel, onOpen }: {
+  item: { uri: string; photo_type: string; serverPhotoId?: string; clientPhotoId?: string };
+  index: number;
   uploadedLabel: string; localLabel: string; onOpen: (uri: string, title: string) => void;
 }) {
+  const uploaded = !!item.serverPhotoId;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Open attached photo, ${item.photo_type}, ${item.serverPhotoId ? 'uploaded' : 'local only'}`} style={{ width: '31%', minHeight: 48 }} onPress={() => onOpen(item.uri, item.photo_type)}>
-      <VaultImage uri={item.uri} style={{ height: 96, borderRadius: 18, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}>
-        <Icon name={item.serverPhotoId ? 'checkCircle' : 'clock'} size={13} color={item.serverPhotoId ? C.okDark : C.amberDark} />
-        <Text style={{ color: item.serverPhotoId ? C.okDark : C.amberDark, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>{item.serverPhotoId ? uploadedLabel : localLabel}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={`Open attached photo ${index + 1}, ${item.photo_type}, ${uploaded ? 'uploaded' : 'local only'}`} style={{ width: '31.5%', aspectRatio: 1, minHeight: 48 }} onPress={() => onOpen(item.uri, item.photo_type)}>
+      <VaultImage uri={item.uri} thumbnail style={{ flex: 1, borderRadius: 14, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
+      <View pointerEvents="none" style={{ position: 'absolute', top: 6, left: 6, backgroundColor: 'rgba(18,20,18,0.82)', borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1 }}>
+        <Text style={{ color: C.white, fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600' }}>#{index + 1}</Text>
+      </View>
+      <View pointerEvents="none" style={{ position: 'absolute', left: 6, right: 6, bottom: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, backgroundColor: uploaded ? 'rgba(21,101,52,0.92)' : 'rgba(18,20,18,0.82)', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 2 }}>
+        <Icon name={uploaded ? 'checkCircle' : 'clock'} size={11} color={C.white} />
+        <Text numberOfLines={1} style={{ color: C.white, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600', flexShrink: 1 }}>{uploaded ? uploadedLabel : localLabel}</Text>
       </View>
     </Pressable>
   );
@@ -47,6 +52,18 @@ export default function CameraCapture() {
   const checkpointId = validUuidParam(params.checkpointId) ?? undefined;
   const returnTo = validReturnTo(params.returnTo);
   const { draft, setDraft, t } = useApp(); const router = useRouter(); const layout = useLayout();
+  const navigation = useNavigation();
+  useEffect(() => {
+    navigation.setOptions({
+      title: t('camera.title'),
+      headerRight: () => (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: C.surfaceMuted, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
+          <Icon name="lock" size={11} color={C.muted} />
+          <Text style={{ color: C.muted, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{t('camera.vaultBadge')}</Text>
+        </View>
+      ),
+    });
+  }, [navigation, t]);
   const [perm, requestPerm] = useCameraPermissions();
   const cam = useRef<CameraViewType>(null); const [busy, setBusy] = useState(false);
   // Synchronous guard: `busy` state alone lets a double-tap shutter /
@@ -82,14 +99,14 @@ export default function CameraCapture() {
       // kept as a cache URI.
       let uri: string;
       try {
-        uri = await persistCapturedPhoto(compressed, clientPhotoId);
+        uri = await persistCapturedPhoto(compressed, clientPhotoId, undefined, { seedPreview: true });
       } catch (e: any) {
         // Photo not saved: remove the plaintext raw/compressed cache
         // copies too (SEC-FPA-015) — retake starts clean.
         await deleteRawPhotoCache(rawUri).catch(() => {});
         if (compressed !== rawUri) await deleteRawPhotoCache(compressed).catch(() => {});
-        showAlert('Photo could not be secured on this device',
-          `${safeErrorMessage(e)} Please retake the photo.`);
+        showAlert(t('camera.secureFailed'),
+          t('camera.secureFailedBody', { error: safeErrorMessage(e) }));
         return;
       }
       // SEC-FPA-015: persistCapturedPhoto deletes the compressed copy it
@@ -127,7 +144,7 @@ export default function CameraCapture() {
     try {
       const pic = await cam.current?.takePictureAsync({ quality: 0.85 });
       if (pic?.uri) { captureWidthRef.current = pic.width; await attach(pic.uri, true); }
-      else { busyRef.current = false; setBusy(false); showAlert(t('camera.capture'), 'Camera is not ready yet — wait a moment and try again.'); }
+      else { busyRef.current = false; setBusy(false); showAlert(t('camera.capture'), t('camera.notReady')); }
     } catch (e: any) {
       busyRef.current = false; setBusy(false);
       showAlert(t('camera.capture'), safeErrorMessage(e));
@@ -154,10 +171,10 @@ export default function CameraCapture() {
           {/* Encrypted-vault pill over the dark live preview. */}
           <View pointerEvents="none" style={{ position: 'absolute', top: 14, left: 14, backgroundColor: C.primary, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             <Icon name="lock" size={12} color={C.onPrimary} />
-            <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>ENCRYPTED VAULT</Text>
+            <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontSize: 10.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>{t('camera.encryptedVault')}</Text>
           </View>
           <View pointerEvents="none" style={{ position: 'absolute', bottom: 14, alignSelf: 'center', backgroundColor: 'rgba(18,20,18,0.78)', borderWidth: 1, borderColor: C.border, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 5 }}>
-            <Text style={{ color: C.white, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>Live preview · 1600px JPEG</Text>
+            <Text style={{ color: C.white, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>{t('camera.livePreview')} · {t('camera.livePreviewMeta')}</Text>
           </View>
         </View>
       ) : (
@@ -186,16 +203,16 @@ export default function CameraCapture() {
             </Text>
           </View>
         ) : null}
-        <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: R.pill, paddingHorizontal: S.md, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }}>
-          {/* flexShrink 0: without it the row squeezes/clips the icon
-              at 390/430px while the long vault text wraps. */}
-          <View style={{ width: 16, height: 16, flexShrink: 0 }}><Icon name="lock" size={16} color={C.neutralIcon} /></View>
-          <Text style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600', textAlign: 'center', flex: 1, minWidth: 0, lineHeight: 17 }}>
-            Saved AES-256 encrypted in the on-device vault; uploads when online.
+        <View style={{ backgroundColor: C.surfaceMuted, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+          <View style={{ width: 14, height: 14, flexShrink: 0 }}><Icon name="lock" size={14} color={C.muted} /></View>
+          <Text style={{ color: C.muted, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', flex: 1, minWidth: 0, lineHeight: 15 }}>
+            {t('camera.vaultNote')}
           </Text>
         </View>
-        <GhostButton title={busy ? t('camera.processing') : t('camera.pickGallery')} icon="image" onPress={() => { if (!busy) pick(); }} />
-        <GhostButton title="Golden sample overlay" icon="goldenSample" onPress={() => { if (!busy) router.push('/golden-compare'); }} />
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <View style={{ flex: 1 }}><GhostButton title={busy ? t('camera.processing') : t('camera.pickGallery')} icon="image" onPress={() => { if (!busy) pick(); }} /></View>
+          <View style={{ flex: 1 }}><GhostButton title={t('camera.goldenOverlay')} icon="goldenSample" onPress={() => { if (!busy) router.push('/golden-compare'); }} /></View>
+        </View>
       </View>
       <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21, paddingHorizontal: S.md, paddingTop: S.md }}>{t('camera.attached', { count: draft.photoUris.length })}</Text>
       <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, paddingHorizontal: S.md, marginTop: 4 }}>{t('camera.instruction')}</Text>
@@ -204,13 +221,19 @@ export default function CameraCapture() {
       ) : (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: S.md, paddingTop: S.sm }}>
           {draft.photoUris.map((item, i) => (
-            <PhotoTile key={`${item.uri}-${i}`} item={item} uploadedLabel={t('camera.uploaded')} localLabel={t('camera.localOnly')} onOpen={openPhoto} />
+            <PhotoTile key={item.clientPhotoId ?? item.uri} item={item} index={i} uploadedLabel={t('camera.uploaded')} localLabel={t('camera.localOnly')} onOpen={openPhoto} />
           ))}
+          <Pressable accessibilityRole="button" accessibilityLabel={t('camera.addMore')} disabled={busy}
+            onPress={() => { if (!busy) pick(); }}
+            style={{ width: '31.5%', aspectRatio: 1, minHeight: 48, borderRadius: 14, borderWidth: 1, borderStyle: 'dashed', borderColor: C.border, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', gap: 4, opacity: busy ? 0.55 : 1 }}>
+            <Icon name="plus" size={20} color={C.muted} />
+            <Text numberOfLines={1} style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{t('camera.addMore')}</Text>
+          </Pressable>
         </View>
       )}
     </ScrollView>
       <StickyFooter>
-        <PrimaryButton title={busy ? t('camera.processing') : returnTo === '/barcode-photos' ? 'Back to barcode photos' : t('camera.continueSummary')} icon="arrowRight"
+        <PrimaryButton title={busy ? t('camera.processing') : returnTo === '/barcode-photos' ? t('camera.backBarcode') : t('camera.continueSummary')} icon={returnTo === '/barcode-photos' ? 'arrowLeft' : undefined}
           loading={busy} disabled={busy}
           onPress={() => (returnTo === '/barcode-photos' ? router.push('/barcode-photos') : router.push('/summary'))} />
       </StickyFooter>

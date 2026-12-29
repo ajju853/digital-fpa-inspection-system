@@ -91,7 +91,7 @@ describe('camera: no double capture, no stale-draft overwrite, busy blocks exit'
     expect(cam).toContain('busyRef.current = false; setBusy(false);');
   });
   it('shoot/pick failures are surfaced, not unhandled rejections', () => {
-    expect(cam).toContain('Camera is not ready yet');
+    expect(cam).toContain("t('camera.notReady')");
     expect((cam.match(/safeErrorMessage\(e\)/g) ?? []).length).toBeGreaterThanOrEqual(3);
   });
   it('upload completion merges into latest draft; Continue disabled while busy', () => {
