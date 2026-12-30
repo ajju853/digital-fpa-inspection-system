@@ -173,10 +173,13 @@ files in sync when headers change.
 - **Action SHA pinning**: CI actions are major-tag pinned; before a
   production release pin each to a full commit SHA
   (`uses: actions/checkout@<sha> # v4.x.y`).
-- CI (`.github/workflows/ci.yml`, local copy — pushing workflow changes
-  needs a token with `workflow` scope): backend/web/mobile tests + audits,
-  Docker builds + non-root/port gates + Trivy, and a `security` job
-  (gitleaks, bandit, script syntax/dry-runs). Audit/SAST steps are
+- CI (`.github/workflows/ci.yml` — pushing workflow changes needs a
+  token with `workflow` scope; without the file on the branch, two
+  backend tests fail and no CI runs at all): backend/web/mobile tests
+  + audits, fresh-SQLite and fresh-PostgreSQL Alembic upgrade with
+  drift/integrity/FK checks, UAT sandbox seed smoke, Docker builds +
+  non-root/port gates + Trivy, and a `security` job (gitleaks, bandit,
+  script syntax/dry-runs). Trivy/gitleaks/bandit steps are
   non-blocking until their first baseline is triaged; then remove
   `|| true`/`continue-on-error` to gate.
 

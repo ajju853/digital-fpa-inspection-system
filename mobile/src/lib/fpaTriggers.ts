@@ -297,7 +297,9 @@ export function fetchRepeatDefectWarning(
 
 export const fetchFpaRequirements = (machineId?: string) =>
   api<{ data: FpaRequirement[] }>(
-    `/fpa-requirements${machineId ? `?machine_id=${encodeURIComponent(machineId)}` : ''}`)
+    // limit=max: the server default (100) silently hid older
+    // pending requirements from the work queue.
+    `/fpa-requirements?limit=500${machineId ? `&machine_id=${encodeURIComponent(machineId)}` : ''}`)
     .then((r) => sortRequirements(r.data ?? []));
 
 export const recordProductionChange = (input: ProductionChangeInput) =>

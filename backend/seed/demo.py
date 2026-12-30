@@ -72,8 +72,34 @@ def assert_safe_database(url: str):
     lowered = url.lower()
     if "prod" in lowered or "production" in lowered:
         raise SystemExit("ABORT: DATABASE_URL looks like production. Demo seed refused.")
-    if not (lowered.startswith("sqlite") or "localhost" in lowered
-            or "127.0.0.1" in lowered or os.getenv("ALLOW_DEMO_SEED") == "1"):
+    if lowered.startswith("sqlite"):
+        # A local sqlite URL is not automatically safe: the real
+        # backend/fpa.db is one. Refuse any spelling that resolves
+        # to it (relative to CWD or to backend/), symlink included.
+        from pathlib import Path
+        backend_dir = Path(__file__).resolve().parent.parent
+        real_db = (backend_dir / "fpa.db").resolve()
+        rest = url[len("sqlite:"):].split("?", 1)[0]
+        if rest.startswith("///"):
+            rest = rest[3:]
+        elif rest.startswith("//"):
+            rest = rest[2:]
+        if rest and rest != ":memory:":
+            path = Path(rest)
+            candidates = [path.resolve()] if path.is_absolute() else [
+                (Path.cwd() / path).resolve(),
+                (backend_dir / path).resolve()]
+            if real_db in candidates:
+                raise SystemExit(
+                    "ABORT: DATABASE_URL points at the real backend/fpa.db. "
+                    "Demo seed refused; use an isolated demo database.")
+        return
+    # Hostname must actually be local; a substring check would accept
+    # e.g. postgres://localhost.attacker.example/fpa.
+    from urllib.parse import urlparse
+    host = (urlparse(url).hostname or "").lower()
+    if not (host in ("localhost", "127.0.0.1", "::1")
+            or os.getenv("ALLOW_DEMO_SEED") == "1"):
         raise SystemExit(
             "ABORT: unidentified/non-local database. Set ALLOW_DEMO_SEED=1 only "
             "for a confirmed demo/staging database.")

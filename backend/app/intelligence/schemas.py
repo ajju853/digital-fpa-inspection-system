@@ -3,8 +3,10 @@ of the API). Responses are plain dicts built by common serializers."""
 import math
 import uuid
 from datetime import date
+from typing import Annotated
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import (Field, StringConstraints, field_validator,
+                      model_validator)
 
 from ..schemas import RequestModel
 
@@ -127,7 +129,10 @@ def _validate_timezone(v):
 
 class ShiftCreate(RequestModel):
     area_id: uuid.UUID
-    name: str = Field(min_length=1, max_length=64)
+    # Stripped + non-blank like master-data identity strings: a
+    # whitespace-only shift name passed min_length and stored blank.
+    name: Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=64)]
     start_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     end_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     timezone: str = Field(default="Asia/Kolkata", max_length=64)
@@ -148,7 +153,8 @@ class ShiftCreate(RequestModel):
 
 
 class ShiftPatch(RequestModel):
-    name: str | None = Field(default=None, min_length=1, max_length=64)
+    name: Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=64)] | None = None
     start_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     end_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     timezone: str | None = Field(default=None, max_length=64)

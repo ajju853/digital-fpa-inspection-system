@@ -311,7 +311,7 @@ export const fetchIntelligenceDashboard = (days = 7) =>
   api<IntelligenceDashboard>(`/intelligence/dashboard?days=${days}`);
 
 export const fetchAlerts = (statuses: string[] = ACTIVE_ALERT_STATUSES) =>
-  api<QualityAlert[]>(`/intelligence/alerts?status=${encodeURIComponent(statuses.join(','))}`);
+  api<QualityAlert[]>(`/intelligence/alerts?limit=500&status=${encodeURIComponent(statuses.join(','))}`);
 
 export const acknowledgeAlert = (id: string, remarks?: string) =>
   api<QualityAlert>(`/intelligence/alerts/${id}/acknowledge`, {
@@ -325,7 +325,7 @@ export const fetchMachineHealth = (periodType: PeriodType) =>
 export const fetchMachineHealthDetail = (machineId: string, periodType: PeriodType) =>
   api<MachineHealth>(`/intelligence/machine-health/${machineId}?period_type=${periodType}`);
 
-export const fetchHandovers = () => api<ShiftHandover[]>('/intelligence/handovers');
+export const fetchHandovers = () => api<ShiftHandover[]>('/intelligence/handovers?limit=200');
 
 export const fetchHandover = (id: string) => api<ShiftHandover>(`/intelligence/handovers/${id}`);
 

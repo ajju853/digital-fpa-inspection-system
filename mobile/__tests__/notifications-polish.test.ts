@@ -9,7 +9,9 @@ const src = read('app/(tabs)/notifications.tsx');
 
 describe('notifications polish', () => {
   it('preserves API fetching, mark read / read-all, helpers, tab inset', () => {
-    expect(src).toContain("api<any>('/notifications')");
+    // Slice-E: cursor-walked fetch (was one default 25-row page).
+    expect(src).toContain('fetchAllCursorPages');
+    expect(src).toContain('/notifications?limit=100');
     expect(src).toContain('api(`/notifications/${id}/read`, { method: \'POST\' })');
     expect(src).toContain("api('/notifications/read-all', { method: 'POST' })");
     expect(src).toContain('cleanNotificationText(item.title)');
@@ -23,7 +25,7 @@ describe('notifications polish', () => {
     expect(src).toContain("{t('tabs.notifications')}</Text>");
     expect(src).not.toContain('notif.unreadUpdated');
     expect(src).toContain("t('notif.unread', { count: unreadCount })");
-    expect(src).toContain('Updated ${updatedTimeFmt.format(updatedAt)} IST');
+    expect(src).toContain("t('notif.updatedAt', { time: updatedTimeFmt.format(updatedAt) })");
     expect(src).toContain("timeZone: 'Asia/Kolkata'");
     expect(src).toContain("accessibilityLabel={t('notif.refreshA11y')}");
     expect(src).toContain("accessibilityLabel={t('notif.markAllA11y')}");

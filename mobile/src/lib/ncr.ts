@@ -5,7 +5,8 @@
  * MAJOR/CRITICAL = full 8D on web (desktop-first), mobile only
  * executes assigned actions. Backend RBAC/four-eyes authoritative.
  */
-import { ApiError, api, clearApiCache, getBase } from './api';
+import { ApiError, api, apiMultipart } from './api';
+import { fetchAllPages } from './pagination';
 import { KEYS, getJSON, setJSON, tokens } from './storage';
 import {
   deleteVaultPhoto, persistCapturedPhoto, resolvePhotoForUse,
@@ -55,10 +56,24 @@ export function actionTypeLabel(t?: string | null): string {
 export const fetchMyActions = () =>
   api<{ data: CapaAction[]; total: number }>('/ncr/my-actions');
 
-export const fetchOpenNcrs = (machineId?: string) =>
-  api<{ data: NcrRecord[]; summary: { open_ncrs: number } }>(
-    `/ncr?status=OPEN&page_size=50${machineId
-      ? `&machine_id=${encodeURIComponent(machineId)}` : ''}`);
+/** Page-walked (summary from page 1): open NCRs past row 50 were
+ * silently hidden from the register. */
+export const fetchOpenNcrs = async (machineId?: string): Promise<{
+  data: NcrRecord[]; summary: { open_ncrs: number };
+}> => {
+  let summary = { open_ncrs: 0 };
+  const data = await fetchAllPages<NcrRecord>(
+    async (page, pageSize) => {
+      const res = await api<{
+        data: NcrRecord[]; total?: number;
+        summary: { open_ncrs: number };
+      }>(`/ncr?status=OPEN&page=${page}&page_size=${pageSize}${machineId
+        ? `&machine_id=${encodeURIComponent(machineId)}` : ''}`);
+      if (page === 1 && res.summary) summary = res.summary;
+      return res;
+    });
+  return { data, summary };
+};
 
 /** One queued offline completion. Photo proof lives in the
  * encrypted vault (photoUri is a vault URI); the queue record
@@ -121,37 +136,20 @@ export async function completeActionOnline(
         client_event_id: clientEventId },
     });
   }
-  const base = await getBase();
-  const token = await tokens.getAccess();
   const resolved = await resolvePhotoForUse(photoUri);
   try {
-    const form = new FormData();
-    form.append('file', {
-      uri: resolved.uri, name: `capa-proof-${actionId}.jpg`,
-      type: 'image/jpeg',
-    } as any);
-    form.append('completion_note', note.trim());
-    form.append('client_event_id', clientEventId);
-    let res: Response;
-    try {
-      res = await fetch(`${base}/ncr/actions/${actionId}/complete`, {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: form,
-      });
-    } catch {
-      throw new ApiError(0, 'NETWORK',
-        'Cannot reach server. Check connection / server URL.');
-    }
-    const data: any = await res.json().catch(() => null);
-    if (!res.ok) {
-      const err = data?.error ?? {};
-      throw new ApiError(res.status, err.code || 'ERROR',
-        err.message || 'Could not mark action done.', err.details);
-    }
-    return data as CapaAction;
+    return await apiMultipart<CapaAction>(
+      `/ncr/actions/${actionId}/complete`, () => {
+        const form = new FormData();
+        form.append('file', {
+          uri: resolved.uri, name: `capa-proof-${actionId}.jpg`,
+          type: 'image/jpeg',
+        } as any);
+        form.append('completion_note', note.trim());
+        form.append('client_event_id', clientEventId);
+        return form;
+      }, { errorMessage: 'Could not mark action done.' });
   } finally {
-    clearApiCache();
     await resolved.cleanup();
   }
 }

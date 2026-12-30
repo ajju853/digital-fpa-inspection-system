@@ -86,3 +86,31 @@ export function mergeCursorPage<T extends { id: string }>(existing: T[], incomin
   const seen = new Set(existing.map((r) => r.id));
   return [...existing, ...incoming.filter((r) => r && !seen.has(r.id))];
 }
+
+/** Walk a keyset-cursor list ({data,next_cursor,has_more}) to the
+ * end, de-duplicating by id. Bounded: a server that keeps handing
+ * back the same cursor (or endless pages) stops at maxPages /
+ * the repeated cursor instead of looping forever. Slice-E audit:
+ * notifications fetched one default page (25) with no cursor
+ * walk, so older notifications — and the true unread count —
+ * silently vanished. */
+export async function fetchAllCursorPages<T extends { id: string }>(
+  fetchPage: (cursor: string | null) => Promise<
+    { data: T[]; next_cursor?: string | null; has_more?: boolean } | T[]>,
+  maxPages = 20,
+): Promise<T[]> {
+  let out: T[] = [];
+  let cursor: string | null = null;
+  const seenCursors = new Set<string>();
+  for (let page = 0; page < maxPages; page += 1) {
+    const res = await fetchPage(cursor);
+    const rows: T[] = Array.isArray(res) ? res : (res.data ?? []);
+    out = mergeCursorPage(out, rows);
+    if (Array.isArray(res) || !res.has_more || !res.next_cursor
+      || rows.length === 0) break;
+    if (seenCursors.has(res.next_cursor)) break; // broken server guard
+    seenCursors.add(res.next_cursor);
+    cursor = res.next_cursor;
+  }
+  return out;
+}

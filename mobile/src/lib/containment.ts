@@ -5,6 +5,7 @@
  * unit-tested without an RN runtime.
  */
 import { api } from './api';
+import { fetchAllPages } from './pagination';
 
 export type QuarantineStatus = 'HOLD' | 'PARTIAL_RELEASE' | 'RELEASED'
   | 'REWORKED' | 'SCRAPPED';
@@ -64,10 +65,27 @@ export function validateCreateHold(
   return errors;
 }
 
-export const fetchOpenHolds = (machineId?: string) =>
-  api<{ data: QuarantineRecord[]; summary: { open_holds: number } }>(
-    `/containment?status=HOLD,PARTIAL_RELEASE&page_size=50${
-      machineId ? `&machine_id=${encodeURIComponent(machineId)}` : ''}`);
+/** Page-walked (summary from page 1): open holds past row 50 were
+ * silently hidden — a quarantined lot must never vanish from the
+ * register because the plant had >50 holds. */
+export const fetchOpenHolds = async (machineId?: string): Promise<{
+  data: QuarantineRecord[]; summary: { open_holds: number };
+}> => {
+  let summary = { open_holds: 0 };
+  const data = await fetchAllPages<QuarantineRecord>(
+    async (page, pageSize) => {
+      const res = await api<{
+        data: QuarantineRecord[]; total?: number;
+        summary: { open_holds: number };
+      }>(`/containment?status=HOLD,PARTIAL_RELEASE`
+        + `&page=${page}&page_size=${pageSize}${
+          machineId
+            ? `&machine_id=${encodeURIComponent(machineId)}` : ''}`);
+      if (page === 1 && res.summary) summary = res.summary;
+      return res;
+    });
+  return { data, summary };
+};
 
 export const createHold = (input: CreateHoldInput) =>
   api<QuarantineRecord>('/containment', { method: 'POST', body: input });

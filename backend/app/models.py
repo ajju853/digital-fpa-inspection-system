@@ -335,7 +335,19 @@ class Inspection(Base, TimestampMixin):
         # Perf (docs/PERFORMANCE.md Finding 3): list/report/dashboard-recent
         # order + keyset cursor; filtered list ordering without a sort.
         Index("ix_insp_created_id", desc("created_at"), desc("id")),
-        Index("ix_insp_machine_created", "machine_id", desc("created_at")),
+        # Extended (slice F): trailing id+kind make the TV
+        # latest-per-machine window scan covering (no temp B-tree
+        # for the id tiebreak, no table fetch for the kind filter);
+        # machine-filtered list ordering is still served by the
+        # (machine_id, created_at) prefix.
+        Index("ix_insp_machine_created", "machine_id",
+              desc("created_at"), desc("id"), "inspection_kind"),
+        # Register search scans in created order testing
+        # number/batch/FK id-sets; covering so the LIKE scan never
+        # fetches table rows (measured ~91ms -> ~7ms min @10k).
+        Index("ix_insp_register_search", desc("created_at"), desc("id"),
+              "inspection_number", "batch_lot", "machine_id", "area_id",
+              "part_revision_id", "inspector_id"),
         Index("ix_insp_status_created", "status", desc("created_at")),
         # Perf (docs/PERFORMANCE.md dashboard p95): covering index for the
         # dashboard grouped scan GROUP BY area/machine/inspector/status
@@ -343,6 +355,14 @@ class Inspection(Base, TimestampMixin):
         # Without it SQLite planned index+table lookups (~213ms @50k).
         Index("ix_insp_dashboard_dims", "area_id", "machine_id",
               "inspector_id", "status", "created_at"),
+        # Slice F scale probe (200 machines/1000 parts/10k inspections):
+        # dashboard cache fingerprint is count+max(updated_at) on every
+        # request; without this max() scanned the whole table and the
+        # "warm" cache cost as much as a cold aggregation. kind+id lets
+        # FPA-only aggregates subtract the (few) PATROL/CHANGEOVER rows
+        # instead of joining every checkpoint row to inspections.
+        Index("ix_insp_updated_at", "updated_at"),
+        Index("ix_insp_kind_id", "inspection_kind", "id"),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
     inspection_number: Mapped[str | None] = mapped_column(String(32), unique=True, index=True, nullable=True)
@@ -404,7 +424,11 @@ class InspectionCheckpoint(Base, TimestampMixin):
                       # inspections; carrying checkpoint_id (UUID) in every
                       # entry made that scan ~100ms. NG pareto / report NG
                       # codes still use ix_insp_cp_verdict_cp above.
-                      Index("ix_insp_cp_verdict_count", "verdict"))
+                      Index("ix_insp_cp_verdict_count", "verdict"),
+                      # Dashboard fingerprint max(updated_at): see
+                      # ix_insp_updated_at (200k checkpoint rows @10k
+                      # inspections scanned per warm dashboard hit).
+                      Index("ix_insp_cp_updated_at", "updated_at"))
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
     inspection_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("inspections.id"), nullable=False, index=True)
     checkpoint_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("checkpoints.id"), nullable=False)
@@ -471,7 +495,8 @@ class InspectionPhoto(Base, TimestampMixin):
 class QualityReview(Base, TimestampMixin):
     __tablename__ = "quality_reviews"
     __table_args__ = (Index("ix_review_insp_created", "inspection_id", "created_at"),
-                      Index("ix_review_reviewer_created", "reviewer_id", "created_at"))
+                      Index("ix_review_reviewer_created", "reviewer_id", "created_at"),
+                      Index("ix_review_updated_at", "updated_at"))
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
     inspection_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("inspections.id"), nullable=False)
     reviewer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)

@@ -18,7 +18,7 @@ import { goBackOrHome } from '../src/lib/navigation';
 import { CameraView, CameraViewType, useCameraPermissions } from '../src/components/cameraView';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
-import { api, getBase, isNetworkError } from '../src/lib/api';
+import { api, apiMultipart, getBase, isNetworkError } from '../src/lib/api';
 import { tokens } from '../src/lib/storage';
 import { useApp } from '../src/lib/store';
 import {
@@ -135,20 +135,16 @@ export default function GoldenCompare() {
 
   const uploadEvidence = async (args: { uri: string; goldenSampleId: string; overlay: any }) => {
     if (!draft.serverId) throw new Error(t('golden.notOnServerError'));
-    const base = await getBase();
-    const token = await tokens.getAccess();
-    const form = new FormData();
-    form.append('file', { uri: args.uri, name: 'golden-comparison.jpg', type: 'image/jpeg' } as any);
-    form.append('golden_sample_id', args.goldenSampleId);
-    form.append('overlay_settings', JSON.stringify(args.overlay));
-    const res = await fetch(`${base}/inspections/${draft.serverId}/golden-comparison-evidence`, {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: form,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data?.error?.message || t('golden.uploadFailed'));
-    return data;
+    // Shared multipart: 401-refresh + 60s bound + error envelope.
+    return apiMultipart(
+      `/inspections/${draft.serverId}/golden-comparison-evidence`,
+      () => {
+        const form = new FormData();
+        form.append('file', { uri: args.uri, name: 'golden-comparison.jpg', type: 'image/jpeg' } as any);
+        form.append('golden_sample_id', args.goldenSampleId);
+        form.append('overlay_settings', JSON.stringify(args.overlay));
+        return form;
+      }, { errorMessage: t('golden.uploadFailed') });
   };
 
   const shoot = async () => {

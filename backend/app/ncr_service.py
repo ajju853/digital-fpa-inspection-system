@@ -35,6 +35,7 @@ from .config import get_settings
 from .deps import ApiError
 from .gauge_service import today_ist
 from .schemas import utc_iso
+from .security import escape_like
 from .services import audit, notify, notify_role
 from .upload_validation import InvalidImageError, sanitize_image_bytes
 
@@ -554,10 +555,12 @@ def list_records(db: Session, *, status=None, severity=None, stage=None,
             < datetime.now(timezone.utc),
             nm.NcrRecord.supplier_response_received_at.is_(None))
     if q:
-        like = f"%{str(q).strip()}%"
+        # Escape LIKE wildcards: q=% / q=_ are literal search text,
+        # never a pattern that dumps/pattern-matches every NCR.
+        like = f"%{escape_like(str(q).strip())}%"
         query = query.filter(
-            (nm.NcrRecord.ncr_number.ilike(like))
-            | (nm.NcrRecord.problem_statement.ilike(like)))
+            (nm.NcrRecord.ncr_number.ilike(like, escape="\\"))
+            | (nm.NcrRecord.problem_statement.ilike(like, escape="\\")))
     total = query.count()
     rows = (query.order_by(nm.NcrRecord.created_at.desc(),
                            nm.NcrRecord.id.desc())
@@ -1298,16 +1301,19 @@ def complete_action(db: Session, user, action_id, payload: dict,
     proof_complete = bool(
         (action.completion_note or "").strip()
         and action.evidence_photo_key)
+    # Owner check BEFORE replay: knowing the client_event_id must
+    # not hand a non-owner a success response for someone else's
+    # action (mirrors GRN/IQC/containment replay scoping).
+    if action.owner_id != user.id:
+        deny(db, user, "ACTION_COMPLETE", record.id,
+             "not_action_owner", 403, "FORBIDDEN",
+             "Only the assigned action owner can mark it done")
     if (client_event_id
             and action.completion_client_event_id == client_event_id
             and action.status in ("DONE", "VERIFIED")
             and (action.action_type != "CORRECTIVE"
                  or proof_complete)):
         return action, True
-    if action.owner_id != user.id:
-        deny(db, user, "ACTION_COMPLETE", record.id,
-             "not_action_owner", 403, "FORBIDDEN",
-             "Only the assigned action owner can mark it done")
     if action.status == "VERIFIED":
         deny(db, user, "ACTION_COMPLETE", record.id,
              "action_verified", 409, "CONFLICT",

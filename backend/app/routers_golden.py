@@ -403,11 +403,15 @@ def golden_sample_content(
         user: models.User = Depends(require_permission("golden_samples:read")),
         db: Session = Depends(get_db)):
     s = _visible_sample(db, user, sample_id)
-    path = os.path.join(settings.storage_dir, s.object_key)
+    path = storage_path(s.object_key)
     if not os.path.exists(path):
         raise ApiError(404, "NOT_FOUND", "Golden sample file missing")
     with open(path, "rb") as fh:
         content = fh.read()
+    if s.sha256 and hashlib.sha256(content).hexdigest() != s.sha256:
+        raise ApiError(500, "PHOTO_INTEGRITY_ERROR",
+                       "Golden sample does not match its recorded "
+                       "sha256; contact Quality")
     return Response(content=content, media_type=s.content_type,
                     headers={"Content-Disposition":
                              f'inline; filename="golden-{s.id}"',
@@ -475,7 +479,7 @@ def delete_golden_sample(
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        "Approved/superseded golden samples are history and "
                        "cannot be deleted; supersede instead")
-    path = os.path.join(settings.storage_dir, s.object_key)
+    path = storage_path(s.object_key)
     audit(db, user, "GOLDEN_SAMPLE_DRAFT_DELETED", "golden_sample", s.id,
           after={"revision_number": s.revision_number,
                  "view_label": s.view_label})

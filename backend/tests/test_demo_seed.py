@@ -78,3 +78,18 @@ def test_generate_verdicts_set_under_autoflush_false_session():
     db.expire_all()
     assert all(r.verdict in ("PASS", "NG") for r in rows)
     db.close()
+
+
+def test_safety_guard_refuses_real_fpa_db_and_fake_localhost():
+    # The real backend/fpa.db is a local sqlite file; every spelling
+    # of it must be refused, not just production-looking URLs.
+    for url in ("sqlite:///./fpa.db", "sqlite:///fpa.db",
+                "sqlite:///../backend/fpa.db"):
+        with pytest.raises(SystemExit):
+            assert_safe_database(url)
+    # Substring "localhost" in a remote hostname is not local.
+    with pytest.raises(SystemExit):
+        assert_safe_database(
+            "postgresql://user:pass@localhost.attacker.example/fpa")
+    assert_safe_database("sqlite:///./demo.db")
+    assert_safe_database("postgresql://user:pass@127.0.0.1:5432/fpa_demo")

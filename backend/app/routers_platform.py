@@ -3,6 +3,7 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -169,34 +170,89 @@ def unregister_push_token(body: schemas.PushTokenUnregisterRequest,
 _DASHBOARD_CACHE: dict = {}
 _DASHBOARD_CACHE_TTL = float(os.environ.get("DASHBOARD_CACHE_TTL_SECONDS", "15"))
 _DASHBOARD_CACHE_MAX = 128
+_DASHBOARD_COMPUTE_LOCK = threading.Lock()
+
+
+def _count_max_updated(db: Session, model):
+    # Two queries, not one: combined count+max made SQLite scan the
+    # whole checkpoint table (measured 184ms @200k rows) even with an
+    # updated_at index, because count() drove a full scan and max()
+    # rode along. Split, count() is index-only and max() is an
+    # index-end lookup.
+    count = db.query(func.count(model.id)).scalar() or 0
+    latest = db.query(func.max(model.updated_at)).scalar()
+    return count, str(latest)
 
 
 def _dashboard_fingerprint(db: Session):
-    insp = db.query(func.count(models.Inspection.id),
-                    func.max(models.Inspection.updated_at)).one()
-    cp = db.query(func.count(models.InspectionCheckpoint.id),
-                  func.max(models.InspectionCheckpoint.updated_at)).one()
+    # Slice F scale probe (200 machines/1000 parts/10k inspections,
+    # 200k checkpoint rows): this runs on EVERY dashboard request,
+    # cache hit included. It used to also fetch every area/machine/
+    # user label row (200+ machines) just to hash them, and
+    # max(updated_at) led no index, so a warm hit scanned the whole
+    # checkpoint table. Now: count+max(updated_at) per table (the
+    # updated_at indexes in models/migration a9b8c7d6e5f4 make max()
+    # an index-end lookup) and labels are fetched only on a cache
+    # miss. A label edit through the ORM bumps updated_at
+    # (TimestampMixin onupdate), an insert/delete changes count, so
+    # renames still invalidate exactly as the label hash did.
     # First-pass rate reads QualityReview (APPROVE/CLOSE rows), so a
     # review write must invalidate the cache even if it somehow lands
     # without bumping the inspection's updated_at.
-    reviews = db.query(func.count(models.QualityReview.id),
-                       func.max(models.QualityReview.updated_at)).one()
-    areas = tuple(db.query(models.ProductionArea.id, models.ProductionArea.code,
-                           models.ProductionArea.name,
-                           models.ProductionArea.sort_order)
-                  .order_by(models.ProductionArea.id).all())
-    machines = tuple(db.query(models.Machine.id, models.Machine.code)
-                     .order_by(models.Machine.id).all())
-    users = tuple(db.query(models.User.id, models.User.full_name)
-                  .order_by(models.User.id).all())
-    fingerprint = (insp[0], str(insp[1]), cp[0], str(cp[1]),
-                   reviews[0], str(reviews[1]),
-                   tuple((str(a[0]), a[1], a[2], a[3]) for a in areas),
-                   tuple((str(m[0]), m[1]) for m in machines),
-                   tuple((str(u[0]), u[1]) for u in users))
-    # Labels ride along so a cache miss reuses these rows instead of
-    # re-querying areas/machines/users a second time in one request.
-    return fingerprint, (areas, machines, users)
+    return (
+        _count_max_updated(db, models.Inspection),
+        _count_max_updated(db, models.InspectionCheckpoint),
+        _count_max_updated(db, models.QualityReview),
+        _count_max_updated(db, models.ProductionArea),
+        _count_max_updated(db, models.Machine),
+        _count_max_updated(db, models.User),
+    )
+
+
+def _fpa_checkpoint_grouped(db: Session, group_column, verdicts):
+    """{group_value: count} for checkpoint rows on FPA-kind
+    inspections, no date range. Total (index-only on the verdict
+    indexes) minus PATROL/CHANGEOVER rows (ix_insp_kind_id drives
+    that scan): joining every checkpoint row to inspections just to
+    test inspection_kind='FPA' was the dashboard/pareto hot spot at
+    200k checkpoint rows. Exact same figures as the join."""
+    total = dict(db.query(group_column, func.count())
+                 .filter(models.InspectionCheckpoint.verdict.in_(verdicts))
+                 .group_by(group_column).all())
+    if not total:
+        return {}
+    # Fetch non-FPA ids first (ix_insp_kind_id scan): left to itself
+    # the planner drives the subtraction join from the checkpoint
+    # verdict index and probes inspections per NG row (~77ms @10k
+    # inspections even with zero non-FPA rows). With the id list the
+    # subtraction is skipped entirely when there are none, and
+    # probes inspection_checkpoints by inspection_id otherwise.
+    # A plant where non-FPA inspections are the majority falls back
+    # to the join, where that plan is the right one.
+    non_fpa_ids = [r[0] for r in db.query(models.Inspection.id)
+                   .filter(models.Inspection.inspection_kind != "FPA")
+                   .limit(5001).all()]
+    if not non_fpa_ids:
+        return {key: count for key, count in total.items() if count > 0}
+    if len(non_fpa_ids) <= 5000:
+        non_fpa = dict(db.query(group_column, func.count())
+                       .filter(models.InspectionCheckpoint.verdict
+                               .in_(verdicts),
+                               models.InspectionCheckpoint.inspection_id
+                               .in_(non_fpa_ids))
+                       .group_by(group_column).all())
+    else:
+        non_fpa = dict(db.query(group_column, func.count())
+                       .join(models.Inspection,
+                             models.Inspection.id ==
+                             models.InspectionCheckpoint.inspection_id)
+                       .filter(models.InspectionCheckpoint.verdict
+                               .in_(verdicts),
+                               models.Inspection.inspection_kind != "FPA")
+                       .group_by(group_column).all())
+    return {key: count - non_fpa.get(key, 0)
+            for key, count in total.items()
+            if count - non_fpa.get(key, 0) > 0}
 
 
 def _dashboard_cache_put(key, fingerprint, payload):
@@ -257,205 +313,231 @@ def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
         date_to, end=True, field="query.date_to")
     _validate_dashboard_range(date_from, date_to, date_to_exclusive)
     cache_key = (str(date_from), str(date_to), date_to_exclusive)
-    fingerprint, (area_labels, machine_labels,
-                  user_labels) = _dashboard_fingerprint(db)
+    fingerprint = _dashboard_fingerprint(db)
     cached = _DASHBOARD_CACHE.get(cache_key)
     if cached and cached[0] > time.monotonic() and cached[1] == fingerprint:
         return copy.deepcopy(cached[2])
-    # QA-03: the date range applies to EVERY figure below, not just
-    # total/by_status, so filtered numbers reconcile with each other.
-    def in_range(q):
-        # Phase 1 KPI non-pollution: dashboard figures (incl. first-pass)
-        # count FPA-kind inspections only; PATROL/CHANGEOVER never enter.
-        q = q.filter(models.Inspection.inspection_kind == "FPA")
-        if date_from:
-            q = q.filter(models.Inspection.created_at >= date_from)
-        if date_to:
-            # Date-only date_to bound is next IST midnight, exclusive.
-            q = q.filter(models.Inspection.created_at < date_to
-                         if date_to_exclusive else
-                         models.Inspection.created_at <= date_to)
-        return q
+    # Single-flight cold computation (slice F concurrency probe:
+    # 20 parallel cold dashboard calls each ran the full
+    # aggregation). One thread computes, the rest re-check the
+    # cache under the lock and serve the stored payload. The
+    # fingerprint was taken before the lock; a write landing
+    # during computation changes the next request's fingerprint,
+    # so no stale payload outlives that request.
+    with _DASHBOARD_COMPUTE_LOCK:
+        cached = _DASHBOARD_CACHE.get(cache_key)
+        if (cached and cached[0] > time.monotonic()
+                and cached[1] == fingerprint):
+            return copy.deepcopy(cached[2])
+        # Cache miss only: label rows the payload embeds.
+        area_labels = db.query(models.ProductionArea.id,
+                               models.ProductionArea.code,
+                               models.ProductionArea.name,
+                               models.ProductionArea.sort_order).all()
+        machine_labels = db.query(models.Machine.id,
+                                  models.Machine.code).all()
+        user_labels = db.query(models.User.id,
+                               models.User.full_name).all()
+        # QA-03: the date range applies to EVERY figure below, not just
+        # total/by_status, so filtered numbers reconcile with each other.
+        def in_range(q):
+            # Phase 1 KPI non-pollution: dashboard figures (incl. first-pass)
+            # count FPA-kind inspections only; PATROL/CHANGEOVER never enter.
+            q = q.filter(models.Inspection.inspection_kind == "FPA")
+            if date_from:
+                q = q.filter(models.Inspection.created_at >= date_from)
+            if date_to:
+                # Date-only date_to bound is next IST midnight, exclusive.
+                q = q.filter(models.Inspection.created_at < date_to
+                             if date_to_exclusive else
+                             models.Inspection.created_at <= date_to)
+            return q
 
-    # Perf (docs/PERFORMANCE.md Finding 4): one grouped scan over
-    # inspections rolled up in Python replaces the separate total /
-    # by_status / by_area (1+N) / by_machine / by_inspector queries.
-    # Figures are identical: by_machine still keyed by machine code,
-    # by_inspector by full_name (same-name users merge, as the old
-    # GROUP BY full_name did), zero-count areas/statuses preserved.
-    grouped = (in_range(db.query(models.Inspection.area_id,
-                                 models.Inspection.machine_id,
-                                 models.Inspection.inspector_id,
-                                 models.Inspection.status,
-                                 func.count()))
-               .group_by(models.Inspection.area_id,
-                         models.Inspection.machine_id,
-                         models.Inspection.inspector_id,
-                         models.Inspection.status).all())
-    machine_codes = dict(machine_labels)
-    inspector_names = dict(user_labels)
-    # (id, code, name, sort_order) from the fingerprint; sort_order
-    # ties keep id order (previously unspecified).
-    areas = sorted(area_labels, key=lambda a: (a[3], str(a[0])))
+        # Perf (docs/PERFORMANCE.md Finding 4): one grouped scan over
+        # inspections rolled up in Python replaces the separate total /
+        # by_status / by_area (1+N) / by_machine / by_inspector queries.
+        # Figures are identical: by_machine still keyed by machine code,
+        # by_inspector by full_name (same-name users merge, as the old
+        # GROUP BY full_name did), zero-count areas/statuses preserved.
+        grouped = (in_range(db.query(models.Inspection.area_id,
+                                     models.Inspection.machine_id,
+                                     models.Inspection.inspector_id,
+                                     models.Inspection.status,
+                                     func.count()))
+                   .group_by(models.Inspection.area_id,
+                             models.Inspection.machine_id,
+                             models.Inspection.inspector_id,
+                             models.Inspection.status).all())
+        machine_codes = dict(machine_labels)
+        inspector_names = dict(user_labels)
+        # (id, code, name, sort_order) from the fingerprint; sort_order
+        # ties keep id order (previously unspecified).
+        areas = sorted(area_labels, key=lambda a: (a[3], str(a[0])))
 
-    by_status = _zero_by_status()
-    area_rows: dict = {a[0]: _zero_by_status() for a in areas}
-    machine_map: dict[str, dict] = {}
-    insp_map: dict[str, dict] = {}
-    for area_id, machine_id, inspector_id, status, count in grouped:
-        by_status[status] = by_status.get(status, 0) + count
-        rows = area_rows.setdefault(area_id, _zero_by_status())
-        rows[status] = rows.get(status, 0) + count
-        code = machine_codes.get(machine_id)
-        if code is not None:  # old inner JOIN dropped orphan FKs (none via FK)
-            entry = machine_map.setdefault(
-                code, {"machine_code": code, "total": 0,
-                       "by_status": _zero_by_status()})
+        by_status = _zero_by_status()
+        area_rows: dict = {a[0]: _zero_by_status() for a in areas}
+        machine_map: dict[str, dict] = {}
+        insp_map: dict[str, dict] = {}
+        for area_id, machine_id, inspector_id, status, count in grouped:
+            by_status[status] = by_status.get(status, 0) + count
+            rows = area_rows.setdefault(area_id, _zero_by_status())
+            rows[status] = rows.get(status, 0) + count
+            code = machine_codes.get(machine_id)
+            if code is not None:  # old inner JOIN dropped orphan FKs (none via FK)
+                entry = machine_map.setdefault(
+                    code, {"machine_code": code, "total": 0,
+                           "by_status": _zero_by_status()})
+                entry["total"] += count
+                entry["by_status"][status] = entry["by_status"].get(status, 0) + count
+            name = inspector_names.get(inspector_id)
+            if name is not None:
+                entry = insp_map.setdefault(
+                    name, {"inspector": name, "total": 0,
+                           "by_status": _zero_by_status()})
+                entry["total"] += count
+                entry["by_status"][status] = entry["by_status"].get(status, 0) + count
+        total = sum(by_status.values())
+        decided = by_status["APPROVED"] + by_status["REJECTED"]
+        approval_rate = round(by_status["APPROVED"] / decided, 4) if decided else None
+
+        # First-pass approval rate (PRD §12): APPROVED *without review* /
+        # submitted — NOT approval_rate above (APPROVED / decided), which
+        # credits review-approved records and drops UNDER_REVIEW/CLOSED
+        # from the denominator. Numerator: currently APPROVED with no
+        # APPROVE review, plus CLOSED-from-APPROVED with no APPROVE review
+        # (auto-approved then closed is still a first pass; closed from
+        # REJECTED/UNDER_REVIEW is not). COMMENT reviews do not
+        # disqualify. Denominator: submitted_at set (drafts and
+        # never-submitted PENDING rows are not submissions), same
+        # created_at cohort as every other figure (QA-03).
+        approve_review = exists().where(
+            models.QualityReview.inspection_id == models.Inspection.id,
+            models.QualityReview.action == "APPROVE")
+        closed_from_approved = exists().where(
+            models.QualityReview.inspection_id == models.Inspection.id,
+            models.QualityReview.action == "CLOSE",
+            models.QualityReview.from_status == "APPROVED")
+        first_pass = and_(
+            models.Inspection.submitted_at.isnot(None),
+            or_(models.Inspection.status == "APPROVED",
+                and_(models.Inspection.status == "CLOSED",
+                     closed_from_approved)),
+            ~approve_review)
+        fp_row = in_range(db.query(
+            func.sum(case((models.Inspection.submitted_at.isnot(None), 1),
+                          else_=0)),
+            func.sum(case((first_pass, 1), else_=0)))).one()
+        submitted_count = int(fp_row[0] or 0)
+        first_pass_approved = int(fp_row[1] or 0)
+        first_pass_rate = (round(first_pass_approved / submitted_count, 4)
+                           if submitted_count else None)
+
+        # OK/NG: no date range -> index-only total minus non-FPA rows
+        # (_fpa_checkpoint_grouped); an explicit date range still joins.
+        if date_from or date_to:
+            verdict_query = in_range(
+                db.query(models.InspectionCheckpoint.verdict, func.count())
+                .join(models.Inspection,
+                      models.Inspection.id ==
+                      models.InspectionCheckpoint.inspection_id)
+                .filter(models.InspectionCheckpoint.verdict.in_(("PASS", "NG"))))
+            verdict_counts = dict(verdict_query
+                                  .group_by(models.InspectionCheckpoint.verdict)
+                                  .all())
+        else:
+            verdict_counts = _fpa_checkpoint_grouped(
+                db, models.InspectionCheckpoint.verdict, ("PASS", "NG"))
+        ok = verdict_counts.get("PASS", 0)
+        ng = verdict_counts.get("NG", 0)
+
+        by_area = [{"area_id": str(area_id), "code": code, "name": name,
+                    "total": sum(area_rows.get(area_id, {}).values()),
+                    "by_status": area_rows.get(area_id, _zero_by_status())}
+                   for area_id, code, name, _sort_order in areas]
+        # Tie-breaks added for determinism; totals/figures unchanged (tie
+        # order was previously unspecified).
+        # No cap: capping at the 41 seeded machines silently dropped every
+        # inspection on machines added later, so by_machine stopped summing
+        # to total (flow-3 reconciliation: 5 extra machines x 113 hidden).
+        by_machine = sorted(machine_map.values(),
+                            key=lambda x: (-x["total"], x["machine_code"]))
+        by_inspector = sorted(insp_map.values(),
+                              key=lambda x: (-x["total"], x["inspector"]))
+
+        trend = []
+        # Default window is the last 30 days; an explicit date range replaces
+        # it (QA-03) so trend reconciles with the other filtered figures.
+        # Exclusive date-only bound is next IST midnight; the trend window
+        # ends on the selected day, not the following one.
+        window_end = (date_to - timedelta(microseconds=1)
+                      if date_to and date_to_exclusive else date_to) or utcnow()
+        window_start = date_from or (window_end - timedelta(days=30))
+        # Trend buckets are IST calendar dates: the UI renders the bucket
+        # date as DD/MM/YYYY in Asia/Kolkata, so an inspection at 20:00 UTC
+        # (01:30 IST next day) belongs to the next day's bucket. Grouping
+        # by UTC date mislabelled every evening inspection and dropped the
+        # first IST-window day's early hours from the chart.
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            ist_day = func.date(func.timezone("Asia/Kolkata",
+                                              models.Inspection.created_at))
+        else:  # SQLite stores naive UTC; IST is UTC+05:30 year-round
+            ist_day = func.date(models.Inspection.created_at,
+                                "+5 hours", "+30 minutes")
+        trend_query = (db.query(ist_day, models.Inspection.status, func.count())
+                       .filter(models.Inspection.inspection_kind == "FPA"))
+        if date_from or date_to:
+            trend_query = in_range(trend_query)
+        else:
+            trend_query = trend_query.filter(
+                models.Inspection.created_at >= window_start)
+        day_rows = trend_query.group_by(ist_day, models.Inspection.status).all()
+        trend_map: dict[str, dict] = {}
+        for day, status, count in day_rows:
+            entry = trend_map.setdefault(
+                str(day), {"date": str(day), "total": 0,
+                           "by_status": _zero_by_status()})
             entry["total"] += count
-            entry["by_status"][status] = entry["by_status"].get(status, 0) + count
-        name = inspector_names.get(inspector_id)
-        if name is not None:
-            entry = insp_map.setdefault(
-                name, {"inspector": name, "total": 0,
-                       "by_status": _zero_by_status()})
-            entry["total"] += count
-            entry["by_status"][status] = entry["by_status"].get(status, 0) + count
-    total = sum(by_status.values())
-    decided = by_status["APPROVED"] + by_status["REJECTED"]
-    approval_rate = round(by_status["APPROVED"] / decided, 4) if decided else None
+            entry["by_status"][status] = count
+        # Zero-fill every day in the window (bounded) so the chart axis always
+        # runs to the window end (today by default) instead of stopping at
+        # the last day that happened to have inspections.
+        start_day = as_utc(window_start).astimezone(IST).date()
+        end_day = as_utc(window_end).astimezone(IST).date()
+        span_days = (end_day - start_day).days
+        if 0 <= span_days <= 370:
+            for offset in range(span_days + 1):
+                day = (start_day + timedelta(days=offset)).isoformat()
+                trend_map.setdefault(day, {"date": day, "total": 0,
+                                           "by_status": _zero_by_status()})
+        trend = [trend_map[k] for k in sorted(trend_map)]
 
-    # First-pass approval rate (PRD §12): APPROVED *without review* /
-    # submitted — NOT approval_rate above (APPROVED / decided), which
-    # credits review-approved records and drops UNDER_REVIEW/CLOSED
-    # from the denominator. Numerator: currently APPROVED with no
-    # APPROVE review, plus CLOSED-from-APPROVED with no APPROVE review
-    # (auto-approved then closed is still a first pass; closed from
-    # REJECTED/UNDER_REVIEW is not). COMMENT reviews do not
-    # disqualify. Denominator: submitted_at set (drafts and
-    # never-submitted PENDING rows are not submissions), same
-    # created_at cohort as every other figure (QA-03).
-    approve_review = exists().where(
-        models.QualityReview.inspection_id == models.Inspection.id,
-        models.QualityReview.action == "APPROVE")
-    closed_from_approved = exists().where(
-        models.QualityReview.inspection_id == models.Inspection.id,
-        models.QualityReview.action == "CLOSE",
-        models.QualityReview.from_status == "APPROVED")
-    first_pass = and_(
-        models.Inspection.submitted_at.isnot(None),
-        or_(models.Inspection.status == "APPROVED",
-            and_(models.Inspection.status == "CLOSED",
-                 closed_from_approved)),
-        ~approve_review)
-    fp_row = in_range(db.query(
-        func.sum(case((models.Inspection.submitted_at.isnot(None), 1),
-                      else_=0)),
-        func.sum(case((first_pass, 1), else_=0)))).one()
-    submitted_count = int(fp_row[0] or 0)
-    first_pass_approved = int(fp_row[1] or 0)
-    first_pass_rate = (round(first_pass_approved / submitted_count, 4)
-                       if submitted_count else None)
+        recent_rows = (in_range(db.query(models.Inspection))
+                       .options(load_only(models.Inspection.id,
+                                          models.Inspection.inspection_number,
+                                          models.Inspection.status,
+                                          models.Inspection.created_at),
+                                joinedload(models.Inspection.machine)
+                                .load_only(models.Machine.code),
+                                joinedload(models.Inspection.inspector)
+                                .load_only(models.User.full_name))
+                       .order_by(models.Inspection.created_at.desc(),
+                                 models.Inspection.id.desc()).limit(10).all())
+        recent = [{"id": str(r.id), "inspection_number": r.inspection_number,
+                   "status": r.status,
+                   "machine_code": r.machine.code if r.machine else None,
+                   "inspector": r.inspector.full_name if r.inspector else None,
+                   "created_at": utc_iso(r.created_at)} for r in recent_rows]
 
-    # OK/NG in one indexed pass (ix_insp_cp_verdict_cp); the inspections
-    # join is only needed to apply an explicit date range.
-    verdict_query = in_range(
-        db.query(models.InspectionCheckpoint.verdict, func.count())
-        .join(models.Inspection,
-              models.Inspection.id == models.InspectionCheckpoint.inspection_id)
-        .filter(models.InspectionCheckpoint.verdict.in_(("PASS", "NG"))))
-    verdict_counts = dict(verdict_query
-                          .group_by(models.InspectionCheckpoint.verdict).all())
-    ok = verdict_counts.get("PASS", 0)
-    ng = verdict_counts.get("NG", 0)
-
-    by_area = [{"area_id": str(area_id), "code": code, "name": name,
-                "total": sum(area_rows.get(area_id, {}).values()),
-                "by_status": area_rows.get(area_id, _zero_by_status())}
-               for area_id, code, name, _sort_order in areas]
-    # Tie-breaks added for determinism; totals/figures unchanged (tie
-    # order was previously unspecified).
-    # No cap: capping at the 41 seeded machines silently dropped every
-    # inspection on machines added later, so by_machine stopped summing
-    # to total (flow-3 reconciliation: 5 extra machines x 113 hidden).
-    by_machine = sorted(machine_map.values(),
-                        key=lambda x: (-x["total"], x["machine_code"]))
-    by_inspector = sorted(insp_map.values(),
-                          key=lambda x: (-x["total"], x["inspector"]))
-
-    trend = []
-    # Default window is the last 30 days; an explicit date range replaces
-    # it (QA-03) so trend reconciles with the other filtered figures.
-    # Exclusive date-only bound is next IST midnight; the trend window
-    # ends on the selected day, not the following one.
-    window_end = (date_to - timedelta(microseconds=1)
-                  if date_to and date_to_exclusive else date_to) or utcnow()
-    window_start = date_from or (window_end - timedelta(days=30))
-    # Trend buckets are IST calendar dates: the UI renders the bucket
-    # date as DD/MM/YYYY in Asia/Kolkata, so an inspection at 20:00 UTC
-    # (01:30 IST next day) belongs to the next day's bucket. Grouping
-    # by UTC date mislabelled every evening inspection and dropped the
-    # first IST-window day's early hours from the chart.
-    if db.bind is not None and db.bind.dialect.name == "postgresql":
-        ist_day = func.date(func.timezone("Asia/Kolkata",
-                                          models.Inspection.created_at))
-    else:  # SQLite stores naive UTC; IST is UTC+05:30 year-round
-        ist_day = func.date(models.Inspection.created_at,
-                            "+5 hours", "+30 minutes")
-    trend_query = (db.query(ist_day, models.Inspection.status, func.count())
-                   .filter(models.Inspection.inspection_kind == "FPA"))
-    if date_from or date_to:
-        trend_query = in_range(trend_query)
-    else:
-        trend_query = trend_query.filter(
-            models.Inspection.created_at >= window_start)
-    day_rows = trend_query.group_by(ist_day, models.Inspection.status).all()
-    trend_map: dict[str, dict] = {}
-    for day, status, count in day_rows:
-        entry = trend_map.setdefault(
-            str(day), {"date": str(day), "total": 0,
-                       "by_status": _zero_by_status()})
-        entry["total"] += count
-        entry["by_status"][status] = count
-    # Zero-fill every day in the window (bounded) so the chart axis always
-    # runs to the window end (today by default) instead of stopping at
-    # the last day that happened to have inspections.
-    start_day = as_utc(window_start).astimezone(IST).date()
-    end_day = as_utc(window_end).astimezone(IST).date()
-    span_days = (end_day - start_day).days
-    if 0 <= span_days <= 370:
-        for offset in range(span_days + 1):
-            day = (start_day + timedelta(days=offset)).isoformat()
-            trend_map.setdefault(day, {"date": day, "total": 0,
-                                       "by_status": _zero_by_status()})
-    trend = [trend_map[k] for k in sorted(trend_map)]
-
-    recent_rows = (in_range(db.query(models.Inspection))
-                   .options(load_only(models.Inspection.id,
-                                      models.Inspection.inspection_number,
-                                      models.Inspection.status,
-                                      models.Inspection.created_at),
-                            joinedload(models.Inspection.machine)
-                            .load_only(models.Machine.code),
-                            joinedload(models.Inspection.inspector)
-                            .load_only(models.User.full_name))
-                   .order_by(models.Inspection.created_at.desc(),
-                             models.Inspection.id.desc()).limit(10).all())
-    recent = [{"id": str(r.id), "inspection_number": r.inspection_number,
-               "status": r.status,
-               "machine_code": r.machine.code if r.machine else None,
-               "inspector": r.inspector.full_name if r.inspector else None,
-               "created_at": utc_iso(r.created_at)} for r in recent_rows]
-
-    payload = {"total": total, "by_status": by_status, "approval_rate": approval_rate,
-               "first_pass_rate": first_pass_rate,
-               "first_pass_approved": first_pass_approved,
-               "submitted_count": submitted_count,
-               "ok_vs_ng": {"OK": ok, "NG": ng}, "by_area": by_area,
-               "by_machine": by_machine, "by_inspector": by_inspector,
-               "trend": trend, "recent": recent}
-    if _DASHBOARD_CACHE_TTL > 0:
-        _dashboard_cache_put(cache_key, fingerprint, payload)
-    return payload
+        payload = {"total": total, "by_status": by_status, "approval_rate": approval_rate,
+                   "first_pass_rate": first_pass_rate,
+                   "first_pass_approved": first_pass_approved,
+                   "submitted_count": submitted_count,
+                   "ok_vs_ng": {"OK": ok, "NG": ng}, "by_area": by_area,
+                   "by_machine": by_machine, "by_inspector": by_inspector,
+                   "trend": trend, "recent": recent}
+        if _DASHBOARD_CACHE_TTL > 0:
+            _dashboard_cache_put(cache_key, fingerprint, payload)
+        return payload
 
 
 @router.get("/dashboard/ng-pareto", response_model=list[dict])
@@ -471,19 +553,26 @@ def ng_pareto(date_from: str | None = None, date_to: str | None = None,
     date_to, date_to_exclusive = _dashboard_date_bound(
         date_to, end=True, field="query.date_to")
     _validate_dashboard_range(date_from, date_to, date_to_exclusive)
-    query = (db.query(models.InspectionCheckpoint.checkpoint_id, func.count())
-             .join(models.Inspection,
-                   models.Inspection.id == models.InspectionCheckpoint.inspection_id)
-             .filter(models.InspectionCheckpoint.verdict == "NG",
-                     models.Inspection.inspection_kind == "FPA"))
     if date_from or date_to:
+        query = (db.query(models.InspectionCheckpoint.checkpoint_id,
+                          func.count())
+                 .join(models.Inspection,
+                       models.Inspection.id ==
+                       models.InspectionCheckpoint.inspection_id)
+                 .filter(models.InspectionCheckpoint.verdict == "NG",
+                         models.Inspection.inspection_kind == "FPA"))
         if date_from:
             query = query.filter(models.Inspection.created_at >= date_from)
         if date_to:
             query = query.filter(models.Inspection.created_at < date_to
                                  if date_to_exclusive else
                                  models.Inspection.created_at <= date_to)
-    grouped = query.group_by(models.InspectionCheckpoint.checkpoint_id).all()
+        grouped = query.group_by(
+            models.InspectionCheckpoint.checkpoint_id).all()
+    else:
+        grouped = _fpa_checkpoint_grouped(
+            db, models.InspectionCheckpoint.checkpoint_id,
+            ("NG",)).items()
     codes = dict(db.query(models.Checkpoint.id, models.Checkpoint.code).all())
     rows = sorted(((codes[cp_id], count) for cp_id, count in grouped
                    if cp_id in codes),
@@ -641,7 +730,9 @@ def _report_inspections(db: Session, code: str, params: dict, user: models.User)
         query = query.filter(models.Inspection.inspection_kind == "FPA")
     try:
         return _report_query(db, code, params, user, query)
-    except ValueError:
+    except (ValueError, OverflowError):
+        # OverflowError: extreme date-only bounds (0001-01-01 IST
+        # midnight is year 0 in UTC) overflowed as a 500.
         raise ApiError(422, "VALIDATION_ERROR", "Invalid report parameter",
                        {"fields": {"parameters": ["invalid value"]}})
 
@@ -887,14 +978,14 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
             # joining only for a date range let PATROL/CHANGEOVER NG
             # verdicts inflate this summary so it never reconciled with
             # the inspections listed in the same export.
-            ng_query = (db.query(models.InspectionCheckpoint.checkpoint_id,
-                                 func.count())
-                        .join(models.Inspection,
-                              models.Inspection.id ==
-                              models.InspectionCheckpoint.inspection_id)
-                        .filter(models.InspectionCheckpoint.verdict == "NG",
-                                models.Inspection.inspection_kind == "FPA"))
             if body.parameters.get("date_from") or body.parameters.get("date_to"):
+                ng_query = (db.query(models.InspectionCheckpoint.checkpoint_id,
+                                     func.count())
+                            .join(models.Inspection,
+                                  models.Inspection.id ==
+                                  models.InspectionCheckpoint.inspection_id)
+                            .filter(models.InspectionCheckpoint.verdict == "NG",
+                                    models.Inspection.inspection_kind == "FPA"))
                 for _k in ("date_from", "date_to"):
                     if body.parameters.get(_k):
                         _dt, _exclusive = _report_date_bound(
@@ -908,8 +999,12 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
                         else:
                             ng_query = ng_query.filter(
                                 models.Inspection.created_at <= _dt)
-            grouped = ng_query.group_by(
-                models.InspectionCheckpoint.checkpoint_id).all()
+                grouped = ng_query.group_by(
+                    models.InspectionCheckpoint.checkpoint_id).all()
+            else:
+                grouped = _fpa_checkpoint_grouped(
+                    db, models.InspectionCheckpoint.checkpoint_id,
+                    ("NG",)).items()
             codes = dict(db.query(models.Checkpoint.id,
                                   models.Checkpoint.code).all())
             rows = sorted((codes[cp_id], count) for cp_id, count in grouped
@@ -1072,7 +1167,7 @@ def export_download(export_id: uuid.UUID,
     e = query.first()
     if not e or e.status != "COMPLETED" or not e.object_key or _export_expired(e):
         raise ApiError(404, "NOT_FOUND", "Report export not available")
-    path = os.path.join(settings.storage_dir, e.object_key)
+    path = storage_path(e.object_key)
     if not os.path.exists(path):
         raise ApiError(404, "NOT_FOUND", "Report file missing")
     e.download_count += 1
@@ -1103,6 +1198,13 @@ def list_audit(limit: int = Query(50, ge=1, le=200), cursor: str | None = None,
                user: models.User = Depends(require_permission("audit:read")),
                db: Session = Depends(get_db)):
     date_from, date_to = as_utc(date_from), as_utc(date_to)
+    if date_from and date_to and date_to < date_from:
+        # Same rule as dashboard/reports: inverted range is a 422,
+        # never a silently empty audit trail that looks like
+        # "nothing happened".
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "date_to must not be before date_from",
+                       {"fields": {"query.date_to": ["before date_from"]}})
     # Outer-join the actor so responses carry the user name (audit UI must
     # not need a second users fetch) and search can match on it.
     query = (db.query(models.AuditLog, models.User.full_name, models.User.username)
@@ -1223,7 +1325,8 @@ def patch_setting(key: str, body: schemas.SettingPatch,
         import re as _re
         for pat in v.values():
             if pat is not None:
-                if not isinstance(pat, str) or not pat.strip():
+                if not isinstance(pat, str) or not pat.strip() \
+                        or len(pat) > 256:
                     raise ApiError(422, "VALIDATION_ERROR",
                                    "Barcode pattern must be a non-empty "
                                    "regex or null",

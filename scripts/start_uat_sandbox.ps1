@@ -28,6 +28,18 @@ if (-not $env:UAT_PASSWORD) { $env:DEMO_USER_PASSWORD = "UatSandbox@123" }
 else { $env:DEMO_USER_PASSWORD = $env:UAT_PASSWORD }
 Remove-Item Env:AUTO_CREATE_SCHEMA -ErrorAction SilentlyContinue
 
+# An existing sandbox DB can be behind the Alembic head after a pull
+# that added migrations; the app refuses to boot on a behind-head
+# schema, so upgrade the sandbox DB (never backend\fpa.db) first.
+$env:PYTHONPATH = $Backend
+Push-Location $Backend
+try {
+    & $Python -m alembic upgrade head
+    if ($LASTEXITCODE -ne 0) { throw "UAT sandbox DB upgrade failed (exit $LASTEXITCODE)" }
+} finally {
+    Pop-Location
+}
+
 $LanIp = (Get-NetIPAddress -AddressFamily IPv4 |
     Where-Object { $_.IPAddress -notlike "169.254.*" -and $_.IPAddress -ne "127.0.0.1" } |
     Select-Object -First 1).IPAddress

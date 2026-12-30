@@ -29,7 +29,20 @@ settings = get_settings()
 
 
 def storage_path(object_key: str) -> str:
-    path = os.path.join(settings.storage_dir, object_key)
+    """Resolve an object key inside the storage root, or refuse.
+
+    Object keys are server-minted (UUID/sha based), but a key that
+    ever carries user-influenced segments (e.g. a grade code) or a
+    tampered DB row must never resolve outside STORAGE_DIR — that
+    would turn an evidence download/delete into arbitrary file
+    read/delete. Backslashes are separators too (Windows hosts)."""
+    root = os.path.realpath(settings.storage_dir)
+    key = str(object_key or "").replace("\\", "/")
+    if key.startswith("/") or (len(key) > 1 and key[1] == ":"):
+        raise ValueError("object key escapes storage root")
+    path = os.path.realpath(os.path.join(root, key))
+    if path != root and not path.startswith(root + os.sep):
+        raise ValueError("object key escapes storage root")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     return path
 
@@ -377,7 +390,10 @@ def create_template(body: schemas.TemplateCreate, response: Response,
     if body.area_id and not db.query(models.ProductionArea).filter_by(id=body.area_id).first():
         raise ApiError(422, "VALIDATION_ERROR", "Unknown production area",
                        {"fields": {"area_id": ["not found"]}})
-    if body.part_id and not db.query(models.Part).filter_by(id=body.part_id).first():
+    if body.part_id and not (db.query(models.Part)
+                             .filter(models.Part.id == body.part_id,
+                                     models.Part.deleted_at.is_(None))
+                             .first()):
         raise ApiError(422, "VALIDATION_ERROR", "Unknown part",
                        {"fields": {"part_id": ["not found"]}})
     if (db.query(models.InspectionTemplate)
@@ -460,6 +476,64 @@ def get_template_version(version_id: uuid.UUID,
     return template_version_out(tv)
 
 
+# Policy vocabularies services.calculate_status actually honours. Values
+# outside these were stored verbatim and silently fell back to REVIEW at
+# submit (e.g. grade_policy {"A": "APPROVE"} never auto-approved, and
+# "IGNORE"/"BLOCK" from older docs never applied), so the QM believed a
+# policy was in force that never took effect — same silent-misconfig
+# class as the unknown-key rejection below.
+_RULE_SET_POLICIES = {
+    "ng_policy": ("REVIEW", "REJECT"),
+    "required_photo_policy": ("BLOCK", "REVIEW"),
+}
+_RULE_SET_GRADE_POLICIES = ("PASS", "REVIEW", "REJECT")
+_RULE_SET_BARCODE_POLICIES = {
+    "invalid_format": ("BLOCK", "REVIEW"),
+    "duplicate": ("WARN", "REVIEW", "REJECT"),
+}
+
+
+def _validate_rule_set_values(rule_set: dict) -> None:
+    errors: dict[str, list[str]] = {}
+
+    def _check(field: str, value, allowed: tuple) -> None:
+        if value not in allowed:
+            errors.setdefault(field, []).append(
+                f"must be one of {', '.join(allowed)}")
+
+    for field, allowed in _RULE_SET_POLICIES.items():
+        if field in rule_set:
+            _check(field, rule_set[field], allowed)
+    grade_policy = rule_set.get("grade_policy")
+    if grade_policy is not None:
+        if not isinstance(grade_policy, dict):
+            errors.setdefault("grade_policy", []).append("must be an object")
+        else:
+            for grade, value in grade_policy.items():
+                _check(f"grade_policy.{grade}", value,
+                       _RULE_SET_GRADE_POLICIES)
+    barcode_policy = rule_set.get("barcode_policy")
+    if barcode_policy is not None:
+        if not isinstance(barcode_policy, dict):
+            errors.setdefault("barcode_policy", []).append(
+                "must be an object")
+        else:
+            for key, value in barcode_policy.items():
+                allowed = _RULE_SET_BARCODE_POLICIES.get(key)
+                if allowed is None:
+                    errors.setdefault("barcode_policy", []).append(
+                        f"unknown key: {key}")
+                else:
+                    _check(f"barcode_policy.{key}", value, allowed)
+    for field in ("auto_close_approved", "rules_configured"):
+        if field in rule_set and not isinstance(rule_set[field], bool):
+            errors.setdefault(field, []).append("must be a boolean")
+    if errors:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Invalid rule_set policy values",
+                       {"fields": errors})
+
+
 @router.patch("/template-versions/{version_id}", response_model=schemas.TemplateVersionOut)
 def patch_template_version(version_id: uuid.UUID, body: schemas.TemplateVersionPatch,
                            user: models.User = Depends(require_permission("templates:manage")),
@@ -484,6 +558,7 @@ def patch_template_version(version_id: uuid.UUID, body: schemas.TemplateVersionP
                            f"Unknown rule_set keys: {', '.join(unknown)}",
                            {"fields": {"rule_set": [
                                f"unknown keys: {', '.join(unknown)}"]}})
+        _validate_rule_set_values(body.rule_set)
         tv.rule_set = body.rule_set
         tv.rule_set_version += 1
     if body.change_note is not None:
@@ -792,11 +867,15 @@ def download_reference_photo(grade_id: uuid.UUID, photo_id: uuid.UUID,
                     is_active=True).first())
     if not p:
         raise ApiError(404, "NOT_FOUND", "Reference photo not found")
-    path = os.path.join(settings.storage_dir, p.object_key)
+    path = storage_path(p.object_key)
     if not os.path.exists(path):
         raise ApiError(404, "NOT_FOUND", "Reference photo file missing")
     with open(path, "rb") as fh:
         content = fh.read()
+    if p.sha256 and hashlib.sha256(content).hexdigest() != p.sha256:
+        raise ApiError(500, "PHOTO_INTEGRITY_ERROR",
+                       "Reference photo does not match its recorded "
+                       "sha256; contact Quality")
     return Response(content=content, media_type=p.content_type,
                     headers={"Content-Disposition":
                              f'inline; filename="{p.id}"',
@@ -808,7 +887,11 @@ def download_reference_photo(grade_id: uuid.UUID, photo_id: uuid.UUID,
 def delete_reference_photo(grade_id: uuid.UUID, photo_id: uuid.UUID,
                            user: models.User = Depends(require_permission("grades:manage")),
                            db: Session = Depends(get_db)):
-    p = db.query(models.ReferencePhoto).filter_by(id=photo_id, surface_grade_id=grade_id).first()
+    # Active-only, like the GET: deleting an already-deactivated
+    # photo is a 404, not a silent second 200 + duplicate audit row.
+    p = (db.query(models.ReferencePhoto)
+         .filter_by(id=photo_id, surface_grade_id=grade_id,
+                    is_active=True).first())
     if not p:
         raise ApiError(404, "NOT_FOUND", "Reference photo not found")
     p.is_active = False
@@ -824,7 +907,7 @@ def delete_reference_photo(grade_id: uuid.UUID, photo_id: uuid.UUID,
                   .filter_by(object_key=object_key, is_active=True).first())
     if not still_used:
         try:
-            os.remove(os.path.join(settings.storage_dir, object_key))
+            os.remove(storage_path(object_key))
         except FileNotFoundError:
             pass
     return {"message": "Reference photo deactivated"}

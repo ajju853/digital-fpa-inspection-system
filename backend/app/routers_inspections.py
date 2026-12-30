@@ -719,24 +719,45 @@ def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=
     if search and search.strip():
         # Server-side register search across the human identifiers shown in
         # the table. Escaped so %/_ in user input match literally.
+        # Slice F scale probe: resolve the small label tables (machines/
+        # areas/parts/users) to id sets first, then filter inspections
+        # by FK IN (...) OR number/batch. Equivalent to the previous
+        # 5-table JOIN + OR ILIKE + DISTINCT (all FKs are non-null),
+        # without joining every inspection row to five tables and
+        # de-duplicating before the LIMIT can apply.
         needle = "%" + search.strip().replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
-        query = (query
-                 .join(models.Machine, models.Inspection.machine_id == models.Machine.id)
-                 .join(models.ProductionArea, models.Inspection.area_id == models.ProductionArea.id)
-                 .join(models.PartRevision, models.Inspection.part_revision_id == models.PartRevision.id)
-                 .join(models.Part, models.PartRevision.part_id == models.Part.id)
-                 .join(models.User, models.Inspection.inspector_id == models.User.id)
-                 .filter(or_(
-                     models.Inspection.inspection_number.ilike(needle, escape="\\"),
-                     models.Inspection.batch_lot.ilike(needle, escape="\\"),
-                     models.Machine.code.ilike(needle, escape="\\"),
-                     models.Machine.name.ilike(needle, escape="\\"),
-                     models.ProductionArea.name.ilike(needle, escape="\\"),
-                     models.Part.part_number.ilike(needle, escape="\\"),
-                     models.Part.name.ilike(needle, escape="\\"),
-                     models.User.full_name.ilike(needle, escape="\\"),
-                     models.User.username.ilike(needle, escape="\\"),
-                 )).distinct())
+        machine_ids = [r[0] for r in db.query(models.Machine.id).filter(or_(
+            models.Machine.code.ilike(needle, escape="\\"),
+            models.Machine.name.ilike(needle, escape="\\"))).all()]
+        area_ids = [r[0] for r in db.query(models.ProductionArea.id).filter(
+            models.ProductionArea.name.ilike(needle, escape="\\")).all()]
+        revision_ids = [r[0] for r in db.query(models.PartRevision.id)
+                        .join(models.Part,
+                              models.PartRevision.part_id == models.Part.id)
+                        .filter(or_(
+                            models.Part.part_number.ilike(needle,
+                                                          escape="\\"),
+                            models.Part.name.ilike(needle,
+                                                   escape="\\"))).all()]
+        inspector_ids = [r[0] for r in db.query(models.User.id).filter(or_(
+            models.User.full_name.ilike(needle, escape="\\"),
+            models.User.username.ilike(needle, escape="\\"))).all()]
+        conditions = [
+            models.Inspection.inspection_number.ilike(needle, escape="\\"),
+            models.Inspection.batch_lot.ilike(needle, escape="\\"),
+        ]
+        if machine_ids:
+            conditions.append(
+                models.Inspection.machine_id.in_(machine_ids))
+        if area_ids:
+            conditions.append(models.Inspection.area_id.in_(area_ids))
+        if revision_ids:
+            conditions.append(
+                models.Inspection.part_revision_id.in_(revision_ids))
+        if inspector_ids:
+            conditions.append(
+                models.Inspection.inspector_id.in_(inspector_ids))
+        query = query.filter(or_(*conditions))
     if barcode:
         # JOIN + DISTINCT: the barcode index drives the lookup (an EXISTS
         # made SQLite scan inspections in created order probing per row),
@@ -751,10 +772,29 @@ def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=
         # paging for register-style clients; cursor mode is unchanged
         # when page is omitted. page_size defaults to limit.
         size = page_size or limit
-        total = query.count()
-        rows = (query.order_by(models.Inspection.created_at.desc(),
-                               models.Inspection.id.desc())
-                .offset((page - 1) * size).limit(size).all())
+        # Ids-first offset paging (slice F scale probe): page 400 of
+        # 10k inspections materialised the joinedload row shape for
+        # every skipped row. Select only ids for the offset walk
+        # (covering ix_insp_created_id for the unfiltered register),
+        # count over the same id subquery (DISTINCT/barcode semantics
+        # preserved), then load just this page's rows with eager
+        # loads and restore the id order in Python.
+        id_query = (query.enable_eagerloads(False)
+                    .with_entities(models.Inspection.id)
+                    .order_by(models.Inspection.created_at.desc(),
+                              models.Inspection.id.desc()))
+        total = (db.query(func.count())
+                 .select_from(id_query.subquery()).scalar() or 0)
+        page_ids = [r[0] for r in id_query
+                    .offset((page - 1) * size).limit(size).all()]
+        if page_ids:
+            loaded = (db.query(models.Inspection)
+                      .options(*_list_load_options())
+                      .filter(models.Inspection.id.in_(page_ids)).all())
+            by_id = {r.id: r for r in loaded}
+            rows = [by_id[i] for i in page_ids if i in by_id]
+        else:
+            rows = []
         prefetch_inspection_counts(db, [r.id for r in rows])
         return {"data": [inspection_out(db, r, detail=False) for r in rows],
                 "next_cursor": None, "has_more": page * size < total,
@@ -1683,11 +1723,18 @@ def photo_content(photo_id: uuid.UUID,
                            "Authentication or a valid signed download "
                            "URL is required")
         _get_visible(db, user, photo.inspection_id)
-    path = os.path.join(settings.storage_dir, photo.object_key)
+    path = storage_path(photo.object_key)
     if not os.path.exists(path):
         raise ApiError(404, "NOT_FOUND", "Photo file missing")
     with open(path, "rb") as fh:
         content = fh.read()
+    # Evidence integrity (twin of IQC/NCR/gauge downloads): bytes on
+    # disk that no longer match the recorded sha256 are tampered or
+    # corrupted evidence — never serve them as the original.
+    if photo.sha256 and hashlib.sha256(content).hexdigest() != photo.sha256:
+        raise ApiError(500, "PHOTO_INTEGRITY_ERROR",
+                       "Photo does not match its recorded sha256; "
+                       "contact Quality")
     return Response(content=content, media_type=photo.content_type,
                     headers={"Content-Disposition": f'inline; filename="{photo.id}"',
                              "X-Content-Type-Options": "nosniff"})
@@ -1718,7 +1765,7 @@ def delete_photo(photo_id: uuid.UUID,
     # Remove the bytes too: a deleted evidence photo must not linger
     # in storage (retention/privacy) after its record is gone.
     try:
-        os.remove(os.path.join(settings.storage_dir, object_key))
+        os.remove(storage_path(object_key))
     except FileNotFoundError:
         pass
     return {"message": "Photo deleted"}

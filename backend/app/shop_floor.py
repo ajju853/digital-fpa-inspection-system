@@ -272,10 +272,8 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
     # Phase 4: PII-free patrol missed count (count only — never slot
     # assignees, skip reasons or inspection ids on the TV feed).
     try:
-        from .patrol_service import (patrol_missed_by_machine,
-                                     patrol_missed_count)
-        patrol_missed_total = patrol_missed_count(db)
-        patrol_missed_by = patrol_missed_by_machine(db)
+        from .patrol_service import patrol_missed_snapshot
+        patrol_missed_total, patrol_missed_by = patrol_missed_snapshot(db)
     except Exception:
         patrol_missed_total = 0
         patrol_missed_by = {}

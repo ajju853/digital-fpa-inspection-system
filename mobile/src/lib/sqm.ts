@@ -3,6 +3,7 @@
  * fully quarantined. Inspector never receives; receiver != IQC
  * inspector (SQM-2). Backend RBAC authoritative. */
 import { api } from './api';
+import { fetchAllPages } from './pagination';
 
 export type SupplierStatus = 'PROBATION' | 'APPROVED' | 'CONDITIONAL'
   | 'BLOCKED' | 'INACTIVE';
@@ -59,16 +60,17 @@ export function grnFormValid(form: {
     && Number(form.qty_received) > 0;
 }
 
-export const fetchSuppliers = async (): Promise<SupplierOption[]> => {
-  const res = await api<{ data: SupplierOption[] }>(
-    '/sqm/suppliers?page_size=200');
-  return res.data ?? [];
-};
+/** Page-walked: a single page_size=200 fetch silently hid every
+ * supplier/part past row 200 from the GRN pickers. */
+export const fetchSuppliers = (): Promise<SupplierOption[]> =>
+  fetchAllPages<SupplierOption>((page, pageSize) =>
+    api<{ data: SupplierOption[]; total?: number }>(
+      `/sqm/suppliers?page=${page}&page_size=${pageSize}`));
 
-export const fetchParts = async (): Promise<PartOption[]> => {
-  const res = await api<{ data: PartOption[] }>('/parts?page_size=200');
-  return res.data ?? [];
-};
+export const fetchParts = (): Promise<PartOption[]> =>
+  fetchAllPages<PartOption>((page, pageSize) =>
+    api<{ data: PartOption[]; total?: number }>(
+      `/parts?page=${page}&page_size=${pageSize}`));
 
 export const createGrn = (body: {
   client_event_id: string; supplier_id: string;
@@ -81,8 +83,11 @@ export const createGrn = (body: {
 }) => api<GrnResult>('/sqm/grn', { method: 'POST', body });
 
 /* ---------------- SQM Phase 2: IQC ---------------- */
-import { ApiError, clearApiCache, getBase } from './api';
-import { KEYS, getJSON, setJSON, tokens } from './storage';
+import { ApiError, apiMultipart } from './api';
+import { KEYS, getJSON, setJSON } from './storage';
+import {
+  deleteVaultPhoto, persistCapturedPhoto, resolvePhotoForUse,
+} from './photoVault';
 
 export type InspectionMode = 'NORMAL' | 'TIGHTENED' | 'SKIP_LOT';
 export type IqcVerdict = 'DRAFT' | 'ACCEPTED' | 'ON_HOLD' | 'REJECTED';
@@ -186,11 +191,11 @@ export function previewVerdict(input: {
   return hold ? 'ON_HOLD' : 'ACCEPTED';
 }
 
-export const fetchPendingBatches = async (): Promise<MaterialBatch[]> => {
-  const res = await api<{ data: MaterialBatch[] }>(
-    '/sqm/batches?bucket=pending&page_size=200');
-  return res.data ?? [];
-};
+/** Page-walked: pending lots past row 200 were silently unpickable. */
+export const fetchPendingBatches = (): Promise<MaterialBatch[]> =>
+  fetchAllPages<MaterialBatch>((page, pageSize) =>
+    api<{ data: MaterialBatch[]; total?: number }>(
+      `/sqm/batches?bucket=pending&page=${page}&page_size=${pageSize}`));
 
 export const fetchBatchByLotCode = async (
   lotCode: string,
@@ -219,32 +224,24 @@ export const submitIqc = (id: string) =>
 export async function uploadIqcPhoto(
   id: string, kind: IqcPhotoKind, photoUri: string,
 ): Promise<void> {
-  const base = await getBase();
-  const token = await tokens.getAccess();
-  const form = new FormData();
-  form.append('kind', kind);
-  form.append('file', {
-    uri: photoUri, name: `${kind.toLowerCase()}.jpg`,
-    type: 'image/jpeg',
-  } as any);
-  let res: Response;
+  // Vault URIs (queued offline, see queueIqcOffline) decrypt to a
+  // short-lived temp; legacy cache URIs upload as-is and a purged
+  // file throws PhotoMissingError instead of a fake NETWORK error
+  // that auto-sync would retry every 30s forever.
+  const resolved = await resolvePhotoForUse(photoUri);
   try {
-    res = await fetch(`${base}/sqm/iqc/${id}/photos`, {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: form,
-    });
-  } catch {
-    throw new ApiError(0, 'NETWORK',
-      'Cannot reach server. Check connection / server URL.');
+    await apiMultipart(`/sqm/iqc/${id}/photos`, () => {
+      const form = new FormData();
+      form.append('kind', kind);
+      form.append('file', {
+        uri: resolved.uri, name: `${kind.toLowerCase()}.jpg`,
+        type: 'image/jpeg',
+      } as any);
+      return form;
+    }, { errorMessage: 'Photo upload failed.' });
+  } finally {
+    await resolved.cleanup();
   }
-  if (!res.ok) {
-    const data: any = await res.json().catch(() => null);
-    const err = data?.error ?? {};
-    throw new ApiError(res.status, err.code || 'ERROR',
-      err.message || 'Photo upload failed.', err.details);
-  }
-  clearApiCache();
 }
 
 /* Offline-safe IQC queue: a submission made with no connection is
@@ -277,13 +274,37 @@ export const loadIqcQueue = () =>
   getJSON<QueuedIqc[]>(KEYS.iqcQueue, []);
 
 export async function queueIqcOffline(item: QueuedIqc): Promise<number> {
+  // Seal photos into the encrypted vault BEFORE queueing (mirrors
+  // NCR completeActionOfflineSafe): the queue record is encrypted
+  // but a raw picker/manipulator cache URI is plaintext on disk and
+  // purgeable by the OS — a purged photo wedged the flush in a
+  // 30s NETWORK retry loop and the IQC never submitted. Already-
+  // vault / web blob URIs pass through unchanged. If sealing fails
+  // the error propagates and nothing is queued half-secured; any
+  // photos sealed before the failure are removed again.
+  const sealed: { kind: IqcPhotoKind; uri: string }[] = [];
+  try {
+    for (let i = 0; i < item.photos.length; i += 1) {
+      const photo = item.photos[i];
+      sealed.push({
+        kind: photo.kind,
+        uri: await persistCapturedPhoto(
+          photo.uri, `${item.client_event_id}-${photo.kind}-${i}`),
+      });
+    }
+  } catch (e) {
+    for (const photo of sealed) {
+      await deleteVaultPhoto(photo.uri).catch(() => {});
+    }
+    throw e;
+  }
   // Stamp the owner for quarantine-scoped auto-sync; fall back to
   // the cached signed-in user when the caller did not pass one.
   const owner = item.owner_id
     ?? (await getJSON<{ id?: string } | null>(
       KEYS.userCache, null).catch(() => null))?.id ?? null;
   const queue = enqueueIqc(await loadIqcQueue(),
-    { ...item, owner_id: owner });
+    { ...item, photos: sealed, owner_id: owner });
   await setJSON(KEYS.iqcQueue, queue);
   return queue.length;
 }
@@ -355,12 +376,25 @@ export function flushIqcQueue(
           }
         }
         done.push(await submitIqc(iqc.id));
+        // Evidence is server-side now; the vault copies must not
+        // outlive the queue item.
+        for (const photo of item.photos) {
+          await deleteVaultPhoto(photo.uri).catch(() => {});
+        }
       } catch (e: any) {
+        // A missing photo file can never sync — retrying it as a
+        // network error loops auto-sync forever. Drop with the
+        // retake reason, like a server refusal.
         if (e instanceof ApiError && e.status === 0) keep.push(item);
-        else dropped.push({
-          lot: item.internal_lot_code,
-          reason: e?.message ?? 'Server refused queued IQC',
-        });
+        else {
+          dropped.push({
+            lot: item.internal_lot_code,
+            reason: e?.message ?? 'Server refused queued IQC',
+          });
+          for (const photo of item.photos) {
+            await deleteVaultPhoto(photo.uri).catch(() => {});
+          }
+        }
       }
     }
     // Merge with anything queued while this flush was in flight
@@ -424,7 +458,8 @@ export const fetchScorecards = async (): Promise<Scorecard[]> => {
   return res.data ?? [];
 };
 
-export const fetchScars = async (): Promise<Scar[]> => {
-  const res = await api<{ data: Scar[] }>('/sqm/scars?page_size=100');
-  return res.data ?? [];
-};
+/** Page-walked: SCARs past row 100 were silently hidden. */
+export const fetchScars = (): Promise<Scar[]> =>
+  fetchAllPages<Scar>((page, pageSize) =>
+    api<{ data: Scar[]; total?: number }>(
+      `/sqm/scars?page=${page}&page_size=${pageSize}`));

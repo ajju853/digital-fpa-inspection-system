@@ -20,7 +20,10 @@ from app import sqm_models  # noqa: F401  (SQM supplier/GRN/lot tables)
 
 config = context.config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # disable_existing_loggers=False: run_alembic_upgrade also runs
+    # in-process (demo/UAT seed, tests); the fileConfig default would
+    # silently disable every app.* logger for the rest of the process.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 # URL precedence: an explicitly passed programmatic URL
 # (app.schema_guard.run_alembic_upgrade / demo seed, flagged via
 # config.attributes) wins over everything; otherwise DATABASE_URL
@@ -40,7 +43,7 @@ target_metadata = Base.metadata
 # propose remove+re-add of these three indexes. They are managed by
 # that migration + models.py; exclude them from comparison only.
 _DESC_INDEXES = {"ix_insp_created_id", "ix_insp_machine_created",
-                 "ix_insp_status_created"}
+                 "ix_insp_status_created", "ix_insp_register_search"}
 
 
 def include_object(object, name, type_, reflected, compare_to):

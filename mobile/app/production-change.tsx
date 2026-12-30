@@ -15,6 +15,7 @@ import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 're
 import { showAlert } from '../src/lib/alert';
 import { Stack, useFocusEffect } from 'expo-router';
 import { api } from '../src/lib/api';
+import { fetchAllPages } from '../src/lib/pagination';
 import { useApp } from '../src/lib/store';
 import { canRecordProductionChange, canReviewFpaRequirement } from '../src/lib/roles';
 import { Machine, Part } from '../src/lib/types';
@@ -164,13 +165,18 @@ export default function ProductionChange() {
     if (refresh) setRefreshing(true); else setLoading(true);
     setError('');
     try {
-      const [machinePage, partPage, reqs] = await Promise.all([
-        api<any>('/machines?page_size=200&is_active=true'),
-        api<any>('/parts?page_size=200'),
+      // Page-walked pickers: row 201+ must not vanish silently.
+      const [machineRows, partRows, reqs] = await Promise.all([
+        fetchAllPages<Machine>((page, pageSize) =>
+          api<{ data: Machine[]; total?: number }>(
+            `/machines?page=${page}&page_size=${pageSize}&is_active=true`)),
+        fetchAllPages<Part>((page, pageSize) =>
+          api<{ data: Part[]; total?: number }>(
+            `/parts?page=${page}&page_size=${pageSize}`)),
         fetchFpaRequirements(),
       ]);
-      setMachines((machinePage.data ?? []).filter((m: Machine) => m.is_active !== false));
-      setParts((partPage.data ?? partPage ?? []).filter((p: Part) => p.is_active !== false));
+      setMachines(machineRows.filter((m: Machine) => m.is_active !== false));
+      setParts(partRows.filter((p: Part) => p.is_active !== false));
       setRequirements(reqs);
     } catch (e: any) { setError(safeErrorMessage(e)); }
     finally { setLoading(false); setRefreshing(false); }

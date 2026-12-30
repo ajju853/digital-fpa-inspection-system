@@ -2,8 +2,8 @@
  * Anti-mix barcode guard (from-part / duplicate / unregistered /
  * revision-mismatch all rejected + audited server-side), 5 checks,
  * EMPTY_LINE + NEW_LABEL photos, four-eyes QE/QM clear. */
-import { ApiError, api, clearApiCache, getBase } from './api';
-import { tokens } from './storage';
+import { api, apiMultipart } from './api';
+import { fetchAllPages } from './pagination';
 import { resolvePhotoForUse } from './photoVault';
 
 export type ChangeoverStatus = 'DRAFT' | 'LINE_CLEARED'
@@ -68,10 +68,24 @@ export function blockerLabel(blocker: string): string {
   return blocker;
 }
 
-export const fetchChangeovers = () =>
-  api<{ data: ChangeoverRecord[]; total: number;
-        summary: { open: number; blocked: number } }>(
-    '/changeovers?page_size=50');
+/** Page-walked (summary from page 1): open changeovers past row
+ * 50 were silently hidden from the register. */
+export const fetchChangeovers = async (): Promise<{
+  data: ChangeoverRecord[]; total: number;
+  summary: { open: number; blocked: number };
+}> => {
+  let summary = { open: 0, blocked: 0 };
+  const data = await fetchAllPages<ChangeoverRecord>(
+    async (page, pageSize) => {
+      const res = await api<{
+        data: ChangeoverRecord[]; total: number;
+        summary: { open: number; blocked: number };
+      }>(`/changeovers?page=${page}&page_size=${pageSize}`);
+      if (page === 1 && res.summary) summary = res.summary;
+      return res;
+    });
+  return { data, total: data.length, summary };
+};
 
 export const fetchChangeover = (id: string) =>
   api<ChangeoverRecord>(`/changeovers/${id}`);
@@ -108,36 +122,19 @@ export const blockChangeover = (id: string, reason: string) =>
 export async function uploadChangeoverPhoto(
   id: string, kind: PhotoKind, photoUri: string,
 ): Promise<ChangeoverRecord> {
-  const base = await getBase();
-  const token = await tokens.getAccess();
   const resolved = await resolvePhotoForUse(photoUri);
   try {
-    const form = new FormData();
-    form.append('photo_kind', kind);
-    form.append('file', {
-      uri: resolved.uri, name: `${kind.toLowerCase()}.jpg`,
-      type: 'image/jpeg',
-    } as any);
-    let res: Response;
-    try {
-      res = await fetch(`${base}/changeovers/${id}/photos`, {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: form,
-      });
-    } catch {
-      throw new ApiError(0, 'NETWORK',
-        'Cannot reach server. Check connection / server URL.');
-    }
-    const data: any = await res.json().catch(() => null);
-    if (!res.ok) {
-      const err = data?.error ?? {};
-      throw new ApiError(res.status, err.code || 'ERROR',
-        err.message || 'Photo upload failed.', err.details);
-    }
-    return data as ChangeoverRecord;
+    return await apiMultipart<ChangeoverRecord>(
+      `/changeovers/${id}/photos`, () => {
+        const form = new FormData();
+        form.append('photo_kind', kind);
+        form.append('file', {
+          uri: resolved.uri, name: `${kind.toLowerCase()}.jpg`,
+          type: 'image/jpeg',
+        } as any);
+        return form;
+      }, { errorMessage: 'Photo upload failed.' });
   } finally {
-    clearApiCache();
     await resolved.cleanup();
   }
 }

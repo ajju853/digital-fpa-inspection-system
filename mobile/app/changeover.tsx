@@ -12,6 +12,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { showAlert } from '../src/lib/alert';
 import { compressEvidencePhoto } from '../src/lib/photoCompress';
 import { api } from '../src/lib/api';
+import { fetchAllPages } from '../src/lib/pagination';
 import { useApp } from '../src/lib/store';
 import {
   canClearChangeover, canCreateChangeover,
@@ -214,13 +215,17 @@ export default function Changeover() {
   const openCreate = async () => {
     setCreating(true);
     try {
+      // Page-walked pickers: row 201+ must not vanish silently.
       const [m, p] = await Promise.all([
-        api<{ data: MachineRow[] }>(
-          '/machines?page_size=200&is_active=true'),
-        api<{ data: PartRow[] }>('/parts?page_size=200'),
+        fetchAllPages<MachineRow>((page, pageSize) =>
+          api<{ data: MachineRow[]; total?: number }>(
+            `/machines?page=${page}&page_size=${pageSize}&is_active=true`)),
+        fetchAllPages<PartRow>((page, pageSize) =>
+          api<{ data: PartRow[]; total?: number }>(
+            `/parts?page=${page}&page_size=${pageSize}`)),
       ]);
-      setMachines(m.data ?? []);
-      setParts(p.data ?? []);
+      setMachines(m);
+      setParts(p);
     } catch (e: any) {
       showAlert(t('changeover.couldNotLoadMasters'), safeErrorMessage(e));
     }

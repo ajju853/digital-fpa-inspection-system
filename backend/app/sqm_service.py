@@ -371,15 +371,15 @@ def list_suppliers(db, *, status=None, tier=None, search=None,
                 sm.SupplierMaterial.material_category == cat)
     include_pii = can_see_supplier_pii(user)
     if search:
-        like = f"%{search.strip()}%"
+        like = f"%{_escape_like(search.strip())}%"
         # No PII search oracle for Store/Inspector: searching by a
         # contact email / GST must not confirm the value exists.
-        fields = [sm.Supplier.legal_name.ilike(like),
-                  sm.Supplier.supplier_code.ilike(like)]
+        fields = [sm.Supplier.legal_name.ilike(like, escape="\\"),
+                  sm.Supplier.supplier_code.ilike(like, escape="\\")]
         if include_pii:
-            fields += [sm.Supplier.contact_person.ilike(like),
-                       sm.Supplier.email.ilike(like),
-                       sm.Supplier.gst_or_tax_id.ilike(like)]
+            fields += [sm.Supplier.contact_person.ilike(like, escape="\\"),
+                       sm.Supplier.email.ilike(like, escape="\\"),
+                       sm.Supplier.gst_or_tax_id.ilike(like, escape="\\")]
         query = query.filter(or_(*fields))
     total = query.distinct().count()
     rows = (query.distinct()
@@ -1035,6 +1035,21 @@ def create_grn(db, user, payload):
                             f"lines[{index}].mfg_date")
         expiry = _date_or_none(line.get("expiry_date"),
                                f"lines[{index}].expiry_date")
+        if mfg and mfg > datetime.now(IST).date():
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "mfg_date cannot be in the future",
+                {"fields": {f"lines[{index}].mfg_date":
+                            ["in the future"]}})
+        unit = (_clean(line.get("unit"), "unit", max_length=16)
+                or "NOS").upper()
+        if unit in ("NOS", "PCS", "BIN") and \
+                qty != qty.to_integral_value():
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                f"qty_received must be a whole number for {unit}",
+                {"fields": {f"lines[{index}].qty_received":
+                            [f"must be a whole number for {unit}"]}})
         if mfg and expiry and expiry < mfg:
             raise ApiError(
                 422, "VALIDATION_ERROR",
@@ -1059,8 +1074,7 @@ def create_grn(db, user, payload):
             "material_category": category,
             "supplier_batch_no": supplier_batch_no,
             "qty": qty,
-            "unit": _clean(line.get("unit"), "unit", max_length=16)
-                    or "NOS",
+            "unit": unit,
             "mfg_date": mfg, "expiry_date": expiry,
             "storage_bin": _clean(line.get("storage_bin"),
                                   "storage_bin", max_length=64),
@@ -1210,11 +1224,11 @@ def list_grns(db, *, supplier_id=None, status=None, search=None,
         query = query.filter(sm.GrnReceipt.status == _enum(
             status, sm.GRN_STATUSES, "status"))
     if search:
-        like = f"%{search.strip()}%"
+        like = f"%{_escape_like(search.strip())}%"
         query = query.filter(or_(
-            sm.GrnReceipt.grn_number.ilike(like),
-            sm.GrnReceipt.invoice_no.ilike(like),
-            sm.GrnReceipt.po_no.ilike(like)))
+            sm.GrnReceipt.grn_number.ilike(like, escape="\\"),
+            sm.GrnReceipt.invoice_no.ilike(like, escape="\\"),
+            sm.GrnReceipt.po_no.ilike(like, escape="\\")))
     total = query.count()
     rows = (query.order_by(sm.GrnReceipt.received_at.desc(),
                            sm.GrnReceipt.created_at.desc())
@@ -1269,10 +1283,10 @@ def list_batches(db, *, supplier_id=None, part_id=None,
         query = query.filter(sm.MaterialBatch.iqc_status == _enum(
             iqc_status, sm.IQC_STATUSES, "iqc_status"))
     if search:
-        like = f"%{search.strip()}%"
+        like = f"%{_escape_like(search.strip())}%"
         query = query.filter(or_(
-            sm.MaterialBatch.internal_lot_code.ilike(like),
-            sm.MaterialBatch.supplier_batch_no.ilike(like)))
+            sm.MaterialBatch.internal_lot_code.ilike(like, escape="\\"),
+            sm.MaterialBatch.supplier_batch_no.ilike(like, escape="\\")))
     total = query.count()
     rows = (query.order_by(sm.MaterialBatch.created_at.desc())
             .offset((page - 1) * page_size).limit(page_size).all())
@@ -1863,12 +1877,27 @@ def _supplier_accept_block(batch, supplier):
     decided that receipt explicitly."""
     if supplier is None:
         return None
+    if getattr(supplier, "deleted_at", None) is not None:
+        return "DELETED"
     if supplier.approval_status in ("APPROVED", "CONDITIONAL"):
         return None
     grn = getattr(batch, "grn", None) if batch is not None else None
     if grn is not None and grn.waiver_by and grn.waiver_reason:
         return None
     return supplier.approval_status
+
+
+def _asl_release_block(batch):
+    """ASL mapping suspended/expired after IQC acceptance blocks
+    release to production (mirrors the supplier-status block): a
+    suspended mapping is an active quality decision against this
+    supplier+part, so accepted stock must not flow until QM/QE
+    restores the mapping. A waiver lot with no mapping has nothing
+    to suspend and is unaffected."""
+    material = getattr(batch, "supplier_material", None)
+    if material is None:
+        return None
+    return _asl_problem(material)
 
 
 def compute_iqc_verdict(iqc):
@@ -2204,13 +2233,13 @@ def list_iqc(db, *, verdict=None, batch_id=None, supplier_id=None,
         query = query.filter(
             sm.IqcInspection.inspector_id == inspector_id)
     if search:
-        like = f"%{search.strip()}%"
+        like = f"%{_escape_like(search.strip())}%"
         query = query.join(
             sm.MaterialBatch,
             sm.MaterialBatch.id == sm.IqcInspection.batch_id).filter(
-                or_(sm.IqcInspection.iqc_number.ilike(like),
-                    sm.MaterialBatch.internal_lot_code.ilike(like),
-                    sm.MaterialBatch.supplier_batch_no.ilike(like)))
+                or_(sm.IqcInspection.iqc_number.ilike(like, escape="\\"),
+                    sm.MaterialBatch.internal_lot_code.ilike(like, escape="\\"),
+                    sm.MaterialBatch.supplier_batch_no.ilike(like, escape="\\")))
     total = query.count()
     rows = (query.order_by(sm.IqcInspection.created_at.desc())
             .offset((page - 1) * page_size).limit(page_size).all())
@@ -2218,18 +2247,42 @@ def list_iqc(db, *, verdict=None, batch_id=None, supplier_id=None,
             "total": total, "page": page, "page_size": page_size}
 
 
-def _open_quarantine_for_batch(db, batch_id):
+def _open_quarantine_for_batch(db, batch):
     """Open containment hold linked to this lot, if any. A lot
     re-accepted on re-IQC still has its ON_HOLD quarantine open;
     release/production use stays blocked until that hold gets a
-    four-eyes disposition."""
+    four-eyes disposition.
+
+    Manual holds carry no material_batch_id (the containment API
+    has no such field): they name the lot by batch_lot /
+    material_lot / supplier_lot codes. A manual hold for this
+    part naming this lot's internal or supplier batch code is
+    therefore the same hold for gate purposes — otherwise QE
+    could quarantine a suspect lot by code and Store could still
+    release it through SQM. Code collisions fail closed."""
     from . import containment_models as cm
-    return (db.query(cm.QuarantineRecord)
-            .filter(cm.QuarantineRecord.material_batch_id == batch_id,
-                    cm.QuarantineRecord.status.in_(
-                        cm.OPEN_QUARANTINE_STATUSES))
-            .order_by(cm.QuarantineRecord.created_at.desc())
-            .first())
+    batch_id = getattr(batch, "id", batch)
+    query = db.query(cm.QuarantineRecord).filter(
+        cm.QuarantineRecord.status.in_(
+            cm.OPEN_QUARANTINE_STATUSES))
+    part_id = getattr(batch, "part_id", None)
+    codes = {str(c).strip().lower() for c in (
+        getattr(batch, "internal_lot_code", None),
+        getattr(batch, "supplier_batch_no", None)) if c}
+    if part_id is not None and codes:
+        query = query.filter(or_(
+            cm.QuarantineRecord.material_batch_id == batch_id,
+            (cm.QuarantineRecord.part_id == part_id) & or_(
+                func.lower(cm.QuarantineRecord.batch_lot).in_(codes),
+                func.lower(cm.QuarantineRecord.material_lot).in_(
+                    codes),
+                func.lower(cm.QuarantineRecord.supplier_lot).in_(
+                    codes))))
+    else:
+        query = query.filter(
+            cm.QuarantineRecord.material_batch_id == batch_id)
+    return query.order_by(
+        cm.QuarantineRecord.created_at.desc()).first()
 
 
 def release_batch(db, user, batch_id, payload=None):
@@ -2241,6 +2294,38 @@ def release_batch(db, user, batch_id, payload=None):
     batch = _batch_loaded(db, batch_id=batch_id)
     if batch is None:
         raise ApiError(404, "NOT_FOUND", "Material batch not found")
+    # Idempotent issue: an offline retry carrying the same
+    # client_event_id must never double-issue quantity. The
+    # BATCH_RELEASED audit row is the durable replay record
+    # (no schema change); a reused event id with a different
+    # actor/qty is an audited 409, checked before the status
+    # gates so a retry of a full release replays instead of
+    # 409ing on RELEASED.
+    client_event_id = _clean(payload.get("client_event_id"),
+                             "client_event_id", required=False,
+                             max_length=128)
+    if client_event_id:
+        prior = [a for a in db.query(models.AuditLog).filter(
+            models.AuditLog.action == "BATCH_RELEASED",
+            models.AuditLog.entity_type == "material_batch",
+            models.AuditLog.entity_id == batch.id).all()
+            if (a.after or {}).get("client_event_id")
+            == client_event_id]
+        if prior:
+            first = prior[0]
+            qty = (_dec(payload["qty"], "qty")
+                   if payload.get("qty") is not None else None)
+            if (first.actor_id != user.id or qty is None
+                    or Decimal(str((first.after or {}).get(
+                        "qty_released"))) != qty):
+                deny(db, user, "BATCH_RELEASE", "material_batch",
+                     batch.id, "release_replay_mismatch", 409,
+                     "CONFLICT",
+                     "client_event_id was already used for a "
+                     "different batch release",
+                     {"iqc_status": batch.iqc_status},
+                     audit_action="BATCH_RELEASE_DENIED")
+            return batch, True
     if batch_expired(batch):
         if batch.iqc_status in ("ACCEPTED", "RELEASED"):
             batch.iqc_status = "EXPIRED"
@@ -2272,7 +2357,17 @@ def release_batch(db, user, batch_id, payload=None):
              {"iqc_status": batch.iqc_status,
               "supplier_status": blocked_status},
              audit_action="BATCH_RELEASE_DENIED")
-    hold = _open_quarantine_for_batch(db, batch.id)
+    asl_problem = _asl_release_block(batch)
+    if asl_problem:
+        deny(db, user, "BATCH_RELEASE", "material_batch", batch.id,
+             asl_problem, 409, "ASL_NOT_APPROVED",
+             f"ASL mapping for lot {batch.internal_lot_code} is "
+             f"{asl_problem}; release blocked until the mapping "
+             "is restored",
+             {"iqc_status": batch.iqc_status,
+              "asl_problem": asl_problem},
+             audit_action="BATCH_RELEASE_DENIED")
+    hold = _open_quarantine_for_batch(db, batch)
     if hold is not None:
         deny(db, user, "BATCH_RELEASE", "material_batch", batch.id,
              "open_quarantine_hold", 409, "QUARANTINE_HOLD_OPEN",
@@ -2304,9 +2399,10 @@ def release_batch(db, user, batch_id, payload=None):
                  "qty_available": float(batch.qty_available),
                  "qty_quarantined": float(batch.qty_quarantined),
                  "iqc_status": batch.iqc_status,
+                 "client_event_id": client_event_id,
                  "remarks": _clean(payload.get("remarks"), "remarks",
                                    max_length=2000)})
-    return _batch_loaded(db, batch_id=batch.id)
+    return _batch_loaded(db, batch_id=batch.id), False
 
 
 def raw_material_reasons(db, material_batch_id, part_id=None):
@@ -2356,7 +2452,18 @@ def raw_material_reasons(db, material_batch_id, part_id=None):
             "material_batch_id": str(batch.id),
             "internal_lot_code": batch.internal_lot_code,
             "supplier_status": blocked_status})
-    hold = _open_quarantine_for_batch(db, batch.id)
+    asl_problem = _asl_release_block(batch)
+    if asl_problem:
+        reasons.append({
+            "code": "ASL_NOT_APPROVED",
+            "message": f"ASL mapping for lot "
+                       f"{batch.internal_lot_code} is "
+                       f"{asl_problem}; lot may not go to "
+                       "production until the mapping is restored",
+            "material_batch_id": str(batch.id),
+            "internal_lot_code": batch.internal_lot_code,
+            "asl_problem": asl_problem})
+    hold = _open_quarantine_for_batch(db, batch)
     if hold is not None:
         reasons.append({
             "code": "QUARANTINE_HOLD_OPEN",
@@ -3058,15 +3165,22 @@ def _next_scar_number(db):
 def _repeat_reject_count(db, supplier_id, part_id, config,
                          *, exclude_batch_id=None):
     since = _now() - timedelta(days=config.repeat_window_days)
-    query = db.query(func.count(sm.MaterialBatch.id)).filter(
+    # Repeat window is by IQC decision date (as the scorecard
+    # repeat score is), never batch created_at: a lot received
+    # long ago but rejected today is a repeat defect today, and
+    # counting from receipt would let it escape FULL_8D.
+    query = db.query(sm.MaterialBatch).filter(
         sm.MaterialBatch.supplier_id == supplier_id,
         sm.MaterialBatch.part_id == part_id,
-        sm.MaterialBatch.iqc_status.in_(REJECTED_LOT_STATUSES),
-        sm.MaterialBatch.created_at >= since)
+        sm.MaterialBatch.iqc_status.in_(REJECTED_LOT_STATUSES))
     if exclude_batch_id:
         query = query.filter(
             sm.MaterialBatch.id != exclude_batch_id)
-    return int(query.scalar() or 0)
+    batches = query.all()
+    decided_map = _decided_at_map(db, [b.id for b in batches])
+    return sum(1 for b in batches
+               if (_lot_period_date(b, decided_map) or since)
+               >= since)
 
 
 def issue_scar(db, user, payload):
@@ -3112,6 +3226,19 @@ def issue_scar(db, user, payload):
             return _load(db, existing.id), True
     iqc = None
     batch = None
+    if payload.get("iqc_id") and (payload.get("batch_id")
+                                  or payload.get(
+                                      "material_batch_id")):
+        named = _batch_loaded(
+            db, batch_id=payload.get("batch_id")
+            or payload.get("material_batch_id"))
+        source_iqc = _iqc_loaded(db, payload["iqc_id"])
+        if (named is None or source_iqc is None
+                or named.id != source_iqc.batch_id):
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "batch_id does not match the lot of iqc_id",
+                {"fields": {"batch_id": ["iqc mismatch"]}})
     if payload.get("iqc_id"):
         iqc = _iqc_loaded(db, payload["iqc_id"])
         if iqc is None:
@@ -3231,6 +3358,12 @@ def issue_scar(db, user, payload):
         # _period_bounds adds a day for bare dates; a due date is
         # end-of-day, which is exactly that exclusive bound - 1s.
         due_at = due_at - timedelta(seconds=1)
+        if due_at <= _now():
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "supplier_response_due_at must be in the future",
+                {"fields": {"supplier_response_due_at":
+                            ["in the past"]}})
     else:
         days = _num(payload, "response_days",
                     config.scar_response_days, lo=1, hi=365,
@@ -3328,6 +3461,16 @@ def log_supplier_response(db, user, scar_id, payload):
         deny(db, user, "SCAR_RESPONSE", "ncr_record", record.id,
              "scar_closed", 409, "CONFLICT",
              f"{record.ncr_number} is {record.status}")
+    if (record.supplier_response_received_at is not None
+            or (record.supplier_response_summary or "").strip()):
+        # The first logged reply is the timeliness record: a
+        # re-log could backdate received_at and flip an overdue
+        # SCAR to on-time. Corrections belong in a new SCAR cycle
+        # (re-open clears the response).
+        deny(db, user, "SCAR_RESPONSE", "ncr_record", record.id,
+             "supplier_response_already_logged", 409, "CONFLICT",
+             f"{record.ncr_number} already has a logged supplier "
+             "response; it cannot be overwritten or backdated")
     summary = _clean(
         (payload or {}).get("supplier_response_summary")
         or (payload or {}).get("summary"),

@@ -110,12 +110,43 @@ def fingerprint(path):
     return (st.st_size, st.st_mtime_ns, h.hexdigest())
 
 
+def sandbox_path_violations():
+    """Refuse symlinked sandbox paths escaping backend/uat_sandbox/.
+
+    A pre-planted symlink (sandbox DB -> backend/fpa.db, storage ->
+    backend/storage) would otherwise make the seeder write into the
+    real database/files while claiming isolation; the fingerprint
+    assert in main() would only notice after the damage.
+    """
+    problems = []
+    for path, real in ((SANDBOX_DIR, None), (SANDBOX_DB, REAL_DB),
+                       (SANDBOX_STORAGE, REAL_STORAGE)):
+        if path.is_symlink():
+            problems.append(
+                f"{path} is a symlink to {path.resolve()}; refusing "
+                "to seed through a symlinked sandbox path")
+        elif real is not None and path.exists() \
+                and path.resolve() == real.resolve():
+            problems.append(
+                f"{path} resolves to the real {real}; refusing")
+    return problems
+
+
 def prepare_sandbox(reset):
     """(Re)create the sandbox DB file; returns how it was built."""
+    problems = sandbox_path_violations()
+    if problems:
+        raise SystemExit("REFUSING TO RUN: " + "; ".join(problems))
     SANDBOX_DIR.mkdir(parents=True, exist_ok=True)
     SANDBOX_STORAGE.mkdir(parents=True, exist_ok=True)
     if SANDBOX_DB.exists() and not reset:
-        return "existing sandbox DB (no --reset)"
+        # An existing sandbox DB may be behind the Alembic head after
+        # a pull that added migrations; upgrade it in place instead
+        # of letting the app refuse to boot on a behind-head schema.
+        sys.path.insert(0, str(BACKEND))
+        from app.schema_guard import run_alembic_upgrade
+        run_alembic_upgrade(f"sqlite:///{SANDBOX_DB}")
+        return "existing sandbox DB (upgraded to Alembic head)"
     if reset:
         for suffix in ("", "-wal", "-shm", "-journal"):
             Path(str(SANDBOX_DB) + suffix).unlink(missing_ok=True)
@@ -878,7 +909,7 @@ def main(argv=None):
                         help="recreate the sandbox DB + storage from scratch")
     args = parser.parse_args(argv)
 
-    problems = guard_violations(os.environ)
+    problems = guard_violations(os.environ) + sandbox_path_violations()
     if problems:
         for p in problems:
             print(f"REFUSING TO RUN: {p}", file=sys.stderr)

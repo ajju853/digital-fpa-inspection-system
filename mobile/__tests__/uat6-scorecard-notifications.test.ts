@@ -88,7 +88,7 @@ describe('UAT6 notifications', () => {
     // ACTION chip rendered only for action visuals, red semantics.
     expect(notif).toContain('{visual.action ? (');
     expect(notif).toContain('borderColor: C.ng, backgroundColor: C.ngBg');
-    expect(notif).toContain('>ACTION</Text>');
+    expect(notif).toContain(">{t('notif.action')}</Text>"); // Slice-E: localized
   });
 
   it('semantic 4px accent + unread dot; defaults are amber alerts', () => {
@@ -107,7 +107,7 @@ describe('UAT6 notifications', () => {
     expect(notif).toContain("hourCycle: 'h23'");
     expect(notif).toContain('setUpdatedAt(new Date(lastFetchRef.current))');
     expect(notif).toContain(
-      '`${t(\'notif.unread\', { count: unreadCount })} · Updated ${updatedTimeFmt.format(updatedAt)} IST`');
+      "t('notif.updatedAt', { time: updatedTimeFmt.format(updatedAt) })"); // Slice-E: localized
     // Mirror: 2026-12-29T16:33Z is 22:03 IST.
     const fmt = new Intl.DateTimeFormat('en-GB', {
       timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit',
@@ -133,7 +133,9 @@ describe('UAT6 notifications', () => {
   });
 
   it('API / mark-read behaviour untouched', () => {
-    expect(notif).toContain("api<any>('/notifications')");
+    // Slice-E: cursor-walked fetch (was one default 25-row page).
+    expect(notif).toContain('fetchAllCursorPages');
+    expect(notif).toContain('/notifications?limit=100');
     expect(notif).toContain("api('/notifications/read-all', { method: 'POST' })");
     expect(scorecard).toContain('fetchScorecards(), fetchScars(),');
     expect(scorecard).toContain('canViewSqmReports(user)');

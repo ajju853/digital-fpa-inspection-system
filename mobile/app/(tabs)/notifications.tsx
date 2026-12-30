@@ -8,6 +8,7 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
+import { fetchAllCursorPages } from '../../src/lib/pagination';
 import { AppNotification } from '../../src/lib/types';
 import { ErrorBox, Screen, Skeleton } from '../../src/components/ui';
 import { Icon, IconName } from '../../src/components/icons';
@@ -87,7 +88,7 @@ const NotificationRow = React.memo(function NotificationRow({ item, onMarkRead, 
             <Text style={{ flex: 1, minWidth: 0, color: C.text, fontWeight: item.is_read ? '600' : '700', fontSize: 15, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{title}</Text>
             {visual.action ? (
               <View style={{ flexShrink: 0, borderRadius: 999, borderWidth: 1, borderColor: C.ng, backgroundColor: C.ngBg, paddingHorizontal: 7, paddingVertical: 2 }}>
-                <Text numberOfLines={1} style={{ color: C.ngDark, fontFamily: FONT.mono, fontSize: 10, lineHeight: 14, letterSpacing: 0.8 }}>ACTION</Text>
+                <Text numberOfLines={1} style={{ color: C.ngDark, fontFamily: FONT.mono, fontSize: 10, lineHeight: 14, letterSpacing: 0.8 }}>{t('notif.action')}</Text>
               </View>
             ) : null}
           </View>
@@ -120,7 +121,13 @@ export default function Notifications() {
     if (force || !loadedRef.current) setLoading(true);
     setError('');
     try {
-      const d = await api<any>('/notifications'); setItems(d.data ?? d ?? []); setLoaded(true);
+      // Cursor-walk every page (100/page): one default page capped
+      // the hub at 25 rows and understated the unread count.
+      const rows = await fetchAllCursorPages<AppNotification>(
+        (cursor) => api<any>(
+          `/notifications?limit=100${cursor
+            ? `&cursor=${encodeURIComponent(cursor)}` : ''}`));
+      setItems(rows); setLoaded(true);
       loadedRef.current = true; lastFetchRef.current = Date.now();
       setUpdatedAt(new Date(lastFetchRef.current));
     } catch (e: any) { setError(safeErrorMessage(e)); }
@@ -166,7 +173,7 @@ export default function Notifications() {
           <Text accessibilityRole="header" numberOfLines={1} style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4 }}>{t('tabs.notifications')}</Text>
           <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12.5, marginTop: 2, fontVariant: ['tabular-nums'] }}>
             {loaded && updatedAt
-              ? `${t('notif.unread', { count: unreadCount })} · Updated ${updatedTimeFmt.format(updatedAt)} IST`
+              ? `${t('notif.unread', { count: unreadCount })} · ${t('notif.updatedAt', { time: updatedTimeFmt.format(updatedAt) })}`
               : t('notif.unread', { count: unreadCount })}
           </Text>
         </View>

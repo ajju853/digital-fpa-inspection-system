@@ -150,6 +150,12 @@ def _apply_calibration(db: Session, gauge: Gauge, *, certificate_number: str,
                        calibration_date: date, due_date: date,
                        calibrated_by: str | None, notes: str | None,
                        user: models.User) -> GaugeCalibrationRecord:
+    if calibration_date > today_ist():
+        # A calibration not yet performed cannot make the gauge VALID
+        # today (future-dated certificate = usable expired gauge).
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Calibration date cannot be in the future",
+                       {"fields": {"calibration_date": ["in the future"]}})
     if due_date < calibration_date:
         raise ApiError(422, "VALIDATION_ERROR",
                        "Calibration due date must be on/after the "
@@ -430,6 +436,11 @@ def patch_gauge(gauge_id: uuid.UUID, body: GaugePatch,
                                 "range_max": float(merged["range_max"])
                                 if merged["range_max"] is not None else None},
                            exclude_id=gauge.id)
+    if "is_active" in updates and updates["is_active"] is None:
+        # Explicit null hit the NOT NULL column as a 500; clearing
+        # active state is meaningless (use DELETE to deactivate).
+        raise ApiError(422, "VALIDATION_ERROR", "is_active cannot be null",
+                       {"fields": {"is_active": ["cannot be null"]}})
     for field, value in updates.items():
         if field in ("name", "gauge_type") and not (value or "").strip():
             raise ApiError(422, "VALIDATION_ERROR", f"{field} cannot be empty",

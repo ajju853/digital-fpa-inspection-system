@@ -728,9 +728,9 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
                 "RAW_MATERIAL_NOT_APPROVED", "RAW_MATERIAL_EXPIRED",
                 "MATERIAL_BATCH_MISMATCH", "QUARANTINE_LOOKUP_FAILED",
                 "CHANGEOVER_LOOKUP_FAILED", "SUPPLIER_NOT_APPROVED",
-                "QUARANTINE_HOLD_OPEN"}:
+                "ASL_NOT_APPROVED"}:
             state = "BLOCKED"
-        elif "QUARANTINED" in codes:
+        elif codes & {"QUARANTINED", "QUARANTINE_HOLD_OPEN"}:
             state = "QUARANTINED"
         elif "CHANGEOVER_OPEN" in codes:
             state = "CHANGEOVER_OPEN"

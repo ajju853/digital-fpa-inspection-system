@@ -21,7 +21,7 @@ FRONTEND_DIRS = [REPO / "mobile" / "app", REPO / "mobile" / "src",
                  REPO / "web" / "src"]
 
 CALL_RE = re.compile(
-    r"""(?:api|apiBlob)(?:<[^>]*>)?\(\s*(['"`])(/[^'"`]*)\1"""
+    r"""(?:api|apiBlob|apiMultipart)(?:<[^>]*>)?\(\s*(['"`])(/[^'"`]*)\1"""
     r"""|fetch\(\s*`\$?\{?\w*\}?(/[^`]*?)`""")
 METHOD_RE = re.compile(r"""method:\s*['"](GET|POST|PUT|PATCH|DELETE)['"]""")
 
@@ -54,11 +54,14 @@ def _frontend_calls():
                     continue
                 window = text[match.end():match.end() + 400]
                 # Do not bleed into the next call site / hook definition.
-                window = re.split(r"api(?:Blob)?(?:<[^>]*>)?\(|useQuery|"
+                window = re.split(r"api(?:Blob|Multipart)?(?:<[^>]*>)?\(|useQuery|"
                                   r"useMutation|queryFn|mutationFn",
                                   window)[0]
                 method_match = METHOD_RE.search(window)
-                method = method_match.group(1) if method_match else "GET"
+                if match.group(0).startswith("apiMultipart"):
+                    method = "POST"  # apiMultipart is POST-only
+                else:
+                    method = method_match.group(1) if method_match else "GET"
                 calls.append((method, _normalize(raw),
                               str(file.relative_to(REPO))))
     return calls

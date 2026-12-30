@@ -489,6 +489,21 @@ def reset_password(body: schemas.ResetPasswordRequest, request: Request,
                        "New password must differ from the current password",
                        {"fields": {"new_password": ["must differ from current password"]}})
     now = utcnow()
+    # Claim the token atomically (same pattern as refresh rotation):
+    # two concurrent resets presenting the same token both passed the
+    # used_at read check above, and without this conditional update
+    # both would set a password (last writer wins, both report
+    # success) — a single-use token must be single-use under races.
+    claimed = (db.query(models.PasswordResetToken)
+               .filter(models.PasswordResetToken.id == row.id,
+                       models.PasswordResetToken.used_at.is_(None))
+               .update({"used_at": now}, synchronize_session=False))
+    if claimed != 1:
+        db.rollback()
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Reset token is invalid or has expired; "
+                       "request a new one",
+                       {"fields": {"token": ["invalid or expired"]}})
     row.used_at = now
     # Any other outstanding tokens for this user die with this reset.
     db.query(models.PasswordResetToken).filter_by(

@@ -23,6 +23,7 @@ from . import containment_models as cm
 from . import models
 from .deps import ApiError
 from .schemas import utc_iso
+from .security import escape_like
 from .services import audit, notify_role
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -319,11 +320,14 @@ def list_records(db: Session, *, status=None, area_id=None,
             cm.QuarantineRecord.status.in_(cm.OPEN_QUARANTINE_STATUSES),
             cm.QuarantineRecord.created_at < cutoff)
     if q:
-        like = f"%{str(q).strip()}%"
+        # Escape LIKE wildcards (SEC-FPA-033 twin): q=% must match a
+        # literal %, never dump every hold; q=_ is not a pattern.
+        like = f"%{escape_like(str(q).strip())}%"
         query = query.filter(
-            (cm.QuarantineRecord.hold_tag_no.ilike(like))
-            | (cm.QuarantineRecord.batch_lot.ilike(like))
-            | (cm.QuarantineRecord.current_location.ilike(like)))
+            (cm.QuarantineRecord.hold_tag_no.ilike(like, escape="\\"))
+            | (cm.QuarantineRecord.batch_lot.ilike(like, escape="\\"))
+            | (cm.QuarantineRecord.current_location.ilike(
+                like, escape="\\")))
     total = query.count()
     rows = (query.order_by(cm.QuarantineRecord.created_at.desc(),
                            cm.QuarantineRecord.id.desc())
@@ -563,8 +567,16 @@ def create_hold(db: Session, user, payload: dict):
         if linked_ncr is None:
             raise ApiError(422, "VALIDATION_ERROR", "NCR not found",
                            {"fields": {"ncr_id": ["not found"]}})
-        if (linked_ncr.quarantine_id is not None
-                and linked_ncr.status == "OPEN"):
+        if linked_ncr.status != "OPEN":
+            # A closed NCR cannot take a new hold: the link would
+            # claim containment under a finished record and the
+            # open-NCR release block would never apply.
+            raise ApiError(409, "CONFLICT",
+                           f"{linked_ncr.ncr_number} is "
+                           f"{linked_ncr.status}; a new hold "
+                           "needs an open NCR",
+                           {"fields": {"ncr_id": ["ncr closed"]}})
+        if linked_ncr.quarantine_id is not None:
             raise ApiError(409, "CONFLICT",
                            f"{linked_ncr.ncr_number} is already "
                            "linked to another quarantine hold",
@@ -965,11 +977,14 @@ def open_holds_for_gate(db: Session, machine_id, part_id=None,
 
 def holds_count_by_machine(db: Session) -> dict:
     """PII-free open-hold counts per machine id (TV wallboard)."""
-    try:
-        if "quarantine_records" not in set(
-                sa_inspect(db.bind).get_table_names()):
-            return {}
-    except Exception:
+    # Slice F: this runs on every 15s TV poll; reflecting the whole
+    # schema (get_table_names) per poll is wasted work — the table is
+    # registered in metadata at import (containment_models), same
+    # check shop_floor uses for repeat_defect_alerts. A genuinely
+    # missing table still fails the query below and the TV caller
+    # catches it into {}.
+    from .database import Base
+    if "quarantine_records" not in Base.metadata.tables:
         return {}
     rows = (db.query(cm.QuarantineRecord.machine_id,
                      func.count(cm.QuarantineRecord.id))

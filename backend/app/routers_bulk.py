@@ -14,7 +14,7 @@ import re
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from . import bulk_import, models, qr_labels
@@ -241,7 +241,9 @@ def qr_label_machines(
 
 
 class QrPdfRequest(RequestModel):  # extra=forbid, like every request body
-    machine_ids: list[uuid.UUID] | None = None
+    # Bounded selection: an unbounded id list is an IN-query / PDF
+    # rendering DoS vector (plant has 41 machines; 500 is generous).
+    machine_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
     include_inactive: bool = False
     regenerate: bool = False
 

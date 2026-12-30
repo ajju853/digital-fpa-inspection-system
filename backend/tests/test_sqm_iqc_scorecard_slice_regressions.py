@@ -270,17 +270,31 @@ def test_full_slice(client, tokens, store):
                     headers=auth(tokens, "qe01"), json={})
     assert r.status_code == 409
 
-    # --- SCARs: one on-time, one late (due in past) ---
+    # --- SCARs: one on-time, one late ---
+    # Born-overdue SCARs are rejected (slice B), so create with a
+    # future due date and time-travel it into the past via SQL
+    # (same pattern as the expiry time-travel above) to simulate a
+    # supplier who responds after the deadline.
     scar_ids = []
     for idx, (b, iqc) in enumerate(rejected_iqcs):
         body = {"iqc_id": iqc["id"], "severity": "MAJOR"}
         if idx == 1:
             body["supplier_response_due_at"] = \
-                (date.today() - timedelta(days=2)).isoformat()
+                (date.today() + timedelta(days=2)).isoformat()
         r = client.post("/api/v1/sqm/scars", headers=auth(tokens, "qe01"),
                         json=body)
         assert r.status_code == 201, r.text
         scar_ids.append(r.json()["id"])
+    from app.database import SessionLocal
+    db = SessionLocal()
+    try:
+        db.execute(text(
+            "UPDATE ncr_records SET supplier_response_due_at=:d WHERE id=:i"),
+            {"d": (date.today() - timedelta(days=2)).isoformat(),
+             "i": scar_ids[1].replace("-", "")})
+        db.commit()
+    finally:
+        db.close()
     r = client.post(f"/api/v1/sqm/scars/{scar_ids[0]}/supplier-response",
                     headers=auth(tokens, "qe01"),
                     json={"supplier_response_summary": "8D attached"})

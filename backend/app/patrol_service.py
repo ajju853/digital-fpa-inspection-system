@@ -734,12 +734,47 @@ def sync_patrol_slots(db: Session, now_utc: datetime | None = None,
     # --- generation: RUNNING + eligible machines, active shift ---
     generated_slots = []
     if active is not None:
+        # Slice F scale probe: generation used to run 2 queries per
+        # (running machine x window) — overlap probe + existing-slot
+        # lookup — i.e. ~1600 queries for 200 running machines x 4
+        # windows on every unthrottled sync (TV/board/my-due trigger
+        # it). Preload both sets in 2 queries total; semantics below
+        # are unchanged (unique key + IntegrityError still guard a
+        # concurrent sync).
+        eligible = []
         for run_state in run_states.values():
             if run_state.status != "RUNNING":
                 continue
             machine = run_state.machine
             if ineligibility(machine) is not None:
                 continue
+            eligible.append((run_state, machine))
+        existing_by_key = {}
+        overlap_by_machine: dict = {}
+        if eligible and windows:
+            eligible_ids = [m.id for _rs, m in eligible]
+            for slot in (db.query(pm.PatrolSchedule)
+                         .filter(pm.PatrolSchedule.machine_id.in_(
+                                     eligible_ids),
+                                 pm.PatrolSchedule.window_start.in_(
+                                     [w[0] for w in windows]))
+                         .all()):
+                existing_by_key[(slot.machine_id,
+                                 aware(slot.window_start))] = slot
+            for machine_id, w_start, w_end in (
+                    db.query(pm.PatrolSchedule.machine_id,
+                             pm.PatrolSchedule.window_start,
+                             pm.PatrolSchedule.window_end)
+                    .filter(pm.PatrolSchedule.machine_id.in_(eligible_ids),
+                            pm.PatrolSchedule.status.in_(
+                                ("IN_PROGRESS", "COMPLETED_OK",
+                                 "COMPLETED_NG")),
+                            pm.PatrolSchedule.window_start < shift_end,
+                            pm.PatrolSchedule.window_end > shift_start)
+                    .all()):
+                overlap_by_machine.setdefault(machine_id, []).append(
+                    (aware(w_start), aware(w_end)))
+        for run_state, machine in eligible:
             stats["running_machines"] += 1
             # running_since NULL (legacy/corrupt RUNNING row) is
             # fail-closed: treat the machine as confirmed running
@@ -753,24 +788,12 @@ def sync_patrol_slots(db: Session, now_utc: datetime | None = None,
                 # covered by an in-progress/completed patrol (e.g.
                 # started under the previous interval tiling) is
                 # not generated again.
-                overlap = (db.query(pm.PatrolSchedule.id)
-                           .filter(
-                               pm.PatrolSchedule.machine_id
-                               == machine.id,
-                               pm.PatrolSchedule.status.in_(
-                                   ("IN_PROGRESS", "COMPLETED_OK",
-                                    "COMPLETED_NG")),
-                               pm.PatrolSchedule.window_start
-                               < window_end,
-                               pm.PatrolSchedule.window_end
-                               > window_start)
-                           .first())
-                if overlap:
+                if any(o_start < window_end and o_end > window_start
+                       for o_start, o_end in
+                       overlap_by_machine.get(machine.id, ())):
                     continue
-                existing = (db.query(pm.PatrolSchedule)
-                            .filter_by(machine_id=machine.id,
-                                       window_start=window_start)
-                            .first())
+                existing = existing_by_key.get(
+                    (machine.id, aware(window_start)))
                 if existing is not None:
                     # Revive an auto-cancelled slot when the machine
                     # is running/eligible again under this tiling;
@@ -807,6 +830,8 @@ def sync_patrol_slots(db: Session, now_utc: datetime | None = None,
                         db.flush()
                     stats["generated"] += 1
                     generated_slots.append(slot)
+                    existing_by_key[(machine.id,
+                                     aware(window_start))] = slot
                 except IntegrityError:
                     continue  # concurrent sync won the unique key
 
@@ -1184,6 +1209,24 @@ def patrol_missed_by_machine(db: Session,
             .with_entities(pm.PatrolSchedule.machine_id, func.count())
             .group_by(pm.PatrolSchedule.machine_id).all())
     return {machine_id: int(count) for machine_id, count in rows}
+
+
+def patrol_missed_snapshot(db: Session,
+                           now_utc: datetime | None = None) -> tuple:
+    """(total, by_machine) for the TV wallboard in one grouped query.
+
+    shop_floor used to call patrol_missed_count (sync + COUNT) and
+    patrol_missed_by_machine (grouped query) back to back on every
+    15s poll; the total is exactly sum(by_machine) in the same
+    scope. The lazy sync side effect of patrol_missed_count is
+    preserved here."""
+    try:
+        sync_patrol_slots(db, now_utc=now_utc, source="tv")
+        db.commit()
+    except Exception:
+        db.rollback()
+    by_machine = patrol_missed_by_machine(db, now_utc=now_utc)
+    return sum(by_machine.values()), by_machine
 
 
 # ---------------- actions ----------------

@@ -240,8 +240,72 @@ async function apiInner<T = any>(path: string, opts: Opts = {}, retried = false)
   }
   return data as T;
 }
-export async function uploadPhoto(photoId: string, uri: string): Promise<any> {
+/**
+ * Multipart POST with the same guarantees as api(): refresh-on-401
+ * (single retry), a bounded 60s abort covering headers AND body (a
+ * hung socket otherwise hangs the sync drain / queue flush behind
+ * it forever — the in-flight flush promise never settles), the
+ * standard {error:{code,message,details}} envelope, and GET-cache
+ * invalidation. buildForm is called per attempt: a FormData body
+ * consumed by a 401'd request must not be replayed as-is.
+ * Slice-E audit: changeover/NCR/IQC/golden photo uploads previously
+ * hand-rolled fetch() with none of this — an expired access token
+ * failed them outright and a stalled connection wedged auto-sync.
+ */
+export async function apiMultipart<T = any>(
+  path: string, buildForm: () => FormData,
+  opts: { networkMessage?: string; errorMessage?: string } = {},
+): Promise<T> {
   const base = await getBase();
+  try {
+    for (let attempt = 0; ; attempt += 1) {
+      const t = await tokens.getAccess();
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 60000);
+      let res: Response;
+      try {
+        res = await fetch(`${base}${path}`, {
+          method: 'POST',
+          headers: t ? { Authorization: `Bearer ${t}` } : {},
+          body: buildForm(), signal: ctrl.signal,
+        });
+      } catch {
+        clearTimeout(timer);
+        throw new ApiError(0, 'NETWORK',
+          opts.networkMessage
+            ?? 'Cannot reach server. Check connection / server URL.');
+      }
+      if (res.status === 401 && attempt === 0) {
+        clearTimeout(timer);
+        // Drain the 401 body so the connection can be reused.
+        await res.text().catch(() => '');
+        if (await tryRefresh()) continue;
+        throw new ApiError(401, 'UNAUTHORIZED',
+          'Session expired. Please log in again.');
+      }
+      try {
+        const text = await res.text();
+        let data: any = null;
+        try { data = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
+        if (!res.ok) {
+          const err = data?.error ?? {};
+          throw new ApiError(res.status, err.code || 'ERROR',
+            err.message || opts.errorMessage
+              || 'Upload failed. Please retry.', err.details);
+        }
+        return (data ?? {}) as T;
+      } catch (e) {
+        if (e instanceof ApiError) throw e;
+        throw new ApiError(0, 'NETWORK',
+          opts.networkMessage
+            ?? 'Cannot reach server. Check connection / server URL.');
+      } finally { clearTimeout(timer); }
+    }
+  } finally {
+    clearApiCache(); // server state changed (or may have)
+  }
+}
+export async function uploadPhoto(photoId: string, uri: string): Promise<any> {
   // Vault photos (FPA-QA-018) decrypt to a short-lived cache temp for
   // the multipart upload and are deleted right after; legacy cache
   // URIs upload as-is, and a purged legacy file throws
@@ -250,35 +314,15 @@ export async function uploadPhoto(photoId: string, uri: string): Promise<any> {
   // the photo we just encrypted); cleanup only releases the ref.
   const resolved = await resolvePhotoForUse(uri, undefined, { preview: true });
   try {
-    // Bounded (60s: photos on factory Wi-Fi) incl. body read, with the
-    // same refresh-on-401 retry as api() — an expired access token
-    // otherwise failed the upload outright, and a hung socket hung
-    // the sync drain behind it forever.
-    for (let attempt = 0; ; attempt += 1) {
-      const t = await tokens.getAccess();
+    return await apiMultipart(`/photos/${photoId}/upload`, () => {
       const form = new FormData();
       form.append('file', { uri: resolved.uri, name: `photo_${photoId}.jpg`, type: 'image/jpeg' } as any);
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 60000);
-      let res: Response;
-      try {
-        res = await fetch(`${base}/photos/${photoId}/upload`, { method: 'POST', headers: t ? { Authorization: `Bearer ${t}` } : {}, body: form, signal: ctrl.signal });
-      } catch { clearTimeout(timer); throw new ApiError(0, 'NETWORK', 'Photo upload failed — no connection.'); }
-      if (res.status === 401 && attempt === 0) {
-        clearTimeout(timer);
-        if (await tryRefresh()) continue;
-        throw new ApiError(401, 'UNAUTHORIZED', 'Session expired. Please log in again.');
-      }
-      try {
-        if (!res.ok) throw new ApiError(res.status, 'UPLOAD', 'Photo upload failed. Please retry.');
-        return await res.json().catch(() => {
-          if (ctrl.signal.aborted) throw new ApiError(0, 'NETWORK', 'Photo upload failed — no connection.');
-          return {};
-        });
-      } finally { clearTimeout(timer); }
-    }
+      return form;
+    }, {
+      networkMessage: 'Photo upload failed — no connection.',
+      errorMessage: 'Photo upload failed. Please retry.',
+    });
   } finally {
-    clearApiCache(); // photo state changed server-side (or may have)
     await resolved.cleanup();
   }
 }

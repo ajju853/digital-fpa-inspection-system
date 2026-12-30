@@ -571,6 +571,9 @@ class IqcSubmitIn(RequestModel):
 class BatchReleaseIn(RequestModel):
     qty: Decimal | None = Field(default=None, gt=0)
     remarks: str | None = Field(default=None, max_length=2000)
+    # Offline-retry identity: same event id + actor + qty replays
+    # instead of double-issuing quantity.
+    client_event_id: str | None = Field(default=None, max_length=128)
 
 
 @router.post("/iqc", response_model=dict, status_code=201)
@@ -743,10 +746,12 @@ def release_batch(batch_id: uuid.UUID,
     or expired lot -> 409, audited BATCH_RELEASE_DENIED."""
     _require(db, user, "iqc:release", "BATCH_RELEASE",
              entity_type="material_batch", entity_id=batch_id)
-    batch = svc.release_batch(db, user, batch_id,
-                              body.model_dump() if body else {})
+    batch, replayed = svc.release_batch(
+        db, user, batch_id, body.model_dump() if body else {})
     db.commit()
-    return svc.batch_out(batch)
+    out = svc.batch_out(batch)
+    out["duplicate"] = replayed
+    return out
 
 
 # ---------------- SQM Phase 3: scorecard / SCAR / reports ----------------

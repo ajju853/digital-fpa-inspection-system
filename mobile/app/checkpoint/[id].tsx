@@ -4,6 +4,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { showAlert } from '../../src/lib/alert';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
+import { fetchAllPages } from '../../src/lib/pagination';
 import { useApp } from '../../src/lib/store';
 import { Grade } from '../../src/lib/types';
 import { OkNg } from '../../src/components/okng';
@@ -48,8 +49,11 @@ export default function CheckpointDetail() {
     || gaugeCp.snapshot?.result_type === 'NUMERIC');
   useEffect(() => {
     if (!showGauge) return;
-    api<any>('/gauges?page_size=200')
-      .then((d) => { setGauges(d.data ?? []); setGaugeError(''); })
+    // Page-walked: gauges past row 200 must stay selectable.
+    fetchAllPages<Gauge>((page, pageSize) =>
+      api<{ data: Gauge[]; total?: number }>(
+        `/gauges?page=${page}&page_size=${pageSize}`))
+      .then((rows) => { setGauges(rows); setGaugeError(''); })
       .catch((e) => setGaugeError(safeErrorMessage(e, t('flow.gauge.loadFailed'))));
   }, [showGauge, id]);
   if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="inspections" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
@@ -162,7 +166,10 @@ export default function CheckpointDetail() {
             <View style={{ marginTop: S.sm }}>
               <Text style={{ color: C.ngDark, fontFamily: FONT.heading, fontWeight: '700', marginBottom: S.sm }}>{gaugeError}</Text>
               <GhostButton title={t('flow.gauge.retryLoad')} icon="sync" onPress={() => {
-                api<any>('/gauges?page_size=200').then((d) => { setGauges(d.data ?? []); setGaugeError(''); })
+                fetchAllPages<Gauge>((page, pageSize) =>
+                  api<{ data: Gauge[]; total?: number }>(
+                    `/gauges?page=${page}&page_size=${pageSize}`))
+                  .then((rows) => { setGauges(rows); setGaugeError(''); })
                   .catch((e) => setGaugeError(safeErrorMessage(e)));
               }} />
             </View>

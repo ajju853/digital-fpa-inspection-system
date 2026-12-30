@@ -75,9 +75,11 @@ def evaluate_checkpoint(snapshot: dict, result_value, numeric_value) -> str:
         if value in ("NG", "FAIL"):
             return "NG"
         return "UNSET"
-    # SELECT: value must be a configured option (garbage != PASS)
-    options = snapshot.get("select_options") or []
-    if result_type == "SELECT" and options:
+    # SELECT: value must be a configured option (garbage != PASS).
+    # A SELECT snapshot with no options (legacy/imported row; publish
+    # now blocks it) has no valid answer at all — UNSET, never PASS.
+    if result_type == "SELECT":
+        options = snapshot.get("select_options") or []
         allowed = [str(o).strip().upper() for o in options]
         if value not in allowed:
             return "UNSET"
