@@ -22,13 +22,36 @@ import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateTimeIST } from '../../src/lib/dates';
 import type { Translator } from '../../src/i18n';
 
-/** Semantic icon tile from the real title/body hints — never invents a status. */
-function notificationVisual(n: AppNotification): { icon: IconName; bg: string; color: string } {
+/** Trim duplicate punctuation ("done..", "wait!!", "a . .") + stray
+ * space before punctuation, on top of the duplicate-FPA-prefix strip. */
+function cleanNotificationText(text?: string | null): string {
+  return stripDuplicateFpaPrefix(text ?? '')
+    .replace(/([.!?])(?:\s*\1)+/g, '$1')
+    .replace(/([,;:])\1+/g, '$1')
+    .replace(/\s+([.!?,;:])/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+const updatedTimeFmt = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** Semantic icon tile from the real title/body hints — never invents a status.
+ * FPA-required is checked BEFORE approved: "an approved FPA is still
+ * required before production" is an action, never a green approval. */
+function notificationVisual(n: AppNotification): {
+  icon: IconName; bg: string; color: string; accent: string; action: boolean;
+} {
   const hay = `${n.title ?? ''} ${n.body ?? ''}`.toLowerCase();
-  if (/approv/.test(hay)) return { icon: 'checkCircle', bg: C.okBg, color: C.okDark };
-  if (/reject/.test(hay)) return { icon: 'xCircle', bg: C.ngBg, color: C.ngDark };
-  if (/review|pending|revision/.test(hay)) return { icon: 'review', bg: C.amberBg, color: C.amberDark };
-  return { icon: 'alerts', bg: C.surfaceMuted, color: C.muted };
+  if (/\bfpa\b[^.]*\brequired\b|\brequired\b[^.]*\b(before|approved|approval|production)\b|action required|pending requirement|requirement (was )?(created|raised|pending)/.test(hay)) {
+    return { icon: 'alertTriangle', bg: C.ngBg, color: C.ngDark, accent: C.ng, action: true };
+  }
+  if (/approv/.test(hay)) return { icon: 'checkCircle', bg: C.okBg, color: C.okDark, accent: C.ok, action: false };
+  if (/reject/.test(hay)) return { icon: 'xCircle', bg: C.ngBg, color: C.ngDark, accent: C.ng, action: false };
+  if (/review|pending|revision/.test(hay)) return { icon: 'review', bg: C.amberBg, color: C.amberDark, accent: C.amber, action: false };
+  return { icon: 'alerts', bg: C.amberBg, color: C.amberDark, accent: C.amber, action: false };
 }
 
 const keyExtractor = (n: AppNotification) => n.id;
@@ -43,22 +66,33 @@ const NotificationRow = React.memo(function NotificationRow({ item, onMarkRead, 
   { item: AppNotification; onMarkRead: (id: string, alreadyRead: boolean) => void; t: Translator }) {
   useTheme();
   const visual = notificationVisual(item);
+  const title = cleanNotificationText(item.title);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={item.is_read ? stripDuplicateFpaPrefix(item.title) : t('notif.unreadPrefix', { title: stripDuplicateFpaPrefix(item.title) })} onPress={() => onMarkRead(item.id, item.is_read)}
+    <Pressable accessibilityRole="button" accessibilityLabel={item.is_read ? title : t('notif.unreadPrefix', { title })} onPress={() => onMarkRead(item.id, item.is_read)}
       style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.9 : 1 })}>
       <View style={{
         marginBottom: S.sm, borderRadius: 20, padding: S.md, minHeight: 48, flexDirection: 'row', gap: 10,
         backgroundColor: C.card, borderWidth: 1,
         borderColor: item.is_read ? C.border : C.hairline,
       }}>
-        <View style={{ width: 3, borderRadius: 2, backgroundColor: item.is_read ? 'transparent' : C.amber, flexShrink: 0 }} />
+        <View style={{ width: 4, borderRadius: 2, backgroundColor: visual.accent, flexShrink: 0 }} />
         <View style={{ width: 32, height: 32, borderRadius: 10, backgroundColor: visual.bg, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <Icon name={visual.icon} size={18} color={visual.color} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: C.text, fontWeight: item.is_read ? '600' : '700', fontSize: 15, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{stripDuplicateFpaPrefix(item.title)}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            {!item.is_read ? (
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: visual.accent, flexShrink: 0 }} />
+            ) : null}
+            <Text style={{ flex: 1, minWidth: 0, color: C.text, fontWeight: item.is_read ? '600' : '700', fontSize: 15, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{title}</Text>
+            {visual.action ? (
+              <View style={{ flexShrink: 0, borderRadius: 999, borderWidth: 1, borderColor: C.ng, backgroundColor: C.ngBg, paddingHorizontal: 7, paddingVertical: 2 }}>
+                <Text numberOfLines={1} style={{ color: C.ngDark, fontFamily: FONT.mono, fontSize: 10, lineHeight: 14, letterSpacing: 0.8 }}>ACTION</Text>
+              </View>
+            ) : null}
+          </View>
           {item.created_at ? <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 2 }}>{formatDateTimeIST(item.created_at)}</Text> : null}
-          {item.body ? <Text style={{ color: C.muted, marginTop: 4, lineHeight: 20 }} numberOfLines={4} ellipsizeMode="tail">{stripDuplicateFpaPrefix(item.body)}</Text> : null}
+          {item.body ? <Text style={{ color: C.muted, marginTop: 4, lineHeight: 20 }} numberOfLines={4} ellipsizeMode="tail">{cleanNotificationText(item.body)}</Text> : null}
         </View>
       </View>
     </Pressable>
@@ -71,6 +105,7 @@ export default function Notifications() {
   const queueView = canViewReviewQueue(user); const qiView = canViewIntelligence(user);
   const [items, setItems] = useState<AppNotification[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [filter, setFilter] = useState<'ALL' | 'UNREAD'>('ALL');
   const inFlightRef = useRef(false);
   const loadedRef = useRef(false);
@@ -87,6 +122,7 @@ export default function Notifications() {
     try {
       const d = await api<any>('/notifications'); setItems(d.data ?? d ?? []); setLoaded(true);
       loadedRef.current = true; lastFetchRef.current = Date.now();
+      setUpdatedAt(new Date(lastFetchRef.current));
     } catch (e: any) { setError(safeErrorMessage(e)); }
     finally { inFlightRef.current = false; setLoading(false); }
   }, []);
@@ -129,7 +165,9 @@ export default function Notifications() {
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text accessibilityRole="header" numberOfLines={1} style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4 }}>{t('tabs.notifications')}</Text>
           <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12.5, marginTop: 2, fontVariant: ['tabular-nums'] }}>
-            {loaded ? t('notif.unreadUpdated', { count: unreadCount }) : t('notif.unread', { count: unreadCount })}
+            {loaded && updatedAt
+              ? `${t('notif.unread', { count: unreadCount })} · Updated ${updatedTimeFmt.format(updatedAt)} IST`
+              : t('notif.unread', { count: unreadCount })}
           </Text>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}>
@@ -150,7 +188,7 @@ export default function Notifications() {
       </View>
       {error ? <ErrorBox message={error} onRetry={onRefresh} /> : null}
     </>);
-  }, [filter, isDaylight, loaded, unreadCount, hasUnread, items.length, error, markAll, onRefresh, t]);
+  }, [filter, isDaylight, loaded, updatedAt, unreadCount, hasUnread, items.length, error, markAll, onRefresh, t]);
 
   const relatedQueues = useMemo(() => {
     const queueRow = (icon: IconName, tileBg: string, iconColor: string, title: string, subtitle: string, onPress: () => void, last: boolean) => (

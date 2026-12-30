@@ -228,12 +228,17 @@ export default function IncomingInspection() {
                 {b.iqc_status}</span></td>
               <td>{b.expiry_date ?? '—'}{b.expired ? ' (expired)' : ''}</td>
               <td>
-                {mode === 'pending' && canInspectIqc(user) && (
+                {mode === 'pending' && canInspectIqc(user)
+                  && b.received_by !== user?.id && (
                   <button type="button" className="btn"
                     disabled={start.isPending}
                     onClick={() => start.mutate(b)}>
                     Start IQC</button>)}
-                {b.iqc_status === 'ACCEPTED'
+                {mode === 'pending' && canInspectIqc(user)
+                  && b.received_by === user?.id && (
+                  <span className="hint">Received by you — another
+                    inspector must decide IQC</span>)}
+                {b.iqc_status === 'ACCEPTED' && !b.expired
                   && canReleaseBatch(user) && (
                   <button type="button" className="btn"
                     disabled={release.isPending}

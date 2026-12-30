@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { can, canReceiveGrn } from '../src/lib/roles';
 
-const read = (p: string) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
+const read = (p: string) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8').replace(/\r\n/g, '\n');
 const store = { id: 's1', username: 'store01', roles: ['STORE_RECEIVER'], permissions: ['sqm:read', 'iqc:receive', 'iqc:release'] } as any;
 
 describe('STORE_RECEIVER Home/History UX (no inspections:read)', () => {

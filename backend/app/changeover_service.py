@@ -128,9 +128,16 @@ def _ensure_not_frozen(db, user, record, action, what):
 
 def _canonical_barcode(value) -> str:
     """Canonical barcode identity: separator variants of an encoded
-    PART<sep>REV label all map to ``PART|REV``."""
+    PART<sep>REV label all map to ``PART|REV``.
+
+    The split is at the LAST separator, not the first: part numbers
+    may themselves contain ``/`` or ``:`` (e.g. ``SL7/PN-9001|A``
+    and its ``SL7/PN-9001/A`` variant are one label), and the
+    canonical form must be a fixed point of this function so a
+    stored scanned barcode compares equal to a fresh scan.
+    """
     normalized = normalize_barcode(str(value or ""))
-    match = re.fullmatch(r"(.+?)[|/:](.+)", normalized)
+    match = re.fullmatch(r"(.+)[|/:](.+)", normalized)
     if match:
         return f"{match.group(1)}|{match.group(2)}"
     return normalized
@@ -281,6 +288,16 @@ def _active_machine(db, user, machine_id):
 def _part_rev(db, user, part_id, rev_id, part_field, rev_field,
               required=True):
     if not part_id:
+        if rev_id:
+            # A revision with no part must never be silently
+            # dropped: the stored record would differ from the
+            # submitted payload (an identical replay then 409s as
+            # a payload mismatch) and the from-part mixing guard
+            # would lose the old-revision identity.
+            deny(db, user, "CREATE", None, f"{rev_field}_without_part",
+                 422, "VALIDATION_ERROR",
+                 f"{rev_field} requires {part_field}",
+                 {"fields": {rev_field: ["requires part"]}})
         if required:
             deny(db, user, "CREATE", None, f"{part_field}_required",
                  422, "VALIDATION_ERROR", f"{part_field} is required",
@@ -428,27 +445,47 @@ def create_changeover(db: Session, user, payload: dict):
 
 def _resolve_barcode(db: Session, normalized: str):
     """(part, revision_or_None, source) or (None, None, None)."""
-    # 1. Encoded PART|REV label.
-    match = re.fullmatch(r"(.+?)[|/:](.+)", normalized)
-    if match:
-        part_number, revision_code = match.group(1), match.group(2)
-        part = (db.query(models.Part)
-                .filter(models.Part.deleted_at.is_(None))
-                .all())
-        for candidate in part:
-            if normalize_barcode(candidate.part_number) == part_number:
+    # 1. Encoded PART<sep>REV label. Part numbers may contain the
+    # separator characters themselves (``SL7/PN-9001``), so split
+    # by matching known part numbers as a prefix — longest match
+    # wins — instead of splitting at the first separator, which
+    # made every label for such a part BARCODE_UNREGISTERED and
+    # the changeover impossible to clear.
+    parts = (db.query(models.Part)
+             .options(joinedload(models.Part.revisions))
+             .filter(models.Part.deleted_at.is_(None)).all())
+    exact_part = next(
+        (p for p in parts
+         if normalize_barcode(p.part_number) == normalized), None)
+    encoded = None
+    for candidate in parts:
+        prefix = normalize_barcode(candidate.part_number)
+        if len(normalized) > len(prefix) + 1 \
+                and normalized.startswith(prefix) \
+                and normalized[len(prefix)] in "|/:":
+            if encoded is None or len(prefix) > len(
+                    normalize_barcode(encoded[0].part_number)):
+                revision_code = normalized[len(prefix) + 1:]
                 revision = next(
                     (r for r in candidate.revisions
                      if normalize_barcode(r.revision_code)
                      == revision_code), None)
-                # Known part, unknown revision code: revision
-                # mismatch is decided by the caller.
-                return candidate, revision, "encoded_label"
+                encoded = (candidate, revision)
+    if encoded is not None:
+        candidate, revision = encoded
+        if revision is None and exact_part is not None \
+                and exact_part.id != candidate.id:
+            # The scan is exactly another part's (separator-bearing)
+            # part number, not an encoded label for this part.
+            return exact_part, None, "part_number"
+        # Known part, unknown revision code: revision mismatch is
+        # decided by the caller.
+        return candidate, revision, "encoded_label"
     # 2. Registered on an inspection -> that part + revision.
     # Separator variants of the same label resolve identically.
     canonical = _canonical_barcode(normalized)
     variants = {normalized, canonical}
-    match = re.fullmatch(r"(.+?)\|(.+)", canonical)
+    match = re.fullmatch(r"(.+)\|(.+)", canonical)
     if match:
         variants |= {f"{match.group(1)}{sep}{match.group(2)}"
                      for sep in ("|", "/", ":")}
@@ -467,10 +504,8 @@ def _resolve_barcode(db: Session, normalized: str):
             if revision is not None:
                 return revision.part, revision, "registered_barcode"
     # 3. Bare part number (revision unproven).
-    for candidate in (db.query(models.Part)
-                      .filter(models.Part.deleted_at.is_(None)).all()):
-        if normalize_barcode(candidate.part_number) == normalized:
-            return candidate, None, "part_number"
+    if exact_part is not None:
+        return exact_part, None, "part_number"
     return None, None, None
 
 
@@ -558,6 +593,11 @@ def verify_barcode(db: Session, user, record_id, barcode: str,
     if _source == "encoded_label" and revision is not None:
         canonical = (f"{normalize_barcode(part.part_number)}|"
                      f"{normalize_barcode(revision.revision_code)}")
+    # Canonicalise BOTH sides: a stored label whose part/revision
+    # contains a separator (``SL7/PN-9001|A``, rev ``A/1``) is not
+    # byte-equal to its own canonical form, and comparing raw vs
+    # canonical let the same label clear a second line.
+    canonical_key = _canonical_barcode(canonical)
     duplicate = next(
         (other for other in db.query(cm.ChangeoverClearance)
          .filter(cm.ChangeoverClearance.id != record.id,
@@ -566,7 +606,7 @@ def verify_barcode(db: Session, user, record_id, barcode: str,
                  cm.ChangeoverClearance.status.notin_(
                      ("CANCELLED",))).all()
          if _canonical_barcode(other.scanned_new_barcode)
-         == canonical),
+         == canonical_key),
         None)
     if duplicate is not None:
         _barcode_reject(db, user, record, canonical,
@@ -606,15 +646,28 @@ def update_checks(db: Session, user, record_id, payload: dict):
     _ensure_not_frozen(db, user, record, "CHECKS", "checks")
     _check_version(db, user, record, "CHECKS",
                    payload.get("expected_version"))
-    for check in cm.MANDATORY_CHECKS:
-        if payload.get(check) is not None:
-            setattr(record, check, bool(payload[check]))
-    if payload.get("checks_remarks") is not None:
-        record.checks_remarks = str(payload["checks_remarks"])[:4000]
+    # Only a patch that actually supplies a check value is an
+    # attestation. An empty patch (or remarks-only) previously
+    # still audited CHANGEOVER_CHECKS_UPDATED, which made the
+    # caller a "checks preparer" for four-eyes: a QM who merely
+    # opened/annotated the record was then blocked from clearing
+    # it. Remarks-only edits audit under their own action, and a
+    # fully empty patch is a no-op (no version bump).
+    attested = [c for c in cm.MANDATORY_CHECKS
+                if payload.get(c) is not None]
+    remarks = payload.get("checks_remarks")
+    if not attested and remarks is None:
+        return _load(db, record.id)
+    for check in attested:
+        setattr(record, check, bool(payload[check]))
+    if remarks is not None:
+        record.checks_remarks = str(remarks)[:4000]
     record.version += 1
     _derive_status(record)
     db.flush()
-    audit(db, user, "CHANGEOVER_CHECKS_UPDATED",
+    audit(db, user,
+          "CHANGEOVER_CHECKS_UPDATED" if attested
+          else "CHANGEOVER_REMARKS_UPDATED",
           "changeover_clearance", record.id,
           after={"clearance_number": record.clearance_number,
                  "status": record.status,

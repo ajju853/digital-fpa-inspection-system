@@ -54,7 +54,7 @@ export const REVIEW_ACTIONS: ReviewActionDef[] = [
   { action: 'REJECT_CONFIRM', label: 'Confirm Rejection', cls: 'btn-ng', icon: 'x', needsComment: true, from: ['UNDER_REVIEW', 'REJECTED'] },
   { action: 'REQUEST_REVISION', label: 'Request Revision', cls: '', icon: 'sync', needsComment: true, from: ['REJECTED', 'UNDER_REVIEW'] },
   { action: 'ESCALATE', label: 'Escalate', cls: '', icon: 'alertTriangle', needsComment: true, from: ['REJECTED'] },
-  { action: 'CLOSE', label: 'Close', cls: '', icon: 'shield', needsComment: true, from: ['APPROVED', 'REJECTED'] },
+  { action: 'CLOSE', label: 'Close', cls: '', icon: 'shield', needsComment: true, from: ['APPROVED', 'REJECTED', 'UNDER_REVIEW'] },
   { action: 'COMMENT', label: 'Add Comment', cls: 'btn-ghost', icon: 'file', needsComment: true, from: ['DRAFT', 'PENDING', 'SUBMITTED', 'APPROVED', 'REJECTED', 'UNDER_REVIEW', 'CLOSED'] },
 ];
 

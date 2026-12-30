@@ -15,21 +15,25 @@ function VaultImageInner(
   { uri, thumbnail, ...props }: { uri: string; thumbnail?: boolean } & Omit<ImageProps, 'source'>,
 ) {
   const t = useApp()?.t ?? EN_T;
-  const [displayUri, setDisplayUri] = useState<string | null>(
-    isVaultUri(uri) ? null : uri);
+  // Track which source URI the decrypted temp belongs to: on uri
+  // change the previous photo must never render for the new evidence
+  // while decryption is in flight (or after it fails).
+  const [resolved, setResolved] = useState<{ forUri: string; uri: string } | null>(null);
   const [failed, setFailed] = useState(false);
+  const displayUri = !isVaultUri(uri) ? uri
+    : resolved?.forUri === uri ? resolved.uri : null;
   useEffect(() => {
     setFailed(false);
-    if (!isVaultUri(uri)) { setDisplayUri(uri); return undefined; }
+    if (!isVaultUri(uri)) return undefined;
     let cancelled = false;
     let cleanup: (() => Promise<void>) | null = null;
     resolvePhotoForUse(uri, undefined, { preview: !!thumbnail })
-      .then((resolved) => {
-        cleanup = resolved.cleanup;
-        if (cancelled) { void resolved.cleanup(); return; }
-        setDisplayUri(resolved.uri);
+      .then((r) => {
+        cleanup = r.cleanup;
+        if (cancelled) { void r.cleanup(); return; }
+        setResolved({ forUri: uri, uri: r.uri });
       })
-      .catch(() => { if (!cancelled) { setDisplayUri(null); setFailed(true); } });
+      .catch(() => { if (!cancelled) { setResolved(null); setFailed(true); } });
     return () => {
       cancelled = true;
       if (cleanup) void cleanup();

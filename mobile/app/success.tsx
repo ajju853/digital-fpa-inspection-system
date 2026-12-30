@@ -14,13 +14,16 @@ import { useApp } from '../src/lib/store';
 import { safeParamText, validResultStatus } from '../src/lib/deeplink';
 
 export default function Success() {
+  // Draft is NOT cleared here: submitDraft already removed the submitted
+  // draft; clearing again would delete a DIFFERENT active draft (e.g.
+  // deep-linked result screen, or a new draft started meanwhile).
   const params = useLocalSearchParams<{ number?: string; status?: string; reasons?: string }>();
   // SEC-FPA-030: a deep link must not fake an approval — status is
   // allowlisted (unknown is never APPROVED) and text is bounded.
   const number = safeParamText(params.number, 64);
   const status = validResultStatus(params.status);
   const reasons = safeParamText(params.reasons, 500);
-  const router = useRouter(); const { setDraft, t } = useApp(); const { isDaylight } = useTheme(); const insets = useSafeAreaInsets();
+  const router = useRouter(); const { t } = useApp(); const { isDaylight } = useTheme(); const insets = useSafeAreaInsets();
   const scale = useRef(new Animated.Value(0.4)).current;
   useEffect(() => { Animated.spring(scale, { toValue: 1, friction: 5, useNativeDriver: true }).start(); }, [scale]);
   const st = (status || '').toUpperCase();
@@ -50,8 +53,8 @@ export default function Success() {
         </Text>
       </Card>
       <View style={{ alignSelf: 'stretch', gap: S.sm, marginTop: S.lg }}>
-        <PrimaryButton title={t('success.startNext')} icon="qr" onPress={() => { setDraft(null); router.replace('/(tabs)/scan'); }} />
-        <GhostButton title={t('checklist.goHome')} icon="home" onPress={() => { setDraft(null); router.replace('/(tabs)'); }} />
+        <PrimaryButton title={t('success.startNext')} icon="qr" onPress={() => router.replace('/(tabs)/scan')} />
+        <GhostButton title={t('checklist.goHome')} icon="home" onPress={() => router.replace('/(tabs)')} />
       </View>
       </ScrollView>
     </View></>

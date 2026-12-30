@@ -540,6 +540,43 @@ def bulk_checkpoints(version_id: uuid.UUID, body: schemas.CheckpointBulkRequest,
                 and float(effective_min) > float(effective_max)):
             raise ApiError(422, "VALIDATION_ERROR", "numeric_min exceeds numeric_max",
                            {"fields": {"numeric_min": ["greater than numeric_max"]}})
+        # Blank labels were accepted via the API (web blocks them): an
+        # enabled checkpoint with no label is unconfigured content that
+        # inspectors cannot act on. Mirror the web rule server-side.
+        effective_label = sent.get(
+            "label", cv.label if cv is not None else item.label)
+        if not str(effective_label or "").strip():
+            raise ApiError(422, "VALIDATION_ERROR", "Checkpoint label is required",
+                           {"fields": {"label": ["required"]}})
+        # An enabled SELECT checkpoint with no options PASSes any value
+        # in the status engine (options check is skipped when empty),
+        # so publishing one silently disables that checkpoint's NG
+        # detection. Require real, unique options and NG values drawn
+        # from them before it can be enabled.
+        effective_enabled = sent.get(
+            "is_enabled", cv.is_enabled if cv is not None else item.is_enabled)
+        if effective_enabled and effective_type == "SELECT":
+            options = sent.get(
+                "select_options",
+                cv.select_options if cv is not None else item.select_options)
+            cleaned = [str(o).strip() for o in options] \
+                if isinstance(options, list) else []
+            if not cleaned or any(not o for o in cleaned) \
+                    or len({o.upper() for o in cleaned}) != len(cleaned):
+                raise ApiError(
+                    422, "VALIDATION_ERROR",
+                    "Enabled SELECT checkpoint needs unique, non-blank "
+                    "select_options",
+                    {"fields": {"select_options": ["required for SELECT"]}})
+            ng = sent.get("ng_values",
+                          cv.ng_values if cv is not None else item.ng_values)
+            if ng:
+                allowed = {o.upper() for o in cleaned}
+                if any(str(v).strip().upper() not in allowed for v in ng):
+                    raise ApiError(
+                        422, "VALIDATION_ERROR",
+                        "ng_values must be drawn from select_options",
+                        {"fields": {"ng_values": ["not in select_options"]}})
         if not db.query(models.Checkpoint).filter_by(id=item.checkpoint_id).first():
             raise ApiError(422, "VALIDATION_ERROR", "Unknown checkpoint",
                            {"fields": {"checkpoint_id": [str(item.checkpoint_id)]}})
@@ -555,6 +592,8 @@ def bulk_checkpoints(version_id: uuid.UUID, body: schemas.CheckpointBulkRequest,
         for field, value in values.items():
             if field == "checkpoint_id":
                 continue
+            if field == "label" and isinstance(value, str):
+                value = value.strip()
             if field == "ng_values" and value is None:
                 # Review finding: omitting ng_values wiped it to null,
                 # silently disabling NG detection for the version.
@@ -671,7 +710,14 @@ def patch_grade(grade_id: uuid.UUID, body: schemas.GradePatch,
         if field in body.model_dump(exclude_unset=True) and getattr(body, field) is None:
             raise ApiError(422, "VALIDATION_ERROR", f"{field} cannot be null",
                            {"fields": {field: ["cannot be null"]}})
+    # Blank label was accepted via the API (web requires a label): a
+    # grade standard with no label is meaningless to inspectors.
+    if body.label is not None and not body.label.strip():
+        raise ApiError(422, "VALIDATION_ERROR", "Grade label is required",
+                       {"fields": {"label": ["required"]}})
     for field, value in body.model_dump(exclude_unset=True).items():
+        if field == "label" and value is not None:
+            value = value.strip()
         setattr(g, field, value)
     audit(db, user, "GRADE_UPDATED", "surface_grade", g.id,
           after=body.model_dump(exclude_unset=True))

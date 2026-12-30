@@ -4,7 +4,7 @@ import math
 import uuid
 from datetime import date
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from ..schemas import RequestModel
 
@@ -136,6 +136,15 @@ class ShiftCreate(RequestModel):
     @classmethod
     def _check_tz(cls, v):
         return _validate_timezone(v)
+
+    @model_validator(mode="after")
+    def _check_not_zero_length(self):
+        # start == end silently became a 24-hour shift period in
+        # shift_period (end <= start rolls to next day) — a typo'd
+        # end_time would aggregate a full day into one handover.
+        if self.start_time == self.end_time:
+            raise ValueError("shift end_time must differ from start_time")
+        return self
 
 
 class ShiftPatch(RequestModel):

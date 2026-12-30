@@ -44,7 +44,9 @@ export default function NcrCapa() {
   const prefillQuarantine = searchParams.get('quarantine_id');
   const [creating, setCreating] = useState(
     !!(prefillInspection || prefillQuarantine));
-  const [detailId, setDetailId] = useState<string | null>(null);
+  // Deep link (e.g. Supplier Reports SCAR row -> CAPA / 8D).
+  const [detailId, setDetailId] = useState<string | null>(
+    searchParams.get('id'));
   const [form, setForm] = useState({
     machine_id: '', part_id: '', severity: 'MAJOR' as Severity,
     problem_statement: searchParams.get('problem') ?? '',

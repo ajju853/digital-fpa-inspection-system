@@ -35,7 +35,7 @@ from .database import get_db
 from .deps import ApiError, require_permission, user_permissions
 from .golden_sample_models import GoldenComparisonEvidence, GoldenSample
 from .routers_master import storage_path
-from .schemas import utc_iso
+from .schemas import RequestModel, utc_iso
 from .services import audit, utcnow
 from .upload_validation import InvalidImageError, sanitize_image_bytes
 
@@ -415,7 +415,7 @@ def golden_sample_content(
                              "X-Golden-Revision": str(s.revision_number)})
 
 
-class GoldenPatch(BaseModel):
+class GoldenPatch(RequestModel):  # extra=forbid
     view_label: str | None = Field(None, min_length=1, max_length=128)
     reference_description: str | None = Field(None, max_length=2000)
     effective_date: date | None = None
@@ -487,7 +487,7 @@ def delete_golden_sample(
 
 
 # ---------------- approval workflow ----------------
-class ApproveBody(BaseModel):
+class ApproveBody(RequestModel):  # extra=forbid
     effective_date: date | None = None
     note: str | None = Field(None, max_length=2000)
 
@@ -559,7 +559,7 @@ def approve_golden_sample(
     return _out(db, s)
 
 
-class SupersedeBody(BaseModel):
+class SupersedeBody(RequestModel):  # extra=forbid
     reason: str | None = Field(None, max_length=2000)
 
 

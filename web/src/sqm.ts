@@ -126,6 +126,7 @@ export interface MaterialBatch {
   grn_id: string; grn_number: string | null;
   supplier_id: string; supplier_code: string | null;
   supplier_name: string | null;
+  supplier_status?: SupplierStatus | null;
   part_id: string; part_number: string | null;
   part_name: string | null; revision_code: string | null;
   material_category: MaterialCategory;

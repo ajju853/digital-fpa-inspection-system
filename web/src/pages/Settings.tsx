@@ -48,7 +48,14 @@ function SettingRow({ setting, editable }: { setting: Setting; editable: boolean
     if (setting.value_type === 'INT' && typeof value === 'number' && value < 0) {
       toast('error', `${humanizeKey(setting.key)} cannot be negative.`); return;
     }
-    if (isJson && (value === null || typeof value !== 'object')) {
+    // gauges.reminder_window_days is stored JSON-typed but is an optional
+    // day count (null = unconfigured): the backend accepts null / int>=0,
+    // so the generic JSON-object guard must not block configuring it.
+    if (setting.key === 'gauges.reminder_window_days') {
+      if (value !== null && (!Number.isInteger(value) || (value as number) < 0)) {
+        toast('error', `${humanizeKey(setting.key)} must be a whole number of days (0 or more), or null.`); return;
+      }
+    } else if (isJson && (value === null || typeof value !== 'object')) {
       toast('error', `${humanizeKey(setting.key)} must be a JSON object or array.`); return;
     }
     save.mutate(value);

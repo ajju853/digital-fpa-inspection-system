@@ -163,7 +163,9 @@ export const Scanner = React.memo(function Scanner({ title, hint, onCode, manual
             <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', flexShrink: 1 }} numberOfLines={1}>{showManual ? t('scanner.useCameraInstead') : t('scanner.enterManually')}</Text>
           </Pressable> : null}
           {showManual ? <View style={{ marginTop: S.md }}>
-            <Field label={manualLabel} value={manual} onChangeText={setManual} autoCapitalize="characters" autoCorrect={false} placeholder={t('scanner.typePastePlaceholder')} />
+            {/* autoCapitalize none: barcode/gauge codes are case-sensitive
+              data — forcing uppercase silently corrupts a typed code. */}
+            <Field label={manualLabel} value={manual} onChangeText={setManual} autoCapitalize="none" autoCorrect={false} placeholder={t('scanner.typePastePlaceholder')} />
             <PrimaryButton title={t('scanner.useThisCode')} icon="check" onPress={() => manual.trim() && handle(manual.trim(), 'MANUAL')} disabled={!manual.trim()} />
           </View> : null}
           {onPickFallback && showManual ? (

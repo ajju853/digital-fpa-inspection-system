@@ -4248,7 +4248,7 @@ def test_sqm_shape(client, tokens):
     batch = grn["batches"][0]
     batch_keys = {
         "id", "internal_lot_code", "grn_id", "grn_number",
-        "supplier_id", "supplier_code", "supplier_name",
+        "supplier_id", "supplier_code", "supplier_name", "supplier_status",
         "supplier_material_id", "part_id", "part_number", "part_name",
         "part_revision_id", "revision_code", "material_category",
         "supplier_batch_no", "qty_received", "qty_available",

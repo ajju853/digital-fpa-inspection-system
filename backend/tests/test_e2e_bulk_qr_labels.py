@@ -649,10 +649,13 @@ def test_qr_selected_order_individual_regenerate_deleted(client, tokens):
     assert history["data"][0]["count"] == 1
     assert history["data"][0]["regenerated"] is True
 
-    # No body at all == all active machines (same as {}).
+    # No body at all == all active machines (same as {}). The listing
+    # also carries inactive machines (is_active flag), generate-all
+    # covers active only.
     r = client.post("/api/v1/qr-labels/pdf", headers=auth(tokens, "admin"))
     assert r.status_code == 200, r.text
-    assert int(r.headers["x-label-count"]) == len(listing)
+    assert int(r.headers["x-label-count"]) == len(
+        [m for m in listing if m["is_active"]])
 
     # Soft-deleted machine: single 404, selected 422, never listed.
     s = suffix()

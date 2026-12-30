@@ -1281,11 +1281,15 @@ def start_slot(db: Session, user, slot_id, payload: dict):
         revision = (db.query(models.PartRevision)
                     .options(joinedload(models.PartRevision.part))
                     .filter_by(id=part_revision_id).first())
-        if revision is None or revision.part.deleted_at is not None:
+        if revision is None or revision.part.deleted_at is not None \
+                or not revision.part.is_active:
+            # Same identity rule as inspection create / changeover:
+            # a deleted or inactive part cannot start new work.
             deny(db, user, "START", slot.id,
                  "part_revision_not_found", 422, "VALIDATION_ERROR",
-                 "Part revision not found",
-                 {"fields": {"part_revision_id": ["not found"]}})
+                 "Part revision not found or part inactive",
+                 {"fields": {"part_revision_id": [
+                     "not found or inactive"]}})
     else:
         # Default to the part/revision of the latest FPA on this
         # machine (the part currently running); never invent one.
@@ -1304,6 +1308,15 @@ def start_slot(db: Session, user, slot_id, payload: dict):
         revision = (db.query(models.PartRevision)
                     .options(joinedload(models.PartRevision.part))
                     .filter_by(id=latest.part_revision_id).first())
+        if revision is None or revision.part.deleted_at is not None \
+                or not revision.part.is_active:
+            deny(db, user, "START", slot.id,
+                 "patrol_context_required", 422,
+                 "PATROL_CONTEXT_REQUIRED",
+                 "Latest FPA part on this machine is deleted or "
+                 "inactive; supply part_revision_id to start the "
+                 "patrol",
+                 {"fields": {"part_revision_id": ["required"]}})
     from .serializers import resolve_template_version
     template_version = resolve_template_version(
         db, machine, part_id=revision.part_id)

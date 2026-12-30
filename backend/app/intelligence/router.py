@@ -403,6 +403,13 @@ def patch_shift(shift_id: uuid.UUID, body: isch.ShiftPatch,
                                           name=body.name).first():
         raise ApiError(409, "CONFLICT",
                        "Shift with this name already exists for the area")
+    # Effective zero-length check (patching only one end onto the
+    # other): start == end would silently become a 24-hour period.
+    if (body.start_time or shift.start_time) == \
+            (body.end_time or shift.end_time):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Shift end_time must differ from start_time",
+                       {"fields": {"end_time": ["equals start_time"]}})
     before = (shift.name, shift.start_time, shift.end_time, shift.timezone)
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(shift, field, value)

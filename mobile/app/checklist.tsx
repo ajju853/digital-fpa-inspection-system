@@ -81,8 +81,8 @@ const ChecklistRow = memo(function ChecklistRow({
       {checkpointNeedsGauge(item) ? (
         <Text style={{ color: result?.gauge_code ? C.okDark : C.amberDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, marginTop: 6, lineHeight: 18 }}>
           {result?.gauge_code
-            ? `Gauge ${result.gauge_code} selected`
-            : 'Calibrated gauge required — open detail to select/scan'}
+            ? t('flow.gauge.selected', { code: result.gauge_code })
+            : t('flow.gauge.required')}
         </Text>
       ) : null}
       {isNg ? (
@@ -217,8 +217,8 @@ export default function Checklist() {
     if (missing.length) return showAlert(t('checklist.pendingTitle'), t('checklist.pendingBody', { count: missing.length }));
     const ngRemark = cps.filter((c) => draft.results[c.checkpoint_id]?.result_value === 'NG' && !draft.results[c.checkpoint_id]?.remark?.trim());
     if (ngRemark.length) return showAlert(t('checklist.ngRemarkTitle'), t('checklist.ngRemarkBody', { count: ngRemark.length, codes: ngRemark.map((x) => x.code).join(', ') }));
-    if (gaugeMissing.length) return showAlert('Calibrated gauge required',
-      `Select or scan a calibrated gauge in checkpoint detail for: ${gaugeMissing.map((c) => c.code).join(', ')}. Expired gauges cannot be used.`);
+    if (gaugeMissing.length) return showAlert(t('flow.gauge.requiredTitle'),
+      t('flow.gauge.requiredBody', { codes: gaugeMissing.map((c) => c.code).join(', ') }));
     if (!draft.serverId) {
       // Offline-created draft with locally known checkpoints: results stay
       // in the draft and sync pushes them after server creation. With no
@@ -226,7 +226,7 @@ export default function Checklist() {
       // instead of pretending the checklist is done — sync will create the
       // inspection, load its checkpoints, and the draft can be completed.
       if (!cps.length) return showAlert(t('checklist.notOnServerTitle'),
-        'Checkpoints load from the server when this inspection is created at sync. Continue to grade/photos, queue the submission, then resume this draft after sync to complete the checklist. It is NOT approved offline.',
+        t('flow.checklist.notOnServerBody'),
         [{ text: t('common.continue'), onPress: () => router.push('/grades') }]);
       return showAlert(t('checklist.offlineTitle'), t('checklist.offlineBody'),
         [{ text: t('common.continue'), onPress: () => router.push('/grades') }]);
@@ -253,16 +253,16 @@ export default function Checklist() {
   const blockedHint = [
     reqMissing ? t('checklist.pendingBody', { count: reqMissing }) : '',
     ngNoRemark ? t('checklist.ngRemarkMissing') + ` (${ngNoRemark})` : '',
-    gaugeMissing.length ? `Calibrated gauge required: ${gaugeMissing.map((c) => c.code).join(', ')}` : '',
+    gaugeMissing.length ? t('flow.gauge.requiredShort', { codes: gaugeMissing.map((c) => c.code).join(', ') }) : '',
   ].filter(Boolean).join(' · ');
 
   return (
     <Screen>
-      <ScreenHeader title="Inspection checklist" />
+      <ScreenHeader title={t('flow.checklist.title')} />
       <View style={{ padding: S.md, paddingTop: 0, paddingBottom: 0 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: S.sm }}>
           {ngCount ? (
-            <View accessible accessibilityLabel={`${ngCount} NG marked`} style={{ backgroundColor: C.ng, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <View accessible accessibilityLabel={t('flow.checklist.ngMarkedA11y', { count: ngCount })} style={{ backgroundColor: C.ng, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Icon name="x" size={13} color={C.onPrimary} />
               <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12, fontVariant: ['tabular-nums'] }}>{ngCount} NG</Text>
             </View>

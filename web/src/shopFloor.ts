@@ -14,7 +14,9 @@ export interface TvMachine {
   is_active: boolean;
   display_status: DisplayStatus;
   latest_inspection: {
-    inspection_number: string | null;
+    // Present only on the authenticated feed; the public no-login
+    // wallboard payload strips it (allowlist in shop_floor.py).
+    inspection_number?: string | null;
     status: string;
     submitted_at: string | null;
     created_at: string | null;
@@ -50,7 +52,8 @@ export interface PendingSection<T = Record<string, unknown>> {
 }
 
 export interface ExpiredGaugeItem {
-  gauge_code: string; gauge_name: string; gauge_type: string;
+  // gauge_name is stripped from the public wallboard payload.
+  gauge_code: string; gauge_name?: string; gauge_type: string;
   calibration_due_date: string; days_overdue: number;
 }
 
@@ -69,11 +72,11 @@ export interface ShopFloorPayload {
   areas: TvArea[];
   machines_under_inspection: {
     machine_code: string; area_code: string;
-    inspection_number: string | null; started_at: string | null;
+    inspection_number?: string | null; started_at: string | null;
   }[];
   recent_ng_checkpoints: {
     checkpoint_code: string; machine_code: string; area_code: string;
-    inspection_number: string | null; inspection_status: string;
+    inspection_number?: string | null; inspection_status: string;
     submitted_at: string | null; recorded_at: string | null;
   }[];
   repeat_defect_machines: {
@@ -82,6 +85,10 @@ export interface ShopFloorPayload {
   }[];
   expired_gauge_alerts: PendingSection<ExpiredGaugeItem>;
   pending_change_triggered_fpa: PendingSection<PendingChangeItem>;
+  quarantine_holds_count?: number;
+  patrol_missed_count?: number;
+  iqc_pending_count?: number;
+  iqc_rejected_today?: number;
 }
 
 /** Colour bucket: green approved, red rejected, amber pending/review/

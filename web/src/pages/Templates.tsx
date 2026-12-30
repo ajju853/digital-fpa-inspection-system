@@ -252,7 +252,7 @@ export default function Templates() {
 
         <div className="stack templates-side">
           <div className="card">
-            <div className="card-head"><div><h2>Version Control</h2><div className="sub">Publish is QM / Admin only</div></div></div>
+            <div className="card-head"><div><h2>Version Control</h2><div className="sub">Publish is Quality Manager only</div></div></div>
             {version && (
               <>
                 <div className="mini-row"><span>Version</span><b className="num" style={{ marginLeft: 'auto' }}>v{version.version_number}</b></div>
@@ -271,7 +271,7 @@ export default function Templates() {
                   )}
                   {publish && version.status === 'PUBLISHED' && (
                     <button type="button" className="btn btn-ng" disabled={retireVersion.isPending}
-                      onClick={() => { if (window.confirm('Retire this published version?')) retireVersion.mutate(); }}>
+                      onClick={() => { if (window.confirm('Retire this published version? No published version will remain for this template until a new draft is published — inspectors cannot start inspections against it.')) retireVersion.mutate(); }}>
                       <Icon name="x" size={15} /> Retire Version
                     </button>
                   )}

@@ -91,7 +91,7 @@ export default function InspectionDetail() {
   });
 
   const review = useMutation({
-    mutationFn: (action: string) => api(`/inspections/${id}/reviews`, { method: 'POST', body: { action, comment: comment.trim() || null } }),
+    mutationFn: (action: string) => api(`/inspections/${id}/reviews`, { method: 'POST', body: { action, comment: comment.trim() || null, expected_version: q.data?.version } }),
     onSuccess: async (_d, action) => {
       toast('success', `Review recorded: ${titleCase(action)}`);
       setComment(''); setPendingAction(null);
@@ -332,7 +332,7 @@ export default function InspectionDetail() {
         <div className="stack sticky-panel">
           {canReview ? (
             <div className="card decision-card">
-              <div className="card-head"><div><h2 style={{ color: '#121412' }}>Quality Decision</h2><div className="sub" style={{ color: '#4A4F4A' }}>Comment is mandatory for every action except Close</div></div></div>
+              <div className="card-head"><div><h2 style={{ color: '#121412' }}>Quality Decision</h2><div className="sub" style={{ color: '#4A4F4A' }}>Comment is mandatory for every action, including Close</div></div></div>
               {isOwn && (
                 <div className="banner banner-warn" style={{ marginBottom: 14 }}><Icon name="shield" size={17} />
                   <div><b>Four-eyes rule</b>You inspected this part — another reviewer must decide. Decision actions are hidden; you may only comment.</div>

@@ -14,7 +14,10 @@ import { Icon } from '../src/components/icons';
 import { C, FONT, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { newUuid } from '../src/lib/offlineSync';
-import { deleteRawPhotoCache, persistCapturedPhoto } from '../src/lib/photoVault';
+import {
+  deleteRawPhotoCache, deleteVaultPhoto, persistCapturedPhoto,
+} from '../src/lib/photoVault';
+import { supersedeBarcodePhotos } from '../src/lib/barcodePhotos';
 import { VaultImage } from '../src/components/VaultImage';
 import { validPhotoType, validReturnTo, validUuidParam } from '../src/lib/deeplink';
 
@@ -26,14 +29,15 @@ export { compress };
 
 // Memoised so busy toggles / draft edits don't re-render (and
 // re-decrypt) every attached-photo thumbnail.
-const PhotoTile = React.memo(function PhotoTile({ item, index, uploadedLabel, localLabel, onOpen }: {
+const PhotoTile = React.memo(function PhotoTile({ item, index, uploadedLabel, localLabel, openA11y, onOpen }: {
   item: { uri: string; photo_type: string; serverPhotoId?: string; clientPhotoId?: string };
   index: number;
-  uploadedLabel: string; localLabel: string; onOpen: (uri: string, title: string) => void;
+  uploadedLabel: string; localLabel: string; openA11y: string;
+  onOpen: (uri: string, title: string) => void;
 }) {
   const uploaded = !!item.serverPhotoId;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Open attached photo ${index + 1}, ${item.photo_type}, ${uploaded ? 'uploaded' : 'local only'}`} style={{ width: '31.5%', aspectRatio: 1, minHeight: 48 }} onPress={() => onOpen(item.uri, item.photo_type)}>
+    <Pressable accessibilityRole="button" accessibilityLabel={openA11y} style={{ width: '31.5%', aspectRatio: 1, minHeight: 48 }} onPress={() => onOpen(item.uri, item.photo_type)}>
       <VaultImage uri={item.uri} thumbnail style={{ flex: 1, borderRadius: 14, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} />
       <View pointerEvents="none" style={{ position: 'absolute', top: 6, left: 6, backgroundColor: 'rgba(18,20,18,0.82)', borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1 }}>
         <Text style={{ color: C.white, fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600' }}>#{index + 1}</Text>
@@ -116,7 +120,15 @@ export default function CameraCapture() {
       // checkpoint_id links evidence to its checkpoint so a photo_required
       // checkpoint's submit gate can be satisfied from mobile (QA-07).
       const entry = { uri, photo_type: photoType, checkpoint_id: checkpointId, clientPhotoId };
-      const baseDraft = draftRef.current ?? draft;
+      // Barcode label retake supersedes the previous label photo of
+      // that type (tombstoning a server-held one for sync DELETE);
+      // its vault file is deleted so only the current label remains.
+      const superseded = supersedeBarcodePhotos(
+        draftRef.current ?? draft, photoType);
+      for (const oldUri of superseded.supersededUris) {
+        void deleteVaultPhoto(oldUri).catch(() => {});
+      }
+      const baseDraft = superseded.draft;
       const next = { ...baseDraft, photoUris: [...baseDraft.photoUris, entry], updatedAt: Date.now() };
       setDraft(next);
       if (baseDraft.serverId) {
@@ -221,7 +233,7 @@ export default function CameraCapture() {
       ) : (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: S.md, paddingTop: S.sm }}>
           {draft.photoUris.map((item, i) => (
-            <PhotoTile key={item.clientPhotoId ?? item.uri} item={item} index={i} uploadedLabel={t('camera.uploaded')} localLabel={t('camera.localOnly')} onOpen={openPhoto} />
+            <PhotoTile key={item.clientPhotoId ?? item.uri} item={item} index={i} uploadedLabel={t('camera.uploaded')} localLabel={t('camera.localOnly')} openA11y={t('flow.camera.openAttachedA11y', { index: i + 1, type: item.photo_type, state: item.serverPhotoId ? t('flow.camera.stateUploaded') : t('flow.camera.stateLocalOnly') })} onOpen={openPhoto} />
           ))}
           <Pressable accessibilityRole="button" accessibilityLabel={t('camera.addMore')} disabled={busy}
             onPress={() => { if (!busy) pick(); }}

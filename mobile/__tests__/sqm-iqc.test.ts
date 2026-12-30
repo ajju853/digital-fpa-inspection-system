@@ -118,6 +118,37 @@ describe('verdict preview mirrors server rules', () => {
       rejectedQty: 0, coaPresent: true, photoCount: 0 }))
       .toBe('ACCEPTED');
   });
+  it('expired rejects; blocked supplier / no-OK / unmeasured hold', () => {
+    // Slice 5: preview must not promise ACCEPTED where the
+    // server rejects/holds (expired, since-blocked supplier,
+    // NA-only evidence, numeric mandatory without measurement).
+    expect(previewVerdict({ mode: 'NORMAL', results: okRows(),
+      rejectedQty: 0, coaPresent: true, photoCount: 1,
+      expired: true })).toBe('REJECTED');
+    expect(previewVerdict({ mode: 'NORMAL', results: okRows(),
+      rejectedQty: 0, coaPresent: true, photoCount: 1,
+      supplierBlocked: true })).toBe('ON_HOLD');
+    const naRows = okRows().map((r) => ({
+      ...r, is_mandatory: false, verdict: 'NA' as const }));
+    expect(previewVerdict({ mode: 'NORMAL', results: naRows,
+      rejectedQty: 0, coaPresent: true, photoCount: 1 }))
+      .toBe('ON_HOLD');
+    const unmeasured = okRows();
+    unmeasured[3] = { ...unmeasured[3], spec_min: 9.5,
+      spec_max: 10.5, measured_value: null };
+    expect(previewVerdict({ mode: 'NORMAL', results: unmeasured,
+      rejectedQty: 0, coaPresent: true, photoCount: 1 }))
+      .toBe('ON_HOLD');
+  });
+  it('own-received lot is not pickable; COA photo is not evidence', () => {
+    const fs = require('fs'); const path = require('path');
+    const screen = fs.readFileSync(
+      path.join(__dirname, '..', 'app', 'iqc.tsx'), 'utf8');
+    expect(screen).toContain('iqc.ownReceivedLot');
+    expect(screen).toContain(
+      "photos.filter((p) => p.kind !== 'COA').length");
+    expect(screen).toContain('supplierBlocked');
+  });
 });
 
 describe('offline IQC queue', () => {

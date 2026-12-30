@@ -236,7 +236,13 @@ def parse_upload(entity: str, file_name: str, content: bytes) -> list[dict]:
     while headers and not headers[-1]:
         headers.pop()
     expected = [c[0] for c in ENTITY_COLUMNS[entity]]
-    missing = [c for c in expected if c not in headers]
+    # Only required columns must be present as headers: a hand-made file
+    # with just machine_code/machine_name/production_area is valid —
+    # omitted optional columns read as blank (their documented default).
+    # Previously every optional column was demanded and misreported as
+    # "Missing required columns: machine_type, location, ...".
+    missing = [name for name, required, _max in ENTITY_COLUMNS[entity]
+               if required and name not in headers]
     if missing:
         raise ApiError(422, "VALIDATION_ERROR",
                        f"Missing required columns: {', '.join(missing)}",
@@ -244,7 +250,8 @@ def parse_upload(entity: str, file_name: str, content: bytes) -> list[dict]:
     if len(set(headers)) != len(headers):
         raise ApiError(422, "VALIDATION_ERROR", "Duplicate column headers",
                        {"fields": {"columns": ["duplicate header"]}})
-    col_index = {name: headers.index(name) for name in expected}
+    col_index = {name: headers.index(name) if name in headers else None
+                 for name in expected}
 
     rows = []
     for row_number, cells in enumerate(sheet_rows, start=2):
@@ -252,7 +259,7 @@ def parse_upload(entity: str, file_name: str, content: bytes) -> list[dict]:
         blank = True
         for name in expected:
             idx = col_index[name]
-            cell = cells[idx] if idx < len(cells) else None
+            cell = cells[idx] if idx is not None and idx < len(cells) else None
             if cell is not None and cell.data_type == "f":
                 errors.append(f"{name}: formula cells are not allowed")
                 data[name] = None

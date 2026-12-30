@@ -12,7 +12,8 @@ describe('notifications polish', () => {
     expect(src).toContain("api<any>('/notifications')");
     expect(src).toContain('api(`/notifications/${id}/read`, { method: \'POST\' })');
     expect(src).toContain("api('/notifications/read-all', { method: 'POST' })");
-    expect(src).toContain('stripDuplicateFpaPrefix(item.title)');
+    expect(src).toContain('cleanNotificationText(item.title)');
+    expect(src).toContain('stripDuplicateFpaPrefix(text ?? \'\')');
     expect(src).toContain('formatDateTimeIST(item.created_at)');
     expect(src).toContain('useTabBarInset()');
     expect(src).toContain('refreshControl');
@@ -20,7 +21,10 @@ describe('notifications polish', () => {
 
   it('left-aligned header with live unread subtitle + refresh + Mark all', () => {
     expect(src).toContain("{t('tabs.notifications')}</Text>");
-    expect(src).toContain("t('notif.unreadUpdated', { count: unreadCount })");
+    expect(src).not.toContain('notif.unreadUpdated');
+    expect(src).toContain("t('notif.unread', { count: unreadCount })");
+    expect(src).toContain('Updated ${updatedTimeFmt.format(updatedAt)} IST');
+    expect(src).toContain("timeZone: 'Asia/Kolkata'");
     expect(src).toContain("accessibilityLabel={t('notif.refreshA11y')}");
     expect(src).toContain("accessibilityLabel={t('notif.markAllA11y')}");
     expect(src).toContain("{t('notif.markAll')}</Text>");
@@ -52,11 +56,13 @@ describe('notifications polish', () => {
     expect(src).toContain("router.push('/offline-drafts')");
   });
 
-  it('unread rows: amber left accent + semantic icon tile from real hints', () => {
-    expect(src).toContain("backgroundColor: item.is_read ? 'transparent' : C.amber");
+  it('rows: 4px semantic accent (visual.accent) + icon tile from real hints', () => {
+    expect(src).toContain('width: 4, borderRadius: 2, backgroundColor: visual.accent');
+    expect(src).not.toContain("backgroundColor: item.is_read ? 'transparent' : C.amber");
     expect(src).toContain("icon: 'checkCircle', bg: C.okBg");
     expect(src).toContain("icon: 'xCircle', bg: C.ngBg");
     expect(src).toContain("icon: 'review', bg: C.amberBg");
-    expect(src).toContain("icon: 'alerts', bg: C.surfaceMuted");
+    expect(src).toContain("icon: 'alerts', bg: C.amberBg");
+    expect(src).not.toContain("icon: 'alerts', bg: C.surfaceMuted");
   });
 });

@@ -270,6 +270,11 @@ def batch_out(b: sm.MaterialBatch) -> dict:
         "supplier_id": str(b.supplier_id),
         "supplier_code": b.supplier.supplier_code if b.supplier else None,
         "supplier_name": b.supplier.legal_name if b.supplier else None,
+        # Live vendor status so app/web can warn before IQC submit
+        # that a since-blocked supplier holds the lot (server
+        # SUPPLIER_NOT_APPROVED), instead of previewing ACCEPTED.
+        "supplier_status": (b.supplier.approval_status
+                            if b.supplier else None),
         "supplier_material_id": (str(b.supplier_material_id)
                                  if b.supplier_material_id else None),
         "part_id": str(b.part_id),
@@ -3085,6 +3090,25 @@ def issue_scar(db, user, payload):
             if not existing.is_scar:
                 raise ApiError(409, "CONFLICT",
                                "client_event_id already used")
+            # Replay scope (mirrors GRN/IQC/NCR): only the creator
+            # re-sending the same lot/IQC gets duplicate success.
+            # Another actor or a different lot is an audited 409,
+            # never a false success dropping their SCAR. Severity/
+            # discipline are not compared: both may be escalated
+            # server-side (MINOR/QUICK_CAPA -> MAJOR/FULL_8D).
+            batch_ref = (payload.get("batch_id")
+                         or payload.get("material_batch_id"))
+            if (existing.created_by != user.id
+                    or (payload.get("iqc_id") and str(
+                        payload["iqc_id"])
+                        != str(existing.iqc_inspection_id))
+                    or (batch_ref and str(batch_ref)
+                        != str(existing.material_batch_id))):
+                deny(db, user, "ISSUE_SCAR", "ncr_record",
+                     existing.id, "scar_replay_mismatch", 409,
+                     "CONFLICT",
+                     "client_event_id was already used for a "
+                     "different actor or SCAR payload")
             return _load(db, existing.id), True
     iqc = None
     batch = None

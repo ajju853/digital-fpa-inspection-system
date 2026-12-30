@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { downloadBlob } from '../api';
 import { useAuth } from '../auth';
@@ -378,7 +379,12 @@ export default function SupplierReports() {
                             onClick={() => act.mutate(() =>
                               startScarMonitoring(s.id))}>
                             Start monitoring</button>)}
-                        {s.status === 'OPEN' && canCloseScar(user) && (
+                        {s.status === 'OPEN' && (
+                          <Link className="btn"
+                            to={`/ncr?id=${s.id}`}>
+                            CAPA / 8D</Link>)}
+                        {s.status === 'OPEN' && canCloseScar(user)
+                          && s.effectiveness_status === 'PASS' && (
                           <button type="button"
                             className="btn"
                             onClick={() => act.mutate(() =>

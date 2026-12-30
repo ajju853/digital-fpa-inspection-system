@@ -6,7 +6,7 @@
  * Obsidian + Daylight via theme tokens; explicit lineHeight,
  * includeFontPadding false, insets.bottom safe area. */
 import React, { useCallback, useRef, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { showAlert } from '../src/lib/alert';
@@ -18,6 +18,7 @@ import {
   Screen, SectionTitle, Skeleton,
 } from '../src/components/ui';
 import { goBackOrHome } from '../src/lib/navigation';
+import { WEB_NO_OUTLINE } from '../src/lib/layout';
 import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
@@ -189,15 +190,36 @@ export default function Containment() {
   ];
   const showCreateForm = prefilled && canCreateHold(user);
 
+  // Tonal info cell: two per row form the 2-col info grid (label
+  // micro-mono over the value, surfaceMuted fill + hairline — theme
+  // tokens only, so Obsidian and Daylight both stay AA).
   const detailRow = (k: string, v: string) => (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between',
-      gap: S.md, paddingVertical: 6 }}>
-      <Text style={{ color: C.muted, fontFamily: FONT.semibold,
-        fontWeight: '600', ...text(13, 18) }}>{k}</Text>
+    <View style={{ flex: 1, minWidth: 0, borderRadius: 12, borderWidth: 1,
+      borderColor: C.border, backgroundColor: C.surfaceMuted,
+      paddingHorizontal: 10, paddingVertical: 8 }}>
+      <Text numberOfLines={1} style={{ color: C.muted,
+        fontFamily: FONT.mono, letterSpacing: 0.6,
+        textTransform: 'uppercase', ...text(9.5, 13) }}>{k}</Text>
       <Text style={{ color: C.text, fontFamily: FONT.heading,
-        fontWeight: '700', flex: 1, textAlign: 'right',
-        fontVariant: ['tabular-nums'], ...text(14, 19) }}
+        fontWeight: '700', marginTop: 2,
+        fontVariant: ['tabular-nums'], ...text(13.5, 18) }}
         numberOfLines={2}>{v || '—'}</Text>
+    </View>
+  );
+  const infoGridRow = (a: React.ReactNode, b: React.ReactNode) => (
+    <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+      {a}{b}
+    </View>
+  );
+  // Lock tile carries the hold tone: amber once partially released,
+  // red while fully on hold. SVG lock glyph only.
+  const lockTile = (partial: boolean) => (
+    <View style={{ width: 40, height: 40, borderRadius: 12, flexShrink: 0,
+      backgroundColor: partial ? C.amberBg : C.ngBg, borderWidth: 1,
+      borderColor: partial ? C.amber : C.ng, alignItems: 'center',
+      justifyContent: 'center' }}>
+      <Icon name="lock" size={18}
+        color={partial ? C.amberDark : C.ngDark} />
     </View>
   );
 
@@ -302,20 +324,21 @@ export default function Containment() {
         </View>
 
         {showCreateForm ? (
-          <Card style={{ borderColor: C.ng, borderWidth: 1 }}>
+          <Card style={{ borderColor: C.border, borderWidth: 1,
+            borderLeftWidth: 4, borderLeftColor: C.ng }}>
             <View style={{ flexDirection: 'row', alignItems: 'center',
-              gap: 8 }}>
-              <Icon name="xCircle" size={20} color={C.ng} />
-              <Text style={{ color: C.ngDark, fontFamily: FONT.heading,
+              gap: 10 }}>
+              {lockTile(false)}
+              <Text style={{ color: C.text, fontFamily: FONT.heading,
                 fontWeight: '700', flex: 1, ...text(16, 21) }}>
                 {t('containment.placeHold')}
               </Text>
             </View>
-            <View style={{ marginTop: S.sm }}>
-              {detailRow(t('qms.machine'), machineCode)}
-              {detailRow(t('containment.part'), partNumber)}
-              {detailRow(t('containment.batchLot'), batchLot)}
-              {detailRow(t('containment.inspection'), inspectionNumber)}
+            <View style={{ marginBottom: S.md }}>
+              {infoGridRow(detailRow(t('qms.machine'), machineCode),
+                detailRow(t('containment.part'), partNumber))}
+              {infoGridRow(detailRow(t('containment.batchLot'), batchLot),
+                detailRow(t('containment.inspection'), inspectionNumber))}
             </View>
             <Field label={t('containment.qtyHeld')} value={qty} onChangeText={setQty}
               keyboardType="decimal-pad" placeholder={t('containment.qtyPlaceholder')} />
@@ -400,42 +423,88 @@ export default function Containment() {
                 </View>
               )}
             </View>)
-          : holds.map((h) => (
+          : holds.map((h) => {
+            const partial = (h.status || '').toUpperCase()
+              === 'PARTIAL_RELEASE';
+            const qtyPct = h.qty_initial > 0
+              ? Math.min(100, Math.max(0,
+                  (h.qty_remaining / h.qty_initial) * 100))
+              : 0;
+            return (
             <Card key={h.id} style={{ marginBottom: S.sm,
-              borderColor: C.ng, borderWidth: 1 }}>
+              borderColor: C.border, borderWidth: 1,
+              borderLeftWidth: 4,
+              borderLeftColor: partial ? C.amber : C.ng }}>
               <View style={{ flexDirection: 'row', alignItems: 'center',
-                gap: 8 }}>
-                <Icon name="xCircle" size={18} color={C.ng} />
-                <Text style={{ color: C.text, fontFamily: FONT.heading,
-                  fontWeight: '700', flex: 1,
-                  fontVariant: ['tabular-nums'], ...text(15, 20) }}>
+                gap: 10 }}>
+                {lockTile(partial)}
+                <Text numberOfLines={1} style={{ color: C.text,
+                  fontFamily: FONT.heading, fontWeight: '700', flex: 1,
+                  minWidth: 0, fontVariant: ['tabular-nums'],
+                  ...text(15, 20) }}>
                   {h.hold_tag_no}
                 </Text>
                 <View style={{ borderRadius: 999, borderWidth: 1,
-                  borderColor: C.ng, backgroundColor: C.ngBg,
+                  flexShrink: 0,
+                  borderColor: partial ? C.amber : C.ng,
+                  backgroundColor: partial ? C.amberBg : C.ngBg,
                   paddingHorizontal: 8, paddingVertical: 3 }}>
-                  <Text style={{ color: C.ngDark,
+                  <Text style={{
+                    color: partial ? C.amberDark : C.ngDark,
                     fontFamily: FONT.heading, fontWeight: '700',
                     ...text(11, 15) }}>
                     {holdStatusText(h.status, t)}
                   </Text>
                 </View>
               </View>
-              {detailRow(t('containment.machinePart'),
-                `${h.machine_code ?? '—'} · ${h.part_number ?? '—'}`)}
-              {detailRow(t('containment.batchLot'), h.batch_lot)}
-              {detailRow(t('containment.qtyRemaining'),
-                t('containment.qtyRemainingValue', {
-                  remaining: h.qty_remaining, unit: h.qty_unit,
-                  initial: h.qty_initial }))}
-              {detailRow(t('containment.location'), h.current_location)}
-              {detailRow(t('containment.heldBy'), h.held_by_name ?? '—')}
+              {infoGridRow(
+                detailRow(t('containment.machinePart'),
+                  h.machine_code
+                    ? `${h.machine_code} · ${h.part_number ?? '—'}`
+                    : t('iqc.title') + ' · ' + (h.part_number ?? '—')),
+                detailRow(t('containment.batchLot'), h.batch_lot))}
+              {infoGridRow(
+                detailRow(t('containment.location'), h.current_location),
+                detailRow(t('containment.heldBy'), h.held_by_name ?? '—'))}
+              <View style={{ marginTop: 10 }}>
+                <View style={{ flexDirection: 'row',
+                  alignItems: 'center', justifyContent: 'space-between',
+                  gap: S.md }}>
+                  <Text style={{ color: C.muted, fontFamily: FONT.mono,
+                    letterSpacing: 0.6, textTransform: 'uppercase',
+                    ...text(9.5, 13) }}>
+                    {t('containment.qtyRemaining')}
+                  </Text>
+                  <Text style={{ color: C.text, fontFamily: FONT.heading,
+                    fontWeight: '700',
+                    fontVariant: ['tabular-nums'], ...text(13, 17) }}>
+                    {t('containment.qtyRemainingValue', {
+                      remaining: h.qty_remaining, unit: h.qty_unit,
+                      initial: h.qty_initial })}
+                  </Text>
+                </View>
+                <View accessible accessibilityRole="progressbar"
+                  accessibilityLabel={
+                    `${t('containment.qtyRemaining')} `
+                    + t('containment.qtyRemainingValue', {
+                      remaining: h.qty_remaining, unit: h.qty_unit,
+                      initial: h.qty_initial })}
+                  accessibilityValue={{ min: 0, max: h.qty_initial,
+                    now: h.qty_remaining }}
+                  style={{ height: 8, borderRadius: 999, marginTop: 6,
+                    backgroundColor: C.surfaceMuted, borderWidth: 1,
+                    borderColor: C.border, overflow: 'hidden' }}>
+                  <View style={{ height: '100%', borderRadius: 999,
+                    width: `${qtyPct}%`,
+                    backgroundColor: partial ? C.amber : C.ng }} />
+                </View>
+              </View>
               {h.aging_over_24h ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center',
                   gap: 6, alignSelf: 'flex-start', borderRadius: 999,
                   borderWidth: 1, borderColor: C.amber,
                   backgroundColor: C.amberBg, paddingHorizontal: 9,
-                  paddingVertical: 4, marginBottom: 6 }}>
+                  paddingVertical: 4, marginTop: 10 }}>
                   <Icon name="clock" size={12} color={C.amberDark} />
                   <Text style={{ color: C.amberDark,
                     fontFamily: FONT.heading, fontWeight: '700',
@@ -444,10 +513,12 @@ export default function Containment() {
                   </Text>
                 </View>) : null}
               {canMoveHold(user) ? (
-                <GhostButton title={t('containment.moveToCage')} icon="lock"
-                  size="small"
-                  onPress={() => { setMoveTarget(h); setMoveLocation('');
-                    moveEventId.current = `mobile-move-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`; }} />
+                <View style={{ marginTop: 10 }}>
+                  <GhostButton title={t('containment.moveToCage')}
+                    icon="lock" size="small"
+                    onPress={() => { setMoveTarget(h); setMoveLocation('');
+                      moveEventId.current = `mobile-move-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`; }} />
+                </View>
               ) : null}
               {canReleaseHold(user) && h.held_by === user?.id ? (
                 <Text style={{ color: C.muted, marginTop: 6,
@@ -455,20 +526,45 @@ export default function Containment() {
                   {t('containment.fourEyesNote')}
                 </Text>) : null}
             </Card>
-          ))}
+            );
+          })}
 
         {moveTarget ? (
-          <Card style={{ marginTop: S.md }}>
+          <Card style={{ marginTop: S.md, borderColor: C.border,
+            borderWidth: 1, borderLeftWidth: 4, borderLeftColor: C.ng }}>
             <Text style={{ color: C.text, fontFamily: FONT.heading,
               fontWeight: '700', ...text(15, 20) }}>
               {t('containment.moveTitle',
                 { tag: moveTarget.hold_tag_no })}
             </Text>
-            <Field label={t('containment.newLocation')} value={moveLocation}
-              onChangeText={setMoveLocation} placeholder={t('containment.movePlaceholder')} />
-            <PrimaryButton title={t('containment.moveHold')} icon="lock" loading={busy}
-              onPress={submitMove} />
-            <GhostButton title={t('common.cancel')} onPress={() => setMoveTarget(null)} />
+            <Text style={{ color: C.muted, fontFamily: FONT.medium,
+              fontWeight: '500', letterSpacing: 0.8,
+              textTransform: 'uppercase', marginTop: S.md,
+              marginBottom: 6, ...text(12, 16) }}>
+              {t('containment.newLocation')}
+            </Text>
+            <TextInput accessibilityLabel={t('containment.newLocation')}
+              value={moveLocation} onChangeText={setMoveLocation}
+              placeholder={t('containment.movePlaceholder')}
+              placeholderTextColor={C.faint} autoCapitalize="none"
+              autoCorrect={false} returnKeyType="done"
+              onSubmitEditing={submitMove}
+              style={[{ backgroundColor: C.inputBg, borderWidth: 1,
+                borderColor: C.border, borderRadius: 18, color: C.text,
+                fontFamily: FONT.body, minHeight: 56,
+                paddingHorizontal: 16, ...text(16, 21) },
+                WEB_NO_OUTLINE]} />
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: S.md }}>
+              <View style={{ flex: 1 }}>
+                <GhostButton title={t('common.cancel')} size="small"
+                  onPress={() => setMoveTarget(null)} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <PrimaryButton title={t('containment.moveHold')}
+                  icon="lock" size="small" loading={busy}
+                  onPress={submitMove} />
+              </View>
+            </View>
           </Card>
         ) : null}
       </ScrollView>

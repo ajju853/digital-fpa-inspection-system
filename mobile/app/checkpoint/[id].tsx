@@ -36,7 +36,7 @@ export default function CheckpointDetail() {
     setGradesLoading(true); setGradesError('');
     api<any>('/surface-grades')
       .then((d) => setGrades(d.data ?? d ?? []))
-      .catch((e) => setGradesError(safeErrorMessage(e, 'Could not load surface grades.')))
+      .catch((e) => setGradesError(safeErrorMessage(e, t('flow.grades.loadFailed'))))
       .finally(() => setGradesLoading(false));
   };
   const [gauges, setGauges] = useState<Gauge[]>([]);
@@ -50,7 +50,7 @@ export default function CheckpointDetail() {
     if (!showGauge) return;
     api<any>('/gauges?page_size=200')
       .then((d) => { setGauges(d.data ?? []); setGaugeError(''); })
-      .catch((e) => setGaugeError(safeErrorMessage(e, 'Could not load gauges. Check connection and retry.')));
+      .catch((e) => setGaugeError(safeErrorMessage(e, t('flow.gauge.loadFailed'))));
   }, [showGauge, id]);
   if (!draft) return <Screen><EmptyState style={{ flex: 1, justifyContent: 'center' }} icon="inspections" title={t('checklist.noActive')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
   const idx = draft.checkpoints.findIndex((c) => c.checkpoint_id === id);
@@ -61,10 +61,10 @@ export default function CheckpointDetail() {
   const needsGauge = checkpointNeedsGauge(cp);
   const selectGauge = (g: Gauge) => {
     const blocked = gaugeBlockMessage(g);
-    if (blocked) return showAlert('Gauge cannot be used', blocked);
+    if (blocked) return showAlert(t('flow.gauge.cannotUse'), blocked);
     if (!gaugeTypeApproved(g, cp))
-      return showAlert('Gauge type not approved',
-        `Gauge type '${g.gauge_type}' is not approved for this checkpoint.`);
+      return showAlert(t('flow.gauge.typeNotApprovedTitle'),
+        t('flow.gauge.typeNotApprovedBody', { type: g.gauge_type }));
     patch({ gauge_id: g.id, gauge_code: g.code,
             measurement_unit: cp.snapshot?.unit || g.range_unit || undefined });
     setShowScanner(false);
@@ -74,7 +74,7 @@ export default function CheckpointDetail() {
       const g = await api<Gauge>(`/gauges/lookup?code=${encodeURIComponent(code.trim())}`);
       selectGauge(g);
     } catch (e: any) {
-      showAlert('Gauge not found', safeErrorMessage(e, `No gauge found for code '${code}'.`));
+      showAlert(t('flow.gauge.notFoundTitle'), safeErrorMessage(e, t('flow.gauge.notFoundBody', { code })));
     }
   };
   const go = (next: number) => {
@@ -86,7 +86,7 @@ export default function CheckpointDetail() {
     <Screen><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.md }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
         <Text style={{ color: C.neutralIcon, fontFamily: FONT.medium, fontWeight: '500', fontSize: 12, letterSpacing: 1.3, flexShrink: 1 }} numberOfLines={1}>{cp.code}</Text>
-        <View accessible accessibilityLabel={`Checkpoint ${idx + 1} of ${draft.checkpoints.length}`} style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
+        <View accessible accessibilityLabel={t('flow.checkpoint.positionA11y', { index: idx + 1, total: draft.checkpoints.length })} style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
           <Text maxFontSizeMultiplier={1.3} style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12, fontVariant: ['tabular-nums'] }}>{idx + 1}/{draft.checkpoints.length}</Text>
         </View>
       </View>
@@ -107,7 +107,7 @@ export default function CheckpointDetail() {
           const g = grades.find((x) => x.code?.toUpperCase() === code);
           const selected = draft.gradeId && g && draft.gradeId === g.id;
           return (
-            <Card key={code} accessibilityLabel={g ? `Select surface grade ${code}` : `Grade ${code} not configured yet`} accessibilityState={{ selected: !!selected, disabled: !g }} onPress={() => g && setDraft({ ...draft, gradeId: g.id })} style={{ flex: 1, alignItems: 'center', backgroundColor: C.card, borderColor: selected ? C.primaryDeep : C.border, borderWidth: selected ? 2 : 1, opacity: g ? 1 : 0.55 }}>
+            <Card key={code} accessibilityLabel={g ? t('flow.checkpoint.selectGradeA11y', { code }) : t('flow.checkpoint.gradeNotConfiguredA11y', { code })} accessibilityState={{ selected: !!selected, disabled: !g }} onPress={() => g && setDraft({ ...draft, gradeId: g.id })} style={{ flex: 1, alignItems: 'center', backgroundColor: C.card, borderColor: selected ? C.primaryDeep : C.border, borderWidth: selected ? 2 : 1, opacity: g ? 1 : 0.55 }}>
               <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: GRADE_COLORS[code] + '2A', alignItems: 'center', justifyContent: 'center' }}>
                 <Text style={{ color: GRADE_COLORS[code], fontSize: 24, fontFamily: FONT.heading, fontWeight: '700' }}>{code}</Text>
               </View>
@@ -129,63 +129,63 @@ export default function CheckpointDetail() {
       {showGauge ? (
         <View style={{ marginTop: S.lg }}>
           <Text style={{ color: C.muted, fontFamily: FONT.medium, fontWeight: '500', fontSize: 12, marginBottom: S.sm, letterSpacing: 1 }}>
-            {needsGauge ? 'CALIBRATED GAUGE (REQUIRED)' : 'CALIBRATED GAUGE (OPTIONAL)'}
+            {needsGauge ? t('flow.gauge.headingRequired') : t('flow.gauge.headingOptional')}
           </Text>
           {result.gauge_id || result.gauge_code ? (
             <Card style={{ borderColor: C.ok, backgroundColor: C.card, marginBottom: S.sm }}>
               <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 15 }}>
-                {result.gauge_code ? `Gauge ${result.gauge_code} selected` : 'Gauge selected'}
+                {result.gauge_code ? t('flow.gauge.selected', { code: result.gauge_code }) : t('flow.gauge.selectedPlain')}
               </Text>
               <Text style={{ color: C.muted, marginTop: 2 }}>
-                Calibration validity is verified by the server when the measurement is saved.
+                {t('flow.gauge.validityNote')}
               </Text>
               <View style={{ marginTop: S.sm }}>
-                <GhostButton title="Clear gauge selection" icon="x"
+                <GhostButton title={t('flow.gauge.clearSelection')} icon="x"
                   onPress={() => patch({ gauge_id: null, gauge_code: null })} />
               </View>
             </Card>
           ) : needsGauge ? (
             <Text style={{ color: C.amberDark, fontFamily: FONT.heading, fontWeight: '700', marginBottom: S.sm, lineHeight: 20 }}>
-              Select or scan a calibrated gauge before entering the measurement. Expired gauges are blocked.
+              {t('flow.gauge.selectBeforeMeasure')}
             </Text>
           ) : null}
-          <GhostButton title={showScanner ? 'Hide gauge scanner' : 'Scan gauge code / serial'} icon="camera"
+          <GhostButton title={showScanner ? t('flow.gauge.hideScanner') : t('flow.gauge.scan')} icon="camera"
             onPress={() => setShowScanner(!showScanner)} />
           {showScanner ? (
             <View style={{ minHeight: 560, marginTop: S.sm }}>
-              <Scanner title="Scan gauge" hint="Scan the gauge ID / serial label, or type it manually."
-                manualLabel="Gauge code / serial number"
+              <Scanner title={t('flow.gauge.scanTitle')} hint={t('flow.gauge.scanHint')}
+                manualLabel={t('flow.gauge.manualLabel')}
                 onCode={(code) => lookupGauge(code)} />
             </View>
           ) : null}
           {gaugeError ? (
             <View style={{ marginTop: S.sm }}>
               <Text style={{ color: C.ngDark, fontFamily: FONT.heading, fontWeight: '700', marginBottom: S.sm }}>{gaugeError}</Text>
-              <GhostButton title="Retry loading gauges" icon="sync" onPress={() => {
+              <GhostButton title={t('flow.gauge.retryLoad')} icon="sync" onPress={() => {
                 api<any>('/gauges?page_size=200').then((d) => { setGauges(d.data ?? []); setGaugeError(''); })
                   .catch((e) => setGaugeError(safeErrorMessage(e)));
               }} />
             </View>
           ) : gauges.length === 0 ? (
             <Text style={{ color: C.muted, marginTop: S.sm }}>
-              No gauges registered yet. Ask Quality Manager / Admin to register gauges in the web portal.
+              {t('flow.gauge.noneRegistered')}
             </Text>
           ) : gaugesForCheckpoint(gauges, cp).map((g) => {
             const usable = isGaugeUsable(g) && gaugeTypeApproved(g, cp);
             const selected = result.gauge_id === g.id;
             return (
               <Card key={g.id} onPress={() => selectGauge(g)}
-                accessibilityLabel={`Select gauge ${g.code}, ${gaugeStatusLabel(g)}`}
+                accessibilityLabel={t('flow.gauge.selectA11y', { code: g.code, status: gaugeStatusLabel(g) })}
                 accessibilityState={{ selected, disabled: !usable }}
                 style={{ marginTop: S.sm, opacity: usable ? 1 : 0.6, backgroundColor: C.card,
                          borderColor: selected ? C.primaryDeep : C.border, borderWidth: selected ? 2 : 1 }}>
                 <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 15, lineHeight: 20 }}>
-                  {g.code} · {g.name}{selected ? ' · SELECTED' : ''}
+                  {g.code} · {g.name}{selected ? ` · ${t('flow.gauge.selectedSuffix')}` : ''}
                 </Text>
                 <Text style={{ color: C.muted, marginTop: 2, lineHeight: 19 }}>{gaugeRangeLabel(g)}</Text>
                 <Text style={{ color: usable ? C.okDark : C.ngDark, fontFamily: FONT.heading, fontWeight: '700', marginTop: 4, lineHeight: 19 }}>
                   {gaugeStatusLabel(g)}
-                  {!gaugeTypeApproved(g, cp) ? ' · type not approved for this checkpoint' : ''}
+                  {!gaugeTypeApproved(g, cp) ? ` · ${t('flow.gauge.typeNotApprovedSuffix')}` : ''}
                 </Text>
                 {!usable && gaugeBlockMessage(g) ? (
                   <Text style={{ color: C.ngDark, marginTop: 2 }}>{gaugeBlockMessage(g)}</Text>

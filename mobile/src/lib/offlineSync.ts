@@ -107,10 +107,18 @@ export function buildBarcodesPayload(draft: Draft): {
  * would keep the stale server value. */
 export function buildGradeBatchPatch(draft: Draft): {
   batch_lot: string | null; surface_grade_id: string | null;
+  material_batch_id: string | null;
 } {
   return {
     batch_lot: draft.batchLot?.trim() ? draft.batchLot : null,
     surface_grade_id: draft.gradeId ?? null,
+    // Explicit material-lot link (SQM genealogy): omitting it left an
+    // offline material-lot edit on an existing server draft unsynced
+    // forever — PATCH only carried batch text + grade, and the
+    // fingerprint below did not see the edit either, so logout could
+    // wipe the only copy. Explicit null clears the link (backend
+    // re-links/re-validates when batch_lot still names the lot).
+    material_batch_id: draft.materialBatchId ?? null,
   };
 }
 
@@ -222,6 +230,8 @@ export function draftFingerprint(d: Draft): string {
     machine: d.machine?.id ?? null,
     revision: d.revision?.id ?? null,
     batchLot: d.batchLot ?? '',
+    materialBatchId: d.materialBatchId ?? null,
+    internalLotCode: d.internalLotCode ?? null,
     gradeId: d.gradeId ?? null,
     barcodes: [...d.barcodes]
       .sort((a, b) => a.barcode_type.localeCompare(b.barcode_type))
@@ -282,6 +292,7 @@ function mergeServerPhotos(draft: Draft, insp: Inspection): Draft {
 export interface ServerContentSnapshot {
   status: string; machineId: string | null; revisionId: string | null;
   batchLot: string | null; gradeId: string | null;
+  materialBatchId: string | null;
   results: [string, string | null, number | null, string | null, string | null][];
   barcodes: [string, string][];
   photos: [string, string][];
@@ -322,6 +333,7 @@ export function serverContentSnapshot(insp: Inspection): ServerContentSnapshot {
     revisionId: insp.part_revision_id ?? null,
     batchLot: normText(insp.batch_lot),
     gradeId: insp.surface_grade_id ?? null,
+    materialBatchId: (insp as any).material_batch_id ?? null,
     results,
     barcodes: (insp.barcodes ?? [])
       .filter((b) => normText(b.value))
@@ -342,6 +354,27 @@ export async function syncDraftInspection(
   let draft = ensureClientIds(input);
   const progress = async () => { await deps.onProgress?.(draft); };
   await progress(); // persist client UUIDs before any network call
+
+  // Offline-typed material lot: part-info could not resolve the typed
+  // internal lot code to a MaterialBatch id without network, so the
+  // draft carries only internalLotCode. Resolve it now (exact code
+  // match, same lookup as part-info) or stop loudly — syncing past it
+  // would submit without the SQM genealogy link the inspector entered,
+  // and recording the fingerprint would then call the draft synced.
+  if (draft.internalLotCode && !draft.materialBatchId) {
+    const code = draft.internalLotCode;
+    const res = await deps.api<any>(
+      `/sqm/batches?search=${encodeURIComponent(code)}&page_size=20`);
+    const hit = (res?.data ?? []).find(
+      (b: any) => b?.internal_lot_code === code);
+    if (!hit?.id) {
+      throw Object.assign(
+        new Error(`Material lot ${code} was entered offline but no such lot exists on the server — sync stopped so the lot link is not silently dropped. Correct the lot code in Part information, or clear it, then sync again. The local draft is kept.`),
+        { status: 422 });
+    }
+    draft = { ...draft, materialBatchId: hit.id, updatedAt: Date.now() };
+    await progress();
+  }
 
   // ---- 1. Create on server (idempotent) or load current server state ----
   let server: Inspection;
@@ -534,7 +567,7 @@ export async function syncDraftInspection(
   // ---- 4. Grade + batch lot (explicit nulls clear stale values) ----
   {
     const patch = buildGradeBatchPatch(draft);
-    await versioned((v) => deps.api(`/inspections/${serverId}`, {
+    const patched = await versioned((v) => deps.api(`/inspections/${serverId}`, {
       method: 'PATCH',
       body: { ...patch, expected_version: v },
     }));
@@ -543,10 +576,23 @@ export async function syncDraftInspection(
     // version-drift 409 re-read saw the NEW batch/grade against the
     // stale pre-PATCH snapshot and reported a false concurrent-edit
     // conflict instead of retrying with the fresh version.
+    // Prefer the PATCH response: the backend canonicalises the pair
+    // (batch text naming a lot re-links it; a linked lot restores its
+    // internal code as batch_lot), so the confirmed server values can
+    // differ from what was sent.
     expectedContent = {
       ...expectedContent,
-      batchLot: normText(patch.batch_lot), gradeId: patch.surface_grade_id,
+      batchLot: patched && 'batch_lot' in patched
+        ? normText(patched.batch_lot) : normText(patch.batch_lot),
+      gradeId: patched && 'surface_grade_id' in patched
+        ? patched.surface_grade_id ?? null : patch.surface_grade_id,
+      materialBatchId: patched && 'material_batch_id' in patched
+        ? patched.material_batch_id ?? null : patch.material_batch_id,
     };
+    if (patched && 'material_batch_id' in patched
+      && (patched.material_batch_id ?? null) !== (draft.materialBatchId ?? null)) {
+      draft = { ...draft, materialBatchId: patched.material_batch_id ?? null };
+    }
     draft = { ...draft, version, updatedAt: Date.now() };
     await progress();
   }

@@ -76,7 +76,7 @@ export const createGrn = (body: {
   lines: {
     part_id: string; material_category: MaterialCategory;
     supplier_batch_no: string; qty_received: number;
-    unit?: string; storage_bin?: string;
+    unit?: string; storage_bin?: string; expiry_date?: string;
   }[];
 }) => api<GrnResult>('/sqm/grn', { method: 'POST', body });
 
@@ -96,6 +96,7 @@ export const MODE_LABELS: Record<InspectionMode, string> = {
 export interface MaterialBatch {
   id: string; internal_lot_code: string; grn_id: string;
   grn_number: string | null; supplier_name: string | null;
+  supplier_status?: SupplierStatus | null;
   part_id: string; part_number: string | null;
   part_name: string | null; supplier_batch_no: string;
   qty_received: number; qty_available: number;
@@ -145,26 +146,34 @@ export function parseLotCode(scanned: string): string | null {
 }
 
 /** Client-side verdict preview mirroring the server rules (server
- * verdict is authoritative): mandatory NG / rejected qty rejects,
- * non-mandatory NG holds, TIGHTENED needs COA + photo. */
+ * verdict is authoritative): expired lot rejects; mandatory NG /
+ * rejected qty rejects; non-mandatory NG, mandatory NA, no OK
+ * check at all, numeric mandatory check without a measurement,
+ * and a since-blocked supplier hold; TIGHTENED needs COA + an
+ * evidence photo (PACKAGING/LABEL/SAMPLE/DEFECT — a COA photo
+ * alone does not count, so photoCount must exclude COA). */
 export function previewVerdict(input: {
   mode: InspectionMode; results: IqcResultRow[];
   rejectedQty: number; coaPresent: boolean; photoCount: number;
+  expired?: boolean; supplierBlocked?: boolean;
 }): IqcVerdict {
+  if (input.expired) return 'REJECTED';
   const forced = input.results.map((r) => (
     r.measured_value !== null
     && ((r.spec_min !== null && r.measured_value < r.spec_min)
       || (r.spec_max !== null && r.measured_value > r.spec_max))
       ? 'NG' : r.verdict));
   if (input.rejectedQty > 0) return 'REJECTED';
-  let hold = false;
+  let hold = !!input.supplierBlocked;
+  if (input.results.length > 0
+    && !forced.some((v) => v === 'OK')) hold = true;
   input.results.forEach((r, i) => {
-    if (forced[i] === 'NG') {
-      if (r.is_mandatory || input.mode === 'TIGHTENED') hold = true;
-      else hold = true;
-    }
+    if (forced[i] === 'NG') hold = true;
     if (forced[i] === 'NA'
       && (r.is_mandatory || input.mode === 'TIGHTENED')) hold = true;
+    if (r.is_mandatory
+      && (r.spec_min !== null || r.spec_max !== null)
+      && r.measured_value === null) hold = true;
   });
   const reject = input.results.some((r, i) => forced[i] === 'NG'
     && (r.is_mandatory || input.mode === 'TIGHTENED'));

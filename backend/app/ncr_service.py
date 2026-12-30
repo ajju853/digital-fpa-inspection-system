@@ -651,6 +651,45 @@ def _assignee_user(db, user_id, field):
     return user
 
 
+def _check_create_replay(db, user, existing, payload):
+    """Offline-queue replay scope (mirrors containment/changeover):
+    a known client_event_id is a duplicate success ONLY for the
+    creator re-sending the same NCR. A different actor, or any
+    provided field that disagrees with the recorded NCR, is an
+    audited 409 — never a false success that silently drops the
+    second NCR from the client's queue as "synced". Omitted fields
+    are not compared (derived machine/part may be omitted)."""
+    def mismatch():
+        deny(db, user, "CREATE", existing.id,
+             "client_event_mismatch", 409, "CONFLICT",
+             "client_event_id was already used for a different "
+             "actor or NCR payload")
+    if existing.created_by != user.id or existing.is_scar:
+        mismatch()
+    for field in ("inspection_id", "quarantine_id", "alert_id",
+                  "machine_id", "part_id", "part_revision_id",
+                  "owner_id"):
+        provided = payload.get(field)
+        if provided is not None \
+                and str(provided) != str(getattr(existing, field)):
+            mismatch()
+    problem = payload.get("problem_statement")
+    if problem is not None and str(problem).strip() \
+            != existing.problem_statement:
+        mismatch()
+    severity = payload.get("severity")
+    if severity is not None and str(severity).strip().upper() \
+            != existing.severity:
+        mismatch()
+    source = payload.get("source_type")
+    if source is not None:
+        source = str(source).strip().upper()
+        # MANUAL + inspection_id is stored as FPA_NG (derived).
+        if not (source == "MANUAL" and payload.get("inspection_id")) \
+                and source != existing.source_type:
+            mismatch()
+
+
 def create_ncr(db: Session, user, payload: dict):
     """Returns (record, replayed). Caller commits."""
     client_event_id = _clean(payload.get("client_event_id"),
@@ -658,6 +697,7 @@ def create_ncr(db: Session, user, payload: dict):
     existing = (db.query(nm.NcrRecord)
                 .filter_by(client_event_id=client_event_id).first())
     if existing is not None:
+        _check_create_replay(db, user, existing, payload)
         return _load(db, existing.id), True
 
     if str(payload.get("ncr_kind") or "").strip().upper() == \
@@ -855,6 +895,7 @@ def create_ncr(db: Session, user, payload: dict):
             winner = (db.query(nm.NcrRecord)
                       .filter_by(client_event_id=client_event_id).first())
             if winner is not None:
+                _check_create_replay(db, user, winner, payload)
                 return _load(db, winner.id), True
             record = None
     if record is None:

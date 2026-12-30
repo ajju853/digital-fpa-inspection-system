@@ -84,9 +84,14 @@ export default function Submit() {
     // Captured-but-not-uploaded barcode photos no longer block: the sync
     // sequence uploads them before submitting (online now, or queued
     // offline). Only never-captured photos block above.
+    // Hard gate (completeness.ts): missing items sync cannot resolve
+    // must never offer a "submit anyway" bypass — the server 422s an
+    // incomplete submit. The footer Submit is already disabled while
+    // blocked; this keeps confirmSubmit itself bypass-free if it is
+    // ever reached with blockers present.
     if (missing.length) showAlert(t('submit.stillMissing'),
       t('submit.stillMissingBody', { items: missing.map((m) => localizeMissing(t, m)).join('\n') }),
-      [{ text: t('submit.goBackComplete'), style: 'cancel' }, { text: t('submit.submitAnyway'), onPress: doSubmit }]);
+      [{ text: t('submit.goBackComplete'), style: 'cancel' }]);
     else doSubmit();
   };
   const doSubmit = async () => {

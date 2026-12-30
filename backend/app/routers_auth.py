@@ -564,8 +564,11 @@ def create_user(body: schemas.UserCreate, response: Response,
             func.lower(models.User.email) == email).first():
         raise ApiError(422, "VALIDATION_ERROR", "Email already exists",
                        {"fields": {"email": ["already exists"]}})
-    if body.employee_id and db.query(models.User).filter_by(
-            employee_id=body.employee_id).first():
+    # Case-insensitive like username/email: "E-100" and "e-100" are the
+    # same employee badge, not two accounts.
+    if body.employee_id and db.query(models.User).filter(
+            func.lower(models.User.employee_id)
+            == body.employee_id.strip().lower()).first():
         raise ApiError(422, "VALIDATION_ERROR", "Employee ID already exists",
                        {"fields": {"employee_id": ["already exists"]}})
     if db.query(models.User).filter(
@@ -629,7 +632,8 @@ def patch_user(user_id: uuid.UUID, body: schemas.UserPatch,
             raise ApiError(422, "VALIDATION_ERROR", "Email already exists",
                            {"fields": {"email": ["already exists"]}})
     if updates.get("employee_id") and db.query(models.User).filter(
-            models.User.employee_id == updates["employee_id"],
+            func.lower(models.User.employee_id)
+            == updates["employee_id"].strip().lower(),
             models.User.id != target.id).first():
         raise ApiError(422, "VALIDATION_ERROR", "Employee ID already exists",
                        {"fields": {"employee_id": ["already exists"]}})

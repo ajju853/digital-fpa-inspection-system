@@ -65,7 +65,7 @@ describe('serverContentSnapshot', () => {
     const snap = serverContentSnapshot(insp());
     expect(snap).toEqual({
       status: 'DRAFT', machineId: 'm1', revisionId: 'r1',
-      batchLot: 'LOT-9', gradeId: 'g1',
+      batchLot: 'LOT-9', gradeId: 'g1', materialBatchId: null,
       results: [
         ['cp1', 'OK', null, null, null],
         ['cp2', 'NG', 12.5, 'burr', 'gauge-1'],
@@ -161,7 +161,7 @@ describe('serverContentSnapshot', () => {
     const snap = serverContentSnapshot({ id: 'x', status: 'DRAFT', version: 1 });
     expect(snap).toEqual({
       status: 'DRAFT', machineId: null, revisionId: null, batchLot: null,
-      gradeId: null, results: [], barcodes: [], photos: [],
+      gradeId: null, materialBatchId: null, results: [], barcodes: [], photos: [],
     });
   });
 });

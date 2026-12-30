@@ -209,7 +209,7 @@ export default function GoldenSamples() {
                         <>
                           <button type="button" className="btn btn-sm" disabled={approve.isPending}
                             onClick={() => {
-                              const blocked = approveBlockReason(s);
+                              const blocked = approveBlockReason(s, undefined, user?.id);
                               if (blocked) { toast('error', blocked); return; }
                               if (window.confirm(`Approve golden sample rev ${s.revision_number} (${s.view_label})? It becomes effective immediately and supersedes the previous approved revision of this view.`)) approve.mutate(s);
                             }}>Approve</button>

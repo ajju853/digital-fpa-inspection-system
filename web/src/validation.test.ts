@@ -36,7 +36,7 @@ describe('placeholder checkpoints', () => {
 describe('review actions by status and four-eyes', () => {
   const names = (status: string, own = false) => allowedReviewActions(status, own).map((a) => a.action);
   it('UNDER_REVIEW / REJECTED get decision actions, ESCALATE only from REJECTED', () => {
-    expect(names('UNDER_REVIEW')).toEqual(['APPROVE', 'REJECT_CONFIRM', 'REQUEST_REVISION', 'COMMENT']);
+    expect(names('UNDER_REVIEW')).toEqual(['APPROVE', 'REJECT_CONFIRM', 'REQUEST_REVISION', 'CLOSE', 'COMMENT']);
     expect(names('REJECTED')).toContain('ESCALATE');
     expect(names('REJECTED')).toContain('CLOSE');
   });

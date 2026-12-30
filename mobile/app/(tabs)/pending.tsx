@@ -169,6 +169,14 @@ const QueueCard = memo(function QueueCard({ item, own, isReviewer, base, gradeCo
                   <DecisionButton title={t('pending.reject')} accessibilityLabel={t('pending.confirmRejection')} icon="x" bg={C.ngBg} border={C.ng} color={C.ngDark} flex={1}
                     disabled={decisionsDisabled} onPress={() => onReview(item, 'REJECT_CONFIRM', commentValue)} />
                 </View>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {item.status === 'REJECTED' ? (
+                    <DecisionButton title={t('pending.escalate')} accessibilityLabel={t('pending.escalateA11y')} icon="alertTriangle" bg={C.surfaceMuted} border={C.border} color={C.text} flex={1}
+                      disabled={decisionsDisabled} onPress={() => onReview(item, 'ESCALATE', commentValue)} />
+                  ) : null}
+                  <DecisionButton title={t('pending.closeRecord')} accessibilityLabel={t('pending.closeRecord')} icon="lock" bg={C.surfaceMuted} border={C.border} color={C.text} flex={1}
+                    disabled={decisionsDisabled} onPress={() => onReview(item, 'CLOSE', commentValue)} />
+                </View>
               </View>
             </> : null}
           </Card>
@@ -205,6 +213,11 @@ export default function Pending() {
   const loadKey = `${queueView}|${canInspect}|${user?.id ?? ''}`;
   const lastLoadRef = useRef<{ key: string; at: number } | null>(null);
   const loadInFlightRef = useRef<Promise<void> | null>(null);
+  // Generation guard: a first-page load racing an in-flight loadMore
+  // (pull-refresh while paging) must win — the stale cursor page must
+  // not append onto the fresh first page or overwrite its cursor.
+  const pageGenRef = useRef(0);
+  const decidedRef = useRef<Set<string>>(new Set());
   const gradesCacheRef = useRef<{ base: string; at: number; codes: Record<string, string> } | null>(null);
   const load = useCallback((opts?: { force?: boolean; manual?: boolean }): Promise<void> => {
     if (loadInFlightRef.current) {
@@ -214,6 +227,7 @@ export default function Pending() {
     if (!queueView && !canInspect) { setItems((prev) => (prev.length ? [] : prev)); setHasMore(false); setNextCursor(null); setTotal(null); setLoading(false); return Promise.resolve(); }
     const last = lastLoadRef.current;
     if (!opts?.force && last?.key === loadKey && Date.now() - last.at < 30_000) return Promise.resolve();
+    const gen = ++pageGenRef.current;
     const run = (async () => {
       if (opts?.manual) setRefreshing(true);
       if (!lastLoadRef.current) setLoading(true); // skeletons only before first success
@@ -232,6 +246,7 @@ export default function Pending() {
           // from the real grade list; failure just leaves the pill hidden.
           gradesFresh ? Promise.resolve(null) : api<any>('/surface-grades').catch(() => []),
         ]);
+        if (gen !== pageGenRef.current) return; // superseded load
         setBase(b);
         setItems(d.data ?? d ?? []);
         setHasMore(d?.has_more === true); setNextCursor(d?.next_cursor ?? null);
@@ -248,6 +263,10 @@ export default function Pending() {
           setGradeCodes(codes);
         }
         lastLoadRef.current = { key: loadKey, at: Date.now() };
+        // Fresh server state is the authority: a record decided earlier
+        // that is still queued (reject/revision/escalate) must be
+        // actionable again, not a silent no-op tap.
+        decidedRef.current.clear();
       } catch (e: any) { setError(safeErrorMessage(e)); }
       finally { setLoading(false); setRefreshing(false); }
     })();
@@ -261,8 +280,10 @@ export default function Pending() {
     // cursor page twice before loadingMore flips.
     if (!hasMore || !nextCursor || loadingMoreRef.current || loadInFlightRef.current) return;
     loadingMoreRef.current = true; setLoadingMore(true); setMoreError('');
+    const gen = pageGenRef.current;
     try {
       const d = await api<any>(pageUrl(nextCursor));
+      if (gen !== pageGenRef.current) return; // first page reloaded meanwhile
       setItems((prev) => mergeCursorPage(prev, d.data ?? []));
       setHasMore(d?.has_more === true); setNextCursor(d?.next_cursor ?? null);
     } catch (e: any) { setMoreError(safeErrorMessage(e)); }
@@ -278,7 +299,6 @@ export default function Pending() {
   // atomic claim, and a stable Idempotency-Key per item+action so a
   // retry after a network drop replays instead of double-deciding.
   const inFlightRef = useRef<Set<string>>(new Set());
-  const decidedRef = useRef<Set<string>>(new Set());
   const idemRef = useRef<Record<string, string>>({});
   const review = useCallback(async (item: Inspection, action: string, commentText: string) => {
     const id = item.id;
@@ -291,13 +311,26 @@ export default function Pending() {
     try {
       await api(`/inspections/${id}/reviews`, { method: 'POST', idempotencyKey: idemRef.current[key],
         body: { action, comment: c, expected_version: item.version } });
+      // Decision landed: retire the key. Reusing it for a later
+      // same-action decision (record still queued after reject/
+      // revision/escalate) with a new comment 422s IDEMPOTENCY_KEY_REUSE.
+      delete idemRef.current[key];
       decidedRef.current.add(id);
-      setItems((prev) => prev.filter((i) => i.id !== id));
-      setTotal((prev) => (prev != null ? Math.max(0, prev - 1) : prev));
+      if (action === 'APPROVE' || action === 'CLOSE') {
+        // Only these leave the server queue.
+        setItems((prev) => prev.filter((i) => i.id !== id));
+        setTotal((prev) => (prev != null ? Math.max(0, prev - 1) : prev));
+      } else {
+        // REJECT_CONFIRM / REQUEST_REVISION / ESCALATE keep the record
+        // queued for its next step: reload server truth (fresh status/
+        // version, next FIFO rows) instead of hiding it and understating
+        // the open count.
+        void load({ force: true });
+      }
       setComment((prev) => { const n = { ...prev }; delete n[id]; return n; });
-      showAlert(t('common.done'), t('pending.reviewRecorded', { action: action === 'APPROVE' ? t('pending.approve') : action === 'REQUEST_REVISION' ? t('pending.requestRevision') : action === 'REJECT_CONFIRM' ? t('pending.reject') : action }));
+      showAlert(t('common.done'), t('pending.reviewRecorded', { action: action === 'APPROVE' ? t('pending.approve') : action === 'REQUEST_REVISION' ? t('pending.requestRevision') : action === 'REJECT_CONFIRM' ? t('pending.reject') : action === 'ESCALATE' ? t('pending.escalate') : action === 'CLOSE' ? t('pending.closeRecord') : action }));
     } catch (e: any) {
-      if (e?.status === 409) { decidedRef.current.add(id); void load({ force: true }); }
+      if (e?.status === 409) { delete idemRef.current[key]; decidedRef.current.add(id); void load({ force: true }); }
       showAlert(t('pending.reviewFailed'), safeErrorMessage(e));
     } finally { inFlightRef.current.delete(id); setBusyId(null); }
   }, [load, t]);

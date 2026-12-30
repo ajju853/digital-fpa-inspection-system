@@ -350,7 +350,9 @@ def test_submit_revalidates_stale_barcode_status(client, tokens, patterns):
     assert "BARCODE_DUPLICATE_WARNING" in codes, r.text
 
     # Pattern tightened after PUT: submit must block on the new format.
-    suffix2 = uuid.uuid4().hex[:6]
+    # Trailing ZZ guarantees a non-digit suffix (a hex suffix can be
+    # all digits, which would match INT-\d+ and flake this test).
+    suffix2 = uuid.uuid4().hex[:4] + "ZZ"
     insp2 = _draft(client, tokens)
     version2 = _complete(client, tokens, insp2, suffix2)
     patterns({"INTERNAL": r"INT-\d+", "EXTERNAL": None, "BIN_CARD": None})

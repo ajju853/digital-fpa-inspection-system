@@ -2,19 +2,27 @@
  * Store Receiver/QE/QM register a supplier delivery; the lot lands
  * PENDING_IQC fully quarantined (IQC decision is SQM-2, by someone
  * other than the receiver). Blocked vendors are flagged before
- * submit — only a QM waiver on the web/QM account can override. */
+ * submit — only a QM waiver on the web/QM account can override.
+ * Industrial 3-card layout (Supplier → Material → Batch) matching
+ * part-info.tsx; API payload, RBAC and idempotency unchanged. */
 import React, { useCallback, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import {
+  KeyboardAvoidingView, Platform, Pressable, ScrollView, Text,
+  TextInput, View,
+} from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { showAlert } from '../src/lib/alert';
 import { useApp } from '../src/lib/store';
 import { canReceiveGrn } from '../src/lib/roles';
 import {
   Card, EmptyState, ErrorBox, Field, PrimaryButton, Screen,
-  ScreenHeader, SectionTitle, Skeleton,
+  ScreenHeader, Skeleton, StickyFooter,
 } from '../src/components/ui';
-import { C, FONT, S } from '../src/theme';
+import { Icon } from '../src/components/icons';
+import { C, FONT, R, S } from '../src/theme';
+import { useTheme } from '../src/lib/themeContext';
+import { WEB_NO_OUTLINE, keyboardBehavior } from '../src/lib/layout';
+import { cleanPartDisplayName, formatRevisionLabel } from '../src/lib/parts';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
   MATERIAL_CATEGORIES,
@@ -27,62 +35,119 @@ import type { TranslationKey } from '../src/i18n';
 const text = (fontSize: number, lineHeight: number) => ({
   fontSize, lineHeight, includeFontPadding: false as const,
 });
+const PART_CAP = 8;
 
-function Picker<T extends { id: string }>(props: {
-  label: string; items: T[]; selectedId: string;
-  render: (item: T) => string; onPick: (id: string) => void;
+function Pill({ label, fg, bg, border }: {
+  label: string; fg: string; bg: string; border: string;
+}) {
+  return (
+    <View style={{
+      height: 22, paddingHorizontal: 8, borderRadius: R.pill,
+      backgroundColor: bg, borderWidth: 1, borderColor: border,
+      alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+    }}>
+      <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={{
+        color: fg, fontSize: 10.5, fontFamily: FONT.semibold,
+        fontWeight: '600', includeFontPadding: false,
+      }}>{label}</Text>
+    </View>
+  );
+}
+
+function supplierPill(status: SupplierOption['approval_status']) {
+  if (status === 'APPROVED') return { fg: C.okDark, bg: C.okBg, border: C.ok };
+  if (status === 'CONDITIONAL' || status === 'PROBATION') {
+    return { fg: C.amberDark, bg: C.amberBg, border: C.amber };
+  }
+  return { fg: C.ngDark, bg: C.ngBg, border: C.ng };
+}
+
+function SearchBar({ label, placeholder, value, onChange }: {
+  label: string; placeholder: string; value: string;
+  onChange: (v: string) => void;
 }) {
   const { t } = useApp();
-  const [query, setQuery] = useState('');
-  const filtered = props.items.filter((item) =>
-    props.render(item).toLowerCase().includes(query.toLowerCase()));
+  const [focused, setFocused] = useState(false);
   return (
-    <View>
-      <Field label={t('grn.searchLabel', { label: props.label.toLowerCase() })}
-        value={query} onChangeText={setQuery}
-        placeholder={t('grn.filterPlaceholder',
-          { label: props.label.toLowerCase() })} />
-      {filtered.slice(0, 30).map((item) => {
-        const selected = props.selectedId === item.id;
-        return (
-          <Pressable key={item.id} accessibilityRole="button"
-            accessibilityLabel={`${props.label} ${props.render(item)}`}
-            accessibilityState={{ selected }}
-            onPress={() => props.onPick(item.id)}
-            style={{ minHeight: 48, justifyContent: 'center' }}>
-            <Text style={{
-              color: selected ? C.text : C.muted,
-              fontFamily: FONT.semibold, fontWeight: '600',
-              ...text(15, 19),
-            }}>
-              {selected ? t('grn.selectedItem', { item: props.render(item) })
-                : props.render(item)}
-            </Text>
-          </Pressable>
-        );
-      })}
-      {filtered.length === 0 ? (
-        <Text style={{ color: C.muted, ...text(13, 17) }}>
-          {t('grn.noMatches', { label: props.label.toLowerCase() })}
-        </Text>
+    <View style={{
+      flexDirection: 'row', alignItems: 'center', gap: 8,
+      backgroundColor: C.inputBg, borderRadius: 12,
+      borderWidth: focused ? 1.5 : 1,
+      borderColor: focused ? C.text : C.border,
+      paddingHorizontal: 12, minHeight: 48,
+    }}>
+      <Icon name="search" size={18} color={C.muted} />
+      <TextInput accessibilityLabel={label} value={value}
+        onChangeText={onChange} placeholder={placeholder}
+        placeholderTextColor={C.muted}
+        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        style={[{
+          flex: 1, minWidth: 0, color: C.text, fontSize: 15,
+          fontFamily: FONT.body, paddingVertical: 12,
+        }, WEB_NO_OUTLINE]} />
+      {value ? (
+        <Pressable accessibilityRole="button" hitSlop={8}
+          accessibilityLabel={t('grn.clearSearch')}
+          onPress={() => onChange('')}
+          style={{ width: 32, height: 32, alignItems: 'center',
+            justifyContent: 'center', flexShrink: 0 }}>
+          <Icon name="x" size={17} color={C.muted} />
+        </Pressable>
       ) : null}
+    </View>
+  );
+}
+
+function Radio({ selected, isDaylight }: {
+  selected: boolean; isDaylight: boolean;
+}) {
+  return (
+    <View style={{
+      width: 20, height: 20, borderRadius: 10, borderWidth: 2,
+      flexShrink: 0, alignItems: 'center', justifyContent: 'center',
+      borderColor: selected ? (isDaylight ? C.obsidian : C.lime) : C.faint,
+      backgroundColor: selected && isDaylight ? C.obsidian : 'transparent',
+    }}>
+      {selected ? (
+        <View style={{ width: 8, height: 8, borderRadius: 4,
+          backgroundColor: C.lime }} />
+      ) : null}
+    </View>
+  );
+}
+
+function CardHead({ step, title, right }: {
+  step: number; title: string; right?: React.ReactNode;
+}) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8,
+      marginBottom: 10 }}>
+      <Text style={{
+        flex: 1, color: C.muted, fontFamily: FONT.semibold,
+        fontWeight: '600', letterSpacing: 1.1, textTransform: 'uppercase',
+        ...text(11.5, 15),
+      }}>{`${step} · ${title}`}</Text>
+      {right ?? null}
     </View>
   );
 }
 
 export default function GrnReceive() {
   const { user, t } = useApp();
-  const insets = useSafeAreaInsets();
+  const { isDaylight } = useTheme();
   const [suppliers, setSuppliers] = useState<SupplierOption[] | null>(null);
   const [parts, setParts] = useState<PartOption[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const [supplierQuery, setSupplierQuery] = useState('');
+  const [partQuery, setPartQuery] = useState('');
+  const [supplierOpen, setSupplierOpen] = useState(true);
   const [form, setForm] = useState({
     supplier_id: '', part_id: '',
     material_category: 'RAW_MATERIAL' as MaterialCategory,
     supplier_batch_no: '', qty_received: '', unit: 'NOS',
-    storage_bin: '', invoice_no: '', po_no: '',
+    storage_bin: '', invoice_no: '', po_no: '', expiry_date: '',
   });
 
   const load = useCallback(async () => {
@@ -96,7 +161,25 @@ export default function GrnReceive() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const supplier = suppliers?.find((s) => s.id === form.supplier_id);
+  const part = parts.find((p) => p.id === form.part_id);
   const blocked = receivingBlocked(supplier);
+
+  const filteredSuppliers = (suppliers ?? []).filter((s) =>
+    `${s.supplier_code} ${s.legal_name}`.toLowerCase()
+      .includes(supplierQuery.toLowerCase()));
+  const filteredParts = parts.filter((p) =>
+    `${p.part_number} ${cleanPartDisplayName(p.name).name}`.toLowerCase()
+      .includes(partQuery.toLowerCase()));
+  const shownParts = filteredParts.slice(0, PART_CAP);
+
+  const stepState = [
+    !!form.supplier_id,
+    !!form.part_id,
+    !!form.supplier_batch_no.trim() && Number(form.qty_received) > 0,
+  ];
+  const activeStep = stepState.findIndex((d) => !d);
+  const steps = [t('grn.stepSupplier'), t('grn.stepMaterial'),
+    t('grn.stepBatch')];
 
   const submit = async () => {
     setBusy(true);
@@ -114,6 +197,7 @@ export default function GrnReceive() {
           qty_received: Number(form.qty_received),
           unit: form.unit.trim() || 'NOS',
           storage_bin: form.storage_bin.trim() || undefined,
+          expiry_date: form.expiry_date.trim() || undefined,
         }],
       });
       const lot = grn.batches?.[0];
@@ -121,117 +205,427 @@ export default function GrnReceive() {
         + (lot ? t('grn.doneLot', { lot: lot.internal_lot_code }) : ''));
       setForm((f) => ({
         ...f, supplier_batch_no: '', qty_received: '',
-        invoice_no: '', po_no: '',
+        invoice_no: '', po_no: '', expiry_date: '',
       }));
     } catch (e: any) {
       showAlert(t('grn.couldNotReceive'), safeErrorMessage(e));
     } finally { setBusy(false); }
   };
 
+  const ready = canReceiveGrn(user) && suppliers !== null
+    && suppliers.length > 0;
+  const summary = [
+    supplier?.supplier_code, part?.part_number,
+    form.qty_received.trim()
+      ? `${form.qty_received.trim()} ${form.unit.trim() || 'NOS'}` : null,
+  ].filter(Boolean).join(' · ');
+
   return (
     <Screen>
-      <ScreenHeader title={t('grn.title')}
-        subtitle={t('grn.subtitle')} />
-      <ScrollView contentContainerStyle={{
-        padding: S.md, paddingBottom: insets.bottom + 24, gap: S.sm,
-      }}>
-        {!canReceiveGrn(user) ? (
-          <EmptyState icon="lock" title={t('grn.notEnabled')}
-            hint={t('grn.notEnabledHint')} />
-        ) : (
-          <>
-            {loadError ? (
-              <ErrorBox message={loadError} onRetry={load} />
-            ) : null}
-            {suppliers === null && !loadError
-              ? <Skeleton height={160} /> : null}
-            {done ? (
-              <Card>
-                <Text style={{
-                  color: C.text, fontFamily: FONT.semibold,
-                  fontWeight: '600', ...text(15, 21),
-                }}>{done}</Text>
-              </Card>
-            ) : null}
-            {suppliers !== null && suppliers.length === 0 ? (
-              <EmptyState icon="part" title={t('grn.noSuppliers')}
-                hint={t('grn.noSuppliersHint')} />
-            ) : suppliers !== null ? (
-              <Card>
-                <SectionTitle>{t('grn.deliveryDetails')}</SectionTitle>
-                <Picker label={t('grn.supplier')} items={suppliers}
-                  selectedId={form.supplier_id}
-                  render={(s) => `${s.supplier_code} — ${s.legal_name} `
-                    + `(${t(`grn.supplierStatus.${s.approval_status}` as TranslationKey)})`}
-                  onPick={(id) => setForm({ ...form, supplier_id: id })} />
-                {blocked ? (
-                  <View accessibilityLiveRegion="assertive" style={{
-                    backgroundColor: C.ng, borderRadius: 10,
-                    padding: 12, marginVertical: 8,
-                  }}>
-                    <Text style={{
-                      color: '#fff', fontFamily: FONT.heading,
-                      fontWeight: '700', ...text(14, 19),
-                    }}>
-                      {t('grn.blockedBanner')}
-                    </Text>
+      <ScreenHeader title={t('grn.title')} subtitle={t('grn.subtitle')}
+        right={(
+          <Pill label={t('grn.iqcHold')} fg={C.amberDark} bg={C.amberBg}
+            border={C.amber} />
+        )} />
+      <KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)}
+        style={{ flex: 1 }}>
+        <ScrollView keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          contentContainerStyle={{ padding: S.md, paddingBottom: 24,
+            gap: S.sm }}>
+          {!canReceiveGrn(user) ? (
+            <EmptyState icon="lock" title={t('grn.notEnabled')}
+              hint={t('grn.notEnabledHint')} />
+          ) : (
+            <>
+              {loadError ? (
+                <ErrorBox message={loadError} onRetry={load} />
+              ) : null}
+              {suppliers === null && !loadError
+                ? <Skeleton height={160} /> : null}
+              {done ? (
+                <Card style={{ borderRadius: 16 }}>
+                  <Text style={{
+                    color: C.text, fontFamily: FONT.semibold,
+                    fontWeight: '600', ...text(15, 21),
+                  }}>{done}</Text>
+                </Card>
+              ) : null}
+              {suppliers !== null && suppliers.length === 0 ? (
+                <EmptyState icon="part" title={t('grn.noSuppliers')}
+                  hint={t('grn.noSuppliersHint')} />
+              ) : suppliers !== null ? (
+                <>
+                  {/* Step strip */}
+                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                    {steps.map((label, i) => {
+                      const isDone = stepState[i];
+                      const isActive = i === activeStep;
+                      return (
+                        <View key={label} style={{
+                          flex: 1, minHeight: 34, borderRadius: R.pill,
+                          borderWidth: 1, alignItems: 'center',
+                          justifyContent: 'center', paddingHorizontal: 6,
+                          backgroundColor: isActive ? C.lime
+                            : isDone ? C.obsidian : C.surfaceMuted,
+                          borderColor: isActive ? C.lime
+                            : isDone ? C.border : C.border,
+                          flexDirection: 'row', gap: 4,
+                        }}>
+                          <Text maxFontSizeMultiplier={1.2} numberOfLines={1}
+                            style={{
+                              color: isActive ? C.obsidian
+                                : isDone ? C.lime : C.muted,
+                              fontFamily: FONT.semibold, fontWeight: '600',
+                              ...text(12, 16),
+                            }}>
+                            {`${i + 1} · ${label}`}
+                          </Text>
+                          {isDone ? (
+                            <Icon name="check" size={13} color={C.lime} />
+                          ) : null}
+                        </View>
+                      );
+                    })}
                   </View>
-                ) : null}
-                <Picker label={t('grn.part')} items={parts}
-                  selectedId={form.part_id}
-                  render={(p) => `${p.part_number} — ${p.name}`}
-                  onPick={(id) => setForm({ ...form, part_id: id })} />
-                <Text style={{ color: C.muted, marginTop: 8,
-                  ...text(13, 17) }}>{t('grn.materialCategory')}</Text>
-                {MATERIAL_CATEGORIES.map((c) => (
-                  <Pressable key={c} accessibilityRole="button"
-                    accessibilityLabel={t('grn.categoryA11y',
-                      { label: t(`grn.category.${c}` as TranslationKey) })}
-                    accessibilityState={{
-                      selected: form.material_category === c }}
-                    onPress={() => setForm(
-                      { ...form, material_category: c })}
-                    style={{ minHeight: 48, justifyContent: 'center' }}>
-                    <Text style={{
-                      color: form.material_category === c
-                        ? C.text : C.muted,
-                      fontFamily: FONT.semibold, fontWeight: '600',
-                      ...text(15, 19),
+
+                  {/* Card 1 — Supplier */}
+                  <Card style={{ borderRadius: 16, padding: 14 }}>
+                    <CardHead step={1} title={t('grn.supplier')}
+                      right={supplier && !supplierOpen ? (
+                        <Pressable accessibilityRole="button" hitSlop={8}
+                          accessibilityLabel={t('grn.change')}
+                          onPress={() => setSupplierOpen(true)}
+                          style={{
+                            height: 36, paddingHorizontal: 12,
+                            borderRadius: R.pill, borderWidth: 1,
+                            borderColor: C.border,
+                            backgroundColor: C.surfaceMuted,
+                            alignItems: 'center', justifyContent: 'center',
+                          }}>
+                          <Text style={{ color: C.text,
+                            fontFamily: FONT.semibold, fontWeight: '600',
+                            ...text(12.5, 16) }}>{t('grn.change')}</Text>
+                        </Pressable>
+                      ) : null} />
+                    {supplier && !supplierOpen ? (
+                      <View style={{
+                        flexDirection: 'row', alignItems: 'center', gap: 10,
+                        backgroundColor: C.primaryTint, borderWidth: 1,
+                        borderColor: C.border, borderRadius: 14,
+                        paddingHorizontal: 12, paddingVertical: 10,
+                      }}>
+                        <View style={{
+                          width: 34, height: 34, borderRadius: 10,
+                          backgroundColor: C.obsidian, alignItems: 'center',
+                          justifyContent: 'center', flexShrink: 0,
+                        }}>
+                          <Icon name="check" size={18} color={C.lime} />
+                        </View>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text numberOfLines={1} style={{
+                            color: C.text, fontFamily: FONT.heading,
+                            fontWeight: '700', fontVariant: ['tabular-nums'],
+                            ...text(14.5, 19),
+                          }}>{supplier.supplier_code}</Text>
+                          <Text numberOfLines={1} style={{
+                            color: C.muted, ...text(12.5, 17),
+                          }}>{supplier.legal_name}</Text>
+                        </View>
+                        <Pill
+                          label={t(`grn.supplierStatus.${supplier.approval_status}` as TranslationKey)}
+                          {...supplierPill(supplier.approval_status)} />
+                      </View>
+                    ) : (
+                      <>
+                        <SearchBar
+                          label={t('grn.searchLabel',
+                            { label: t('grn.supplier').toLowerCase() })}
+                          placeholder={t('grn.filterPlaceholder',
+                            { label: t('grn.supplier').toLowerCase() })}
+                          value={supplierQuery}
+                          onChange={setSupplierQuery} />
+                        <View style={{
+                          marginTop: 10, borderWidth: 1,
+                          borderColor: C.border, borderRadius: 14,
+                          overflow: 'hidden',
+                        }}>
+                          {filteredSuppliers.slice(0, 30).map((s, i) => {
+                            const selected = form.supplier_id === s.id;
+                            return (
+                              <Pressable key={s.id}
+                                accessibilityRole="button"
+                                accessibilityLabel={`${t('grn.supplier')} ${s.supplier_code} — ${s.legal_name}`}
+                                accessibilityState={{ selected }}
+                                onPress={() => {
+                                  setForm({ ...form, supplier_id: s.id });
+                                  setSupplierOpen(false);
+                                }}
+                                style={({ pressed }) => ({
+                                  opacity: pressed ? 0.92 : 1,
+                                })}>
+                                <View style={{
+                                  flexDirection: 'row', alignItems: 'center',
+                                  gap: 10, minHeight: 54,
+                                  paddingHorizontal: 12, paddingVertical: 8,
+                                  backgroundColor: selected
+                                    ? C.primaryTint : C.card,
+                                  borderTopWidth: i === 0 ? 0 : 1,
+                                  borderTopColor: C.border,
+                                }}>
+                                  <Radio selected={selected}
+                                    isDaylight={isDaylight} />
+                                  <View style={{ flex: 1, minWidth: 0 }}>
+                                    <Text numberOfLines={1} style={{
+                                      color: C.text,
+                                      fontFamily: FONT.heading,
+                                      fontWeight: '700',
+                                      fontVariant: ['tabular-nums'],
+                                      ...text(14, 18),
+                                    }}>{s.supplier_code}</Text>
+                                    <Text numberOfLines={1} style={{
+                                      color: C.muted, ...text(12.5, 17),
+                                    }}>{s.legal_name}</Text>
+                                  </View>
+                                  <Pill
+                                    label={t(`grn.supplierStatus.${s.approval_status}` as TranslationKey)}
+                                    {...supplierPill(s.approval_status)} />
+                                </View>
+                              </Pressable>
+                            );
+                          })}
+                          {filteredSuppliers.length === 0 ? (
+                            <Text style={{ color: C.muted, padding: 12,
+                              ...text(13, 17) }}>
+                              {t('grn.noMatches',
+                                { label: t('grn.supplier').toLowerCase() })}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </>
+                    )}
+                    {blocked ? (
+                      <View accessibilityLiveRegion="assertive" style={{
+                        backgroundColor: C.ng, borderRadius: 10,
+                        padding: 12, marginTop: 10,
+                      }}>
+                        <Text style={{
+                          color: '#fff', fontFamily: FONT.heading,
+                          fontWeight: '700', ...text(14, 19),
+                        }}>
+                          {t('grn.blockedBanner')}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </Card>
+
+                  {/* Card 2 — Part & category */}
+                  <Card style={{ borderRadius: 16, padding: 14 }}>
+                    <CardHead step={2} title={t('grn.partCategory')}
+                      right={(
+                        <Text style={{ color: C.muted,
+                          fontFamily: FONT.semibold, fontWeight: '600',
+                          letterSpacing: 0.8, textTransform: 'uppercase',
+                          ...text(11, 15) }}>
+                          {t('grn.partsCount', { count: parts.length })}
+                        </Text>
+                      )} />
+                    <SearchBar
+                      label={t('grn.searchLabel',
+                        { label: t('grn.part').toLowerCase() })}
+                      placeholder={t('grn.filterPlaceholder',
+                        { label: t('grn.part').toLowerCase() })}
+                      value={partQuery} onChange={setPartQuery} />
+                    <View style={{
+                      marginTop: 10, borderWidth: 1,
+                      borderColor: C.border, borderRadius: 14,
+                      overflow: 'hidden',
                     }}>
-                      {form.material_category === c
-                        ? t('grn.selectedItem',
-                            { item: t(`grn.category.${c}` as TranslationKey) })
-                        : t(`grn.category.${c}` as TranslationKey)}
+                      {shownParts.map((p, i) => {
+                        const selected = form.part_id === p.id;
+                        const clean = cleanPartDisplayName(p.name);
+                        const rev = formatRevisionLabel(
+                          (p as any).revision_code
+                          ?? (p as any).current_revision_code);
+                        return (
+                          <Pressable key={p.id} accessibilityRole="button"
+                            accessibilityLabel={`${t('grn.part')} ${p.part_number} — ${clean.name}`}
+                            accessibilityState={{ selected }}
+                            onPress={() => setForm(
+                              { ...form, part_id: p.id })}
+                            style={({ pressed }) => ({
+                              opacity: pressed ? 0.92 : 1,
+                            })}>
+                            <View style={{
+                              flexDirection: 'row', alignItems: 'center',
+                              gap: 10, minHeight: 54,
+                              paddingHorizontal: 12, paddingVertical: 8,
+                              backgroundColor: selected
+                                ? C.primaryTint : C.card,
+                              borderTopWidth: i === 0 ? 0 : 1,
+                              borderTopColor: C.border,
+                            }}>
+                              <Radio selected={selected}
+                                isDaylight={isDaylight} />
+                              <View style={{ flex: 1, minWidth: 0 }}>
+                                <View style={{ flexDirection: 'row',
+                                  alignItems: 'center', gap: 6 }}>
+                                  <Text numberOfLines={1} style={{
+                                    color: C.text, fontFamily: FONT.heading,
+                                    fontWeight: '700', flexShrink: 1,
+                                    fontVariant: ['tabular-nums'],
+                                    ...text(14, 18),
+                                  }}>{p.part_number}</Text>
+                                  {clean.isUnapproved ? (
+                                    <Pill label={t('partInfo.unapproved')}
+                                      fg={C.amberDark} bg={C.amberBg}
+                                      border={C.amber} />
+                                  ) : null}
+                                </View>
+                                <Text numberOfLines={1} style={{
+                                  color: C.muted, ...text(12.5, 17),
+                                }}>{clean.name}</Text>
+                              </View>
+                              {rev ? (
+                                <Pill label={rev} fg={C.lime}
+                                  bg={C.obsidian} border={C.obsidian} />
+                              ) : null}
+                            </View>
+                          </Pressable>
+                        );
+                      })}
+                      {filteredParts.length === 0 ? (
+                        <Text style={{ color: C.muted, padding: 12,
+                          ...text(13, 17) }}>
+                          {t('grn.noMatches',
+                            { label: t('grn.part').toLowerCase() })}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {filteredParts.length > shownParts.length ? (
+                      <Text style={{ color: C.muted, marginTop: 8,
+                        ...text(12.5, 17) }}>
+                        {t('grn.showing', {
+                          shown: shownParts.length,
+                          total: filteredParts.length,
+                        })}
+                      </Text>
+                    ) : null}
+                    <Text style={{ color: C.muted, marginTop: 14,
+                      marginBottom: 8, fontFamily: FONT.semibold,
+                      fontWeight: '600', letterSpacing: 0.8,
+                      textTransform: 'uppercase', ...text(11.5, 15) }}>
+                      {t('grn.materialCategory')}
                     </Text>
-                  </Pressable>
-                ))}
-                <Field label={t('grn.supplierBatch')}
-                  value={form.supplier_batch_no}
-                  onChangeText={(v: string) => setForm(
-                    { ...form, supplier_batch_no: v })} />
-                <Field label={t('grn.qtyReceived')} keyboardType="numeric"
-                  value={form.qty_received}
-                  onChangeText={(v: string) => setForm(
-                    { ...form, qty_received: v })} />
-                <Field label={t('grn.unit')} value={form.unit}
-                  onChangeText={(v: string) => setForm(
-                    { ...form, unit: v })} />
-                <Field label={t('grn.storageBin')} value={form.storage_bin}
-                  onChangeText={(v: string) => setForm(
-                    { ...form, storage_bin: v })} />
-                <Field label={t('grn.invoiceNo')} value={form.invoice_no}
-                  onChangeText={(v: string) => setForm(
-                    { ...form, invoice_no: v })} />
-                <Field label={t('grn.poNo')} value={form.po_no}
-                  onChangeText={(v: string) => setForm(
-                    { ...form, po_no: v })} />
-                <PrimaryButton title={t('grn.title')} loading={busy}
-                  disabled={!grnFormValid(form)} onPress={submit} />
-              </Card>
-            ) : null}
-          </>
-        )}
-      </ScrollView>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap',
+                      gap: 8 }}>
+                      {MATERIAL_CATEGORIES.map((c) => {
+                        const selected = form.material_category === c;
+                        return (
+                          <Pressable key={c} accessibilityRole="button"
+                            accessibilityLabel={t('grn.categoryA11y',
+                              { label: t(`grn.category.${c}` as TranslationKey) })}
+                            accessibilityState={{ selected }}
+                            onPress={() => setForm(
+                              { ...form, material_category: c })}
+                            style={{
+                              minHeight: 48, paddingHorizontal: 14,
+                              borderRadius: R.pill, borderWidth: 1,
+                              alignItems: 'center', justifyContent: 'center',
+                              backgroundColor: selected
+                                ? C.obsidian : C.surfaceMuted,
+                              borderColor: selected
+                                ? C.obsidian : C.border,
+                            }}>
+                            <Text maxFontSizeMultiplier={1.2}
+                              numberOfLines={1} style={{
+                                color: selected ? C.lime : C.muted,
+                                fontFamily: FONT.semibold,
+                                fontWeight: '600', ...text(13, 17),
+                              }}>
+                              {t(`grn.category.${c}` as TranslationKey)}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </Card>
+
+                  {/* Card 3 — Receipt & batch */}
+                  <Card style={{ borderRadius: 16, padding: 14 }}>
+                    <CardHead step={3} title={t('grn.receiptBatch')} />
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Field label={t('grn.supplierBatch')}
+                          value={form.supplier_batch_no}
+                          onChangeText={(v: string) => setForm(
+                            { ...form, supplier_batch_no: v })} />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Field label={t('grn.storageBin')}
+                          value={form.storage_bin}
+                          onChangeText={(v: string) => setForm(
+                            { ...form, storage_bin: v })} />
+                      </View>
+                    </View>
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Field label={t('grn.qtyReceived')}
+                          keyboardType="numeric" value={form.qty_received}
+                          onChangeText={(v: string) => setForm(
+                            { ...form, qty_received: v })} />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Field label={t('grn.unit')} value={form.unit}
+                          onChangeText={(v: string) => setForm(
+                            { ...form, unit: v })} />
+                      </View>
+                    </View>
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Field label={t('grn.invoiceNo')}
+                          value={form.invoice_no}
+                          onChangeText={(v: string) => setForm(
+                            { ...form, invoice_no: v })} />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Field label={t('grn.poNo')} value={form.po_no}
+                          onChangeText={(v: string) => setForm(
+                            { ...form, po_no: v })} />
+                      </View>
+                    </View>
+                    <Field label={t('grn.expiryDate')}
+                      value={form.expiry_date}
+                      placeholder="YYYY-MM-DD"
+                      onChangeText={(v: string) => setForm(
+                        { ...form, expiry_date: v })} />
+                  </Card>
+                </>
+              ) : null}
+            </>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
+      {ready ? (
+        <StickyFooter>
+          <View style={{ flexDirection: 'row', alignItems: 'center',
+            gap: 8, marginBottom: 10 }}>
+            <Text numberOfLines={1} style={{
+              flex: 1, minWidth: 0, color: C.muted,
+              fontFamily: FONT.semibold, fontWeight: '600',
+              fontVariant: ['tabular-nums'], ...text(12.5, 17),
+            }}>{summary || t('grn.subtitle')}</Text>
+            <View style={{ width: 7, height: 7, borderRadius: 4,
+              backgroundColor: C.amber, flexShrink: 0 }} />
+            <Text numberOfLines={1} style={{
+              color: C.amberDark, fontFamily: FONT.semibold,
+              fontWeight: '600', flexShrink: 0, ...text(12.5, 17),
+            }}>{t('grn.pendingIqc')}</Text>
+          </View>
+          <PrimaryButton title={t('grn.title')} loading={busy}
+            disabled={!grnFormValid(form)} onPress={submit} />
+        </StickyFooter>
+      ) : null}
     </Screen>
   );
 }

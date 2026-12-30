@@ -165,7 +165,7 @@ export function Field({ label, error, ...props }: any) {
   return (
     <View style={styles.fieldWrap}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput placeholderTextColor={C.onNestedMuted} accessibilityLabel={label}
+      <TextInput placeholderTextColor={C.muted} accessibilityLabel={label}
         onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
         onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
         style={[styles.input, focused ? styles.inputFocused : null, error ? styles.inputError : null,
@@ -186,7 +186,7 @@ export function PasswordField({ label, rules, hint, ...props }: { label: string;
     <View style={styles.fieldWrap}>
       <Text style={styles.label}>{label}</Text>
       <View>
-        <TextInput placeholderTextColor={C.onNestedMuted} accessibilityLabel={label}
+        <TextInput placeholderTextColor={C.muted} accessibilityLabel={label}
           secureTextEntry={!show} autoCapitalize="none" autoCorrect={false}
           onFocus={(e: any) => { setFocused(true); props.onFocus?.(e); }}
           onBlur={(e: any) => { setFocused(false); props.onBlur?.(e); }}
@@ -196,7 +196,7 @@ export function PasswordField({ label, rules, hint, ...props }: { label: string;
           accessibilityState={{ selected: show }}
           onPress={() => setShow(!show)} hitSlop={8}
           style={({ pressed }) => (pressed ? styles.eyeBtnPressed : styles.eyeBtn)}>
-          <Icon name={show ? 'eyeOff' : 'eye'} size={21} color={show ? C.text : C.onNestedMuted} />
+          <Icon name={show ? 'eyeOff' : 'eye'} size={21} color={show ? C.text : C.muted} />
         </Pressable>
       </View>
       {hint ? <Text style={styles.passwordHint}>{hint}</Text> : null}
@@ -404,12 +404,12 @@ const makeStyles = () => StyleSheet.create({
   primarySmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: R.pill },
   ghostSmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: R.pill },
   label: { fontFamily: FONT.medium, color: C.muted, fontSize: 12, fontWeight: '500', marginBottom: 6, letterSpacing: 0.8, textTransform: 'uppercase', lineHeight: 16 },
-  // White nested-card input: white fill, obsidian text (18.5:1).
+  // Theme input surface: inputBg fill, 1px border, text on inputBg (AA both themes).
   input: {
-    backgroundColor: C.nested, borderWidth: 1.5, borderColor: C.nested, borderRadius: R.ctrl,
-    color: C.onNested, fontFamily: FONT.body, fontSize: 16, paddingHorizontal: 16, minHeight: 56,
+    backgroundColor: C.inputBg, borderWidth: 1, borderColor: C.border, borderRadius: R.ctrl,
+    color: C.text, fontFamily: FONT.body, fontSize: 16, paddingHorizontal: 16, minHeight: 56,
   },
-  inputFocused: { borderColor: C.obsidian, borderWidth: 1.5 },
+  inputFocused: { borderColor: C.text, borderWidth: 1.5 },
   error: { color: C.ngDark, fontSize: 13, fontFamily: FONT.semibold, fontWeight: '600', marginTop: 5 },
   pill: {
     flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',

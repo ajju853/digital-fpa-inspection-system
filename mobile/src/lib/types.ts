@@ -14,6 +14,7 @@ export interface Inspection {
   id: string; inspection_number?: string; status: string; version: number;
   inspection_kind?: string;
   machine_id?: string; machine_name?: string; part_revision_id?: string; batch_lot?: string;
+  material_batch_id?: string | null;
   machine?: { id: string; code?: string; name?: string } | null;
   inspector?: { id: string; full_name?: string; username?: string } | null;
   area_name?: string;

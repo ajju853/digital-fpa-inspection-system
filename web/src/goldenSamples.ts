@@ -26,6 +26,7 @@ export interface GoldenSample {
   size_bytes: number;
   sha256: string | null;
   content_url: string;
+  created_by: string;
   created_by_name: string | null;
   approved_by_name: string | null;
   approved_at: string | null;
@@ -94,9 +95,16 @@ export function resolveRevisionId(revisions: PartRevision[], selected: string): 
  * instead of letting the approver hit the error after confirming.
  */
 export function approveBlockReason(
-  s: Pick<GoldenSample, 'status' | 'effective_date'>, today: string = utcToday(),
+  s: Pick<GoldenSample, 'status' | 'effective_date'> & { created_by?: string },
+  today: string = utcToday(),
+  currentUserId?: string,
 ): string | null {
   if (s.status !== 'DRAFT') return 'Only a draft can be approved.';
+  // Four-eyes (backend 403): the uploader can never approve their own
+  // master reference — say so before the confirm dialog, not after.
+  if (currentUserId && s.created_by && s.created_by === currentUserId)
+    return 'Four-eyes rule: you uploaded this draft, so a different '
+      + 'Quality Manager must approve it.';
   if (s.effective_date && s.effective_date > today)
     return `Effective ${s.effective_date} is in the future — approve on that date `
       + 'so superseding the previous revision stays atomic, or edit the draft date.';

@@ -162,7 +162,7 @@ describe('FPA-QA-006: explicit clear payloads', () => {
     expect(buildBarcodesPayload(empty).map((b) => [b.barcode_type, b.value]))
       .toEqual([['INTERNAL', null], ['EXTERNAL', null], ['BIN_CARD', null]]);
     expect(buildGradeBatchPatch(empty))
-      .toEqual({ batch_lot: null, surface_grade_id: null });
+      .toEqual({ batch_lot: null, surface_grade_id: null, material_batch_id: null });
   });
 
   it('removeDraftPhoto tombstones server photos; draft needs sync', () => {

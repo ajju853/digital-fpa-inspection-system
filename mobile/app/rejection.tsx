@@ -13,6 +13,9 @@ import { C, FONT, S } from '../src/theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function Rejection() {
+  // Draft is NOT cleared here: submitDraft already removed the submitted
+  // draft; clearing again would delete a DIFFERENT active draft (e.g.
+  // deep-linked result screen, or a new draft started meanwhile).
   const params = useLocalSearchParams<{ number?: string; status?: string; reasons?: string; ng?: string;
     inspectionId?: string; machineId?: string; machineCode?: string;
     partId?: string; partNumber?: string; partRevisionId?: string;
@@ -22,7 +25,7 @@ export default function Rejection() {
   const number = safeParamText(params.number, 64);
   const status = validResultStatus(params.status);
   const reasonLines = safeParamLines(params.reasons);
-  const router = useRouter(); const { draft, setDraft, user, t } = useApp(); const insets = useSafeAreaInsets();
+  const router = useRouter(); const { draft, user, t } = useApp(); const insets = useSafeAreaInsets();
   const holdPrefill = {
     inspectionId: safeParamText(params.inspectionId, 64),
     machineId: safeParamText(params.machineId, 64),
@@ -78,8 +81,8 @@ export default function Rejection() {
           <PrimaryButton title={t('rejection.createHold')} icon="lock" danger
             onPress={() => router.push({ pathname: '/containment', params: holdPrefill })} />
         )}
-        <PrimaryButton title={t('success.startNext')} icon="qr" onPress={() => { setDraft(null); router.replace('/(tabs)/scan'); }} />
-        <GhostButton title={t('rejection.viewHistory')} icon="history" onPress={() => { setDraft(null); router.replace('/(tabs)/history'); }} />
+        <PrimaryButton title={t('success.startNext')} icon="qr" onPress={() => router.replace('/(tabs)/scan')} />
+        <GhostButton title={t('rejection.viewHistory')} icon="history" onPress={() => router.replace('/(tabs)/history')} />
       </View>
     </ScrollView></Screen>
   );

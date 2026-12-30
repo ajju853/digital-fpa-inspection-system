@@ -138,7 +138,10 @@ async def add_photo(record_id: uuid.UUID,
                     user: models.User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
     _require(db, user, "changeover:create", "PHOTO", record_id)
-    content = await file.read()
+    # Cap the read itself (max+1), like every other upload route:
+    # an unbounded read() loads an arbitrarily large body into RAM
+    # before the service size check ever runs.
+    content = await file.read(svc.settings.max_photo_bytes + 1)
     record = svc.add_photo(db, user, record_id,
                            photo_kind.strip().upper(),
                            (content, file.content_type or ""),

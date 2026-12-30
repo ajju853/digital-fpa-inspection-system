@@ -490,7 +490,9 @@ def test_qr_machines_list(client, tokens):
     data = qr_machines(client, tokens)
     codes = {m["code"] for m in data}
     assert {"MLD-01", "ASM-01", "FWL-01"} <= codes
-    assert all(m["is_active"] for m in data)
+    # Inactive machines are listed with is_active=False (web "Include
+    # inactive" toggle filters from this list); deleted are excluded.
+    assert all(isinstance(m["is_active"], bool) for m in data)
     from app.security import parse_qr_payload
     for machine in data:
         assert machine["area"] and machine["area_name"]
@@ -504,7 +506,9 @@ def test_qr_machines_list(client, tokens):
 
 
 def test_qr_pdf_all_active_machines(client, tokens):
-    data = qr_machines(client, tokens)
+    # Generate-all covers active machines only, even though the list
+    # endpoint also returns inactive rows for the web toggle.
+    data = [m for m in qr_machines(client, tokens) if m["is_active"]]
     r = client.post("/api/v1/qr-labels/pdf", headers=auth(tokens, "admin"),
                     json={})
     assert r.status_code == 200, r.text
@@ -616,8 +620,10 @@ def test_qr_pdf_inactive_machine_handling(client, tokens):
         machine_id = str(db.query(models.Machine).filter_by(code=code).one().id)
     finally:
         db.close()
-    # Not in the active list, rejected without include_inactive...
-    assert code not in {m["code"] for m in qr_machines(client, tokens)}
+    # Listed with is_active=False (web "Include inactive" toggle filters
+    # from this list), rejected without include_inactive...
+    row = next(m for m in qr_machines(client, tokens) if m["code"] == code)
+    assert row["is_active"] is False
     r = client.post("/api/v1/qr-labels/pdf", headers=auth(tokens, "admin"),
                     json={"machine_ids": [machine_id]})
     assert r.status_code == 422

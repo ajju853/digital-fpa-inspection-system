@@ -115,11 +115,13 @@ describe('supplier scorecard polish', () => {
     expect(s).toContain('bg: C.slateBg, border: C.border, fg: C.muted');
   });
   it('metric row Accept/Reject/PPM/SCAR on-time via fmtMetric', () => {
-    expect(s).toContain("{ label: t('scorecard.metricAccept'), value: fmtMetric(c.acceptance_rate) }");
+    expect(s).toContain("{ label: t('scorecard.metricAccept'), value: fmtMetric(c.acceptance_rate), tone: undefined as string | undefined }");
     expect(sqmEn).toContain('"scorecard.metricAccept": "Accept"');
-    expect(s).toContain("{ label: t('scorecard.metricReject'), value: fmtMetric(c.rejection_rate) }");
+    expect(s).toContain("{ label: t('scorecard.metricReject'), value: fmtMetric(c.rejection_rate), tone: undefined as string | undefined }");
     expect(sqmEn).toContain('"scorecard.metricReject": "Reject"');
-    expect(s).toContain("{ label: t('scorecard.metricPpm'), value: fmtMetric(c.defect_ppm, '') }");
+    expect(s).toContain("{ label: t('scorecard.metricPpm'), value: fmtPpm(c.defect_ppm), tone: ppmTone(c.defect_ppm, c.tier) }");
+    expect(s).not.toContain("fmtMetric(c.defect_ppm, '')");
+    expect(s).toContain("new Intl.NumberFormat('en-IN'");
     expect(sqmEn).toContain('"scorecard.metricPpm": "PPM"');
     expect(s).toContain("label: t('scorecard.metricScarOnTime')");
     expect(sqmEn).toContain('"scorecard.metricScarOnTime": "SCAR on-time"');

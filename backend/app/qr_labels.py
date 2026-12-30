@@ -57,10 +57,13 @@ def _latest_qr_status(db: Session, machine_id):
 
 
 def list_machines_for_labels(db: Session) -> list[dict]:
+    # Inactive machines are listed too (is_active flag on each row): the
+    # web QR page's "Include inactive machines" toggle filters/selects
+    # from this list, and generate-all still covers active only. Only
+    # soft-deleted machines are excluded.
     machines = (db.query(models.Machine)
                 .options(joinedload(models.Machine.area))
-                .filter(models.Machine.is_active.is_(True),
-                        models.Machine.deleted_at.is_(None))
+                .filter(models.Machine.deleted_at.is_(None))
                 .order_by(models.Machine.code).all())
     # One batched QR query for the whole list (was _active_qr +
     # _latest_qr_status per machine: 44 queries for 41 machines).

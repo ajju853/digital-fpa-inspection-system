@@ -16,7 +16,7 @@ const sample = (over: Partial<GoldenSample>): GoldenSample => ({
   reference_description: null, status: 'DRAFT', is_effective: false,
   effective_date: null, content_type: 'image/png', size_bytes: 10,
   sha256: null, content_url: '/api/v1/golden-samples/s1/content',
-  created_by_name: null, approved_by_name: null, approved_at: null,
+  created_by: 'uploader-1', created_by_name: null, approved_by_name: null, approved_at: null,
   superseded_by_id: null, superseded_at: null, supersede_reason: null,
   created_at: '2026-12-26T00:00:00Z', visual_aid_only: true, ...over,
 });
@@ -79,6 +79,12 @@ describe('approval guard', () => {
     expect(approveBlockReason(sample({ effective_date: '2026-12-27' }), '2026-12-27')).toBeNull();
     expect(approveBlockReason(sample({ effective_date: null }), '2026-12-27')).toBeNull();
     expect(approveBlockReason(sample({ status: 'APPROVED' }), '2026-12-27')).toContain('draft');
+  });
+  it('blocks the uploader approving their own draft (four-eyes)', () => {
+    expect(approveBlockReason(sample({}), '2026-12-27', 'uploader-1'))
+      .toContain('Four-eyes');
+    expect(approveBlockReason(sample({}), '2026-12-27', 'other-qm')).toBeNull();
+    expect(approveBlockReason(sample({}), '2026-12-27')).toBeNull();
   });
   it('master-photo file rules mirror backend', () => {
     expect(validateGoldenFile({ type: 'image/webp', size: 100 })).toBeNull();

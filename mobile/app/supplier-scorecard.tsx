@@ -27,6 +27,22 @@ const text = (fontSize: number, lineHeight: number) => ({
   fontSize, lineHeight, includeFontPadding: false as const,
 });
 
+/** PPM with Indian digit grouping (20,000 / 1,00,000); null stays
+ * honest No Data. Backend rounds to 1dp, so keep at most 1dp. */
+function fmtPpm(v: number | null | undefined): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return 'No Data';
+  return new Intl.NumberFormat('en-IN', {
+    maximumFractionDigits: 1,
+  }).format(v);
+}
+
+/** PPM tone: >0 amber, red ONLY for CRITICAL tier, 0 neutral. */
+function ppmTone(v: number | null | undefined, tier: QualityTier): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return C.muted;
+  if (v > 0) return tier === 'CRITICAL' ? C.ngDark : C.amberDark;
+  return C.text;
+}
+
 /** Tier pill semantics: A green, B lime, C amber, CRITICAL red,
  * UNRATED grey — never lime for a warning state. */
 function tierPill(tier: QualityTier) {
@@ -57,19 +73,21 @@ function Header({ subtitle }: { subtitle: string }) {
       <Pressable accessibilityRole="button" accessibilityLabel={t('ui.goBack')}
         hitSlop={6} onPress={() => goBackOrHome(router)}
         style={({ pressed }) => ({
-          width: 38, height: 38, borderRadius: 12,
+          width: 38, height: 38, borderRadius: 12, flexShrink: 0,
           backgroundColor: C.card, borderWidth: 1,
           borderColor: C.border, alignItems: 'center',
           justifyContent: 'center', opacity: pressed ? 0.8 : 1,
         })}>
         <Icon name="arrowLeft" size={18} color={C.text} />
       </Pressable>
+      {/* Title truncates first so the VIEW pill never clips at 360px. */}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text accessibilityRole="header" numberOfLines={1} style={{
-          color: C.text, fontFamily: FONT.heading, ...text(19, 24),
-          letterSpacing: -0.35,
-        }}>{t('scorecard.title')}</Text>
-        <Text numberOfLines={1} style={{
+        <Text accessibilityRole="header" numberOfLines={1}
+          ellipsizeMode="tail" style={{
+            color: C.text, fontFamily: FONT.heading, ...text(19, 24),
+            letterSpacing: -0.35,
+          }}>{t('scorecard.title')}</Text>
+        <Text numberOfLines={1} ellipsizeMode="tail" style={{
           color: C.muted, ...text(10.5, 14),
         }}>{subtitle}</Text>
       </View>
@@ -77,12 +95,13 @@ function Header({ subtitle }: { subtitle: string }) {
         accessibilityLabel={t('scorecard.viewOnlyA11y')}
         style={{
           flexDirection: 'row', alignItems: 'center', gap: 5,
+          flexShrink: 0,
           borderRadius: 999, borderWidth: 1, borderColor: C.border,
           backgroundColor: C.surfaceMuted,
           paddingHorizontal: 10, paddingVertical: 5,
         }}>
         <Icon name="eye" size={13} color={C.muted} />
-        <Text style={{
+        <Text numberOfLines={1} style={{
           color: C.muted, fontFamily: FONT.mono, letterSpacing: 0.8,
           ...text(10.5, 14),
         }}>{t('scorecard.viewPill')}</Text>
@@ -140,6 +159,7 @@ export default function SupplierScorecard() {
   const [cards, setCards] = useState<Scorecard[] | null>(null);
   const [scars, setScars] = useState<Scar[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [disclaimerExpanded, setDisclaimerExpanded] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -259,26 +279,55 @@ export default function SupplierScorecard() {
               </View>
             </View>
 
-            {/* No Data strip — exact rule, server disclaimer verbatim. */}
-            <View style={{
-              flexDirection: 'row', gap: 8, alignItems: 'flex-start',
-              backgroundColor: C.card, borderWidth: 1,
-              borderColor: C.border, borderRadius: 12,
-              paddingHorizontal: 11, paddingVertical: 9,
-              marginTop: 10,
-            }}>
-              <Icon name="info" size={15} color={C.muted} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: C.muted, ...text(11.5, 16) }}>
-                  {t('scorecard.noDataStrip')}
+            {/* DEMO: 1-line amber banner, tap expands the full
+                disclaimer verbatim. Non-demo: plain strip as before. */}
+            {demo ? (
+              <Pressable accessibilityRole="button"
+                accessibilityState={{ expanded: disclaimerExpanded }}
+                accessibilityLabel={`${t('scorecard.demoThresholds')}. ${t('scorecard.noDataStrip')}${disclaimer ? `. ${disclaimer}` : ''}`}
+                onPress={() => setDisclaimerExpanded((v) => !v)}
+                style={({ pressed }) => ({
+                  flexDirection: 'row', gap: 8, alignItems: 'flex-start',
+                  backgroundColor: C.amberBg, borderWidth: 1,
+                  borderColor: C.amber, borderRadius: 12,
+                  paddingHorizontal: 11, paddingVertical: 9,
+                  marginTop: 10, minHeight: 48,
+                  opacity: pressed ? 0.85 : 1,
+                })}>
+                <Icon name="alertTriangle" size={15} color={C.amberDark} />
+                <Text numberOfLines={disclaimerExpanded ? undefined : 1}
+                  ellipsizeMode="tail"
+                  style={{ flex: 1, minWidth: 0, color: C.amberDark, ...text(11.5, 16) }}>
+                  {`${t('scorecard.demoThresholds')} · ${t('scorecard.noDataStrip')}${disclaimer ? ` · ${disclaimer}` : ''}`}
                 </Text>
-                {disclaimer ? (
-                  <Text style={{
-                    color: C.muted, marginTop: 2, ...text(11, 15),
-                  }}>{disclaimer}</Text>
-                ) : null}
+                <View style={{
+                  flexShrink: 0,
+                  transform: [{ rotate: disclaimerExpanded ? '90deg' : '0deg' }],
+                }}>
+                  <Icon name="chevronRight" size={15} color={C.amberDark} />
+                </View>
+              </Pressable>
+            ) : (
+              <View style={{
+                flexDirection: 'row', gap: 8, alignItems: 'flex-start',
+                backgroundColor: C.card, borderWidth: 1,
+                borderColor: C.border, borderRadius: 12,
+                paddingHorizontal: 11, paddingVertical: 9,
+                marginTop: 10,
+              }}>
+                <Icon name="info" size={15} color={C.muted} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: C.muted, ...text(11.5, 16) }}>
+                    {t('scorecard.noDataStrip')}
+                  </Text>
+                  {disclaimer ? (
+                    <Text style={{
+                      color: C.muted, marginTop: 2, ...text(11, 15),
+                    }}>{disclaimer}</Text>
+                  ) : null}
+                </View>
               </View>
-            </View>
+            )}
 
             <SectionTitle>{t('scorecard.scorecards')}</SectionTitle>
             {rows.length === 0 ? (
@@ -287,14 +336,17 @@ export default function SupplierScorecard() {
             ) : rows.map((c) => {
               const pill = tierPill(c.tier);
               const metrics = [
-                { label: t('scorecard.metricAccept'), value: fmtMetric(c.acceptance_rate) },
-                { label: t('scorecard.metricReject'), value: fmtMetric(c.rejection_rate) },
-                { label: t('scorecard.metricPpm'), value: fmtMetric(c.defect_ppm, '') },
+                { label: t('scorecard.metricAccept'), value: fmtMetric(c.acceptance_rate), tone: undefined as string | undefined },
+                { label: t('scorecard.metricReject'), value: fmtMetric(c.rejection_rate), tone: undefined as string | undefined },
+                { label: t('scorecard.metricPpm'), value: fmtPpm(c.defect_ppm), tone: ppmTone(c.defect_ppm, c.tier) },
                 {
                   label: t('scorecard.metricScarOnTime'),
                   value: fmtMetric(c.on_time_scar_pct),
+                  tone: undefined as string | undefined,
                 },
               ];
+              const scarLabel = t('scorecard.openScars', { count: c.open_scars })
+                .replace('SCAR(s)', c.open_scars === 1 ? 'SCAR' : 'SCARs');
               return (
                 <Card key={c.supplier_id}
                   style={{
@@ -358,8 +410,8 @@ export default function SupplierScorecard() {
                           letterSpacing: 0.4, ...text(9, 12),
                         }}>{m.label}</Text>
                         <Text numberOfLines={1} style={{
-                          color: m.value === 'No Data'
-                            ? C.muted : C.text,
+                          color: m.tone ?? (m.value === 'No Data'
+                            ? C.muted : C.text),
                           fontFamily: FONT.heading,
                           fontVariant: ['tabular-nums'],
                           ...text(13.5, 18),
@@ -368,15 +420,36 @@ export default function SupplierScorecard() {
                       </View>
                     ))}
                   </View>
-                  <Text style={{
-                    color: c.overdue_scars > 0 ? C.ngDark : C.muted,
-                    marginTop: 8, ...text(13, 18),
+                  <View style={{
+                    flexDirection: 'row', alignItems: 'center',
+                    flexWrap: 'wrap', gap: 8, marginTop: 8,
                   }}>
-                    {t('scorecard.openScars', { count: c.open_scars })}
-                    {c.overdue_scars > 0
-                      ? t('scorecard.overdueSuffix',
-                          { count: c.overdue_scars }) : ''}
-                  </Text>
+                    {c.open_scars > 0 ? (
+                      <View accessible accessibilityLabel={scarLabel} style={{
+                        flexDirection: 'row', alignItems: 'center', gap: 5,
+                        flexShrink: 0, borderRadius: 999, borderWidth: 1,
+                        borderColor: C.amber, backgroundColor: C.amberBg,
+                        paddingHorizontal: 9, paddingVertical: 3,
+                      }}>
+                        <Icon name="alertTriangle" size={12} color={C.amberDark} />
+                        <Text numberOfLines={1} style={{
+                          color: C.amberDark, fontFamily: FONT.mono,
+                          letterSpacing: 0.4, fontVariant: ['tabular-nums'],
+                          ...text(11, 15),
+                        }}>{scarLabel}</Text>
+                      </View>
+                    ) : (
+                      <Text style={{ color: C.muted, ...text(13, 18) }}>
+                        {scarLabel}
+                      </Text>
+                    )}
+                    {c.overdue_scars > 0 ? (
+                      <Text style={{ color: C.ngDark, ...text(13, 18) }}>
+                        {t('scorecard.overdueSuffix',
+                          { count: c.overdue_scars }).trim()}
+                      </Text>
+                    ) : null}
+                  </View>
                 </Card>
               );
             })}

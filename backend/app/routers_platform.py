@@ -861,6 +861,18 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
         # Matrix Reports No/Yes/Yes/Yes: no inspector self-report (R6)
         # exception — Inspector holds neither reports:read nor generate.
         raise ApiError(403, "FORBIDDEN", "Missing permission: reports:generate")
+    # Unknown parameter keys (typos like "date_fromm") were stored and
+    # silently ignored, so the QM believed a filter applied that never
+    # did — same failure class as unknown rule_set keys. Reject them.
+    allowed_params = next(r["params"] for r in reports.REPORT_CATALOG
+                          if r["code"] == body.report_code)
+    unknown_params = sorted(set(body.parameters or {}) - set(allowed_params))
+    if unknown_params:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"Unknown parameters for {body.report_code}: "
+                       f"{', '.join(unknown_params)}",
+                       {"fields": {"parameters": [
+                           f"unknown keys: {', '.join(unknown_params)}"]}})
     title = next(r["name"] for r in reports.REPORT_CATALOG if r["code"] == body.report_code)
     export = models.ReportExport(report_code=body.report_code, format=body.format,
                                  parameters=body.parameters, status="RUNNING",
@@ -1235,6 +1247,25 @@ def patch_setting(key: str, body: schemas.SettingPatch,
         raise ApiError(422, "VALIDATION_ERROR",
                        f"Setting {key} must be at least 1",
                        {"fields": {"value": ["must be >= 1"]}})
+    # Sanity ceilings (not factory limits): unbounded values silently
+    # break consumers — retention 999999 years, photos.max_bytes=1
+    # (every upload rejected) or 10^15 (cap effectively off), a
+    # 5000-char company name in every report header.
+    _bounds = {"retention.years": (1, 100),
+               "sync.reference_stale_hours": (1, 24 * 365),
+               "photos.max_bytes": (1024, 100 * 1024 * 1024),
+               "reports.retention_days": (1, 3650),
+               "gauges.reminder_window_days": (0, 3650)}
+    if key in _bounds and isinstance(v, int) and not isinstance(v, bool):
+        lo, hi = _bounds[key]
+        if not lo <= v <= hi:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           f"Setting {key} must be between {lo} and {hi}",
+                           {"fields": {"value": [f"out of range {lo}-{hi}"]}})
+    if key == "company.name" and isinstance(v, str) and len(v) > 255:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "company.name must be at most 255 characters",
+                       {"fields": {"value": ["max 255 characters"]}})
     # SEC-FPA-006: an Administrator alone must not disable the
     # four-eyes rule (that re-enables self-approval plant-wide) or
     # weaken lockout into uselessness. Re-enabling/tightening stays

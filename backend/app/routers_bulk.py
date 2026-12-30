@@ -155,7 +155,7 @@ async def preview(entity: str, file: UploadFile = File(...),
     return out
 
 
-class CommitRequest(BaseModel):
+class CommitRequest(RequestModel):  # extra=forbid: no status injection
     job_id: uuid.UUID
 
 

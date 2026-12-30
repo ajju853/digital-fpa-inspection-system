@@ -195,3 +195,26 @@ describe('SQM Phase 3 scorecard/SCAR/reports mirror', () => {
     expect(labels(store)).not.toContain('Supplier Reports');
   });
 });
+
+describe('Slice 5 UAT guards (web)', () => {
+  it('IQC: no Start on own-received lot, no release when expired', async () => {
+    const src = (await import('./pages/IncomingInspection.tsx?raw'))
+      .default as string;
+    expect(src).toContain('b.received_by !== user?.id');
+    expect(src).toContain('Received by you');
+    expect(src).toContain("b.iqc_status === 'ACCEPTED' && !b.expired");
+  });
+  it('GRN form captures expiry; SCAR close gated on PASS + CAPA link', async () => {
+    expect(suppliersSrc).toContain('grn-expiry');
+    expect(suppliersSrc).toContain(
+      'expiry_date: grnForm.expiry_date || undefined');
+    const reports = (await import('./pages/SupplierReports.tsx?raw'))
+      .default as string;
+    expect(reports).toContain(
+      "s.effectiveness_status === 'PASS'");
+    expect(reports).toContain('CAPA / 8D');
+    const ncr = (await import('./pages/NcrCapa.tsx?raw'))
+      .default as string;
+    expect(ncr).toContain("searchParams.get('id')");
+  });
+});

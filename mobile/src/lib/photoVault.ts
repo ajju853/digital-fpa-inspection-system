@@ -96,6 +96,10 @@ interface PreviewEntry {
 const PREVIEW_CACHE_MAX = 16;
 const previewCache = new Map<string, PreviewEntry>();
 const previewInFlight = new Map<string, Promise<PreviewEntry>>();
+// Bumped by clearPhotoPreviewCache (logout wipe): a decrypt that was
+// in flight across the wipe must not repopulate the cache with
+// plaintext afterwards, and its temp must be deleted, not handed out.
+let previewGeneration = 0;
 async function deleteTemp(fs: PhotoFileSystem, tmpUri: string) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     await fs.deleteAsync(tmpUri, { idempotent: true }).catch(() => {});
@@ -119,6 +123,7 @@ function releasePreview(entry: PreviewEntry) {
 }
 /** Logout/wipe: drop subkeys + delete every cached plaintext temp. */
 export async function clearPhotoPreviewCache(): Promise<void> {
+  previewGeneration += 1;
   subkeyCache = null;
   const entries = [...previewCache.values()];
   previewCache.clear();
@@ -269,6 +274,7 @@ export async function persistCapturedPhoto(
   opts?: { seedPreview?: boolean },
 ): Promise<string> {
   if (isVaultUri(uri) || isRemoteOrBlob(uri)) return uri;
+  const generationAtStart = previewGeneration;
   const { fs } = deps;
   if (!fs.documentDirectory) return uri; // web: documented limitation
   const info = await fs.getInfoAsync(uri);
@@ -285,12 +291,23 @@ export async function persistCapturedPhoto(
   const safeId = clientPhotoId.replace(/[^A-Za-z0-9_-]/g, '_') || 'photo';
   const vaultUri = `${dir}${safeId}.enc`;
   await fs.writeAsStringAsync(vaultUri, base64Encode(sealed), { encoding: 'base64' });
+  // Same clientPhotoId re-persisted (retake / duplicate id) replaces
+  // the vault bytes — a cached preview of the OLD photo must never be
+  // served for the new evidence. Evict it (ref-counted: a mounted
+  // thumbnail keeps its temp until cleanup, then it is deleted).
+  const stale = previewCache.get(vaultUri);
+  if (stale) {
+    previewCache.delete(vaultUri);
+    if (stale.refs > 0) stale.evictPending = true;
+    else await deleteTemp(stale.fs, stale.tmpUri);
+  }
   // Remove the plaintext cache copy (camera/picker/manipulator output
   // is an app-cache file, not the user's library original) so the
   // encrypted vault file is the only stored copy. Best-effort: some
   // picker URIs are not deletable, and the vault copy already exists.
   await fs.deleteAsync(uri, { idempotent: true }).catch(() => {});
-  if (opts?.seedPreview && fs.cacheDirectory) {
+  if (opts?.seedPreview && fs.cacheDirectory
+    && generationAtStart === previewGeneration) {
     // Seed the preview LRU from the bytes already in hand so the
     // grid thumbnail + immediate upload reuse this temp instead of
     // decrypting the photo we just encrypted. Best-effort only.
@@ -354,13 +371,20 @@ export async function resolvePhotoForUse(
   opts?: { preview?: boolean },
 ): Promise<{ uri: string; cleanup: () => Promise<void> }> {
   if (isVaultUri(uri) && opts?.preview) {
+    const generation = previewGeneration;
     let entry = previewCache.get(uri);
     if (entry) { cachePreview(uri, entry); } // LRU touch
     else {
       let pending = previewInFlight.get(uri);
       if (!pending) {
-        pending = decryptVaultPhotoToCache(uri, deps).then((tmpUri) => {
+        pending = decryptVaultPhotoToCache(uri, deps).then(async (tmpUri) => {
           const created: PreviewEntry = { tmpUri, fs: deps.fs, refs: 0, evictPending: false };
+          if (generation !== previewGeneration) {
+            // Logout wipe ran mid-decrypt: do not cache or hand out
+            // plaintext from the previous session.
+            await deleteTemp(deps.fs, tmpUri);
+            throw new IntegrityError();
+          }
           cachePreview(uri, created);
           return created;
         }).finally(() => { previewInFlight.delete(uri); });
@@ -368,8 +392,21 @@ export async function resolvePhotoForUse(
       }
       entry = await pending;
     }
+    if (generation !== previewGeneration) throw new IntegrityError();
     entry.refs += 1;
     const held = entry;
+    // Eviction race: >MAX concurrent previews can evict this entry
+    // (refs still 0) between creation and the refs increment above,
+    // deleting its temp. Verify the temp still exists; if not,
+    // release and re-resolve once instead of handing out a dead URI.
+    const info = await deps.fs.getInfoAsync(held.tmpUri).catch(() => null);
+    if (!info?.exists) {
+      const evicted = previewCache.get(uri) !== held || held.evictPending;
+      releasePreview(held);
+      if (previewCache.get(uri) === held) previewCache.delete(uri);
+      if (evicted) return resolvePhotoForUse(uri, deps, opts);
+      throw new PhotoMissingError(uri);
+    }
     return { uri: held.tmpUri, cleanup: async () => releasePreview(held) };
   }
   if (isVaultUri(uri)) {

@@ -61,6 +61,7 @@ export default function Suppliers() {
     material_category: 'RAW_MATERIAL' as MaterialCategory,
     supplier_batch_no: '', qty_received: '', unit: 'NOS',
     storage_bin: '', invoice_no: '', po_no: '', waiver_reason: '',
+    expiry_date: '',
   });
 
   const debouncedSearch = useDebouncedValue(search);
@@ -158,6 +159,7 @@ export default function Suppliers() {
         qty_received: Number(grnForm.qty_received),
         unit: grnForm.unit || 'NOS',
         storage_bin: grnForm.storage_bin || undefined,
+        expiry_date: grnForm.expiry_date || undefined,
       }],
     }),
     onSuccess: (grn) => {
@@ -781,6 +783,13 @@ export default function Suppliers() {
               <input id="grn-bin" value={grnForm.storage_bin}
                 onChange={(e) => setGrnForm(
                   { ...grnForm, storage_bin: e.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="grn-expiry">Expiry date (if any)</label>
+              <input id="grn-expiry" type="date"
+                value={grnForm.expiry_date}
+                onChange={(e) => setGrnForm(
+                  { ...grnForm, expiry_date: e.target.value })} />
             </div>
           </div>
           {grnSupplier?.approval_status === 'BLOCKED' && (

@@ -19,6 +19,8 @@ import {
   ScreenHeader, SectionTitle, Skeleton,
 } from '../src/components/ui';
 import { Scanner } from '../src/components/scanner';
+import { Icon } from '../src/components/icons';
+import { cleanPartDisplayName } from '../src/lib/parts';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import type { TranslationKey } from '../src/i18n';
@@ -119,6 +121,12 @@ export default function Iqc() {
       const found = await fetchBatchByLotCode(lot);
       if (!found) {
         showAlert(t('iqc.lotNotFound'), t('iqc.lotNotFoundBody', { lot }));
+      } else if (found.received_by
+        && found.received_by === user?.id) {
+        // Segregation up front, not a 403 after the checklist:
+        // the receiver can never inspect their own lot.
+        showAlert(t('iqc.ownReceivedLot'),
+          t('iqc.ownReceivedLotBody', { lot }));
       } else if (found.iqc_status !== 'PENDING_IQC') {
         showAlert(t('iqc.lotDecided'),
           t('iqc.lotDecidedBody', { lot, status: found.iqc_status }));
@@ -126,7 +134,7 @@ export default function Iqc() {
     } catch (e: any) {
       showAlert(t('iqc.couldNotLoadLot'), safeErrorMessage(e));
     }
-  }, [t]);
+  }, [t, user?.id]);
 
   const addPhoto = async () => {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -147,7 +155,12 @@ export default function Iqc() {
     rejectedQty: num(qtys.rejected) ?? 0,
     coaPresent: batch.coa_present
       || photos.some((p) => p.kind === 'COA'),
-    photoCount: photos.length,
+    // Server TIGHTENED evidence photo excludes COA kind.
+    photoCount: photos.filter((p) => p.kind !== 'COA').length,
+    expired: batch.expired,
+    supplierBlocked: !!batch.supplier_status
+      && batch.supplier_status !== 'APPROVED'
+      && batch.supplier_status !== 'CONDITIONAL',
   }) : null;
 
   const submit = async () => {
@@ -201,6 +214,129 @@ export default function Iqc() {
     } finally { setBusy(false); }
   };
 
+  // Header count pill: neutral while loading (never a fake green
+  // zero), amber above zero, green at zero. Theme tokens only.
+  const pendingCount = pending?.length ?? null;
+  const pendingPill = (
+    <View accessible
+      accessibilityLabel={pendingCount === null
+        ? t('iqc.pendingLots')
+        : t('offline.pendingCount', { count: pendingCount })}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 5,
+        borderRadius: 999, borderWidth: 1, paddingHorizontal: 10,
+        paddingVertical: 5, flexShrink: 0,
+        backgroundColor: pendingCount === null ? C.surfaceMuted
+          : pendingCount > 0 ? C.amberBg : C.okBg,
+        borderColor: pendingCount === null ? C.border
+          : pendingCount > 0 ? C.amber : C.ok }}>
+      <View style={{ width: 6, height: 6, borderRadius: 3,
+        backgroundColor: pendingCount === null ? C.muted
+          : pendingCount > 0 ? C.amberDark : C.okDark }} />
+      <Text style={{
+        color: pendingCount === null ? C.muted
+          : pendingCount > 0 ? C.amberDark : C.okDark,
+        fontFamily: FONT.semibold, fontVariant: ['tabular-nums'],
+        ...text(11.5, 15) }}>
+        {t('offline.pendingCount',
+          { count: pendingCount === null ? '—' : pendingCount })}
+      </Text>
+    </View>
+  );
+  // Amber Unapproved pill — the bracket tag cleanPartDisplayName
+  // strips from the part name stays honestly flagged, never hidden.
+  const unapprovedPill = (
+    <View style={{ borderRadius: 999, borderWidth: 1, flexShrink: 0,
+      borderColor: C.amber, backgroundColor: C.amberBg,
+      paddingHorizontal: 7, paddingVertical: 2 }}>
+      <Text maxFontSizeMultiplier={1.2} style={{ color: C.amberDark,
+        fontFamily: FONT.semibold, fontWeight: '600',
+        ...text(10, 14) }}>{t('partInfo.unapproved')}</Text>
+    </View>
+  );
+  const pendingIqcPill = (
+    <View style={{ borderRadius: 999, borderWidth: 1, flexShrink: 0,
+      borderColor: C.amber, backgroundColor: C.amberBg,
+      paddingHorizontal: 8, paddingVertical: 3 }}>
+      <Text style={{ color: C.amberDark, fontFamily: FONT.mono,
+        letterSpacing: 0.6, textTransform: 'uppercase',
+        ...text(10, 14) }}>
+        {t('status.PENDING') + ' IQC'}
+      </Text>
+    </View>
+  );
+  const chip = (label: string, tone: 'neutral' | 'amber' | 'ok' | 'ng',
+                icon?: 'checkCircle' | 'alertTriangle') => (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4,
+      borderRadius: 999, borderWidth: 1, paddingHorizontal: 8,
+      paddingVertical: 3,
+      backgroundColor: tone === 'amber' ? C.amberBg
+        : tone === 'ok' ? C.okBg : tone === 'ng' ? C.ngBg
+        : C.surfaceMuted,
+      borderColor: tone === 'amber' ? C.amber
+        : tone === 'ok' ? C.ok : tone === 'ng' ? C.ng : C.border }}>
+      {icon ? <Icon name={icon} size={12}
+        color={tone === 'ok' ? C.okDark
+          : tone === 'ng' ? C.ngDark : C.amberDark} /> : null}
+      <Text style={{
+        color: tone === 'amber' ? C.amberDark
+          : tone === 'ok' ? C.okDark : tone === 'ng' ? C.ngDark
+          : C.muted,
+        fontFamily: FONT.semibold, fontWeight: '600',
+        fontVariant: ['tabular-nums'], ...text(11, 15) }}>
+        {label}
+      </Text>
+    </View>
+  );
+  // Lot identity rows shared by the list card and the detail header:
+  // row1 mono lot + PENDING IQC pill, row2 part + clean name
+  // (+ Unapproved), row3 supplier.
+  const lotIdentity = (b: MaterialBatch) => {
+    const clean = cleanPartDisplayName(b.part_name);
+    return (
+      <>
+        <View style={{ flexDirection: 'row', alignItems: 'center',
+          gap: 8 }}>
+          <Text numberOfLines={1} style={{ color: C.text, flex: 1,
+            minWidth: 0, fontFamily: FONT.monoSemibold,
+            fontVariant: ['tabular-nums'], ...text(15, 20) }}>
+            {b.internal_lot_code}
+          </Text>
+          {pendingIqcPill}
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center',
+          gap: 7, marginTop: 5 }}>
+          <Text numberOfLines={1} style={{ color: C.text, flexShrink: 0,
+            fontFamily: FONT.heading, fontWeight: '700',
+            fontVariant: ['tabular-nums'], ...text(14.5, 19) }}>
+            {b.part_number ?? '—'}
+          </Text>
+          {clean.name ? (
+            <Text numberOfLines={1} style={{ color: C.muted, flex: 1,
+              minWidth: 0, ...text(13, 17) }}>{clean.name}</Text>
+          ) : null}
+          {clean.isUnapproved ? unapprovedPill : null}
+        </View>
+        <Text numberOfLines={1} style={{ color: C.muted, marginTop: 3,
+          ...text(12.5, 17) }}>
+          {b.supplier_name ?? '—'}
+        </Text>
+      </>
+    );
+  };
+  // Row4 chips: qty, inspection-mode priority, COA state (+ expiry).
+  const lotChips = (b: MaterialBatch) => (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6,
+      marginTop: 9 }}>
+      {chip(`${b.qty_received} ${b.unit}`, 'neutral')}
+      {chip(modeLabel(b.inspection_mode),
+        b.inspection_mode === 'TIGHTENED' ? 'amber' : 'neutral')}
+      {b.coa_present
+        ? chip(t('iqc.coaAttached'), 'ok', 'checkCircle')
+        : chip(t('iqc.coaMissing'), 'amber', 'alertTriangle')}
+      {b.expired ? chip(t('iqc.expired'), 'ng', 'alertTriangle') : null}
+    </View>
+  );
+
   if (scanning) {
     return (
       <Screen>
@@ -219,7 +355,7 @@ export default function Iqc() {
   return (
     <Screen>
       <ScreenHeader title={t('iqc.title')}
-        subtitle={t('iqc.subtitle')} />
+        subtitle={t('iqc.subtitle')} right={pendingPill} />
       <ScrollView contentContainerStyle={{
         padding: S.md, paddingBottom: insets.bottom + 24, gap: S.sm,
       }}>
@@ -255,47 +391,53 @@ export default function Iqc() {
                   <EmptyState icon="clipboard"
                     title={t('iqc.noLots')}
                     hint={t('iqc.noLotsHint')} />
-                ) : (pending ?? []).map((b) => (
+                ) : (pending ?? []).map((b) => {
+                  const ownLot = !!b.received_by
+                    && b.received_by === user?.id;
+                  return (
                   <Card key={b.id}
-                    accessibilityLabel={t('iqc.inspectLotA11y',
-                      { lot: b.internal_lot_code })}
-                    onPress={() => pickBatch(b)}>
-                    <Text style={{ color: C.text,
-                      fontFamily: FONT.heading, fontWeight: '700',
-                      ...text(16, 20) }}>
-                      {b.internal_lot_code} · {b.part_number}
-                    </Text>
-                    <Text style={{ color: C.muted, ...text(13, 17) }}>
-                      {b.part_name} · {b.supplier_name ?? ''}
-                      {' '}· {b.qty_received} {b.unit}
-                      {' '}· {modeLabel(b.inspection_mode)}
-                      {b.coa_present ? ` · ${t('iqc.coaAttached')}`
-                        : ` · ${t('iqc.coaMissing')}`}
-                      {b.expired ? ` · ${t('iqc.expired')}` : ''}
-                    </Text>
+                    accessibilityLabel={ownLot
+                      ? t('iqc.ownReceivedLot')
+                      : t('iqc.inspectLotA11y',
+                        { lot: b.internal_lot_code })}
+                    onPress={ownLot ? undefined
+                      : () => pickBatch(b)}>
+                    {lotIdentity(b)}
+                    {lotChips(b)}
+                    <View style={{ flexDirection: 'row',
+                      alignItems: 'center', justifyContent: 'flex-end',
+                      gap: 8, marginTop: 11, paddingTop: 10,
+                      borderTopWidth: 1, borderTopColor: C.border }}>
+                      <Text style={{ color: C.text,
+                        fontFamily: FONT.semibold, fontWeight: '600',
+                        ...text(13.5, 18) }}>
+                        {ownLot ? t('iqc.ownReceivedLot')
+                          : t('changeover.start') + ' IQC'}
+                      </Text>
+                      <View style={{ width: 28, height: 28,
+                        borderRadius: 14, backgroundColor: C.lime,
+                        alignItems: 'center', justifyContent: 'center' }}>
+                        <Icon name="arrowRight" size={15}
+                          color={C.onPrimary} />
+                      </View>
+                    </View>
                   </Card>
-                ))}
+                  );
+                })}
               </>
             ) : (
               <>
                 <Card>
-                  <Text style={{ color: C.text,
-                    fontFamily: FONT.heading, fontWeight: '700',
-                    ...text(17, 21) }}>
-                    {batch.internal_lot_code} · {batch.part_number}
-                  </Text>
-                  <Text style={{ color: C.muted, ...text(13, 18) }}>
-                    {batch.part_name} · {batch.supplier_name ?? ''}
-                    {' '}· {t('iqc.supplierBatchLine',
+                  {lotIdentity(batch)}
+                  <Text style={{ color: C.muted, marginTop: 3,
+                    ...text(12.5, 17) }}>
+                    {t('iqc.supplierBatchLine',
                       { batch: batch.supplier_batch_no })}
-                    {' '}· {batch.qty_received} {batch.unit}
-                    {' '}· {modeLabel(batch.inspection_mode)}
-                    {' '}· {batch.coa_present ? t('iqc.coaAttached')
-                      : t('iqc.coaMissing')}
                     {batch.expiry_date
                       ? ` · ${t('iqc.expiryLine',
                           { date: batch.expiry_date })}` : ''}
                   </Text>
+                  {lotChips(batch)}
                   <Pressable accessibilityRole="button"
                     accessibilityLabel={t('iqc.chooseDifferent')}
                     onPress={() => setBatch(null)}
@@ -355,7 +497,7 @@ export default function Iqc() {
                                   : C.card }}>
                               <Text style={{
                                 color: r.verdict === v && v !== 'NA'
-                                  ? '#fff' : C.text,
+                                  ? C.white : C.text,
                                 fontFamily: FONT.heading,
                                 fontWeight: '700', ...text(15, 19) }}>
                                 {v}</Text>
