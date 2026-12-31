@@ -55,6 +55,18 @@ describe('Machine Pass / Profile industrial polish', () => {
     expect(profile).toContain("t('profile.menuSynced')");
   });
 
+  it('menu icons are one straight-line monoline style, one size/stroke', () => {
+    // Dense arc glyphs (cog/wifi-off/layers) rendered tiny/emoji-like
+    // on Android; all three rows now share simple line glyphs.
+    expect(profile).toContain("{ icon: 'sliders', labelKey: 'settings.title'");
+    expect(profile).toContain("{ icon: 'clipboard', labelKey: 'offline.title'");
+    expect(profile).toContain("{ icon: 'template', labelKey: 'profile.menuGradeRefs'");
+    expect(profile).not.toContain("{ icon: 'settings'");
+    expect(profile).not.toContain("{ icon: 'wifiOff'");
+    expect(profile).not.toContain("{ icon: 'grade'");
+    expect(profile).toContain('<Icon name={icon} size={20} color={C.neutralIcon} />');
+  });
+
   it('logout + version footer', () => {
     expect(profile).toContain('minHeight: 52');
     expect(profile).toContain("t('profile.versionFooter')");
