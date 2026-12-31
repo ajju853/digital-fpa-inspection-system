@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiBlob, downloadBlob, qs } from '../api';
 import { useAuth } from '../auth';
@@ -16,6 +17,8 @@ import {
   PARAM_LABELS, blankOptionLabel, formatExportSize, isParamRequired,
   paramInputType, reportParamSummary, requiredParamsMissing,
 } from '../reportsUi';
+import AuditDossierTab from '../ai/AuditDossierTab';
+import { useAiHealth } from '../ai/aiApi';
 
 const PARAM_PLACEHOLDERS: Record<string, string> = {
   inspection_id: 'Paste the inspection ID',
@@ -39,9 +42,15 @@ export default function Reports() {
   const [format, setFormat] = useState<'EXCEL' | 'PDF'>('EXCEL');
   const [params, setParams] = useState<Record<string, string>>({});
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  // V2 audit dossier tab — only when AI is enabled (zero dead UI);
+  // ?tab=dossier deep-links it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { aiEnabled } = useAiHealth();
+  const view = aiEnabled && searchParams.get('tab') === 'dossier'
+    ? 'dossier' : 'reports';
 
-  const catalog = useQuery({ queryKey: ['report-catalog'], queryFn: () => api<ReportCatalogItem[]>('/reports/catalog') });
-  const exportsQ = useQuery({ queryKey: ['report-exports'], queryFn: () => api<ReportExport[]>('/reports/exports'), refetchInterval: 30_000 });
+  const catalog = useQuery({ queryKey: ['report-catalog'], queryFn: () => api<ReportCatalogItem[]>('/reports/catalog'), enabled: view === 'reports' });
+  const exportsQ = useQuery({ queryKey: ['report-exports'], queryFn: () => api<ReportExport[]>('/reports/exports'), refetchInterval: view === 'reports' ? 30_000 : false, enabled: view === 'reports' });
 
   // Name dropdowns for machine/area/inspector params — fetched only when the
   // open report actually takes that filter. Values submitted are still ids,
@@ -122,6 +131,21 @@ export default function Reports() {
       <style>{'@media(min-width:768px) and (max-width:1239px){.reports-grid[data-balanced-grid]{grid-template-columns:repeat(6,minmax(0,1fr))} .reports-grid[data-balanced-grid]>*{grid-column:span 2} .reports-grid[data-balanced-grid]>*:nth-child(n+7){grid-column:span 3}}'}</style>
       <PageHead title="Reports Centre" sub="Ten audit-ready quality reports — Excel or PDF, every export logged" />
 
+      {aiEnabled && (
+        <div className="chip-row" role="tablist" aria-label="Reports sections"
+          style={{ marginBottom: 18 }}>
+          <button type="button" role="tab" aria-selected={view === 'reports'}
+            className={`chip ${view === 'reports' ? 'active' : ''}`}
+            onClick={() => setSearchParams({})}>R1–R10 Reports</button>
+          <button type="button" role="tab" aria-selected={view === 'dossier'}
+            className={`chip ${view === 'dossier' ? 'active' : ''}`}
+            onClick={() => setSearchParams({ tab: 'dossier' })}>
+            ✦ Audit Dossier
+          </button>
+        </div>
+      )}
+      {view === 'dossier' ? <AuditDossierTab /> : (<>
+
       {catalog.isLoading ? <SkeletonRows rows={4} />
         : catalog.isError ? <ErrorState error={catalog.error} onRetry={() => catalog.refetch()} />
         : (catalog.data ?? []).length === 0
@@ -188,6 +212,7 @@ export default function Reports() {
         </div>
       </div>
 
+      </>)}
       {selected && (
         <Modal title={`${selected.code} — ${selected.name}`}
           onClose={() => { if (!generate.isPending) setSelected(null); }}>

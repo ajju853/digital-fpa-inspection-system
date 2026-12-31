@@ -222,6 +222,38 @@ class Settings:
             env, "AI_OUTBOX_POLL_SECONDS", 5, 0.2, 3600.0)
         self.ai_outbox_grace_seconds = _ai_float(
             env, "AI_OUTBOX_GRACE_SECONDS", 3, 0.0, 3600.0)
+        # Advanced AI V2 infra (all off/default-safe; core FPA never
+        # depends on any of these):
+        # - standalone worker daemon (`python -m app.ai.worker_loop`)
+        #   poll cadence; same fail-safe parsing as the outbox vars.
+        # - OCR ingestion and the cross-encoder reranker are opt-in.
+        # - vector backend allowlist: unknown values fall back to the
+        #   default sqlite_numpy store instead of crashing startup.
+        self.ai_worker_poll_seconds = _ai_float(
+            env, "AI_WORKER_POLL_SECONDS", 5, 0.2, 3600.0)
+        self.ai_ocr_enabled = _is_truthy(env.get("AI_OCR_ENABLED", "0"))
+        self.ai_reranker_enabled = _is_truthy(
+            env.get("AI_RERANKER_ENABLED", "0"))
+        # Optional loopback reranker / Qdrant endpoints (empty = unset;
+        # consumers fall back to identity order / sqlite_numpy).
+        self.ai_reranker_url = str(
+            env.get("AI_RERANKER_URL", "")).strip().rstrip("/")[:512]
+        self.ai_reranker_model = str(
+            env.get("AI_RERANKER_MODEL", "")).strip()[:128]
+        self.ai_qdrant_url = str(
+            env.get("AI_QDRANT_URL", "")).strip().rstrip("/")[:512]
+        _vector_backend = str(env.get(
+            "AI_VECTOR_BACKEND", "sqlite_numpy")).strip().lower()
+        _vector_backend = {
+            "sqlite": "sqlite_numpy", "numpy": "sqlite_numpy",
+            "postgres": "pgvector", "postgresql": "pgvector",
+            "pg": "pgvector",
+        }.get(_vector_backend, _vector_backend)
+        if _vector_backend not in ("sqlite_numpy", "pgvector", "qdrant"):
+            logger.warning(
+                "Ignoring unknown AI_VECTOR_BACKEND; using sqlite_numpy")
+            _vector_backend = "sqlite_numpy"
+        self.ai_vector_backend = _vector_backend
 
     @property
     def environment(self) -> str:

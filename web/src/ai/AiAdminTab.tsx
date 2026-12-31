@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Icon, SkeletonRows, errText, useToast } from '../ui';
 import { ApiError } from '../api';
@@ -6,6 +7,7 @@ import {
   fetchAiAdminStatus, fetchAiHealth, reindexAi,
   type AiAdminStatus,
 } from './aiApi';
+import FeedbackQueue from './FeedbackQueue';
 import './ai.css';
 
 /* Settings → AI Copilot tab (blueprint p.5): QM / Administrator only
@@ -153,6 +155,9 @@ export function AiAdminTabView({ status, busy, onResync, onProbe, unavailable = 
 export default function AiAdminTab() {
   const toast = useToast();
   const qc = useQueryClient();
+  // /settings?tab=ai&view=quality deep-links the feedback queue.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const qualityView = searchParams.get('view') === 'quality';
   const [probing, setProbing] = useState(false);
   const statusQ = useQuery({
     queryKey: ['ai-admin-status'],
@@ -182,6 +187,20 @@ export default function AiAdminTab() {
   const unavailable = !statusQ.data && statusQ.isError
     && !(statusQ.error instanceof ApiError && statusQ.error.status === 503);
   return (
+    <div className="ai-admin">
+      <div className="chip-row" role="tablist"
+        aria-label="AI Copilot admin sections">
+        <button type="button" role="tab" aria-selected={!qualityView}
+          className={`chip ${!qualityView ? 'active' : ''}`}
+          onClick={() => setSearchParams({ tab: 'ai' })}>
+          Overview
+        </button>
+        <button type="button" role="tab" aria-selected={qualityView}
+          className={`chip ${qualityView ? 'active' : ''}`}
+          onClick={() => setSearchParams({ tab: 'ai', view: 'quality' })}>
+          Quality queue
+        </button>
+      </div>
     <AiAdminTabView
       status={status} unavailable={unavailable}
       busy={reindex.isPending || probing || statusQ.isFetching}
@@ -202,5 +221,10 @@ export default function AiAdminTab() {
           });
       }}
     />
+    <FeedbackQueue
+      fallbackDlqFailed={status.failed}
+      fallbackWorkerHealthy={status.workerHealthy ?? null}
+      focusOnMount={qualityView} />
+    </div>
   );
 }
