@@ -130,6 +130,9 @@ interface Opts {
   cacheTtlMs?: number;
   /** GET only: bypass cache + in-flight sharing, always hit network. */
   fresh?: boolean;
+  /** Return the raw response text (SSE endpoints); errors still throw
+   * the parsed {error:{code,message}} envelope. */
+  rawText?: boolean;
 }
 export async function api<T = any>(path: string, opts: Opts = {}, retried = false): Promise<T> {
   const method = (opts.method ?? 'GET').toUpperCase();
@@ -238,7 +241,7 @@ async function apiInner<T = any>(path: string, opts: Opts = {}, retried = false)
     const err = data?.error ?? {};
     throw new ApiError(res.status, err.code || 'ERROR', err.message || 'Request failed. Please try again.', err.details);
   }
-  return data as T;
+  return (opts.rawText ? text : data) as T;
 }
 /**
  * Multipart POST with the same guarantees as api(): refresh-on-401

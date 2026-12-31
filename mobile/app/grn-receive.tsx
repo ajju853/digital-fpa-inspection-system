@@ -7,16 +7,16 @@
  * part-info.tsx; API payload, RBAC and idempotency unchanged. */
 import React, { useCallback, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, Pressable, ScrollView, Text,
-  TextInput, View,
+  KeyboardAvoidingView, Platform, Pressable, RefreshControl,
+  ScrollView, Text, TextInput, View,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { showAlert } from '../src/lib/alert';
 import { useApp } from '../src/lib/store';
 import { canReceiveGrn } from '../src/lib/roles';
 import {
-  Card, EmptyState, ErrorBox, Field, PrimaryButton, Screen,
-  ScreenHeader, Skeleton, StickyFooter,
+  Card, EmptyState, ErrorBox, Field, GhostButton, IconTile,
+  PrimaryButton, Screen, ScreenHeader, Skeleton, StickyFooter,
 } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, FONT, R, S } from '../src/theme';
@@ -134,6 +134,8 @@ function CardHead({ step, title, right }: {
 
 export default function GrnReceive() {
   const { user, t } = useApp();
+  const router = useRouter();
+  const [refreshing, setRefreshing] = useState(false);
   const { isDaylight } = useTheme();
   const [suppliers, setSuppliers] = useState<SupplierOption[] | null>(null);
   const [parts, setParts] = useState<PartOption[]>([]);
@@ -159,6 +161,10 @@ export default function GrnReceive() {
     }
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try { await load(); } finally { setRefreshing(false); }
+  }, [load]);
 
   const supplier = suppliers?.find((s) => s.id === form.supplier_id);
   const part = parts.find((p) => p.id === form.part_id);
@@ -231,6 +237,10 @@ export default function GrnReceive() {
         style={{ flex: 1 }}>
         <ScrollView keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
+          refreshControl={(
+            <RefreshControl refreshing={refreshing}
+              onRefresh={onRefresh} tintColor={C.muted} />
+          )}
           contentContainerStyle={{ padding: S.md, paddingBottom: 24,
             gap: S.sm }}>
           {!canReceiveGrn(user) ? (
@@ -252,8 +262,60 @@ export default function GrnReceive() {
                 </Card>
               ) : null}
               {suppliers !== null && suppliers.length === 0 ? (
-                <EmptyState icon="part" title={t('grn.noSuppliers')}
-                  hint={t('grn.noSuppliersHint')} />
+                <Card style={{ borderRadius: 16, padding: 16 }}>
+                  <IconTile name="part" size={52} iconSize={26} />
+                  <Text style={{ color: C.text, marginTop: 12,
+                    fontFamily: FONT.heading, fontWeight: '700',
+                    ...text(17, 22) }}>{t('grn.noSuppliers')}</Text>
+                  <Text style={{ color: C.muted, marginTop: 5,
+                    ...text(13, 18) }}>{t('grn.noSuppliersHint')}</Text>
+                  <View style={{ marginTop: 14, borderRadius: 12,
+                    borderWidth: 1, borderColor: C.border,
+                    backgroundColor: C.surfaceMuted, padding: 12,
+                    gap: 10 }}>
+                    {[t('grn.setupStep1'), t('grn.setupStep2')]
+                      .map((step, i) => (
+                        <View key={step} style={{
+                          flexDirection: 'row', gap: 10,
+                          alignItems: 'flex-start' }}>
+                          <View style={{ width: 24, height: 24,
+                            borderRadius: 12, flexShrink: 0,
+                            backgroundColor: C.obsidian,
+                            alignItems: 'center',
+                            justifyContent: 'center' }}>
+                            <Text style={{ color: C.lime,
+                              fontFamily: FONT.heading,
+                              fontWeight: '700',
+                              ...text(12, 15) }}>{i + 1}</Text>
+                          </View>
+                          <Text style={{ flex: 1, minWidth: 0,
+                            color: C.text, fontFamily: FONT.semibold,
+                            fontWeight: '600',
+                            ...text(13.5, 18) }}>{step}</Text>
+                        </View>
+                      ))}
+                  </View>
+                  <View style={{ marginTop: 16 }}>
+                    <PrimaryButton title={t('grn.refreshSuppliers')}
+                      icon="sync" loading={refreshing}
+                      onPress={onRefresh} />
+                  </View>
+                  <View style={{ marginTop: 8 }}>
+                    <GhostButton title={t('grn.backHome')} icon="home"
+                      onPress={() => router.replace('/(tabs)')} />
+                  </View>
+                  <View style={{ flexDirection: 'row', gap: 8,
+                    alignItems: 'flex-start', marginTop: 14,
+                    borderRadius: 12, borderWidth: 1,
+                    borderColor: C.amber, backgroundColor: C.amberBg,
+                    paddingHorizontal: 11, paddingVertical: 9 }}>
+                    <Icon name="info" size={15} color={C.amberDark} />
+                    <Text style={{ flex: 1, minWidth: 0,
+                      color: C.amberDark, ...text(12, 16) }}>
+                      {t('grn.receiverOnlyStrip')}
+                    </Text>
+                  </View>
+                </Card>
               ) : suppliers !== null ? (
                 <>
                   {/* Step strip */}

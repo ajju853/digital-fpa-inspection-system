@@ -509,17 +509,17 @@ export default function Changeover() {
                         hitSlop={{ top: 6, bottom: 6 }}
                         onPress={() => setFilter(f.key)}
                         style={({ pressed }) => ({ flex: 1,
-                          minHeight: 36, borderRadius: 9,
+                          minWidth: 0, minHeight: 44, borderRadius: 9,
                           flexDirection: 'row', alignItems: 'center',
-                          justifyContent: 'center', gap: 5,
-                          paddingHorizontal: 4,
+                          justifyContent: 'center', gap: 4,
+                          paddingHorizontal: 2,
                           backgroundColor: active
                             ? (isDaylight ? '#121412' : '#DCFF00')
                             : 'transparent',
                           opacity: pressed ? 0.85 : 1 })}>
                         <Text numberOfLines={1}
                           maxFontSizeMultiplier={1.2}
-                          style={{ color: active
+                          style={{ flexShrink: 1, color: active
                               ? (isDaylight ? '#FFFFFF' : '#121412')
                               : C.muted,
                             fontFamily: FONT.semibold,
@@ -627,7 +627,7 @@ export default function Changeover() {
                         style={{ color: C.muted, flexShrink: 1,
                           fontFamily: FONT.semibold, fontWeight: '600',
                           ...text(13, 17) }}>
-                        {r.from_part_number ?? '—'}
+                        {r.from_part_number ?? t('changeover.newSetup')}
                         {showFromRev
                           ? ` ${t('changeover.rev', {
                               code: r.from_revision_code ?? '' })}`
@@ -688,49 +688,64 @@ export default function Changeover() {
                     </View>
                     {/* Footer: barcode + checks + Resume/View. */}
                     <View style={{ flexDirection: 'row',
-                      alignItems: 'center', gap: 14, marginTop: 10,
-                      paddingTop: 10, borderTopWidth: 1,
-                      borderTopColor: C.border }}>
+                      alignItems: 'center',
+                      justifyContent: 'space-between', gap: 10,
+                      marginTop: 10, paddingTop: 10,
+                      borderTopWidth: 1, borderTopColor: C.border }}>
                       <View style={{ flexDirection: 'row',
-                        alignItems: 'center', gap: 5 }}>
-                        <Icon name="barcode" size={15}
-                          color={r.barcode_match_ok
-                            ? C.okDark : C.amberDark} />
-                        <Text style={{ color: r.barcode_match_ok
-                            ? C.okDark : C.amberDark,
-                          fontFamily: FONT.semibold, fontWeight: '600',
-                          ...text(12, 16) }}>
-                          {r.barcode_match_ok
-                            ? t('changeover.barcodeVerified')
-                            : t('changeover.barcodePending')}
-                        </Text>
+                        alignItems: 'center', gap: 10,
+                        flexShrink: 1, minWidth: 0 }}>
+                        <View style={{ flexDirection: 'row',
+                          alignItems: 'center', gap: 5,
+                          flexShrink: 1, minWidth: 0 }}>
+                          <Icon name="barcode" size={15}
+                            color={r.barcode_match_ok
+                              ? C.okDark : C.amberDark} />
+                          <Text numberOfLines={1}
+                            style={{ color: r.barcode_match_ok
+                                ? C.okDark : C.amberDark,
+                              flexShrink: 1,
+                              fontFamily: FONT.semibold,
+                              fontWeight: '600', ...text(12, 16) }}>
+                            {r.barcode_match_ok
+                              ? t('changeover.barcodeVerified')
+                              : t('changeover.barcodePending')}
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row',
+                          alignItems: 'center', gap: 5,
+                          flexShrink: 0 }}>
+                          <Icon name={checksDone === MANDATORY_CHECKS.length
+                              ? 'checkCircle' : 'clipboard'} size={15}
+                            color={checksDone === MANDATORY_CHECKS.length
+                              ? C.okDark : C.neutralIcon} />
+                          <Text numberOfLines={1}
+                            style={{ color:
+                                checksDone === MANDATORY_CHECKS.length
+                                  ? C.okDark : C.muted,
+                              fontFamily: FONT.semibold,
+                              fontWeight: '600',
+                              fontVariant: ['tabular-nums'],
+                              ...text(12, 16) }}>
+                            {t('changeover.checksCount', {
+                              done: checksDone,
+                              total: MANDATORY_CHECKS.length })}
+                          </Text>
+                        </View>
                       </View>
                       <View style={{ flexDirection: 'row',
-                        alignItems: 'center', gap: 5 }}>
-                        <Icon name={checksDone === MANDATORY_CHECKS.length
-                            ? 'checkCircle' : 'clipboard'} size={15}
-                          color={checksDone === MANDATORY_CHECKS.length
-                            ? C.okDark : C.neutralIcon} />
-                        <Text style={{ color:
-                            checksDone === MANDATORY_CHECKS.length
-                              ? C.okDark : C.muted,
-                          fontFamily: FONT.semibold, fontWeight: '600',
-                          fontVariant: ['tabular-nums'],
-                          ...text(12, 16) }}>
-                          {t('changeover.checksCount', {
-                            done: checksDone,
-                            total: MANDATORY_CHECKS.length })}
+                        alignItems: 'center', gap: 2,
+                        flexShrink: 0 }}>
+                        <Text numberOfLines={1}
+                          style={{ color: C.text,
+                            fontFamily: FONT.semibold,
+                            fontWeight: '600', ...text(13, 17) }}>
+                          {r.is_open ? t('changeover.resume')
+                            : t('changeover.view')}
                         </Text>
+                        <Icon name="chevronRight" size={16}
+                          color={C.neutralIcon} />
                       </View>
-                      <View style={{ flex: 1 }} />
-                      <Text style={{ color: C.text,
-                        fontFamily: FONT.semibold, fontWeight: '600',
-                        ...text(13, 17) }}>
-                        {r.is_open ? t('changeover.resume')
-                          : t('changeover.view')}
-                      </Text>
-                      <Icon name="chevronRight" size={16}
-                        color={C.neutralIcon} />
                     </View>
                   </View>
                 </Pressable>

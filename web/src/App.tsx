@@ -6,6 +6,8 @@ import { api } from './api';
 import { can, canAny, canBulkImport, canQrLabels, canViewContainment, canViewGauges, canViewNcr, canViewPatrol, canViewChangeover, canViewSuppliers, canViewIqc, canViewSqmReports, canViewGoldenSamples, canViewGrades, canViewIntelligence, canViewReports, canViewReviewQueue, homePath, isInspectorOnly, isStoreReceiverOnly, navGroupsFor, primaryRoleLabel } from './permissions';
 import { Icon, Logo, initials } from './ui';
 import CommandSearch from './CommandSearch';
+import CopilotDrawer, { AiCopilotTrigger } from './ai/CopilotDrawer';
+import { useAiHealth } from './ai/aiApi';
 import type { User } from './types';
 import { useReviewCounts } from './reviewCount';
 import { applyTheme, effectiveTheme, saveTheme, storedTheme, useThemeName } from './theme';
@@ -134,6 +136,17 @@ function Shell({ children }: { children: ReactNode }) {
   // Sign-out confirm modal (PDF p.16) — UI state only; the logout
   // call itself is unchanged and runs only on explicit confirm.
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  // AI Copilot drawer (draft-only). Health gate hides every trigger
+  // when AI_ENABLED is off; mounted in Shell only, so /tv makes zero
+  // AI calls.
+  const { aiEnabled, health: aiHealth } = useAiHealth(!!user);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiQuery, setAiQuery] = useState('');
+  const [aiQueryKey, setAiQueryKey] = useState(0);
+  const openAi = (query = '') => {
+    if (query) { setAiQuery(query); setAiQueryKey((k) => k + 1); }
+    setAiOpen(true);
+  };
   const [navOpen, setNavOpen] = useState(false);
   const navToggleRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -244,6 +257,11 @@ function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="sidebar-foot">
+          {aiEnabled && (
+            <div style={{ marginBottom: 12 }}>
+              <AiCopilotTrigger onOpen={() => openAi()} />
+            </div>
+          )}
           <div className="quality-card">
             <b><Icon name="review" size={16} /> Quality First, Always</b>
             <p>Digital First Piece Approval — zero defects reach production.</p>
@@ -264,7 +282,10 @@ function Shell({ children }: { children: ReactNode }) {
             title={unreadQ.isError ? 'Connection to the server is interrupted' : 'Connected — data refreshes automatically'}>
             <i aria-hidden="true" />{unreadQ.isError ? 'Reconnecting' : 'Live'}
           </span>
-          <div className="topbar-search"><CommandSearch user={user} /></div>
+          <div className="topbar-search">
+            <CommandSearch user={user} aiEnabled={aiEnabled}
+              onAskAi={(q) => openAi(q)} />
+          </div>
           <div className="topbar-right">
             <button type="button" className="icon-btn theme-btn"
               aria-label={theme === 'daylight' ? 'Switch to Obsidian (dark)' : 'Switch to Daylight (bright areas)'}
@@ -288,6 +309,19 @@ function Shell({ children }: { children: ReactNode }) {
         </header>
         <main id="main-content" ref={mainRef} tabIndex={-1} className="content" key={location.pathname}>{children}</main>
       </div>
+
+      {aiEnabled && (
+        <CopilotDrawer open={aiOpen} onClose={() => setAiOpen(false)}
+          health={aiHealth}
+          scopeLabel={`Grounded: ${title?.[1] ?? 'Digital FPA'} · role-scoped${
+            aiHealth?.scopeDocs != null ? ` · ${aiHealth.scopeDocs} current docs` : ' current docs'}`}
+          context={{
+            route: location.pathname,
+            inspection_id: location.pathname.startsWith('/inspections/')
+              ? location.pathname.split('/')[2] : null,
+          }}
+          initialQuery={aiQuery} initialQueryKey={aiQueryKey} />
+      )}
 
       {confirmSignOut && (
         <div className="modal-backdrop" role="presentation"

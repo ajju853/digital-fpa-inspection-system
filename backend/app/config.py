@@ -155,6 +155,25 @@ class Settings:
         # Demo accounts (incl. known-password Administrator) are dev/test
         # only. Forbidden in production (FPA-QA-002, see validator + seed).
         self.seed_demo_users = _is_truthy(env.get("SEED_DEMO_USERS"))
+        # AI RAG Gemma3 Copilot (blueprint v1.0): isolated, off by
+        # default. AI_ENABLED=0 => every /api/v1/ai/* generation route
+        # answers 503 AI_DISABLED and outbox hooks are no-ops; core FPA
+        # never depends on Ollama. Ollama must stay loopback-only.
+        self.ai_enabled = _is_truthy(env.get("AI_ENABLED", "0"))
+        self.ollama_base_url = env.get(
+            "OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
+        self.ai_chat_model = env.get("AI_CHAT_MODEL", "gemma3:4b")
+        self.ai_embed_model = env.get("AI_EMBED_MODEL", "bge-m3")
+        self.ai_min_score = float(env.get("AI_MIN_SCORE", "0.35"))
+        self.ai_timeout_seconds = float(env.get(
+            "AI_TIMEOUT_SECONDS",
+            env.get("OLLAMA_TIMEOUT_SECONDS", "30")))
+        self.ai_index_dir = env.get("AI_INDEX_DIR", "./ai_index")
+        self.ai_rate_limit_per_minute = int(
+            env.get("AI_RATE_LIMIT_PER_MINUTE", "20"))
+        # Deterministic in-process mock (CI/tests/demo without Ollama).
+        # Never enable in production: validator refuses it there.
+        self.ai_mock = _is_truthy(env.get("AI_MOCK", "0"))
 
     @property
     def environment(self) -> str:
@@ -164,6 +183,21 @@ class Settings:
     @property
     def is_production(self) -> bool:
         return self.app_env in PRODUCTION_ENVIRONMENTS
+
+
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def ollama_url_is_loopback(url: str) -> bool:
+    """True only for http(s) URLs whose host is loopback (blueprint:
+    Ollama on 127.0.0.1:11434, never exposed on LAN/Internet)."""
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(str(url or ""))
+    except Exception:
+        return False
+    return (parsed.scheme in ("http", "https")
+            and (parsed.hostname or "").lower() in LOOPBACK_HOSTS)
 
 
 def cors_origin_problems(origins) -> list:
@@ -225,6 +259,16 @@ def validate_production_settings(settings: Optional[Settings] = None) -> Setting
             problems.append(
                 "SEED_DEMO_USERS must not be enabled in production; "
                 "demo accounts have a known default password")
+        if getattr(settings, "ai_enabled", False):
+            if not ollama_url_is_loopback(settings.ollama_base_url):
+                problems.append(
+                    "OLLAMA_BASE_URL must be loopback-only "
+                    "(http://127.0.0.1:11434) when AI_ENABLED=1; "
+                    "plant data must never leave the factory network")
+            if getattr(settings, "ai_mock", False):
+                problems.append(
+                    "AI_MOCK must not be enabled in production; "
+                    "mock answers are test fixtures, not plant evidence")
         if problems:
             raise RuntimeError(
                 "Refusing to start in production (APP_ENV="

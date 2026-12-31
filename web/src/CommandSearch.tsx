@@ -13,17 +13,24 @@ import { cleanMachineDisplayName } from './displayLabels';
 
 interface CmdItem {
   key: string;
-  section: 'Pages' | 'Inspections' | 'Machines';
+  section: 'Pages' | 'Inspections' | 'Machines' | 'AI';
   icon: string;
   title: string;
   sub: string;
   to: string;
+  /** Set on the Ask AI row: opens the Copilot drawer with this query. */
+  aiQuery?: string;
 }
 
 const humanStatus = (s: string) =>
   s.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 
-export default function CommandSearch({ user }: { user: User }) {
+export default function CommandSearch({ user, aiEnabled = false, onAskAi }: {
+  user: User;
+  /** Ask AI row shows only when the AI health check passes. */
+  aiEnabled?: boolean;
+  onAskAi?: (query: string) => void;
+}) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -107,7 +114,16 @@ export default function CommandSearch({ user }: { user: User }) {
           key: `page:${n.to}`, section: 'Pages' as const, icon: n.icon,
           title: n.label, sub: g.label, to: n.to,
         })));
-    if (!searching) return pages.slice(0, 9);
+    // Ask AI row (blueprint p.5): bottom row, opens the Copilot
+    // drawer with the typed query. Hidden when AI_ENABLED is off.
+    const askAi: CmdItem[] = aiEnabled && onAskAi && query.trim()
+      ? [{
+        key: 'ai:ask', section: 'AI' as const, icon: 'intelligence',
+        title: `✦ Ask AI about “${query.trim()}”`,
+        sub: 'Copilot · draft only · cited from current approved docs',
+        to: '', aiQuery: query.trim(),
+      }] : [];
+    if (!searching) return [...pages.slice(0, 9), ...askAi];
 
     const inspections: CmdItem[] = (inspQ.data?.data ?? []).map((r) => ({
       key: `insp:${r.id}`, section: 'Inspections' as const, icon: 'inspections',
@@ -130,14 +146,15 @@ export default function CommandSearch({ user }: { user: User }) {
           to: '/machines',
         };
       });
-    return [...inspections, ...machines, ...pages.slice(0, 5)];
-  }, [groups, query, searching, inspQ.data, machQ.data, debounced]);
+    return [...inspections, ...machines, ...pages.slice(0, 5), ...askAi];
+  }, [groups, query, searching, inspQ.data, machQ.data, debounced, aiEnabled, onAskAi]);
 
   useEffect(() => { setActive(0); }, [items.length, debounced]);
 
   const go = (item: CmdItem | undefined) => {
     if (!item) return;
     close(false);
+    if (item.aiQuery !== undefined) { onAskAi?.(item.aiQuery); return; }
     navigate(item.to);
   };
 

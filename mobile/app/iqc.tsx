@@ -5,7 +5,7 @@
  * cannot inspect. No connection at submit: the whole submission is
  * queued on-device (encrypted) and replayed idempotently. */
 import React, { useCallback, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
@@ -15,8 +15,8 @@ import { useApp } from '../src/lib/store';
 import { canInspectIqc } from '../src/lib/roles';
 import { isNetworkError } from '../src/lib/api';
 import {
-  Card, EmptyState, ErrorBox, Field, PrimaryButton, Screen,
-  ScreenHeader, SectionTitle, Skeleton,
+  Card, EmptyState, ErrorBox, Field, GhostButton, PrimaryButton,
+  Screen, ScreenHeader, SectionTitle, Skeleton,
 } from '../src/components/ui';
 import { Scanner } from '../src/components/scanner';
 import { Icon } from '../src/components/icons';
@@ -69,6 +69,7 @@ export default function Iqc() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [queued, setQueued] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -104,6 +105,10 @@ export default function Iqc() {
     }
   }, [user?.id, t]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try { await load(); } finally { setRefreshing(false); }
+  }, [load]);
 
   const pickBatch = (b: MaterialBatch) => {
     setBatch(b); setDone(null); setPhotos([]);
@@ -356,9 +361,14 @@ export default function Iqc() {
     <Screen>
       <ScreenHeader title={t('iqc.title')}
         subtitle={t('iqc.subtitle')} right={pendingPill} />
-      <ScrollView contentContainerStyle={{
-        padding: S.md, paddingBottom: insets.bottom + 24, gap: S.sm,
-      }}>
+      <ScrollView
+        refreshControl={(
+          <RefreshControl refreshing={refreshing}
+            onRefresh={onRefresh} tintColor={C.muted} />
+        )}
+        contentContainerStyle={{
+          padding: S.md, paddingBottom: insets.bottom + 24, gap: S.sm,
+        }}>
         {!canInspectIqc(user) ? (
           <EmptyState icon="lock" title={t('iqc.notEnabled')}
             hint={t('iqc.notEnabledHint')} />
@@ -388,9 +398,40 @@ export default function Iqc() {
                 {pending === null && !loadError
                   ? <Skeleton height={120} /> : null}
                 {pending !== null && pending.length === 0 ? (
-                  <EmptyState icon="clipboard"
-                    title={t('iqc.noLots')}
-                    hint={t('iqc.noLotsHint')} />
+                  <Card style={{ borderRadius: 16, padding: 16,
+                    alignItems: 'center' }}>
+                    <View style={{ width: 52, height: 52,
+                      borderRadius: 14, backgroundColor: C.okBg,
+                      borderWidth: 1, borderColor: C.ok,
+                      alignItems: 'center',
+                      justifyContent: 'center' }}>
+                      <Icon name="checkCircle" size={26}
+                        color={C.okDark} />
+                    </View>
+                    <Text style={{ color: C.text, marginTop: 12,
+                      textAlign: 'center', fontFamily: FONT.heading,
+                      fontWeight: '700',
+                      ...text(17, 22) }}>{t('iqc.allCaughtUp')}</Text>
+                    <Text style={{ color: C.muted, marginTop: 5,
+                      textAlign: 'center',
+                      ...text(13, 18) }}>{t('iqc.noLotsHint')}</Text>
+                    <View style={{ marginTop: 16, alignSelf: 'stretch' }}>
+                      <GhostButton title={t('iqc.refresh')} icon="sync"
+                        onPress={onRefresh} />
+                    </View>
+                    <View style={{ flexDirection: 'row', gap: 8,
+                      alignItems: 'flex-start', marginTop: 14,
+                      alignSelf: 'stretch', borderRadius: 12,
+                      borderWidth: 1, borderColor: C.border,
+                      backgroundColor: C.surfaceMuted,
+                      paddingHorizontal: 11, paddingVertical: 9 }}>
+                      <Icon name="info" size={15} color={C.muted} />
+                      <Text style={{ flex: 1, minWidth: 0,
+                        color: C.muted, ...text(12, 16) }}>
+                        {t('iqc.fourEyesNote')}
+                      </Text>
+                    </View>
+                  </Card>
                 ) : (pending ?? []).map((b) => {
                   const ownLot = !!b.received_by
                     && b.received_by === user?.id;

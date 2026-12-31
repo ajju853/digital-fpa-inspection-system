@@ -402,6 +402,8 @@ def create_gauge(body: GaugeCreate, response: Response,
     audit(db, user, "GAUGE_CREATED", "gauge", gauge.id,
           after={"code": gauge.code, "gauge_type": gauge.gauge_type,
                  "calibration_status": calibration_status(gauge)})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GAUGE_UPSERT", "gauge", gauge.id)
     db.commit()
     db.refresh(gauge)
     response.headers["Location"] = f"/api/v1/gauges/{gauge.id}"
@@ -485,6 +487,8 @@ def deactivate_gauge(gauge_id: uuid.UUID,
     gauge.updated_by = user.id
     audit(db, user, "GAUGE_DEACTIVATED", "gauge", gauge.id,
           after={"code": gauge.code})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GAUGE_DEACTIVATED", "gauge", gauge.id)
     db.commit()
     return {"message": f"Gauge {gauge.code} deactivated"}
 
@@ -523,6 +527,8 @@ def add_calibration(gauge_id: uuid.UUID, body: CalibrationCreate,
                  "calibration_date": record.calibration_date.isoformat(),
                  "due_date": record.due_date.isoformat(),
                  "calibration_status": calibration_status(gauge)})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GAUGE_CALIBRATION", "gauge", gauge.id)
     db.commit()
     db.refresh(record)
     response.headers["Location"] = (

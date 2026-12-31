@@ -21,6 +21,7 @@ import {
 } from '../src/lib/intelligence';
 import { LOCALES, makeTranslator, TranslationKey } from '../src/i18n';
 import { WEB_NO_OUTLINE } from '../src/lib/layout';
+import { ShiftBriefCard } from '../src/ai/ShiftBriefCard';
 const EN_T = makeTranslator('en');
 const HEALTH_CATEGORY_KEYS = [
   'EXCELLENT', 'GOOD', 'NEEDS_ATTENTION', 'POOR', 'CRITICAL',
@@ -233,6 +234,11 @@ export default function ShiftHandoverScreen() {
               </View>
             ))}
           </View>
+
+          {/* AI shift brief (blueprint p.06): locked SQL tiles + draft
+              prose copied into editable remarks; hidden when AI off. */}
+          <ShiftBriefCard handoverId={selected.id}
+            onCopyToHandover={(draftText) => setRemarks(draftText)} />
 
           <View style={{ backgroundColor: C.card, borderRadius: 28, padding: S.lg }}>
             <Text style={{ color: C.text, fontSize: 17, fontFamily: FONT.heading, fontWeight: '700', marginBottom: S.sm }}>{t('handover.acknowledgement')}</Text>

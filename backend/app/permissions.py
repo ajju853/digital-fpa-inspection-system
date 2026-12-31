@@ -104,6 +104,11 @@ PERMISSIONS = [
     # sqm:scar_close QM only (Inspector/Admin never close a SCAR).
     "sqm:reports", "sqm:scorecard_config", "sqm:scar_manage",
     "sqm:scar_close",
+    # AI RAG Gemma3 Copilot: ai:use every role (retrieval is still
+    # hard-RBAC-prefiltered per role/owner in SQL); ai:admin QM +
+    # Administrator only (index status/reindex). Copilot drafts only:
+    # neither grant can approve/reject/close anything.
+    "ai:use", "ai:admin",
 ]
 
 _QI_READ = ["quality_alerts:read", "machine_health:read",
@@ -127,6 +132,7 @@ ROLES = {
         "patrol:read", "patrol:run",
         "changeover:read", "changeover:create",
         "sqm:read", "iqc:inspect",  # IQC own lots; never receive/release/approve vendor
+        "ai:use",
     ]),
     "QUALITY_ENGINEER": ("Quality Engineer", [
         "machines:read", "parts:read",  # View
@@ -144,7 +150,7 @@ ROLES = {
         "patrol:read", "patrol:run", "patrol:skip",
         "changeover:read", "changeover:create", "changeover:clear",
         "sqm:read", "sqm:manage", "iqc:receive", "iqc:inspect",
-        "iqc:release", "sqm:reports", "sqm:scar_manage",
+        "iqc:release", "sqm:reports", "sqm:scar_manage", "ai:use",
         # no sqm:approve_vendor / scorecard_config / scar_close:
         # QE views vendor status + reports, QM decides/closes
     ]),
@@ -170,6 +176,7 @@ ROLES = {
         "sqm:read", "sqm:manage", "sqm:approve_vendor", "iqc:receive",
         "iqc:inspect", "iqc:release", "sqm:reports",
         "sqm:scorecard_config", "sqm:scar_manage", "sqm:scar_close",
+        "ai:use", "ai:admin",
     ]),
     # Explicit list (never all-permissions): system administration +
     # view-only quality surfaces. No quality approval/create/submit,
@@ -196,6 +203,7 @@ ROLES = {
         "changeover:read",  # view-only: never create/clear/block
         "sqm:read",  # view-only quality: never manage/approve/receive
         "sqm:reports",  # vendor reports view only; no config/SCAR close
+        "ai:use", "ai:admin",  # AI index admin; still no quality approval
     ]),
     # SQM Phase 1 store receiving: a lightweight dedicated role
     # (architecture supports it cleanly — roles are seeded data).
@@ -204,5 +212,6 @@ ROLES = {
     # GRN-form part select only.
     "STORE_RECEIVER": ("Store Receiver", [
         "sqm:read", "iqc:receive", "iqc:release", "parts:read",  # release ACCEPTED only; never IQC
+        "ai:use",  # GRN/material corpus only (SQL prefilter)
     ]),
 }

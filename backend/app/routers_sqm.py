@@ -1005,6 +1005,8 @@ def log_scar_response(scar_id: uuid.UUID, body: ScarResponseIn,
              entity_type="ncr_record", entity_id=scar_id)
     record = svc.log_supplier_response(db, user, scar_id,
                                        body.model_dump())
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "SCAR_RESPONSE", "scar", record.id)
     db.commit()
     return svc.scar_out(db, record)
 
@@ -1033,6 +1035,8 @@ def close_scar(scar_id: uuid.UUID,
              entity_type="ncr_record", entity_id=scar_id)
     record = svc.close_scar(db, user, scar_id,
                             body.model_dump() if body else {})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "SCAR_CLOSED", "scar", record.id)
     db.commit()
     return svc.scar_out(db, record)
 

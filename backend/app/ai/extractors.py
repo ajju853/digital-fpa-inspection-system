@@ -1,0 +1,236 @@
+"""Allowlist extractors: source entity -> indexable document text.
+
+Only the entity types in EXTRACTORS can ever enter the index.
+Users, audit logs, passwords, tokens and draft/unpublished records
+have no extractor and are structurally excluded. Each extractor
+returns None when the record is not in an indexable state (draft
+template, open NCR, superseded golden, ...), which archives any
+previously indexed revision. Fields are picked explicitly — never
+a blanket dump of the row.
+"""
+import uuid
+from dataclasses import dataclass, field
+
+from . import safety
+from .models import ROLE_SCOPE_BY_SOURCE, role_scope_str
+
+
+@dataclass
+class ExtractedDoc:
+    source_type: str
+    source_id: str
+    title: str
+    rev_code: str | None
+    text: str
+    role_scope: str
+    internal_route: str | None = None
+    owner_id: object = None
+    machine_id: object = None
+    part_id: object = None
+    extra: dict = field(default_factory=dict)
+
+
+def _doc(source_type, source_id, title, rev_code, lines, **kw):
+    text = safety.redact("\n".join(
+        str(ln) for ln in lines if ln is not None and str(ln).strip()))
+    if not text.strip():
+        return None
+    return ExtractedDoc(
+        source_type=source_type, source_id=str(source_id), title=title,
+        rev_code=rev_code, text=text,
+        role_scope=role_scope_str(ROLE_SCOPE_BY_SOURCE[source_type]),
+        **kw)
+
+
+def _uuid_or_none(value):
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, TypeError):
+        return None
+
+
+def extract_template(db, entity_id):
+    """entity_id = template VERSION id; only PUBLISHED is indexable.
+
+    source_id is the template id so publishing Rev B atomically swaps
+    is_current away from Rev A (stale-spec defence).
+    """
+    from .. import models
+    vid = _uuid_or_none(entity_id)
+    tv = (db.query(models.InspectionTemplateVersion)
+          .filter_by(id=vid).first() if vid else None)
+    if tv is None or tv.status != "PUBLISHED":
+        return None
+    tpl = tv.template
+    lines = [f"# {tpl.code} {tpl.name}",
+             tpl.description,
+             f"Template version {tv.version_number} published. "
+             f"Change note: {tv.change_note or '-'}"]
+    for cv in tv.checkpoint_versions:
+        if not cv.is_enabled:
+            continue
+        limits = ""
+        if cv.numeric_min is not None or cv.numeric_max is not None:
+            limits = (f" Limits: {cv.numeric_min} to {cv.numeric_max} "
+                      f"{cv.unit or ''} (as configured by Quality).")
+        lines.append(
+            f"## {cv.checkpoint.code if cv.checkpoint else ''} {cv.label}\n"
+            f"Instruction: {cv.instruction or '-'}\n"
+            f"Acceptance criteria: {cv.acceptance_criteria or '-'}"
+            f"{limits}")
+    return _doc("TEMPLATE", tpl.id, f"{tpl.code} {tpl.name}",
+                f"v{tv.version_number}", lines,
+                internal_route="/templates", part_id=tpl.part_id)
+
+
+def extract_ncr(db, entity_id):
+    """Only CLOSED internal NCRs are lessons-learned corpus."""
+    from ..ncr_models import NcrRecord
+    rid = _uuid_or_none(entity_id)
+    rec = db.query(NcrRecord).filter_by(id=rid).first() if rid else None
+    if rec is None or rec.ncr_kind != "INTERNAL_NCR" \
+            or rec.status != "CLOSED":
+        return None
+    lines = [f"# {rec.ncr_number} closed NCR severity {rec.severity}",
+             f"Problem: {rec.problem_statement}",
+             f"Containment: {rec.containment_summary or '-'}",
+             f"Preventive: {rec.preventive_summary or '-'}",
+             f"Closure: {rec.closure_note or '-'}"]
+    for why in rec.five_whys:
+        lines.append(f"Why {why.level}: {why.question} {why.answer}")
+    for act in rec.actions:
+        lines.append(f"Action {act.action_type}: {act.description} "
+                     f"status {act.status}")
+    return _doc("NCR", rec.id, rec.ncr_number, "CLOSED", lines,
+                internal_route=f"/ncr/{rec.id}",
+                machine_id=rec.machine_id, part_id=rec.part_id)
+
+
+def extract_scar(db, entity_id):
+    """SCAR corpus: supplier reply summary, QE/QM/Admin only."""
+    from ..ncr_models import NcrRecord
+    rid = _uuid_or_none(entity_id)
+    rec = db.query(NcrRecord).filter_by(id=rid).first() if rid else None
+    if rec is None or rec.ncr_kind != "SUPPLIER_SCAR" \
+            or not rec.supplier_response_summary:
+        return None
+    lines = [f"# {rec.ncr_number} supplier SCAR",
+             f"Problem: {rec.problem_statement}",
+             f"Defect category: {rec.defect_category or '-'}",
+             f"Supplier response: {rec.supplier_response_summary}",
+             f"Containment: {rec.containment_summary or '-'}",
+             f"Preventive: {rec.preventive_summary or '-'}"]
+    for why in rec.five_whys:
+        lines.append(f"Why {why.level}: {why.question} {why.answer}")
+    return _doc("SCAR", rec.id, rec.ncr_number, rec.status, lines,
+                internal_route=f"/suppliers/scars/{rec.id}",
+                part_id=rec.part_id)
+
+
+def extract_gauge(db, entity_id):
+    from ..gauge_models import Gauge
+    gid = _uuid_or_none(entity_id)
+    gauge = db.query(Gauge).filter_by(id=gid).first() if gid else None
+    if gauge is None or not gauge.is_active:
+        return None
+    lines = [f"# Gauge {gauge.code} {gauge.name}",
+             f"Type: {gauge.gauge_type}. Notes: {gauge.notes or '-'}",
+             f"Certificate: {gauge.certificate_number or 'none recorded'}. "
+             f"Last calibration: {gauge.last_calibration_date or '-'}. "
+             f"Calibration due: {gauge.calibration_due_date or '-'}."]
+    if gauge.range_min is not None or gauge.range_max is not None:
+        lines.append(f"Range: {gauge.range_min} to {gauge.range_max} "
+                     f"{gauge.range_unit or ''}.")
+    return _doc("GAUGE", gauge.id, f"Gauge {gauge.code}",
+                gauge.certificate_number, lines,
+                internal_route="/gauges")
+
+
+def extract_golden(db, entity_id):
+    """Only APPROVED golden samples; notes are a visual aid, no verdict."""
+    from ..golden_sample_models import GoldenSample
+    gid = _uuid_or_none(entity_id)
+    sample = (db.query(GoldenSample).filter_by(id=gid).first()
+              if gid else None)
+    if sample is None or sample.status != "APPROVED":
+        return None
+    lines = [f"# Golden sample {sample.view_label} "
+             f"revision {sample.revision_number}",
+             f"Reference description: "
+             f"{sample.reference_description or '-'}",
+             "Visual reference only; the inspector makes the OK/NG "
+             "decision against the approved template."]
+    return _doc("GOLDEN", sample.id,
+                f"Golden {sample.view_label} r{sample.revision_number}",
+                f"r{sample.revision_number}", lines,
+                internal_route="/golden-samples",
+                part_id=sample.part_id)
+
+
+def extract_inspection(db, entity_id):
+    """Submitted inspections; owner-scoped for inspectors in SQL."""
+    from .. import models
+    iid = _uuid_or_none(entity_id)
+    insp = db.query(models.Inspection).filter_by(id=iid).first() \
+        if iid else None
+    if insp is None or insp.status in ("DRAFT", "PENDING"):
+        return None
+    lines = [f"# Inspection {insp.inspection_number or insp.id} "
+             f"status {insp.status}",
+             f"Batch/lot: {insp.batch_lot or '-'}. "
+             f"Grade note: {insp.grade_note or '-'}"]
+    for res in insp.checkpoint_results:
+        if res.verdict == "NG" or res.remark:
+            snap = res.snapshot or {}
+            lines.append(
+                f"Checkpoint {snap.get('code', '')} "
+                f"{snap.get('label', '')}: verdict {res.verdict}, "
+                f"result {res.result_value or '-'}, "
+                f"remark {res.remark or '-'}")
+    return _doc("INSPECTION", insp.id,
+                f"Inspection {insp.inspection_number or insp.id}",
+                insp.status, lines,
+                internal_route=f"/inspections/{insp.id}",
+                owner_id=insp.inspector_id, machine_id=insp.machine_id,
+                part_id=(insp.part_revision.part_id
+                         if insp.part_revision else None))
+
+
+def extract_grn(db, entity_id):
+    """GRN/material receiving summary — the store receiver's corpus."""
+    from ..sqm_models import GrnReceipt
+    gid = _uuid_or_none(entity_id)
+    grn = db.query(GrnReceipt).filter_by(id=gid).first() if gid else None
+    if grn is None:
+        return None
+    lines = [f"# GRN {getattr(grn, 'grn_number', grn.id)}",
+             f"Status: {getattr(grn, 'status', '-')}. "
+             "Material receiving record; IQC decision is made by the "
+             "IQC inspector (receiver is never the inspector)."]
+    for attr in ("remarks",):
+        value = getattr(grn, attr, None)
+        if value:
+            lines.append(f"{attr}: {value}")
+    return _doc("GRN", grn.id,
+                f"GRN {getattr(grn, 'grn_number', grn.id)}",
+                getattr(grn, "status", None), lines,
+                internal_route="/suppliers/grn")
+
+
+# entity_type (outbox) -> extractor. Anything else is rejected.
+EXTRACTORS = {
+    "template_version": extract_template,
+    "ncr": extract_ncr,
+    "scar": extract_scar,
+    "gauge": extract_gauge,
+    "golden_sample": extract_golden,
+    "inspection": extract_inspection,
+    "grn": extract_grn,
+}
+
+# entity_type -> source_type, for archiving when extractor returns None.
+ENTITY_SOURCE_TYPE = {
+    "template_version": "TEMPLATE", "ncr": "NCR", "scar": "SCAR",
+    "gauge": "GAUGE", "golden_sample": "GOLDEN",
+    "inspection": "INSPECTION", "grn": "GRN",
+}

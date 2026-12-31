@@ -29,6 +29,7 @@ import { VoiceSource } from '../voice/transcript';
 import { applyLocaleFonts } from '../theme';
 import { flushQueue as flushNcrQueue } from './ncr';
 import { flushIqcQueue } from './sqm';
+import { wipeAiSession } from '../ai/aiApi';
 
 export interface SaveVoiceRemarkArgs {
   inspectionLocalId: string; inspectionServerId?: string | null;
@@ -334,6 +335,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [applyVoiceQueue]);
 
   const login = useCallback(async (username: string, password: string) => {
+    wipeAiSession(); // a new session never inherits AI chat/health state
     const d = await api<any>('/auth/login', { method: 'POST', auth: false, body: { username: username.trim(), password } });
     await tokens.save(d.access_token, d.refresh_token);
     let me: User;
@@ -420,6 +422,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try { await logoutSession(); } catch (e) { wipeError = e; }
     });
     quarantineRef.current = []; setQuarantine([]);
+    wipeAiSession(); // ephemeral AI chat never survives logout (shared tablet)
     setUser(null); draftRef.current = null; setDraftState(null);
     draftsRef.current = []; setDrafts([]);
     outboxRef.current = []; setOutbox([]);

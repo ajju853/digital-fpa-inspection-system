@@ -446,9 +446,10 @@ def test_rbac_matrix(client, tokens, store):
 def test_store_receiver_has_no_other_access(client, tokens, store):
     perms = set(store["user"]["permissions"])
     # SQM-2 adds iqc:release (ACCEPTED lots only, blueprint p.7);
-    # Store still cannot IQC (no iqc:inspect).
+    # Store still cannot IQC (no iqc:inspect). AI Copilot adds
+    # ai:use (GRN/material corpus only, SQL RBAC prefilter).
     assert perms == {"sqm:read", "iqc:receive", "iqc:release",
-                     "parts:read"}
+                     "parts:read", "ai:use"}
     assert store["user"]["roles"] == ["STORE_RECEIVER"]
     assert client.get("/api/v1/dashboard/summary",
                       headers=sh(store)).status_code == 403

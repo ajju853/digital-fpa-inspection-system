@@ -558,6 +558,10 @@ def approve_golden_sample(
                  "effective_date": effective.isoformat(),
                  "superseded_revision_numbers":
                      [o.revision_number for o in previous]})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GOLDEN_APPROVED", "golden_sample", s.id)
+    for _old in previous:
+        _ai_enqueue(db, "GOLDEN_SUPERSEDED", "golden_sample", _old.id)
     db.commit()
     db.refresh(s)
     return _out(db, s)
@@ -589,6 +593,8 @@ def supersede_golden_sample(
     audit(db, user, "GOLDEN_SAMPLE_SUPERSEDED", "golden_sample", s.id,
           before={"status": "APPROVED"},
           after={"status": "SUPERSEDED", "reason": s.supersede_reason})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GOLDEN_SUPERSEDED", "golden_sample", s.id)
     db.commit()
     db.refresh(s)
     return _out(db, s)

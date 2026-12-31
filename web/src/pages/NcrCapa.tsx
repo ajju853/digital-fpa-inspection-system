@@ -21,6 +21,7 @@ import {
   type ActionType, type CapaAction, type NcrRecord, type Severity,
 } from '../ncr';
 import { cleanMachineDisplayName, cleanPartDisplayName, formatRevisionLabel } from '../displayLabels';
+import NcrDraftCard from '../ai/NcrDraftCard';
 
 interface MachineRow { id: string; code: string; name: string }
 interface PartRow { id: string; part_number: string; name: string }
@@ -447,6 +448,17 @@ function NcrDetail({ record: d, userId, manage, verify, close,
             <Icon name="download" size={14} /> Print 8D
           </button>
         </div>
+      )}
+
+      {d.requires_full_8d && open && manage && (
+        <NcrDraftCard ncrId={d.id} ncrNumber={d.ncr_number}
+          onCopyToForm={(draftWhys) => {
+            // Editable form fields only — never auto-saves; the QE
+            // reviews/edits and presses Save 5-Why themselves.
+            const rows = ['', '', '', '', ''];
+            draftWhys.slice(0, 5).forEach((w, i) => { rows[i] = w; });
+            setWhys(rows);
+          }} />
       )}
 
       {d.requires_full_8d && (

@@ -4646,3 +4646,150 @@ def test_sqm_phase3_shape(client, tokens):
         headers=auth(tokens, "qe01"))).json()
     assert "iqc_pending_count" in dash
     assert "open_scars" in dash
+
+
+# ============================================================ AI Copilot
+@pytest.fixture()
+def _ai_mock_on():
+    """AI_ENABLED + mock Ollama for contract shapes; restored after."""
+    from app.config import get_settings
+    settings = get_settings()
+    saved = {k: getattr(settings, k) for k in
+             ("ai_enabled", "ai_mock", "ai_rate_limit_per_minute")}
+    settings.ai_enabled = True
+    settings.ai_mock = True
+    settings.ai_rate_limit_per_minute = 100
+    yield settings
+    for key, value in saved.items():
+        setattr(settings, key, value)
+
+
+def _ai_seed_doc_and_ncr(kind="INTERNAL_NCR", **kw):
+    import hashlib
+
+    from app import models
+    from app.ai.models import (ROLE_SCOPE_BY_SOURCE, AiChunk,
+                               AiDocument, role_scope_str)
+    from app.ai.ollama_client import MockOllamaClient
+    from app.database import SessionLocal
+    from app.ncr_models import NcrRecord
+    text = ("Sink mark checkpoint: compare cavity matte gloss with "
+            "golden sample, verify cushion setting cooling time "
+            "holding pressure, quarantine lot escalate Quality "
+            "Engineer.")
+    db = SessionLocal()
+    try:
+        doc = AiDocument(
+            source_type="TEMPLATE", source_id=str(uuid.uuid4()),
+            title="Contract SOP", rev_code="Rev C",
+            sha256=hashlib.sha256(text.encode()).hexdigest(),
+            role_scope=role_scope_str(ROLE_SCOPE_BY_SOURCE["TEMPLATE"]),
+            internal_route="/templates", is_current=True)
+        db.add(doc)
+        db.flush()
+        db.add(AiChunk(document_id=doc.id, chunk_idx=0, text=text,
+                       section_ref="CP-04",
+                       token_count=len(text.split()),
+                       embed_model="bge-m3 (mock)",
+                       embedding=MockOllamaClient().embed([text])[0]))
+        part = db.query(models.Part).first()
+        qe = db.query(models.User).filter_by(username="qe01").first()
+        rec = NcrRecord(
+            ncr_number=f"NCR-CT-{uuid.uuid4().hex[:8]}",
+            client_event_id=uuid.uuid4().hex, part_id=part.id,
+            severity="MAJOR", status="OPEN", current_stage="D4",
+            problem_statement="sink mark cavity holding pressure "
+                              "cooling time cushion setting",
+            owner_id=qe.id, created_by=qe.id, ncr_kind=kind, **kw)
+        db.add(rec)
+        db.commit()
+        return rec.id
+    finally:
+        db.close()
+
+
+@contract_case("GET", "/api/v1/ai/health")
+@contract_case("POST", "/api/v1/ai/chat")
+@contract_case("POST", "/api/v1/ai/feedback")
+def test_ai_health_chat_feedback_contract(client, tokens, _ai_mock_on):
+    import json as _json
+    health = assert_ok(client.get(
+        "/api/v1/ai/health", headers=auth(tokens, "qe01"))).json()
+    assert health["enabled"] is True
+    assert health["ollama"] in ("healthy", "unavailable", "disabled")
+    assert isinstance(health["chat_model"], str)
+    assert health["draft_only"] is True
+
+    _ai_seed_doc_and_ncr()
+    r = client.post("/api/v1/ai/chat", headers=auth(tokens, "qe01"),
+                    json={"message": "sink mark cushion setting "
+                                     "cooling time holding pressure"})
+    assert r.status_code == 200, r.text
+    assert "text/event-stream" in r.headers["content-type"]
+    done = None
+    for block in r.text.split("\n\n"):
+        if block.startswith("event: done"):
+            done = _json.loads(block.split("data: ", 1)[1])
+    assert done is not None
+    assert isinstance(done["answer"], str) and done["answer"]
+    assert isinstance(done["citations"], list)
+    assert isinstance(done["refused"], bool)
+    assert done["draft_only"] is True
+    uuid.UUID(done["interaction_id"])
+
+    fb = assert_ok(client.post(
+        "/api/v1/ai/feedback", headers=auth(tokens, "qe01"),
+        json={"interaction_id": done["interaction_id"],
+              "feedback": "UP"})).json()
+    assert fb == {"interaction_id": done["interaction_id"],
+                  "feedback": "UP"}
+
+
+@contract_case("POST", "/api/v1/ai/draft/ncr-5why")
+@contract_case("POST", "/api/v1/ai/draft/shift-brief")
+@contract_case("POST", "/api/v1/ai/draft/scar-triage")
+def test_ai_draft_contract(client, tokens, _ai_mock_on):
+    ncr_id = _ai_seed_doc_and_ncr()
+    body = assert_ok(client.post(
+        "/api/v1/ai/draft/ncr-5why", headers=auth(tokens, "qe01"),
+        json={"ncr_id": str(ncr_id)})).json()
+    assert body["draft_only"] is True and body["saved"] is False
+    assert len(body["five_whys"]) == 5
+    assert body["evidence_status"] in ("GROUNDED",
+                                       "INSUFFICIENT_EVIDENCE")
+
+    brief = assert_ok(client.post(
+        "/api/v1/ai/draft/shift-brief", headers=auth(tokens, "qe01"),
+        json={"hours": 12, "shift_label": "A"})).json()
+    assert brief["draft_only"] is True and brief["saved"] is False
+    assert isinstance(brief["brief"], str)
+    assert all(isinstance(v, int) for v in brief["stats"].values())
+
+    scar_id = _ai_seed_doc_and_ncr(
+        kind="SUPPLIER_SCAR",
+        supplier_response_summary="corrective action planned")
+    scar = assert_ok(client.post(
+        "/api/v1/ai/draft/scar-triage", headers=auth(tokens, "qm01"),
+        json={"scar_id": str(scar_id)})).json()
+    assert scar["draft_only"] is True and scar["saved"] is False
+    assert isinstance(scar["missing_items"], list)
+    assert isinstance(scar["summary"], str)
+
+
+@contract_case("GET", "/api/v1/ai/admin/status")
+@contract_case("POST", "/api/v1/ai/admin/reindex")
+def test_ai_admin_contract(client, tokens, _ai_mock_on):
+    status = assert_ok(client.get(
+        "/api/v1/ai/admin/status", headers=auth(tokens, "qm01"))).json()
+    assert status["enabled"] is True
+    for key in ("indexed_documents_current", "chunks",
+                "outbox_pending", "outbox_failed", "interactions"):
+        assert isinstance(status[key], int), key
+    assert status["refusal_rate"] is None or isinstance(
+        status["refusal_rate"], float)
+    assert status["draft_only"] is True
+
+    queued = assert_ok(client.post(
+        "/api/v1/ai/admin/reindex", headers=auth(tokens, "qm01"))).json()
+    assert isinstance(queued["queued"], int)
+    assert queued["draft_only"] is True

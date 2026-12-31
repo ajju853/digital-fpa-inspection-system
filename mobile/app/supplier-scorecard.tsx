@@ -5,7 +5,7 @@
  * Obsidian industrial: 38 back + VIEW pill, 4-col tier hero
  * counted from the fetched cards, DEMO thresholds badge. */
 import React, { useCallback, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../src/lib/store';
@@ -13,7 +13,7 @@ import { canViewSqmReports } from '../src/lib/roles';
 import { goBackOrHome } from '../src/lib/navigation';
 import { useTheme } from '../src/lib/themeContext';
 import {
-  Card, ErrorBox, Screen, SectionTitle, Skeleton,
+  Card, ErrorBox, GhostButton, Screen, SectionTitle, Skeleton,
 } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
@@ -110,43 +110,35 @@ function Header({ subtitle }: { subtitle: string }) {
   );
 }
 
+/** Compact horizontal empty row: 40px icon tile + title/hint.
+ * No duplicate read-only pill — the header VIEW pill says it once. */
 function FramedEmpty({ icon, title, hint }: {
   icon: 'analytics' | 'clipboard'; title: string; hint: string;
 }) {
-  const { t } = useApp();
   return (
     <View accessible accessibilityLabel={`${title}. ${hint}`}
       style={{
+        flexDirection: 'row', alignItems: 'center', gap: 12,
         backgroundColor: C.card, borderWidth: 1,
         borderColor: C.border, borderRadius: 16,
-        paddingHorizontal: 20, paddingVertical: 28,
-        alignItems: 'center', marginTop: S.sm,
+        paddingHorizontal: 14, paddingVertical: 12,
+        marginTop: S.sm,
       }}>
       <View style={{
-        width: 52, height: 52, borderRadius: 14,
+        width: 40, height: 40, borderRadius: 12, flexShrink: 0,
         backgroundColor: C.surfaceMuted, borderWidth: 1,
         borderColor: C.border, alignItems: 'center',
         justifyContent: 'center',
       }}>
-        <Icon name={icon} size={26} color={C.muted} />
+        <Icon name={icon} size={20} color={C.muted} />
       </View>
-      <Text style={{
-        color: C.text, fontFamily: FONT.heading, marginTop: 14,
-        textAlign: 'center', ...text(16, 21),
-      }}>{title}</Text>
-      <Text style={{
-        color: C.muted, marginTop: 5, textAlign: 'center',
-        ...text(12.5, 18),
-      }}>{hint}</Text>
-      <View style={{
-        borderRadius: 999, borderWidth: 1, borderColor: C.border,
-        backgroundColor: C.surfaceMuted, paddingHorizontal: 12,
-        paddingVertical: 6, marginTop: 16,
-      }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{
-          color: C.muted, fontFamily: FONT.mono, letterSpacing: 0.6,
-          ...text(10, 14),
-        }}>{t('scorecard.readOnlyPill')}</Text>
+          color: C.text, fontFamily: FONT.heading, ...text(15, 19),
+        }}>{title}</Text>
+        <Text style={{
+          color: C.muted, marginTop: 2, ...text(12.5, 17),
+        }}>{hint}</Text>
       </View>
     </View>
   );
@@ -160,6 +152,7 @@ export default function SupplierScorecard() {
   const [scars, setScars] = useState<Scar[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [disclaimerExpanded, setDisclaimerExpanded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -176,11 +169,15 @@ export default function SupplierScorecard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try { await load(); } finally { setRefreshing(false); }
+  }, [load]);
 
   if (!canViewSqmReports(user)) {
     return (
       <Screen>
-        <Header subtitle={t('scorecard.subtitle')} />
+        <Header subtitle={t('scorecard.subtitleDecided')} />
         <View style={{ padding: S.md }}>
           <FramedEmpty icon="analytics" title={t('scorecard.notAvailable')}
             hint={t('scorecard.notAvailableHint')} />
@@ -215,6 +212,10 @@ export default function SupplierScorecard() {
     <Screen>
       <Header subtitle={t('scorecard.subtitleDecided')} />
       <ScrollView
+        refreshControl={(
+          <RefreshControl refreshing={refreshing}
+            onRefresh={onRefresh} tintColor={C.muted} />
+        )}
         contentContainerStyle={{
           padding: S.md, paddingBottom: insets.bottom + S.lg,
         }}>
@@ -496,7 +497,23 @@ export default function SupplierScorecard() {
                 </Text>
               </Card>
             ))}
-            <View style={{ height: S.md }} />
+            <View style={{
+              flexDirection: 'row', gap: 8, alignItems: 'flex-start',
+              backgroundColor: C.card, borderWidth: 1,
+              borderColor: C.border, borderRadius: 12,
+              paddingHorizontal: 11, paddingVertical: 9,
+              marginTop: 14,
+            }}>
+              <Icon name="info" size={15} color={C.muted} />
+              <Text style={{ flex: 1, minWidth: 0, color: C.muted,
+                ...text(12, 16) }}>
+                {t('scorecard.webManageStrip')}
+              </Text>
+            </View>
+            <View style={{ marginTop: 8 }}>
+              <GhostButton size="small" title={t('scorecard.refresh')}
+                icon="sync" onPress={onRefresh} />
+            </View>
           </>
         )}
       </ScrollView>

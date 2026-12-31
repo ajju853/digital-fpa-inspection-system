@@ -69,7 +69,7 @@ describe('supplier scorecard polish', () => {
     expect(s).toContain("t('scorecard.title')");
     expect(sqmEn).toContain('"scorecard.title": "Supplier scorecard"');
     expect(s).toContain("t('scorecard.subtitleDecided')");
-    expect(sqmEn).toContain('"scorecard.subtitleDecided": "Vendor performance · decided IQC lots only"');
+    expect(sqmEn).toContain('"scorecard.subtitleDecided": "Decided IQC lots · read-only"');
     expect(s).toContain("t('scorecard.viewPill')");
     expect(sqmEn).toContain('"scorecard.viewPill": "VIEW"');
     expect(s).not.toContain('ScreenHeader');
@@ -98,11 +98,12 @@ describe('supplier scorecard polish', () => {
     expect(sqmEn).toContain('"scorecard.scoreLine": "Score {score} · {lots} decided lots"');
     expect(s).not.toContain('composite_score');
   });
-  it('framed empties: 0 Open SCARs, read-only', () => {
+  it('framed empties: 0 Open SCARs, no duplicate read-only pill', () => {
     expect(s).toContain("title={t('scorecard.noScars')}");
     expect(sqmEn).toContain('"scorecard.noScars": "0 Open SCARs"');
-    expect(s).toContain("t('scorecard.readOnlyPill')");
-    expect(sqmEn).toContain('"scorecard.readOnlyPill": "READ-ONLY · VIEW MODE"');
+    // Header VIEW pill says read-only once; empties must not repeat it.
+    expect(s).not.toContain("t('scorecard.readOnlyPill')");
+    expect(s).toContain("t('scorecard.webManageStrip')");
     expect(s).toContain("t('scorecard.noSuppliers')");
     expect(sqmEn).toContain('"scorecard.noSuppliers": "No suppliers yet"');
   });

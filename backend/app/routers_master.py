@@ -735,6 +735,9 @@ def publish_template_version(version_id: uuid.UUID,
     tv.published_at = utcnow()
     audit(db, user, "TEMPLATE_VERSION_PUBLISHED", "inspection_template", tv.template_id,
           after={"version_number": tv.version_number})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "TEMPLATE_PUBLISHED", "template_version", tv.id,
+                {"source_id": str(tv.template_id)})
     db.commit()
     db.refresh(tv)
     return template_version_out(tv)
@@ -753,6 +756,9 @@ def retire_template_version(version_id: uuid.UUID,
     tv.status = "RETIRED"
     audit(db, user, "TEMPLATE_VERSION_RETIRED", "inspection_template", tv.template_id,
           after={"version_number": tv.version_number})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "TEMPLATE_RETIRED", "template_version", tv.id,
+                {"source_id": str(tv.template_id)})
     db.commit()
     db.refresh(tv)
     return template_version_out(tv)
