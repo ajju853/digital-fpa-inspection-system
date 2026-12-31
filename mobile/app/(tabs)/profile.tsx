@@ -27,10 +27,14 @@ import { useTheme } from '../../src/lib/themeContext';
 const INK = '#121412'; // black text/icon on lime & white
 const ON_WHITE_MUTED = '#4A4F4A';
 
+// One icon style for all three rows: simple straight-line monoline
+// glyphs (sliders / clipboard / list-checks) at one size + stroke.
+// The old cog / wifi-off / layers glyphs are dense arc paths that
+// rendered tiny and emoji-like on Android — mismatched optical size.
 const MENU: { icon: IconName; labelKey: TranslationKey; href: string; hintKey?: TranslationKey }[] = [
-  { icon: 'settings', labelKey: 'settings.title', href: '/settings', hintKey: 'profile.menuSettingsHint' },
-  { icon: 'wifiOff', labelKey: 'offline.title', href: '/offline-drafts' },
-  { icon: 'grade', labelKey: 'profile.menuGradeRefs', href: '/grades', hintKey: 'profile.menuGradeHint' },
+  { icon: 'sliders', labelKey: 'settings.title', href: '/settings', hintKey: 'profile.menuSettingsHint' },
+  { icon: 'clipboard', labelKey: 'offline.title', href: '/offline-drafts' },
+  { icon: 'template', labelKey: 'profile.menuGradeRefs', href: '/grades', hintKey: 'profile.menuGradeHint' },
 ];
 
 const LANG_LABEL: Record<string, string> = { en: 'EN', hi: 'हिन्दी', mr: 'मराठी' };
@@ -72,7 +76,7 @@ const MenuRow = memo(function MenuRow({ icon, label, href, first, hint, hintTone
         opacity: pressed ? 0.7 : 1, borderTopWidth: first ? 0 : 1, borderTopColor: C.border,
       })}>
       <View style={{ width: 32, height: 32, borderRadius: 9, backgroundColor: C.surfaceMuted, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-        <Icon name={icon} size={19} color={C.neutralIcon} />
+        <Icon name={icon} size={20} color={C.neutralIcon} />
       </View>
       <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 15.5, flex: 1, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{label}</Text>
       {hint ? (
