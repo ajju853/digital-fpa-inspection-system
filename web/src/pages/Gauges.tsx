@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiBlob, downloadBlob, qs } from '../api';
 import { useAuth } from '../auth';
@@ -12,6 +13,8 @@ import {
   utcToday, validateCertificateFile, validateGaugeForm, validateRenewForm,
   type CalibrationRecord, type Gauge, type GaugeUsage,
 } from '../gauges';
+import { deepLinkId, useDeepLinkHighlight } from '../ai/aiApi';
+import '../ai/ai.css';
 
 type Tab = 'all' | 'expired' | 'upcoming';
 
@@ -39,6 +42,10 @@ export default function Gauges() {
     calibrated_by: '', notes: '',
   });
   const [detailFor, setDetailFor] = useState<Gauge | null>(null);
+  // ?id= deep link (Copilot evidence): highlight row + open history.
+  const [searchParams] = useSearchParams();
+  const deepLinkGaugeId = deepLinkId(searchParams, 'id');
+  const deepLinkGaugeApplied = useRef(false);
   const [certTarget, setCertTarget] = useState<CalibrationRecord | null>(null);
   const certInput = useRef<HTMLInputElement>(null);
 
@@ -192,6 +199,20 @@ export default function Gauges() {
 
   // Unknown is not zero: while loading / on error the banner must not
   // silently claim "no expired gauges" (false zero).
+  useDeepLinkHighlight(
+    !!deepLinkGaugeId
+      && rows.some((g) => g.id === deepLinkGaugeId
+        || g.code === deepLinkGaugeId),
+    [rows.length]);
+  useEffect(() => {
+    if (!deepLinkGaugeId || deepLinkGaugeApplied.current) return;
+    const found = rows.find((g) => g.id === deepLinkGaugeId
+      || g.code === deepLinkGaugeId);
+    if (found) {
+      deepLinkGaugeApplied.current = true;
+      setDetailFor(found); // open calibration history (existing pattern)
+    }
+  }, [deepLinkGaugeId, rows]);
   const expiredCount = expiredTotal.data?.total ?? null;
   const total = gauges.data?.total ?? 0;
 
@@ -330,7 +351,11 @@ export default function Gauges() {
             </tr></thead>
             <tbody>
               {rows.map((g) => (
-                <tr key={g.id} style={g.is_active ? undefined : { opacity: 0.55 }}>
+                <tr key={g.id} data-deeplink-id={g.id}
+                  className={g.id === deepLinkGaugeId
+                    || g.code === deepLinkGaugeId
+                    ? 'ai-deeplink-highlight' : undefined}
+                  style={g.is_active ? undefined : { opacity: 0.55 }}>
                   <td className="td-main mono">{g.code}</td>
                   <td>
                     <div style={{ fontWeight: 600 }}>{g.name}</div>

@@ -348,6 +348,17 @@ def reindex_all(db) -> int:
                 ("DRAFT", "PENDING"))).all():
         queued += enqueue_ai_event(
             db, "REINDEX", "inspection", insp.id)
+    # SOP Vault (V2): only documents with an APPROVED version; the
+    # extractor re-checks status/role_scope and archives the rest.
+    from .models import SopDocument, SopVersion
+    approved_doc_ids = {row[0] for row in db.query(
+        SopVersion.sop_document_id).filter_by(
+            status="APPROVED").all()}
+    for doc in db.query(SopDocument).filter_by(is_active=True).all():
+        if doc.id in approved_doc_ids:
+            queued += enqueue_ai_event(
+                db, "REINDEX", "sop_document", doc.id,
+                {"source_id": str(doc.id)})
     return queued
 
 

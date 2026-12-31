@@ -102,6 +102,16 @@ export function shouldShowCopilotEntry(health: AiHealthState): boolean {
     || health.kind === 'offline';
 }
 
+/**
+ * Voice trigger visibility (Voice-to-AI slice): stricter than the
+ * Copilot entry — the mic only appears when AI is actually enabled.
+ * Disabled/loading hides it (zero dead buttons); offline/unavailable
+ * shows the calm sheet card instead of a mic that cannot answer.
+ */
+export function shouldShowVoiceTrigger(health: AiHealthState): boolean {
+  return health.kind === 'enabled';
+}
+
 // ------------------------------------------------------------ health
 let healthCache: AiHealthState | null = null;
 let healthCachedAt = 0;
@@ -234,19 +244,59 @@ export function parseChatSse(raw: string): any {
   return text ? { answer: text.trim(), citations: [], refused: false } : {};
 }
 
+/**
+ * The ONLY /ai/chat payload shape: confirmed transcript/question
+ * TEXT + language + locked UUID context ids. There is deliberately
+ * no audio field, file body or upload path anywhere in this
+ * client — voice input reaches here as reviewed text only.
+ * Exported for contract tests.
+ */
+export function buildAiChatBody(args: {
+  message: string; language: Locale; context?: AiContext;
+}): Record<string, string> {
+  return {
+    message: args.message.slice(0, AI_MAX_QUESTION_CHARS), language: args.language,
+    // Backend ChatIn scopes retrieval by UUID ids; display codes
+    // (machine_code/part_number/...) are never sent as context.
+    ...(args.context?.machine_id ? { machine_id: args.context.machine_id } : {}),
+    ...(args.context?.part_id ? { part_id: args.context.part_id } : {}),
+  };
+}
+
+/** Stop-stream abort: caller cancelled consumption of the reply. */
+export function aiAbortError(): Error & { code: string } {
+  const e = new Error('AI request stopped by user') as Error & { code: string };
+  e.name = 'AbortError'; e.code = 'AI_ABORTED';
+  return e;
+}
+export function isAiAbortError(e: unknown): boolean {
+  return (e as any)?.code === 'AI_ABORTED' || (e as any)?.name === 'AbortError';
+}
+
 export async function askCopilot(args: {
   message: string; language: Locale; context?: AiContext;
+  /** Stop-stream: aborting rejects with aiAbortError() and the late
+   * reply is discarded by the caller. NOTE: src/lib/api.ts buffers
+   * the SSE body (res.text()) and takes no AbortSignal, so this
+   * cancels UI consumption, not the underlying socket — token-level
+   * streaming/abort needs an api.ts change (outside this slice). */
+  signal?: AbortSignal;
 }): Promise<AiChatReply> {
-  const raw = await api<string>('/ai/chat', {
+  if (args.signal?.aborted) throw aiAbortError();
+  const request = api<string>('/ai/chat', {
     method: 'POST', timeoutMs: 60000, rawText: true,
-    body: {
-      message: args.message.slice(0, AI_MAX_QUESTION_CHARS), language: args.language,
-      // Backend ChatIn scopes retrieval by UUID ids; display codes
-      // (machine_code/part_number/...) are never sent as context.
-      ...(args.context?.machine_id ? { machine_id: args.context.machine_id } : {}),
-      ...(args.context?.part_id ? { part_id: args.context.part_id } : {}),
-    },
+    body: buildAiChatBody(args),
   });
+  const raw = args.signal
+    ? await new Promise<string>((resolve, reject) => {
+      const onAbort = () => reject(aiAbortError());
+      args.signal!.addEventListener('abort', onAbort, { once: true });
+      request.then(
+        (v) => { args.signal!.removeEventListener('abort', onAbort); resolve(v); },
+        (e) => { args.signal!.removeEventListener('abort', onAbort); reject(e); },
+      );
+    })
+    : await request;
   const d = parseChatSse(raw);
   const citations = normalizeCitations(d?.citations);
   return {

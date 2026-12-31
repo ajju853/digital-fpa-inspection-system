@@ -8,7 +8,9 @@
  * touch targets >= 44dp, KeyboardAvoidingView + scrollEnabled sheet
  * (gloved hands / Android keypad). History is ephemeral (aiApi
  * session store, wiped on logout). Entry hides itself when the
- * server reports AI_ENABLED=0 — zero dead buttons.
+ * server reports AI_ENABLED=0 — zero dead buttons. The mic trigger
+ * in the input row (VoiceAskModal, transcript-text-only) shows only
+ * when AI is enabled (shouldShowVoiceTrigger).
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -24,8 +26,9 @@ import {
   AiContext, AiHealthState, AiMessage, appendAiMessage, askCopilot,
   citationSegments, classifyAiError, fetchAiHealth, getAiSessionMessages,
   AI_MAX_QUESTION_CHARS, aiSessionEpoch, sendAiFeedback, shouldShowCopilotEntry,
-  subscribeAiSession, wipeAiSession,
+  shouldShowVoiceTrigger, subscribeAiSession, wipeAiSession,
 } from './aiApi';
+import { VoiceAskModal } from './VoiceAskModal';
 
 function DraftPill() {
   const { t } = useApp();
@@ -71,6 +74,7 @@ export function CopilotSheet({ visible, onClose, context }: {
   const [busy, setBusy] = useState(false);
   const [errorKind, setErrorKind] = useState<'rate_limited' | 'error' | null>(null);
   const [feedback, setFeedback] = useState<Record<string, 'up' | 'down'>>({});
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const busyRef = useRef(false);
 
@@ -156,6 +160,7 @@ export function CopilotSheet({ visible, onClose, context }: {
   const calm = health.kind === 'offline' || health.kind === 'unavailable';
 
   return (
+    <>
     <Modal visible={visible} transparent animationType="slide"
       onRequestClose={onClose} accessibilityViewIsModal>
       <View style={{ flex: 1, justifyContent: 'flex-end' }}>
@@ -462,6 +467,21 @@ export function CopilotSheet({ visible, onClose, context }: {
                 flexDirection: 'row', alignItems: 'center', gap: S.sm,
                 paddingHorizontal: S.md, paddingTop: S.sm,
               }}>
+                {shouldShowVoiceTrigger(health) ? (
+                  <Pressable accessibilityRole="button"
+                    accessibilityLabel={t('ai.voiceEntryA11y')}
+                    accessibilityState={{ disabled: busy, expanded: voiceOpen }}
+                    disabled={busy} onPress={() => setVoiceOpen(true)}
+                    style={({ pressed }) => ({
+                      width: 52, height: 52, borderRadius: R.pill,
+                      backgroundColor: C.card, borderWidth: 1.5,
+                      borderColor: C.primaryDeep, alignItems: 'center',
+                      justifyContent: 'center',
+                      opacity: busy ? 0.45 : pressed ? 0.8 : 1,
+                    })}>
+                    <Icon name="mic" size={22} color={C.primaryDeep} />
+                  </Pressable>
+                ) : null}
                 <TextInput accessibilityLabel={t('ai.askPlaceholder')}
                   value={input} onChangeText={setInput}
                   placeholder={t('ai.askPlaceholder')}
@@ -492,6 +512,10 @@ export function CopilotSheet({ visible, onClose, context }: {
         </View>
       </View>
     </Modal>
+    <VoiceAskModal visible={voiceOpen && visible}
+      onClose={() => setVoiceOpen(false)} context={context}
+      onAiDisabled={() => { setVoiceOpen(false); setHealth({ kind: 'disabled' }); }} />
+    </>
   );
 }
 

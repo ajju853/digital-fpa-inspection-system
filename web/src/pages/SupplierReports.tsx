@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { downloadBlob } from '../api';
 import { useAuth } from '../auth';
@@ -17,6 +17,8 @@ import {
   fmtMetric, logScarResponse, startScarMonitoring, tierLabel,
   tierPillClass, type SqmReportCode, type Traceability,
 } from '../sqm';
+import { deepLinkId, useDeepLinkHighlight } from '../ai/aiApi';
+import '../ai/ai.css';
 
 // SQM Phase 3: S1 scorecard summary, S2 monthly trend, S3 defects
 // pareto, S4 open SCAR aging + hold lots, genealogy/recall search,
@@ -34,7 +36,11 @@ export default function SupplierReports() {
   const { user } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<SqmReportCode | 'TRACE' | 'SCARS'>('S1');
+  const [searchParams] = useSearchParams();
+  // ?scar= deep link (Copilot evidence): land on SCARs, highlight row.
+  const deepLinkScarId = deepLinkId(searchParams, 'scar');
+  const [tab, setTab] = useState<SqmReportCode | 'TRACE' | 'SCARS'>(
+    deepLinkScarId ? 'SCARS' : 'S1');
   const [batchNo, setBatchNo] = useState('');
   const [trace, setTrace] = useState<Traceability | null>(null);
   // Latest trace query issued: a slow earlier search must never
@@ -112,6 +118,11 @@ export default function SupplierReports() {
     } catch (e) { fail(e); }
   };
 
+  useDeepLinkHighlight(
+    !!deepLinkScarId && tab === 'SCARS'
+      && (scars.data?.data ?? []).some(
+        (x) => x.id === deepLinkScarId || x.ncr_number === deepLinkScarId),
+    [tab, scars.data?.data.length]);
   const active = config.data?.active;
   const reportRows = report.data?.rows ?? [];
   const maxPareto = Math.max(
@@ -322,7 +333,10 @@ export default function SupplierReports() {
                 </tr></thead>
                 <tbody>
                   {(scars.data?.data ?? []).map((s) => (
-                    <tr key={s.id}>
+                    <tr key={s.id} data-deeplink-id={s.id}
+                      className={s.id === deepLinkScarId
+                        || s.ncr_number === deepLinkScarId
+                        ? 'ai-deeplink-highlight' : undefined}>
                       <td><b>{s.ncr_number}</b>
                         {s.reopened_count > 0
                           ? ` (re-opened ×${s.reopened_count})` : ''}

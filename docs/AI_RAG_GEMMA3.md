@@ -205,3 +205,34 @@ Exit code is non-zero unless every gate passes for the cases run.
   (gloves, keyboard, TalkBack) — Jest + tsc only.
 - Backend/web slices integrate against the contract above; if their
   field names differ, `aiApi.ts` normalization is the one place to fix.
+
+## Advanced AI V2 (branch feat/ai-v2-advanced, stacked on feat/ai-rag-gemma3)
+
+- **Auto worker**: `python -m app.ai.worker_loop` daemon (optional Compose
+  profile `ai`, `deploy/docker-compose.ai.yml`); polls outbox every
+  `AI_WORKER_POLL_SECONDS=5`, lease lock + crash reclaim, backoff x5 -> DLQ,
+  heartbeat health in admin status, `POST /ai/admin/dlq/retry`. Core app
+  never blocks on worker/Ollama. `AI_ENABLED=0` worker exits cleanly.
+- **Safe streaming**: Ollama `stream: True` through Tag-Buffer filter
+  (`stream_guard.py`) — valid `[SRC-n]` kept, fabricated tags/HTML/external
+  URLs stripped even when split across tokens; zero valid citations ->
+  SSE `replace_refusal`. Mock streaming deterministic in CI.
+- **Deep links**: citations open exact records (`/ncr?id=`,
+  `/suppliers/reports?scar=`, `/suppliers?grn=`, `/sop-vault?doc=`,
+  `/gauges?id=`, `/inspections/<id>`) with highlight.
+- **SOP PDF Vault** (8th corpus): upload (QE/QM, %PDF- magic, 15MB, sha256)
+  -> QM four-eyes approve -> atomic Rev swap auto-index. Draft/OCR_CHECK/
+  archived never retrievable. `AI_OCR_ENABLED=0` default; scanned PDFs land
+  in OCR_CHECK for human review, never auto-indexed. Migration
+  `b3c4d5e6f7a8` (blueprint id b2c3d4e5f6a7 was already taken by SQM phase 2).
+- **Mobile Voice-to-AI**: transcript-only (no raw audio leaves device;
+  web Speech API caveat labelled in UI), EN/HI/MR, confirm-before-send.
+- **Repeat-Defect Radar**: QE/QM hint-only similar closed NCRs, never blocks.
+- **Audit Dossier**: SQL-locked counts, LLM prose only, PDF/CSV export.
+- **Feedback queue**: thumbs-down reason tickets, zero raw prompts/PII.
+- **Vector scale**: `AI_VECTOR_BACKEND=sqlite_numpy` default (pure-Python
+  cosine fallback when numpy absent), pgvector/Qdrant adapters behind
+  protocol; `AI_RERANKER_ENABLED=0` default with RRF fallback.
+- Eval golden set now 100 cases (mock harness only — real Ollama GPU eval,
+  Tesseract OCR, Expo Go phone check and QM sign-off still pending before
+  `AI_ENABLED=1`).

@@ -3,7 +3,7 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
 import { api } from './api';
-import { can, canAny, canBulkImport, canQrLabels, canViewContainment, canViewGauges, canViewNcr, canViewPatrol, canViewChangeover, canViewSuppliers, canViewIqc, canViewSqmReports, canViewGoldenSamples, canViewGrades, canViewIntelligence, canViewReports, canViewReviewQueue, homePath, isInspectorOnly, isStoreReceiverOnly, navGroupsFor, primaryRoleLabel } from './permissions';
+import { can, canAny, canBulkImport, canQrLabels, canViewContainment, canViewGauges, canViewNcr, canViewPatrol, canViewChangeover, canViewSuppliers, canViewIqc, canViewSqmReports, canViewGoldenSamples, canViewGrades, canViewIntelligence, canViewReports, canViewReviewQueue, hasRole, homePath, isInspectorOnly, isStoreReceiverOnly, navGroupsFor, primaryRoleLabel } from './permissions';
 import { Icon, Logo, initials } from './ui';
 import CommandSearch from './CommandSearch';
 import CopilotDrawer, { AiCopilotTrigger } from './ai/CopilotDrawer';
@@ -39,6 +39,7 @@ const Changeover = lazy(() => import('./pages/Changeover'));
 const Suppliers = lazy(() => import('./pages/Suppliers'));
 const IncomingInspection = lazy(() => import('./pages/IncomingInspection'));
 const SupplierReports = lazy(() => import('./pages/SupplierReports'));
+const SopVault = lazy(() => import('./pages/SopVault'));
 
 /** Last-resort render-error fallback: a crashed page must never
  * white-screen the portal. Keyed by pathname in App so navigating
@@ -119,6 +120,7 @@ const TITLES: [string, string, string][] = [
   ['/qr-labels', 'QR Labels', 'Print-ready machine QR labels'],
   ['/gauges', 'Gauge Calibration', 'Gauge master · Calibration validity · Expiry reports'],
   ['/notifications', 'Notifications', 'Your quality inbox'],
+  ['/sop-vault', 'SOP Vault', 'Controlled SOP PDFs · QM approve & swap rev'],
 ];
 
 // Last shell route, module-level: Shell remounts per route, so a ref
@@ -257,6 +259,15 @@ function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="sidebar-foot">
+          {hasRole(user, 'QUALITY_ENGINEER', 'QUALITY_MANAGER', 'ADMINISTRATOR') && (
+            <div style={{ marginBottom: 12 }}>
+              <NavLink to="/sop-vault"
+                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+                <Icon name="template" size={18} />
+                <span className="nav-item-label">SOP Vault</span>
+              </NavLink>
+            </div>
+          )}
           {aiEnabled && (
             <div style={{ marginBottom: 12 }}>
               <AiCopilotTrigger onOpen={() => openAi()} />
@@ -404,6 +415,7 @@ export default function App() {
         <Route path="/qr-labels" element={<Shell><Guard allow={(u) => canQrLabels(u)}><QrLabels /></Guard></Shell>} />
         <Route path="/gauges" element={<Shell><Guard allow={(u) => canViewGauges(u)}><Gauges /></Guard></Shell>} />
         <Route path="/notifications" element={<Shell><Guard allow={() => true}><Notifications /></Guard></Shell>} />
+        <Route path="/sop-vault" element={<Shell><Guard allow={(u) => hasRole(u, 'INSPECTOR', 'QUALITY_ENGINEER', 'QUALITY_MANAGER', 'ADMINISTRATOR', 'STORE_RECEIVER')}><SopVault /></Guard></Shell>} />
         <Route path="*" element={<Navigate to={user ? homePath(user) : '/login'} replace />} />
       </Routes>
     </Suspense>

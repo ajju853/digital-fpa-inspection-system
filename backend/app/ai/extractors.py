@@ -31,6 +31,8 @@ class ExtractedDoc:
 
 
 def _doc(source_type, source_id, title, rev_code, lines, **kw):
+    # SOP Vault stamps its per-document role_scope verbatim.
+    role_scope_override = kw.pop("role_scope_override", None)
     text = safety.redact("\n".join(
         str(ln) for ln in lines if ln is not None and str(ln).strip()))
     if not text.strip():
@@ -46,7 +48,8 @@ def _doc(source_type, source_id, title, rev_code, lines, **kw):
     return ExtractedDoc(
         source_type=source_type, source_id=str(source_id),
         title=safe_title, rev_code=safe_rev, text=text,
-        role_scope=role_scope_str(ROLE_SCOPE_BY_SOURCE[source_type]),
+        role_scope=role_scope_override or role_scope_str(
+            ROLE_SCOPE_BY_SOURCE[source_type]),
         **kw)
 
 
@@ -115,10 +118,9 @@ def extract_ncr(db, entity_id):
     for act in rec.actions:
         lines.append(f"Action {act.action_type}: {act.description} "
                      f"status {act.status}")
-    # Web has no /ncr/:id detail route (App.tsx registers /ncr only);
-    # citation must land on a registered route, not the catch-all.
+    # Deep link: /ncr page reads ?id= to open the record (V2).
     return _doc("NCR", rec.id, rec.ncr_number, "CLOSED", lines,
-                internal_route="/ncr",
+                internal_route=f"/ncr?id={rec.id}",
                 machine_id=rec.machine_id, part_id=rec.part_id)
 
 
@@ -138,9 +140,8 @@ def extract_scar(db, entity_id):
              f"Preventive: {rec.preventive_summary or '-'}"]
     for why in rec.five_whys:
         lines.append(f"Why {why.level}: {why.question} {why.answer}")
-    # SCARs surface on Supplier Reports; no /suppliers/scars/:id route.
     return _doc("SCAR", rec.id, rec.ncr_number, rec.status, lines,
-                internal_route="/suppliers/reports",
+                internal_route=f"/suppliers/reports?scar={rec.id}",
                 part_id=rec.part_id)
 
 
@@ -166,7 +167,7 @@ def extract_gauge(db, entity_id):
                      f"{gauge.range_unit or ''}.")
     return _doc("GAUGE", gauge.id, f"Gauge {gauge.code}",
                 gauge.certificate_number, lines,
-                internal_route="/gauges")
+                internal_route=f"/gauges?id={gauge.id}")
 
 
 def extract_golden(db, entity_id):
@@ -242,8 +243,38 @@ def extract_grn(db, entity_id):
     return _doc("GRN", grn.id,
                 f"GRN {getattr(grn, 'grn_number', grn.id)}",
                 getattr(grn, "status", None), lines,
-                # GRN receiving lives on /suppliers; no /suppliers/grn.
-                internal_route="/suppliers")
+                internal_route=f"/suppliers?grn={grn.id}")
+
+
+def extract_sop_document(db, entity_id):
+    """SOP Vault: entity_id = SopDocument id; APPROVED version only.
+
+    Draft/OCR_CHECK/PENDING/ARCHIVED versions are never indexed:
+    with no APPROVED version this returns None, which archives any
+    previously indexed revision. role_scope is the document's own
+    (store sees a SOP only when explicitly scoped in). Email/phone
+    redaction happens in _doc via safety.redact.
+    """
+    from .models import SopDocument, SopVersion
+    did = _uuid_or_none(entity_id)
+    doc = (db.query(SopDocument).filter_by(id=did).first()
+           if did else None)
+    if doc is None or not doc.is_active:
+        return None
+    version = (db.query(SopVersion)
+               .filter_by(sop_document_id=doc.id, status="APPROVED")
+               .order_by(SopVersion.updated_at.desc()).first())
+    if version is None or not (version.extracted_text or "").strip():
+        return None
+    lines = [f"# {doc.doc_code} {doc.title} revision "
+             f"{version.rev_code}",
+             f"Category: {doc.category or '-'}",
+             version.extracted_text]
+    return _doc("SOP", doc.id, f"{doc.doc_code} {doc.title}",
+                version.rev_code, lines,
+                internal_route=f"/sop-vault?doc={doc.id}",
+                machine_id=doc.machine_id, part_id=doc.part_id,
+                role_scope_override=doc.role_scope)
 
 
 # entity_type (outbox) -> extractor. Anything else is rejected.
@@ -255,11 +286,12 @@ EXTRACTORS = {
     "golden_sample": extract_golden,
     "inspection": extract_inspection,
     "grn": extract_grn,
+    "sop_document": extract_sop_document,
 }
 
 # entity_type -> source_type, for archiving when extractor returns None.
 ENTITY_SOURCE_TYPE = {
     "template_version": "TEMPLATE", "ncr": "NCR", "scar": "SCAR",
     "gauge": "GAUGE", "golden_sample": "GOLDEN",
-    "inspection": "INSPECTION", "grn": "GRN",
+    "inspection": "INSPECTION", "grn": "GRN", "sop_document": "SOP",
 }

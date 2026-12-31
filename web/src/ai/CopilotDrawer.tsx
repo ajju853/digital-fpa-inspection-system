@@ -4,9 +4,10 @@ import {
 import { Link } from 'react-router-dom';
 import { Icon } from '../ui';
 import {
-  classifyChatResult, insertDraftIntoPage, internalRoute, sendAiFeedback,
-  stateForError, streamAiChat, useAiHealth,
-  type AiChatRequest, type AiCitation, type AiHealth, type CopilotState,
+  AI_FEEDBACK_REASONS, classifyChatResult, insertDraftIntoPage,
+  internalRoute, sendAiFeedback, stateForError, streamAiChat, useAiHealth,
+  type AiChatRequest, type AiCitation, type AiFeedbackReasonCode,
+  type AiHealth, type CopilotState,
 } from './aiApi';
 import './ai.css';
 
@@ -72,6 +73,9 @@ export interface CopilotViewProps {
   inserted: boolean;
   copied: boolean;
   feedback: 'up' | 'down' | null;
+  /** V2 thumbs-down reason pills (optional for older callers). */
+  feedbackReason?: AiFeedbackReasonCode | null;
+  feedbackSent?: boolean;
   onClose: () => void;
   onInput: (v: string) => void;
   onAsk: (q: string) => void;
@@ -80,6 +84,41 @@ export interface CopilotViewProps {
   onInsert: () => void;
   onCopy: () => void;
   onFeedback: (r: 'up' | 'down') => void;
+  onFeedbackReason?: (code: AiFeedbackReasonCode | null) => void;
+}
+
+/** Thumbs-down reason pills: one tap logs the ticket with a
+ * reason_code for the QM feedback queue; skip sends without one. */
+export function FeedbackReasonPills({ reason, sent, onPick }: {
+  reason: AiFeedbackReasonCode | null;
+  sent: boolean;
+  onPick: (code: AiFeedbackReasonCode | null) => void;
+}) {
+  if (sent) {
+    return (
+      <p className="ai-foot-note" role="status" style={{ textAlign: 'left' }}>
+        Thanks — logged for Quality Manager review
+        {reason ? ` (${AI_FEEDBACK_REASONS.find((r) => r.code === reason)?.label})` : ''}.
+      </p>
+    );
+  }
+  return (
+    <div>
+      <p className="ai-foot-note" style={{ textAlign: 'left', marginBottom: 0 }}>
+        What went wrong? One tap sends it to the QM feedback queue.
+      </p>
+      <div className="ai-reason-pills" role="group"
+        aria-label="Why was this answer not helpful?">
+        {AI_FEEDBACK_REASONS.map((r) => (
+          <button key={r.code} type="button" className="ai-reason-pill"
+            aria-pressed={reason === r.code}
+            onClick={() => onPick(r.code)}>{r.label}</button>
+        ))}
+        <button type="button" className="ai-reason-pill"
+          onClick={() => onPick(null)}>Send without reason</button>
+      </div>
+    </div>
+  );
 }
 
 /** Presentational drawer (SSR-testable for all 6 states). */
@@ -184,6 +223,12 @@ export function CopilotDrawerView(p: CopilotViewProps) {
                     onClick={() => p.onFeedback('down')}>👎</button>
                 </span>
               </div>
+              {p.feedback === 'down' && p.onFeedbackReason && (
+                <FeedbackReasonPills
+                  reason={p.feedbackReason ?? null}
+                  sent={!!p.feedbackSent}
+                  onPick={p.onFeedbackReason} />
+              )}
             </div>
             {p.citations.length > 0 && (
               <div className="ai-evidence">
@@ -228,7 +273,21 @@ export function CopilotDrawerView(p: CopilotViewProps) {
             <div className="ai-answer-actions" style={{ marginTop: 0 }}>
               <Link className="ai-btn" to="/templates" onClick={p.onClose}>Open Templates</Link>
               <button type="button" className="ai-btn" onClick={p.onRetry}>Edit question</button>
+              <span className="ai-thumbs">
+                <button type="button" className="ai-thumb" aria-label="Helpful refusal"
+                  aria-pressed={p.feedback === 'up'}
+                  onClick={() => p.onFeedback('up')}>👍</button>
+                <button type="button" className="ai-thumb" aria-label="Not helpful"
+                  aria-pressed={p.feedback === 'down'}
+                  onClick={() => p.onFeedback('down')}>👎</button>
+              </span>
             </div>
+            {p.feedback === 'down' && p.onFeedbackReason && (
+              <FeedbackReasonPills
+                reason={p.feedbackReason ?? null}
+                sent={!!p.feedbackSent}
+                onPick={p.onFeedbackReason} />
+            )}
           </div>
         )}
 
@@ -312,6 +371,9 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
   const [inserted, setInserted] = useState(false);
   const [copied, setCopied] = useState(false);
   const [feedback, setFeedback] = useState<'up' | 'down' | null>(null);
+  const [feedbackReason, setFeedbackReason] =
+    useState<AiFeedbackReasonCode | null>(null);
+  const [feedbackSent, setFeedbackSent] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const rafRef = useRef<number>(0);
   const pendingAnswerRef = useRef('');
@@ -335,6 +397,7 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
     // bubble); a failed send restores it via restoreInputAfterError.
     setQuestion(query); setInput(''); setAnswer(''); setCitations([]);
     setErrorNote(null); setInserted(false); setCopied(false); setFeedback(null);
+    setFeedbackReason(null); setFeedbackSent(false);
     setLatencyMs(null); interactionRef.current = null;
     if (health && !health.enabled) {
       setInput((prev) => restoreInputAfterError(prev, query));
@@ -359,6 +422,14 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
             }
           },
           onCitations: (c) => { if (!ctrl.signal.aborted) setCitations(c); },
+          // V2 grounding retraction: swap the streamed draft for the
+          // refusal immediately — partial grounded text never lingers.
+          onReplaceRefusal: (text) => {
+            if (ctrl.signal.aborted) return;
+            cancelAnimationFrame(rafRef.current); rafRef.current = 0;
+            pendingAnswerRef.current = text;
+            setAnswer(text); setCitations([]); setState('refusal');
+          },
         },
         ctrl.signal,
       );
@@ -499,6 +570,7 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
           question={question} answer={answer} citations={citations}
           latencyMs={latencyMs} errorNote={errorNote} input={input}
           inserted={inserted} copied={copied} feedback={feedback}
+          feedbackReason={feedbackReason} feedbackSent={feedbackSent}
           onClose={onClose} onInput={setInput}
           onAsk={(q) => void ask(q)}
           onStop={() => {
@@ -536,7 +608,18 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
           onCopy={() => void copy()}
           onFeedback={(r) => {
             setFeedback(r);
-            void sendAiFeedback(interactionRef.current, r).catch(() => {});
+            if (r === 'up') {
+              setFeedbackSent(true);
+              void sendAiFeedback(interactionRef.current, r).catch(() => {});
+            }
+            // Thumbs-down waits for a reason pill (or explicit skip)
+            // so one ticket carries the reason_code, not two tickets.
+          }}
+          onFeedbackReason={(code) => {
+            setFeedbackReason(code);
+            setFeedbackSent(true);
+            void sendAiFeedback(interactionRef.current, 'down', code)
+              .catch(() => {});
           }}
         />
       </div>
