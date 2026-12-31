@@ -197,7 +197,11 @@ def extract_inspection(db, entity_id):
     iid = _uuid_or_none(entity_id)
     insp = db.query(models.Inspection).filter_by(id=iid).first() \
         if iid else None
-    if insp is None or insp.status in ("DRAFT", "PENDING"):
+    # deleted_at: no such column today (draft delete is a hard
+    # delete), but a soft-deleted row from any future/other writer
+    # must archive, never stay citable.
+    if insp is None or getattr(insp, "deleted_at", None) is not None \
+            or insp.status in ("DRAFT", "PENDING"):
         return None
     lines = [f"# Inspection {insp.inspection_number or insp.id} "
              f"status {insp.status}",

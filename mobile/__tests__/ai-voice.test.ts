@@ -92,7 +92,8 @@ describe('transcript-only: no audio ever leaves the device', () => {
     const body = buildAiChatBody({
       message: 'sink mark ka SOP kya hai?', language: 'hi',
       context: {
-        machine_id: 'm-uuid', part_id: 'p-uuid',
+        machine_id: '123e4567-e89b-12d3-a456-426614174000',
+        part_id: '123e4567-e89b-12d3-a456-426614174001',
         machine_code: 'MC-01', part_number: 'PN-1', revision_code: 'B',
       },
     });
@@ -109,7 +110,7 @@ describe('transcript-only: no audio ever leaves the device', () => {
       + '[{"tag":"SRC-1","title":"SOP"}],"refused":false}\n\n');
     const reply = await askCopilot({
       message: 'confirmed transcript text', language: 'mr',
-      context: { machine_id: 'm-uuid' },
+      context: { machine_id: '123e4567-e89b-12d3-a456-426614174000' },
     });
     expect(reply.answer).toContain('[SRC-1]');
     expect(mockApi).toHaveBeenCalledTimes(1);

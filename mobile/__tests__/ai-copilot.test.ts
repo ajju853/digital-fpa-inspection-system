@@ -227,16 +227,21 @@ describe('audit fixes: context ids, backend stats, races, overflow', () => {
     await askCopilot({
       message: 'q', language: 'en',
       context: {
-        machine_id: 'm-uuid', part_id: 'p-uuid',
+        machine_id: '123e4567-e89b-12d3-a456-426614174000',
+        part_id: '123e4567-e89b-12d3-a456-426614174001',
         machine_code: 'M1', part_number: 'P1', revision_code: 'Rev B',
-        checkpoint_code: 'CP-04', inspection_id: 'i-uuid',
+        checkpoint_code: 'CP-04',
+        inspection_id: '123e4567-e89b-12d3-a456-426614174002',
       },
     });
     const body = mockApi.mock.calls[0][1].body;
     expect(body).toMatchObject({
-      machine_id: 'm-uuid', part_id: 'p-uuid', machine_code: 'M1',
+      machine_id: '123e4567-e89b-12d3-a456-426614174000',
+      part_id: '123e4567-e89b-12d3-a456-426614174001',
+      machine_code: 'M1',
       part_number: 'P1', revision_code: 'Rev B',
-      checkpoint_code: 'CP-04', inspection_id: 'i-uuid',
+      checkpoint_code: 'CP-04',
+      inspection_id: '123e4567-e89b-12d3-a456-426614174002',
     });
     const checklist = read('app/checklist.tsx');
     expect(checklist).toContain('machine_id: draft.machine?.id');
@@ -274,14 +279,16 @@ describe('audit fixes: context ids, backend stats, races, overflow', () => {
     expect(src).toContain('style={{ flexShrink: 1 }}');
     expect(src).toContain('fetchAiHealth(true).then(setHealth)');
     expect(src).toContain('epoch !== aiSessionEpoch()');
-    expect(src).toContain('setInput((cur) => cur || question)');
+    // Failed question stays as its bubble only — never restored
+    // into the input as a duplicate (ai-mobile-bugs.test.ts).
+    expect(src).not.toContain('cur || question');
   });
   it('shift card: QE/QM gate, stale reset, offline copy, spinner tone', () => {
     const src = read('src/ai/ShiftBriefCard.tsx');
     expect(src).toContain(
       "hasAnyRole(user, ['QUALITY_ENGINEER', 'QUALITY_MANAGER'])");
     expect(src).toContain('}, [handoverId, lang]);');
-    expect(src).toContain("error.kind === 'offline' ? t('ai.offlineTitle')");
+    expect(src).toContain("shownError.kind === 'offline' ? t('ai.offlineTitle')");
     expect(src).toContain('color={brief ? C.text : C.onPrimary}');
     expect(src).toContain('{onCopyToHandover ? (');
   });

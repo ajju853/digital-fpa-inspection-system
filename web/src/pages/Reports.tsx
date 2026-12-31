@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiBlob, downloadBlob, qs } from '../api';
 import { useAuth } from '../auth';
-import { can } from '../permissions';
+import { can, hasRole } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, StatusPill, errText, fmtDate, useToast,
 } from '../ui';
@@ -46,7 +46,13 @@ export default function Reports() {
   // ?tab=dossier deep-links it.
   const [searchParams, setSearchParams] = useSearchParams();
   const { aiEnabled } = useAiHealth();
-  const view = aiEnabled && searchParams.get('tab') === 'dossier'
+  // Backend POST /ai/dossier is QE/QM-only (_require_roles) — an
+  // Administrator-only user would get a guaranteed 403, so the tab
+  // is hidden for them (Admin+QM still qualifies via QM).
+  const canDossier = hasRole(
+    user, 'QUALITY_ENGINEER', 'QUALITY_MANAGER');
+  const view = aiEnabled && canDossier
+    && searchParams.get('tab') === 'dossier'
     ? 'dossier' : 'reports';
 
   const catalog = useQuery({ queryKey: ['report-catalog'], queryFn: () => api<ReportCatalogItem[]>('/reports/catalog'), enabled: view === 'reports' });
@@ -131,7 +137,7 @@ export default function Reports() {
       <style>{'@media(min-width:768px) and (max-width:1239px){.reports-grid[data-balanced-grid]{grid-template-columns:repeat(6,minmax(0,1fr))} .reports-grid[data-balanced-grid]>*{grid-column:span 2} .reports-grid[data-balanced-grid]>*:nth-child(n+7){grid-column:span 3}}'}</style>
       <PageHead title="Reports Centre" sub="Ten audit-ready quality reports — Excel or PDF, every export logged" />
 
-      {aiEnabled && (
+      {aiEnabled && canDossier && (
         <div className="chip-row" role="tablist" aria-label="Reports sections"
           style={{ marginBottom: 18 }}>
           <button type="button" role="tab" aria-selected={view === 'reports'}

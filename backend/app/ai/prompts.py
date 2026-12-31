@@ -7,6 +7,8 @@ user question is fenced separately. No tools, no SQL, no verdicts.
 """
 import html
 
+from .cross_lingual import detect_language
+
 SYSTEM_PROMPT = (
     "You are the Digital FPA Copilot. Answer ONLY using facts inside "
     "<retrieved_context>. Cite every factual claim with its [SRC-n] "
@@ -54,10 +56,13 @@ def _escape_header(text) -> str:
 
 # Whitelisted answer languages (blueprint EN/HI/MR). The raw client
 # value never enters the prompt; only these fixed phrases do.
+# "hinglish" is server-detected only (never a client value): a Roman
+# Hindi question gets a Roman Hindi answer, as the user wrote.
 LANGUAGES = {
     "en": "English",
     "hi": "Hindi (Devanagari)",
     "mr": "Marathi (Devanagari)",
+    "hinglish": "Hinglish (Roman Hindi, as the user wrote)",
 }
 
 
@@ -80,8 +85,23 @@ def build_messages(mode: str, question: str, retrieved,
     if stats:
         lines = "\n".join(f"{k}: {v}" for k, v in stats.items())
         stats_block = f"\n<sql_stats>\n{_escape(lines)}\n</sql_stats>"
-    lang_name = LANGUAGES.get(str(language or "").strip().lower())
-    lang_line = (f"Answer in {lang_name}.\n" if lang_name else "")
+    # A Hindi/Marathi/Hinglish question is answered in that
+    # language even when the UI sent no language or its English UI
+    # default (the question's own language is the stronger signal);
+    # an explicit hi/mr from the client wins over detection (it
+    # resolves the Hindi-vs-Marathi Devanagari ambiguity).
+    # Evidence stays English — only the answer language changes;
+    # citations/codes/numbers verbatim.
+    lang_key = str(language or "").strip().lower()
+    detected = detect_language(question)
+    if lang_key not in ("hi", "mr") and detected:
+        lang_key = detected
+    elif lang_key not in LANGUAGES:
+        lang_key = detected or ""
+    lang_name = LANGUAGES.get(lang_key)
+    lang_line = (f"Answer in {lang_name}, even though the evidence "
+                 f"is in English. Keep [SRC-n] tags, codes and "
+                 f"numbers exactly as shown.\n" if lang_name else "")
     user = (
         f"MODE: {mode}\n{_MODE_INSTRUCTIONS.get(mode, '')}\n{lang_line}"
         f"<retrieved_context>\n{context}\n</retrieved_context>"

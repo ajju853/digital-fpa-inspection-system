@@ -269,6 +269,20 @@ class SopVersion(Base, TimestampMixin):
                                         nullable=False)
     extracted_text: Mapped[str | None] = mapped_column(Text,
                                                        nullable=True)
+    # Staged routing metadata (H1): an upload must not widen/change
+    # the live approved revision's title/category/scope/machine/part
+    # before QM approval. These are applied to SopDocument only in
+    # the approve transaction. NULL on pre-fix rows = keep live doc.
+    staged_title: Mapped[str | None] = mapped_column(
+        String(512), nullable=True)
+    staged_category: Mapped[str | None] = mapped_column(
+        String(128), nullable=True)
+    staged_machine_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("machines.id"), nullable=True)
+    staged_part_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("parts.id"), nullable=True)
+    staged_role_scope: Mapped[str | None] = mapped_column(
+        String(255), nullable=True)
     uploaded_by: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id"), nullable=False)
     approved_by: Mapped[uuid.UUID | None] = mapped_column(

@@ -4,6 +4,8 @@
  *      pill, 64dp mic orb. Speech is recognized by the existing
  *      src/voice recognizer contract (on-device where the build
  *      provides it); this app never records, stores or uploads audio.
+ *      On web the browser vendor may process audio online (Chrome) —
+ *      the copy says so wherever the recognizer kind is 'web'.
  *   2. Transcript Confirm: editable verbatim text. ONLY the confirmed
  *      transcript text is sent, via the existing aiApi chat call —
  *      no raw audio ever leaves the device from this app.
@@ -118,7 +120,10 @@ export function VoiceAskModal({ visible, onClose, context, onAiDisabled }: {
   const [replyStatus, setReplyStatus] = useState<ReplyStatus>('idle');
   const [reply, setReply] = useState<AiMessage | null>(null);
   const [errorKind, setErrorKind] = useState<AiErrorKind | null>(null);
-  const [feedback, setFeedback] = useState<'up' | 'down' | null>(null);
+  // Same pending/sent/error machine as CopilotSheet: "Thanks" only
+  // after the server confirms — never on tap.
+  const [feedback, setFeedback] =
+    useState<'pending' | 'sent' | 'error' | null>(null);
   const [tick, setTick] = useState(0);
   const recognizerRef = useRef(getSpeechRecognizer());
   const abortRef = useRef<AbortController | null>(null);
@@ -276,10 +281,21 @@ export function VoiceAskModal({ visible, onClose, context, onAiDisabled }: {
     }
   }, [context, onAiDisabled, onClose, replyStatus, t]);
 
-  const giveFeedback = useCallback((rating: 'up' | 'down') => {
-    if (!reply?.interactionId || feedback) return;
-    setFeedback(rating);
-    sendAiFeedback(reply.interactionId, rating).catch(() => undefined);
+  const giveFeedback = useCallback(async (rating: 'up' | 'down') => {
+    if (!reply?.interactionId || feedback === 'pending'
+      || feedback === 'sent') return;
+    const epoch = aiSessionEpoch();
+    setFeedback('pending');
+    try {
+      await sendAiFeedback(reply.interactionId, rating);
+      if (epoch !== aiSessionEpoch()) return;
+      setFeedback('sent');
+    } catch {
+      // Stale reply (backend restarted -> 404) or offline: never a
+      // false thank-you. Buttons return with honest copy to retry.
+      if (epoch !== aiSessionEpoch()) return;
+      setFeedback('error');
+    }
   }, [feedback, reply]);
 
   const contextLine = context?.machine_code || context?.part_number
@@ -299,8 +315,11 @@ export function VoiceAskModal({ visible, onClose, context, onAiDisabled }: {
       ? t('ai.voiceErrorBody') : t('ai.voiceUnavailableBody');
   const errorBody = errorKind === 'offline' ? t('ai.offlineBody')
     : errorKind === 'unavailable' ? t('ai.unavailableBody')
-      : errorKind === 'rate_limited' ? t('ai.rateLimited')
-        : t('ai.genericError');
+      : errorKind === 'timeout' ? t('ai.timeoutBody')
+        : errorKind === 'auth' || errorKind === 'forbidden'
+          ? t('ai.authBody')
+          : errorKind === 'rate_limited' ? t('ai.rateLimited')
+            : t('ai.genericError');
 
   const primaryBtn = (label: string, onPress: () => void, disabled = false) => (
     <Pressable accessibilityRole="button" accessibilityLabel={label}
@@ -511,7 +530,9 @@ export function VoiceAskModal({ visible, onClose, context, onAiDisabled }: {
                       <Text style={{
                         color: C.muted, fontSize: 13, lineHeight: 19,
                         marginTop: 4, textAlign: 'center',
-                      }}>{t('ai.voiceListeningHint')}</Text>
+                      }}>{recognizerRef.current.kind === 'web'
+                        ? t('ai.voiceListeningHintWeb')
+                        : t('ai.voiceListeningHint')}</Text>
                       {voice.interim ? (
                         <View style={{
                           alignSelf: 'stretch', marginTop: S.md,
@@ -550,7 +571,9 @@ export function VoiceAskModal({ visible, onClose, context, onAiDisabled }: {
                   }}>{t('ai.voiceConfirmTitle')}</Text>
                   <Text style={{
                     color: C.muted, fontSize: 13.5, lineHeight: 20, marginTop: 4,
-                  }}>{t('ai.voiceConfirmHint')}</Text>
+                  }}>{recognizerRef.current.kind === 'web'
+                    ? t('ai.voiceConfirmHintWeb')
+                    : t('ai.voiceConfirmHint')}</Text>
                   <Text style={{
                     color: C.muted, fontSize: 12, letterSpacing: 0.6,
                     fontFamily: FONT.semibold, fontWeight: '600',
@@ -692,22 +715,33 @@ export function VoiceAskModal({ visible, onClose, context, onAiDisabled }: {
                             color: C.amberDark, fontSize: 12.5, lineHeight: 17,
                             flex: 1, minWidth: 160,
                           }}>{t('ai.humanDecision')}</Text>
-                          {reply.interactionId ? (feedback ? (
+                          {reply.interactionId ? (feedback === 'sent' ? (
                             <Text accessibilityLiveRegion="polite"
                               style={{ color: C.muted, fontSize: 12.5 }}>
                               {t('ai.feedbackThanks')}
                             </Text>
                           ) : (
                             <>
+                              {feedback === 'error' ? (
+                                <Text accessibilityLiveRegion="polite" style={{
+                                  color: C.amberDark, fontSize: 12.5,
+                                  lineHeight: 17, flexBasis: '100%',
+                                }}>{t('ai.feedbackFailed')}</Text>
+                              ) : null}
                               <Pressable accessibilityRole="button"
                                 accessibilityLabel={t('ai.helpful')}
+                                accessibilityState={{
+                                  disabled: feedback === 'pending',
+                                }}
+                                disabled={feedback === 'pending'}
                                 onPress={() => giveFeedback('up')}
                                 style={({ pressed }) => ({
                                   minHeight: 48, minWidth: 48, paddingHorizontal: 12,
                                   borderRadius: R.pill, borderWidth: 1,
                                   borderColor: C.border, backgroundColor: C.surfaceMuted,
                                   flexDirection: 'row', alignItems: 'center', gap: 5,
-                                  opacity: pressed ? 0.8 : 1,
+                                  opacity: feedback === 'pending'
+                                    ? 0.55 : pressed ? 0.8 : 1,
                                 })}>
                                 <Icon name="check" size={15} color={C.okDark} />
                                 <Text style={{ color: C.text, fontSize: 12.5 }}>
@@ -716,13 +750,18 @@ export function VoiceAskModal({ visible, onClose, context, onAiDisabled }: {
                               </Pressable>
                               <Pressable accessibilityRole="button"
                                 accessibilityLabel={t('ai.notHelpful')}
+                                accessibilityState={{
+                                  disabled: feedback === 'pending',
+                                }}
+                                disabled={feedback === 'pending'}
                                 onPress={() => giveFeedback('down')}
                                 style={({ pressed }) => ({
                                   minHeight: 48, minWidth: 48, paddingHorizontal: 12,
                                   borderRadius: R.pill, borderWidth: 1,
                                   borderColor: C.border, backgroundColor: C.surfaceMuted,
                                   flexDirection: 'row', alignItems: 'center', gap: 5,
-                                  opacity: pressed ? 0.8 : 1,
+                                  opacity: feedback === 'pending'
+                                    ? 0.55 : pressed ? 0.8 : 1,
                                 })}>
                                 <Icon name="x" size={15} color={C.muted} />
                                 <Text style={{ color: C.text, fontSize: 12.5 }}>

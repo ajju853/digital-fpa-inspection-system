@@ -28,6 +28,12 @@ from .models import (ALL_ROLES, AiChunk, AiDocument, AiIndexOutbox,
 from .retriever import user_role_codes
 
 MAX_PDF_BYTES = 15 * 1024 * 1024
+# Decompression/extraction caps (M7): a 15MB PDF must not expand
+# into unbounded memory/text (zip-bomb streams, 10k-page docs).
+MAX_PDF_PAGES = 200
+MAX_EXTRACTED_CHARS = 2_000_000
+MAX_STREAM_DECOMPRESSED_BYTES = 8 * 1024 * 1024
+MAX_TOTAL_DECOMPRESSED_BYTES = 32 * 1024 * 1024
 # Below this many extracted chars per page the PDF is treated as a
 # scanned image: OCR_CHECK, human/QM decision, never auto-indexed.
 MIN_CHARS_PER_PAGE = 20
@@ -71,17 +77,26 @@ def _fallback_extract(data: bytes):
     streams, Tj/TJ operators). Used only when pypdf is absent."""
     pages = len(re.findall(rb"/Type\s*/Page(?![a-zA-Z])", data))
     texts = []
+    total_decompressed = 0
     for match in re.finditer(rb"stream\r?\n(.*?)endstream", data, re.S):
         raw = match.group(1).rstrip(b"\r\n")
         # ReportLab-style ASCII85+Flate streams, plain Flate, or raw.
+        # Bounded decompress: never materialise more than the cap
+        # from one stream (or in total), however small the input.
         for candidate in (raw, _a85(raw)):
             if candidate is None:
                 continue
             try:
-                raw = zlib.decompress(candidate)
+                raw = zlib.decompressobj().decompress(
+                    candidate, MAX_STREAM_DECOMPRESSED_BYTES + 1)
                 break
             except zlib.error:
                 continue
+        if len(raw) > MAX_STREAM_DECOMPRESSED_BYTES:
+            continue  # oversized stream: skip, never index it
+        total_decompressed += len(raw)
+        if total_decompressed > MAX_TOTAL_DECOMPRESSED_BYTES:
+            break
         if b"Tj" not in raw and b"TJ" not in raw:
             continue
         for lit in re.finditer(rb"\((?:\\.|[^\\()])*\)\s*(?:Tj|')",
@@ -96,7 +111,7 @@ def _fallback_extract(data: bytes):
         body = (body.replace(b"\\(", b"(").replace(b"\\)", b")")
                 .replace(b"\\\\", b"\\").replace(b"\\n", b"\n"))
         out.append(body.decode("utf-8", "ignore"))
-    return " ".join(out).strip(), pages
+    return " ".join(out).strip()[:MAX_EXTRACTED_CHARS + 1], pages
 
 
 def extract_pdf_text(data: bytes):
@@ -112,9 +127,17 @@ def extract_pdf_text(data: bytes):
     try:
         reader = PdfReader(io.BytesIO(data))
         pages = len(reader.pages)
-        text = "\n".join((page.extract_text() or "")
-                         for page in reader.pages).strip()
-        return text, pages, "PYPDF"
+        parts, total = [], 0
+        # Extract at most the page/text caps; upload_sop rejects
+        # over-cap documents, so extraction itself stays bounded.
+        for page in reader.pages[:MAX_PDF_PAGES]:
+            piece = page.extract_text() or ""
+            parts.append(piece)
+            total += len(piece)
+            if total > MAX_EXTRACTED_CHARS:
+                break
+        return "\n".join(parts).strip()[:MAX_EXTRACTED_CHARS + 1], \
+            pages, "PYPDF"
     except Exception:
         text, pages = _fallback_extract(data)
         return text, pages, "PYPDF"
@@ -186,27 +209,49 @@ def upload_sop(db, user, data: bytes, *, doc_code, title, rev_code,
     scope = parse_role_scope(role_scope)
     doc = db.query(SopDocument).filter_by(doc_code=doc_code).first()
     if doc is None:
+        # Brand-new document: no live approved revision exists, so
+        # the supplied metadata seeds the document (still invisible
+        # to non-privileged roles until a version is APPROVED).
         doc = SopDocument(doc_code=doc_code, title=title,
                           category=(category or None),
                           machine_id=machine_id, part_id=part_id,
                           role_scope=scope, is_active=True)
         db.add(doc)
         db.flush()
+        staged = {"staged_title": title,
+                  "staged_category": category or None,
+                  "staged_machine_id": machine_id,
+                  "staged_part_id": part_id,
+                  "staged_role_scope": scope}
     else:
-        # Re-upload of a known doc_code = new revision; refresh the
-        # routing metadata the uploader supplied.
-        doc.title, doc.category = title, (category or doc.category)
-        doc.machine_id = machine_id if machine_id is not None \
-            else doc.machine_id
-        doc.part_id = part_id if part_id is not None else doc.part_id
-        doc.role_scope, doc.is_active = scope, True
-        db.flush()
+        # H1: re-upload = new revision, but a PENDING upload must
+        # not change the live approved revision's title/category/
+        # scope/machine/part/is_active (that widened access to the
+        # current rev pre-approval). Stage on the version; approve
+        # applies it in the approve transaction. Unsupplied fields
+        # stage the current live value (no change on approve).
+        staged = {
+            "staged_title": title,
+            "staged_category": category or doc.category,
+            "staged_machine_id": machine_id
+            if machine_id is not None else doc.machine_id,
+            "staged_part_id": part_id
+            if part_id is not None else doc.part_id,
+            "staged_role_scope": scope}
     if db.query(SopVersion.id).filter_by(
             sop_document_id=doc.id, rev_code=rev_code).first():
         raise SopError(409, "CONFLICT",
                        f"Revision {rev_code} already exists for "
                        f"{doc_code}")
     text, page_count, parser = extract_pdf_text(data)
+    if page_count and page_count > MAX_PDF_PAGES:
+        raise SopError(422, "VALIDATION_ERROR",
+                       f"SOP PDF exceeds the {MAX_PDF_PAGES}-page "
+                       "limit")
+    if len(text) > MAX_EXTRACTED_CHARS:
+        raise SopError(422, "VALIDATION_ERROR",
+                       "SOP PDF extracted text exceeds the "
+                       f"{MAX_EXTRACTED_CHARS}-character limit")
     density = (len(text.strip()) / page_count) if page_count else \
         (len(text.strip()) or 0)
     status = "PENDING"
@@ -228,7 +273,7 @@ def upload_sop(db, user, data: bytes, *, doc_code, title, rev_code,
         status=status, file_path=rel,
         sha256=hashlib.sha256(data).hexdigest(),
         page_count=int(page_count or 0), parser=parser,
-        extracted_text=text or None, uploaded_by=user.id)
+        extracted_text=text or None, uploaded_by=user.id, **staged)
     db.add(version)
     db.flush()
     return doc, version
@@ -259,30 +304,77 @@ def approve_sop(db, user, version_id):
         SopVersion.id != version.id).update({"status": "ARCHIVED"})
     version.status = "APPROVED"
     version.approved_by = user.id
+    # H1: staged routing metadata goes live only now, atomically
+    # with the rev swap. Legacy versions (staged NULL) keep the
+    # document metadata as-is.
+    scope_changed = bool(version.staged_role_scope) and \
+        version.staged_role_scope != doc.role_scope
+    if version.staged_title:
+        doc.title = version.staged_title
+    if version.staged_category is not None:
+        doc.category = version.staged_category
+    if version.staged_machine_id is not None:
+        doc.machine_id = version.staged_machine_id
+    if version.staged_part_id is not None:
+        doc.part_id = version.staged_part_id
+    if version.staged_role_scope:
+        doc.role_scope = version.staged_role_scope
     doc.is_active = True
     # Same-transaction outbox (no dedupe loss, no worker race): a
-    # PENDING row for this document already covers the swap.
+    # PENDING row for this document already covers the swap — but a
+    # scope change always enqueues its own reindex so the indexed
+    # role_scope can never lag the approved scope.
     pending = db.query(AiIndexOutbox.id).filter_by(
         entity_type="sop_document", entity_id=str(doc.id),
         status="PENDING").first()
-    if pending is None:
+    if pending is None or scope_changed:
         db.add(AiIndexOutbox(
             event_type="SOP_APPROVED", entity_type="sop_document",
             entity_id=str(doc.id), status="PENDING",
             payload={"source_id": str(doc.id),
-                     "version_id": str(version.id)}))
+                     "version_id": str(version.id),
+                     "scope_changed": scope_changed}))
     db.flush()
     return doc, version
 
 
 def _can_view_doc(user, doc) -> bool:
+    """Metadata visibility. Decision (role_scope bypass fix):
+    QE/QM/Admin see every document's METADATA (doc_code, title,
+    version list, staged scope) so the pending-approval queue is
+    workable, but role_scope governs CONTENT for everyone —
+    chunk preview and PDF download require the caller's role in
+    the effective scope, privileged or not. A store-only SOP's
+    content is therefore not readable by QE/QM/Admin merely by
+    privilege; whoever must review content before approval has
+    to be in the staged scope (the upload default includes
+    QE/QM/Admin). Approval authority itself stays role-based
+    (QM four-eyes in approve_sop, not scope-gated), so the QM
+    approve flow for in-scope SOPs is unchanged."""
     roles = set(user_role_codes(user))
     if roles & set(PRIVILEGED_VIEW_ROLES):
         return True
     return any(f",{r}," in doc.role_scope for r in roles)
 
 
-def _version_dict(v, chunk_count=None, chunk_preview=None):
+def _effective_scope(doc, version) -> str:
+    """Scope that governs a version's content: a not-yet-approved
+    version carries its staged scope; the APPROVED (live) version
+    is governed by the document scope applied at approval."""
+    if version is not None and version.status != "APPROVED" \
+            and version.staged_role_scope:
+        return version.staged_role_scope
+    return doc.role_scope
+
+
+def _can_view_content(user, doc, version=None) -> bool:
+    scope = _effective_scope(doc, version)
+    return any(f",{r}," in scope
+               for r in set(user_role_codes(user)))
+
+
+def _version_dict(v, chunk_count=None, chunk_preview=None,
+                  content_visible=True):
     return {"id": str(v.id), "rev_code": v.rev_code,
             "chunk_count": chunk_count,
             "chunk_preview": chunk_preview or [],
@@ -291,14 +383,28 @@ def _version_dict(v, chunk_count=None, chunk_preview=None):
             "uploaded_by": str(v.uploaded_by),
             "approved_by": str(v.approved_by) if v.approved_by
             else None,
-            "download_route":
-                f"/api/v1/ai/sop-vault/{v.id}/download"}
+            "staged_title": v.staged_title,
+            "staged_category": v.staged_category,
+            "staged_machine_id": str(v.staged_machine_id)
+            if v.staged_machine_id else None,
+            "staged_part_id": str(v.staged_part_id)
+            if v.staged_part_id else None,
+            "staged_role_scope": [r for r in
+                                  (v.staged_role_scope or "")
+                                  .split(",") if r],
+            # No dead/leaking download link for out-of-scope
+            # content (download_sop 404s it anyway).
+            "download_route": (
+                f"/api/v1/ai/sop-vault/{v.id}/download"
+                if content_visible else None)}
 
 
 def list_sop_vault(db, user):
     """Role-filtered listing. INSPECTOR/STORE_RECEIVER see only
     APPROVED versions of docs whose role_scope includes them, and
-    docs with no approved version are hidden entirely."""
+    docs with no approved version are hidden entirely. Privileged
+    roles see all metadata (pending queue) but chunk preview /
+    count / download_route only when their role is in scope."""
     roles = set(user_role_codes(user))
     privileged = bool(roles & set(PRIVILEGED_VIEW_ROLES))
     out = []
@@ -331,11 +437,15 @@ def list_sop_vault(db, user):
             "internal_route": f"/sop-vault?doc={doc.id}",
             "versions": [_version_dict(
                 v,
-                chunk_count=(len(indexed_chunks)
-                             if v.status == "APPROVED" else None),
+                chunk_count=(
+                    len(indexed_chunks)
+                    if v.status == "APPROVED"
+                    and _can_view_content(user, doc, v) else None),
                 chunk_preview=(
                     [c.text[:280] for c in indexed_chunks[:3]]
-                    if v.status == "APPROVED" else []))
+                    if v.status == "APPROVED"
+                    and _can_view_content(user, doc, v) else []),
+                content_visible=_can_view_content(user, doc, v))
                 for v in versions]})
     return out
 
@@ -350,7 +460,11 @@ def download_sop(db, user, version_id):
         id=version.sop_document_id).first()
     roles = set(user_role_codes(user))
     privileged = bool(roles & set(PRIVILEGED_VIEW_ROLES))
+    # Content honours role_scope for privileged roles too (see
+    # _can_view_doc decision): metadata queue yes, out-of-scope
+    # PDF no. Pending download = in-scope privileged review only.
     if doc is None or not doc.is_active or not _can_view_doc(user, doc) \
+            or not _can_view_content(user, doc, version) \
             or (not privileged and version.status != "APPROVED"):
         raise SopError(404, "NOT_FOUND", "SOP version not found")
     # Path traversal guard: stored key must stay under STORAGE_DIR.

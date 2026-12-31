@@ -21,7 +21,7 @@ import {
   type ActionType, type CapaAction, type NcrRecord, type Severity,
 } from '../ncr';
 import { cleanMachineDisplayName, cleanPartDisplayName, formatRevisionLabel } from '../displayLabels';
-import NcrDraftCard from '../ai/NcrDraftCard';
+import NcrDraftCard, { mergeDraftWhys } from '../ai/NcrDraftCard';
 import RepeatDefectRadar, { appendLessonsToDraft }
   from '../ai/RepeatDefectRadar';
 import { deepLinkId, useDeepLinkHighlight } from '../ai/aiApi';
@@ -60,6 +60,12 @@ export default function NcrCapa() {
     problem_statement: searchParams.get('problem') ?? '',
     owner_id: '', due_date: '',
   });
+  // Radar lessons / Copilot draft notes land here ONLY. This field
+  // is local draft scratch — it is never sent with createNcr, so AI
+  // text can never silently pollute the submitted problem_statement.
+  // The human copies anything relevant into the problem themselves.
+  const [lessonsDraft, setLessonsDraft] = useState('');
+  const closeCreate = () => { setCreating(false); setLessonsDraft(''); };
 
   const debouncedSearch = useDebouncedValue(search.trim());
   const list = useQuery({
@@ -120,7 +126,7 @@ export default function NcrCapa() {
     onSuccess: (r) => {
       toast('success', `${r.ncr_number} raised — `
         + disciplineNote(r.severity));
-      setCreating(false); invalidate(); setDetailId(r.id);
+      closeCreate(); invalidate(); setDetailId(r.id);
     },
     onError: (e) => toast('error', errText(e)),
   });
@@ -270,7 +276,7 @@ export default function NcrCapa() {
         )}
 
       {creating && (
-        <Modal title="Raise NCR" onClose={() => setCreating(false)}>
+        <Modal title="Raise NCR" onClose={closeCreate}>
           <form onSubmit={submitCreate}>
             <div className="form-grid">
               <div className="field"><label htmlFor="ncr-machine">Machine</label>
@@ -326,24 +332,38 @@ export default function NcrCapa() {
                   onOpenDefect={(d) => {
                     // Same page: close raise modal, open the similar
                     // NCR detail, reflect ?id= in the URL.
-                    setCreating(false);
+                    closeCreate();
                     if (d.ncrId) {
                       setDetailId(d.ncrId);
                       setSearchParams({ id: d.ncrId });
                     }
                   }}
-                  onCopyLessons={(lessons) => setForm((f) => ({
-                    ...f,
-                    problem_statement: appendLessonsToDraft(
-                      f.problem_statement, lessons).slice(0, 4000),
-                  }))} />
+                  onCopyLessons={(lessons) => {
+                    const next = appendLessonsToDraft(
+                      lessonsDraft, lessons);
+                    if (next === lessonsDraft) return false;
+                    setLessonsDraft(next);
+                    return true;
+                  }} />
+                <label htmlFor="ncr-lessons-draft"
+                  style={{ marginTop: 10 }}>
+                  Lessons draft (not submitted)
+                </label>
+                <textarea id="ncr-lessons-draft" className="input"
+                  data-ai-draft-target rows={4}
+                  placeholder="Radar lessons and Copilot draft notes land here. Nothing in this box is sent when you raise the NCR — copy anything relevant into the problem statement yourself."
+                  value={lessonsDraft}
+                  onChange={(e) => setLessonsDraft(e.target.value)} />
+                <span className="hint">
+                  Draft scratch only — never included in the raised NCR.
+                </span>
               </div>
             </div>
             <div className="row-actions" style={{ marginTop: 16 }}>
               <button type="submit" className="btn btn-primary"
                 disabled={create.isPending}>Raise NCR</button>
               <button type="button" className="btn"
-                onClick={() => setCreating(false)}>Cancel</button>
+                onClick={closeCreate}>Cancel</button>
             </div>
           </form>
         </Modal>
@@ -395,6 +415,9 @@ function NcrDetail({ record: d, userId, manage, verify, close,
     description: '', owner_id: '', due_date: '',
   });
   const [effNote, setEffNote] = useState('');
+  // Copilot Insert-as-Draft target in the detail view: local draft
+  // scratch, never saved with containment/preventive/5-Why.
+  const [draftNotes, setDraftNotes] = useState('');
   // Completion proof form: CORRECTIVE needs note + photo upload
   // (multipart) before the backend accepts DONE — never a bare
   // one-click "Mark done" for it.
@@ -484,11 +507,25 @@ function NcrDetail({ record: d, userId, manage, verify, close,
         <NcrDraftCard ncrId={d.id} ncrNumber={d.ncr_number}
           onCopyToForm={(draftWhys) => {
             // Editable form fields only — never auto-saves; the QE
-            // reviews/edits and presses Save 5-Why themselves.
-            const rows = ['', '', '', '', ''];
-            draftWhys.slice(0, 5).forEach((w, i) => { rows[i] = w; });
-            setWhys(rows);
+            // reviews/edits and presses Save 5-Why themselves. Human
+            // rows are never erased: fill only empty rows.
+            const merged = mergeDraftWhys(whys, draftWhys);
+            setWhys(merged.rows);
+            return { filled: merged.filled, skipped: merged.skipped };
           }} />
+      )}
+
+      {open && manage && (
+        <div className="field full" style={{ marginTop: 12 }}>
+          <label htmlFor="ncr-draft-notes">
+            AI draft notes (not saved)
+          </label>
+          <textarea id="ncr-draft-notes" className="input" rows={3}
+            data-ai-draft-target
+            placeholder="Copilot Insert-as-Draft lands here. Nothing in this box is saved — copy anything relevant into containment, preventive or 5-Why yourself."
+            value={draftNotes}
+            onChange={(e) => setDraftNotes(e.target.value)} />
+        </div>
       )}
 
       {d.requires_full_8d && (

@@ -23,11 +23,37 @@ class AiUnavailable(Exception):
 AiUnavailableError = AiUnavailable
 
 
-_TOKEN_RE = re.compile(r"[a-z0-9]+|[\u0900-\u097F]+")
+# Devanagari block minus danda/double-danda (U+0964/0965: sentence
+# punctuation that used to glue itself to the last word, so
+# "टॉर्क।" never matched "टॉर्क") and minus Devanagari digits
+# (normalised to ASCII below so "कैविटी २" overlaps "cavity 2").
+_TOKEN_RE = re.compile(r"[a-z0-9]+|[\u0900-\u0963\u0970-\u097F]+")
+_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+
+# Pin the context window (M9): Ollama's default num_ctx varies by
+# model/version, and with truncate left on it silently drops the
+# head of an over-long prompt — which is where the system rules and
+# retrieved evidence live. 8192 fits the capped prompt (<=6 chunks)
+# on the target models; truncate=False makes overflow an explicit
+# error instead of a silently ungrounded answer.
+NUM_CTX = 8192
 
 
 def tokenize(text: str) -> list:
-    return _TOKEN_RE.findall((text or "").lower())
+    """Lexical tokens for BM25 + the mock embedding.
+
+    Devanagari normalisation so spelling variants of the same word
+    meet: ZWJ/ZWNJ dropped, nukta dropped (गेज़=गेज), chandrabindu
+    folded to anusvara (जाँच=जांच), Marathi candra signs folded to
+    the Hindi signs (कॅलिब्रेशन=कैलिब्रेशन), Devanagari digits to
+    ASCII. Applied identically to queries and chunk text."""
+    cleaned = (text or "").lower().translate(_DEVANAGARI_DIGITS)
+    cleaned = (cleaned.replace("\u200c", "").replace("\u200d", "")
+               .replace("\u093c", "")          # nukta
+               .replace("\u0901", "\u0902")    # chandrabindu->anusvara
+               .replace("\u0945", "\u0948")    # ॅ -> ै
+               .replace("\u090d", "\u0910"))   # ऍ -> ऐ
+    return _TOKEN_RE.findall(cleaned)
 
 
 class OllamaClient:
@@ -78,28 +104,53 @@ class OllamaClient:
         return out
 
     def health(self) -> bool:
+        """True only when Ollama answers AND both configured models
+        are actually pulled (a running daemon without gemma/bge
+        previously reported healthy, then every chat 503'd)."""
         try:
             self._require_loopback()
             req = urllib.request.Request(self.base_url + "/api/tags")
             with self._opener().open(req, timeout=2) as resp:
-                resp.read(65536)
-                return resp.status == 200
+                if resp.status != 200:
+                    return False
+                raw = resp.read(1024 * 1024)
+            data = json.loads(raw.decode() or "{}")
+            names = {str(m.get("name") or m.get("model") or "")
+                     for m in data.get("models") or []
+                     if isinstance(m, dict)}
+
+            def _present(model):
+                # "gemma3" matches pulled "gemma3:latest"/any tag;
+                # a tagged request must match that exact tag.
+                if model in names:
+                    return True
+                return ":" not in model and any(
+                    n.split(":")[0] == model for n in names)
+
+            return _present(self.chat_model) and \
+                _present(self.embed_model)
         except Exception:
             return False
 
     def chat(self, messages) -> str:
         out = self._post("/api/chat", {
             "model": self.chat_model, "messages": messages,
-            "stream": False,
+            "stream": False, "truncate": False,
             # Thinking-capable models (e.g. Gemma 4) think by
             # default when "think" is omitted: the trace burns the
             # num_predict budget + timeout before any content, and
             # it is never shown to the user. Grounded copilot
             # answers must not think.
             "think": False,
-            "options": {"temperature": 0.1, "num_predict": 768}})
+            "options": {"temperature": 0.1, "num_predict": 768,
+                        "num_ctx": NUM_CTX}})
         if not isinstance(out, dict):
             raise AiUnavailable("Ollama returned a malformed response")
+        if out.get("done_reason") == "length":
+            # Truncated mid-answer: citations/verdict may be cut;
+            # never present a partial generation as complete.
+            raise AiUnavailable(
+                "Ollama generation truncated (done_reason=length)")
         message = out.get("message")
         content = message.get("content") if isinstance(
             message, dict) else None
@@ -135,9 +186,10 @@ class OllamaClient:
             self.base_url + "/api/chat",
             data=json.dumps({
                 "model": self.chat_model, "messages": messages,
-                "stream": True, "think": False,
+                "stream": True, "think": False, "truncate": False,
                 "options": {"temperature": 0.1,
-                            "num_predict": 768}}).encode(),
+                            "num_predict": 768,
+                            "num_ctx": NUM_CTX}}).encode(),
             headers={"Content-Type": "application/json"},
             method="POST")
         total = 0
@@ -179,6 +231,10 @@ class OllamaClient:
                     if not isinstance(chunk, dict) or chunk.get("error"):
                         raise AiUnavailable(
                             "Ollama returned a malformed stream")
+                    if chunk.get("done_reason") == "length":
+                        raise AiUnavailable(
+                            "Ollama generation truncated "
+                            "(done_reason=length)")
                     message = chunk.get("message")
                     content = message.get("content") if isinstance(
                         message, dict) else None

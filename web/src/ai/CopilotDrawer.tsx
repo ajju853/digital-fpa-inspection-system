@@ -5,9 +5,10 @@ import { Link } from 'react-router-dom';
 import { Icon } from '../ui';
 import {
   AI_FEEDBACK_REASONS, classifyChatResult, insertDraftIntoPage,
-  internalRoute, sendAiFeedback, stateForError, streamAiChat, useAiHealth,
+  internalRoute, retryAfterSeconds, sendAiFeedback, stateForError,
+  streamAiChat, useAiHealth,
   type AiChatRequest, type AiCitation, type AiFeedbackReasonCode,
-  type AiHealth, type CopilotState,
+  type AiHealth, type AiLanguage, type CopilotState,
 } from './aiApi';
 import './ai.css';
 
@@ -17,12 +18,13 @@ import './ai.css';
    (p.8): idle / streaming / grounded / refusal / disabled 503 /
    429-timeout. Focus trap + Esc + focus return + aria-live. */
 
-export const STARTER_CHIPS: { label: string; query: string }[] = [
-  { label: 'Explain current SOP', query: 'Explain the current approved SOP steps for this context.' },
-  { label: 'Similar past defects', query: 'Show similar past defects and what was checked.' },
-  { label: 'Check Hold SOP', query: 'What does the current Hold / containment SOP say?' },
-  { label: 'हिंदी में बताओ', query: 'हिंदी में बताओ — पिछले defect क्या थे और क्या check करना है?' },
-  { label: 'मराठीत सांगा', query: 'मराठीत सांगा — मागील defect काय होते आणि काय तपासायचे?' },
+export const STARTER_CHIPS:
+  { label: string; query: string; language: AiLanguage }[] = [
+  { label: 'Explain current SOP', query: 'Explain the current approved SOP steps for this context.', language: 'en' },
+  { label: 'Similar past defects', query: 'Show similar past defects and what was checked.', language: 'en' },
+  { label: 'Check Hold SOP', query: 'What does the current Hold / containment SOP say?', language: 'en' },
+  { label: 'हिंदी में बताओ', query: 'हिंदी में बताओ — पिछले defect क्या थे और क्या check करना है?', language: 'hi' },
+  { label: 'मराठीत सांगा', query: 'मराठीत सांगा — मागील defect काय होते आणि काय तपासायचे?', language: 'mr' },
 ];
 
 /** Render answer text with [SRC-n] as chips. Chips for citations with a
@@ -76,9 +78,21 @@ export interface CopilotViewProps {
   /** V2 thumbs-down reason pills (optional for older callers). */
   feedbackReason?: AiFeedbackReasonCode | null;
   feedbackSent?: boolean;
+  /** Feedback POST in flight — thumbs/pills disabled, no success yet. */
+  feedbackPending?: boolean;
+  /** Feedback POST failed (or no interaction id) — shown with retry. */
+  feedbackError?: string | null;
+  onFeedbackRetry?: () => void;
+  /** Rate-limit countdown seconds; retry disabled while > 0. */
+  retryAfterSec?: number | null;
+  /** Health flipped off/unhealthy while open: asking is paused but
+   * the typed question and any answer stay exactly as they are. */
+  unavailable?: boolean;
+  /** Insert-as-Draft found no opt-in field; Copy was offered instead. */
+  insertNote?: string | null;
   onClose: () => void;
   onInput: (v: string) => void;
-  onAsk: (q: string) => void;
+  onAsk: (q: string, language?: AiLanguage) => void;
   onStop: () => void;
   onRetry: () => void;
   onInsert: () => void;
@@ -89,10 +103,14 @@ export interface CopilotViewProps {
 
 /** Thumbs-down reason pills: one tap logs the ticket with a
  * reason_code for the QM feedback queue; skip sends without one. */
-export function FeedbackReasonPills({ reason, sent, onPick }: {
+export function FeedbackReasonPills({ reason, sent, pending, error,
+  onPick, onRetry }: {
   reason: AiFeedbackReasonCode | null;
   sent: boolean;
+  pending?: boolean;
+  error?: string | null;
   onPick: (code: AiFeedbackReasonCode | null) => void;
+  onRetry?: () => void;
 }) {
   if (sent) {
     return (
@@ -111,14 +129,58 @@ export function FeedbackReasonPills({ reason, sent, onPick }: {
         aria-label="Why was this answer not helpful?">
         {AI_FEEDBACK_REASONS.map((r) => (
           <button key={r.code} type="button" className="ai-reason-pill"
-            aria-pressed={reason === r.code}
+            aria-pressed={reason === r.code} disabled={!!pending}
             onClick={() => onPick(r.code)}>{r.label}</button>
         ))}
         <button type="button" className="ai-reason-pill"
+          disabled={!!pending}
           onClick={() => onPick(null)}>Send without reason</button>
       </div>
+      {pending && (
+        <p className="ai-foot-note" role="status" style={{ textAlign: 'left' }}>
+          Sending feedback…
+        </p>
+      )}
+      {error && !pending && (
+        <p className="ai-foot-note" role="alert" style={{ textAlign: 'left' }}>
+          {error}{' '}
+          {onRetry && (
+            <button type="button" className="ai-btn" onClick={onRetry}>
+              Retry feedback
+            </button>
+          )}
+        </p>
+      )}
     </div>
   );
+}
+
+/** Feedback status line for thumbs-up (down uses the reason pills). */
+export function FeedbackStatus({ sent, pending, error, onRetry }: {
+  sent?: boolean; pending?: boolean; error?: string | null;
+  onRetry?: () => void;
+}) {
+  if (pending) {
+    return <p className="ai-foot-note" role="status" style={{ textAlign: 'left' }}>
+      Sending feedback…</p>;
+  }
+  if (error) {
+    return (
+      <p className="ai-foot-note" role="alert" style={{ textAlign: 'left' }}>
+        {error}{' '}
+        {onRetry && (
+          <button type="button" className="ai-btn" onClick={onRetry}>
+            Retry feedback
+          </button>
+        )}
+      </p>
+    );
+  }
+  if (sent) {
+    return <p className="ai-foot-note" role="status" style={{ textAlign: 'left' }}>
+      Thanks — feedback logged.</p>;
+  }
+  return null;
 }
 
 /** Presentational drawer (SSR-testable for all 6 states). */
@@ -138,6 +200,8 @@ export function CopilotDrawerView(p: CopilotViewProps) {
     : p.state === 'disabled' ? 'Copilot offline. Inspections work normally.'
     : p.state === 'rate_limited' ? 'Request timed out or rate limited. Your question is preserved.'
     : p.state === 'streaming' ? 'Searching current approved docs.'
+    : p.state === 'stopped' ? 'Stopped. Partial answer is unverified.'
+    : p.state === 'error' ? 'Copilot request failed. Your question is preserved.'
     : '';
   return (
     <div className="ai-drawer" data-ai-copilot data-state={p.state}
@@ -170,10 +234,19 @@ export function CopilotDrawerView(p: CopilotViewProps) {
             <div className="ai-starters" aria-label="Starter questions">
               {STARTER_CHIPS.map((c) => (
                 <button key={c.label} type="button" className="ai-starter"
-                  onClick={() => p.onAsk(c.query)}>{c.label}</button>
+                  disabled={!!p.unavailable}
+                  onClick={() => p.onAsk(c.query, c.language)}>{c.label}</button>
               ))}
             </div>
           </>
+        )}
+
+        {p.unavailable && p.state !== 'disabled' && (
+          <div className="ai-state calm" role="status">
+            <h3>Copilot paused / offline</h3>
+            <p>Asking is paused until the local AI service recovers.
+              Your typed question is preserved below — nothing is lost.</p>
+          </div>
         )}
 
         {p.question && p.state !== 'idle' && (
@@ -217,17 +290,38 @@ export function CopilotDrawerView(p: CopilotViewProps) {
                 <span className="ai-thumbs">
                   <button type="button" className="ai-thumb" aria-label="Helpful"
                     aria-pressed={p.feedback === 'up'}
+                    disabled={!!p.feedbackPending || !!p.feedbackSent}
                     onClick={() => p.onFeedback('up')}>👍</button>
                   <button type="button" className="ai-thumb" aria-label="Not helpful"
                     aria-pressed={p.feedback === 'down'}
+                    disabled={!!p.feedbackPending || !!p.feedbackSent}
                     onClick={() => p.onFeedback('down')}>👎</button>
                 </span>
               </div>
-              {p.feedback === 'down' && p.onFeedbackReason && (
+              {p.insertNote && (
+                <p className="ai-foot-note" role="status"
+                  style={{ textAlign: 'left' }}>{p.insertNote}</p>
+              )}
+              {p.feedback === 'up' && (
+                <FeedbackStatus sent={!!p.feedbackSent}
+                  pending={!!p.feedbackPending}
+                  error={p.feedbackError ?? null}
+                  onRetry={p.onFeedbackRetry} />
+              )}
+              {p.feedback === 'up' && (
+              <FeedbackStatus sent={!!p.feedbackSent}
+                pending={!!p.feedbackPending}
+                error={p.feedbackError ?? null}
+                onRetry={p.onFeedbackRetry} />
+            )}
+            {p.feedback === 'down' && p.onFeedbackReason && (
                 <FeedbackReasonPills
                   reason={p.feedbackReason ?? null}
                   sent={!!p.feedbackSent}
-                  onPick={p.onFeedbackReason} />
+                  pending={!!p.feedbackPending}
+                  error={p.feedbackError ?? null}
+                  onPick={p.onFeedbackReason}
+                  onRetry={p.onFeedbackRetry} />
               )}
             </div>
             {p.citations.length > 0 && (
@@ -259,7 +353,8 @@ export function CopilotDrawerView(p: CopilotViewProps) {
             <div className="ai-starters" aria-label="Follow-up questions">
               {STARTER_CHIPS.slice(3).map((c) => (
                 <button key={c.label} type="button" className="ai-starter"
-                  onClick={() => p.onAsk(c.query)}>{c.label}</button>
+                  disabled={!!p.unavailable}
+                  onClick={() => p.onAsk(c.query, c.language)}>{c.label}</button>
               ))}
             </div>
           </>
@@ -276,9 +371,11 @@ export function CopilotDrawerView(p: CopilotViewProps) {
               <span className="ai-thumbs">
                 <button type="button" className="ai-thumb" aria-label="Helpful refusal"
                   aria-pressed={p.feedback === 'up'}
+                  disabled={!!p.feedbackPending || !!p.feedbackSent}
                   onClick={() => p.onFeedback('up')}>👍</button>
                 <button type="button" className="ai-thumb" aria-label="Not helpful"
                   aria-pressed={p.feedback === 'down'}
+                  disabled={!!p.feedbackPending || !!p.feedbackSent}
                   onClick={() => p.onFeedback('down')}>👎</button>
               </span>
             </div>
@@ -286,7 +383,10 @@ export function CopilotDrawerView(p: CopilotViewProps) {
               <FeedbackReasonPills
                 reason={p.feedbackReason ?? null}
                 sent={!!p.feedbackSent}
-                onPick={p.onFeedbackReason} />
+                pending={!!p.feedbackPending}
+                error={p.feedbackError ?? null}
+                onPick={p.onFeedbackReason}
+                onRetry={p.onFeedbackRetry} />
             )}
           </div>
         )}
@@ -304,19 +404,58 @@ export function CopilotDrawerView(p: CopilotViewProps) {
 
         {p.state === 'rate_limited' && (
           <div className="ai-state calm" role="alert">
-            <h3>Request timed out</h3>
+            <h3>Request timed out / rate limited</h3>
             <p>{p.errorNote
               || 'Your typed question is preserved. Retry, or narrow the question to one machine / part.'}</p>
+            <button type="button" className="ai-btn" onClick={p.onRetry}
+              disabled={!!p.retryAfterSec && p.retryAfterSec > 0}>
+              <Icon name="sync" size={14} />
+              {p.retryAfterSec && p.retryAfterSec > 0
+                ? ` Retry in ${p.retryAfterSec}s` : ' Retry prompt'}
+            </button>
+          </div>
+        )}
+
+        {p.state === 'error' && (
+          <div className="ai-state calm" role="alert">
+            <h3>Copilot request failed</h3>
+            <p>{p.errorNote
+              || 'The request failed. Your typed question is preserved — retry, or check with your Quality Manager if it keeps failing.'}</p>
             <button type="button" className="ai-btn" onClick={p.onRetry}>
               <Icon name="sync" size={14} /> Retry prompt
             </button>
+          </div>
+        )}
+
+        {p.state === 'stopped' && (
+          <div className="ai-state calm" role="alert">
+            <h3>Stopped — partial answer unverified</h3>
+            <p>Generation was stopped before grounding checks finished.
+              The partial text below is NOT a verified answer: it cannot
+              be inserted as a draft note or rated as grounded.</p>
+            {p.answer && (
+              <div className="ai-answer">
+                <div className="ai-answer-text">{p.answer}</div>
+              </div>
+            )}
+            <div className="ai-answer-actions">
+              <button type="button" className="ai-btn" onClick={p.onRetry}>
+                <Icon name="sync" size={14} /> Ask again
+              </button>
+              {p.answer && (
+                <button type="button" className="ai-btn" onClick={p.onCopy}>
+                  <Icon name="copy" size={14} /> {p.copied ? 'Copied' : 'Copy partial'}
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
       <div className="ai-foot">
         <form className="ai-ask" onSubmit={(e) => {
           e.preventDefault();
-          if (p.input.trim() && p.state !== 'streaming') p.onAsk(p.input.trim());
+          if (p.input.trim() && p.state !== 'streaming'
+              && !p.unavailable) p.onAsk(p.input.trim());
         }}>
           <textarea ref={composerRef} value={p.input} rows={1} maxLength={2000}
             aria-label="Ask about current SOP or history"
@@ -328,13 +467,14 @@ export function CopilotDrawerView(p: CopilotViewProps) {
               if (e.key === 'Enter' && !e.shiftKey
                   && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault();
-                if (p.input.trim() && p.state !== 'streaming') p.onAsk(p.input.trim());
+                if (p.input.trim() && p.state !== 'streaming'
+                    && !p.unavailable) p.onAsk(p.input.trim());
               }
             }} />
           {p.state === 'streaming'
             ? <button type="button" className="ai-stop" onClick={p.onStop}>■ Stop</button>
             : <button type="submit" className="ai-send" aria-label="Ask AI"
-                disabled={!p.input.trim()}>↑</button>}
+                disabled={!p.input.trim() || !!p.unavailable}>↑</button>}
         </form>
         <p className="ai-foot-note">
           Logged to ai_interactions · Esc to close · Never auto-saves
@@ -369,11 +509,16 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [errorNote, setErrorNote] = useState<string | null>(null);
   const [inserted, setInserted] = useState(false);
+  const [insertNote, setInsertNote] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [feedback, setFeedback] = useState<'up' | 'down' | null>(null);
   const [feedbackReason, setFeedbackReason] =
     useState<AiFeedbackReasonCode | null>(null);
   const [feedbackSent, setFeedbackSent] = useState(false);
+  const [feedbackPending, setFeedbackPending] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [retryAfterSec, setRetryAfterSec] = useState<number | null>(null);
+  const [language, setLanguage] = useState<AiLanguage | undefined>(undefined);
   const abortRef = useRef<AbortController | null>(null);
   const rafRef = useRef<number>(0);
   const pendingAnswerRef = useRef('');
@@ -381,25 +526,54 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const lastInitialKey = useRef<number | undefined>(undefined);
+  // Generation guard: every ask/stop/close bumps this; async
+  // completions from an older generation must never write state.
+  const generationRef = useRef(0);
+  const stateRef = useRef<CopilotState>('idle');
+  stateRef.current = state;
+  const questionRef = useRef('');
+  // Feedback latch (refs, not state — rapid clicks before a
+  // re-render must not double-POST).
+  const feedbackBusyRef = useRef(false);
+  const feedbackSentRef = useRef(false);
+  const feedbackPayloadRef = useRef<{
+    rating: 'up' | 'down'; reason: AiFeedbackReasonCode | null;
+  } | null>(null);
   // Shell passes an inline onClose (new identity every render); the
   // focus-trap effect must key on `open` only, or its cleanup would
   // yank focus back to the trigger on every Shell re-render.
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  const ask = useCallback(async (q: string) => {
+  const ask = useCallback(async (q: string, lang?: AiLanguage) => {
     const query = q.trim().slice(0, 2000);
     if (!query) return;
+    const generation = ++generationRef.current;
+    const isCurrent = () => generationRef.current === generation;
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
+    // Never let a previous answer's buffered tokens flush into this
+    // ask (stop/close-reopen corruption).
+    cancelAnimationFrame(rafRef.current); rafRef.current = 0;
+    pendingAnswerRef.current = '';
+    questionRef.current = query;
+    const askLanguage = lang ?? language;
+    if (lang) setLanguage(lang);
     // Clear the textarea on send (question stays visible as the user
     // bubble); a failed send restores it via restoreInputAfterError.
     setQuestion(query); setInput(''); setAnswer(''); setCitations([]);
-    setErrorNote(null); setInserted(false); setCopied(false); setFeedback(null);
+    setErrorNote(null); setInserted(false); setInsertNote(null);
+    setCopied(false); setFeedback(null);
     setFeedbackReason(null); setFeedbackSent(false);
+    setFeedbackPending(false); setFeedbackError(null);
+    feedbackBusyRef.current = false; feedbackSentRef.current = false;
+    feedbackPayloadRef.current = null;
+    setRetryAfterSec(null);
     setLatencyMs(null); interactionRef.current = null;
-    if (health && !health.enabled) {
+    if (health && (!health.enabled || !health.healthy)) {
+      // Flag off OR Ollama unreachable: never fire a doomed request,
+      // and the question goes back into the composer untouched.
       setInput((prev) => restoreInputAfterError(prev, query));
       setState('disabled'); return;
     }
@@ -407,12 +581,12 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
     const started = performance.now();
     try {
       const result = await streamAiChat(
-        { query, context: props.context },
+        { query, language: askLanguage, context: props.context },
         {
           // Buffer tokens in a ref, flush once per animation frame —
           // network cadence must not dictate React render cadence.
           onToken: (_d, full) => {
-            if (ctrl.signal.aborted) return;
+            if (ctrl.signal.aborted || !isCurrent()) return;
             pendingAnswerRef.current = full;
             if (!rafRef.current) {
               rafRef.current = requestAnimationFrame(() => {
@@ -421,11 +595,11 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
               });
             }
           },
-          onCitations: (c) => { if (!ctrl.signal.aborted) setCitations(c); },
+          onCitations: (c) => { if (!ctrl.signal.aborted && isCurrent()) setCitations(c); },
           // V2 grounding retraction: swap the streamed draft for the
           // refusal immediately — partial grounded text never lingers.
           onReplaceRefusal: (text) => {
-            if (ctrl.signal.aborted) return;
+            if (ctrl.signal.aborted || !isCurrent()) return;
             cancelAnimationFrame(rafRef.current); rafRef.current = 0;
             pendingAnswerRef.current = text;
             setAnswer(text); setCitations([]); setState('refusal');
@@ -433,8 +607,9 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
         },
         ctrl.signal,
       );
-      if (ctrl.signal.aborted) return;
+      if (ctrl.signal.aborted || !isCurrent()) return;
       cancelAnimationFrame(rafRef.current); rafRef.current = 0;
+      pendingAnswerRef.current = result.text;
       setAnswer(result.text); // final flush: never leave last tokens unshown
       setCitations(result.citations);
       setModel(result.model ?? health?.model ?? null);
@@ -442,21 +617,26 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
       interactionRef.current = result.interactionId;
       setState(classifyChatResult(result));
     } catch (err) {
-      if (ctrl.signal.aborted) return; // user Stop — keep partial answer
+      // User Stop / close / superseded ask already transitioned the
+      // state; a stale completion must not overwrite it.
+      if (ctrl.signal.aborted || !isCurrent()) return;
       // Preserve the question in the textarea for edit/retry.
       setInput((prev) => restoreInputAfterError(prev, query));
       const next = stateForError(err);
       setState(next);
-      if (next === 'rate_limited' && err instanceof Error) {
-        const retryAfter = (err as { details?: { retryAfterSec?: number } })
-          .details?.retryAfterSec;
-        setErrorNote(retryAfter
-          ? `${err.message} Retry in ${retryAfter}s — your question is preserved.`
-          : err.message);
+      if (err instanceof Error) {
+        const retryAfter = retryAfterSeconds(err);
+        if (next === 'rate_limited' && retryAfter) {
+          setRetryAfterSec(retryAfter);
+          setErrorNote(
+            `${err.message} Your question is preserved.`);
+        } else {
+          setErrorNote(err.message);
+        }
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [health?.enabled, health?.model, JSON.stringify(props.context ?? {})]);
+  }, [health?.enabled, health?.healthy, health?.model, language, JSON.stringify(props.context ?? {})]);
 
   // Ctrl+K / trigger opens with a prefilled query: ask it once per key.
   useEffect(() => {
@@ -523,7 +703,29 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
       body.scrollTop = body.scrollHeight;
     }
   }, [answer, state]);
-  useEffect(() => { if (!open) abortRef.current?.abort(); }, [open]);
+  // Rate-limit countdown ticks down to an enabled Retry.
+  useEffect(() => {
+    if (!retryAfterSec || retryAfterSec <= 0) return;
+    const t = setInterval(() => {
+      setRetryAfterSec((v) => (v && v > 1 ? v - 1 : null));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [retryAfterSec !== null && retryAfterSec > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Closing mid-stream (backdrop, Esc, evidence link, parent) must
+  // transition state, not leave a dead 'streaming' drawer on reopen.
+  useEffect(() => {
+    if (open || stateRef.current !== 'streaming') return;
+    generationRef.current += 1;
+    abortRef.current?.abort();
+    cancelAnimationFrame(rafRef.current); rafRef.current = 0;
+    const partial = pendingAnswerRef.current;
+    if (partial) {
+      setAnswer(partial); setCitations([]); setState('stopped');
+    } else {
+      setInput((prev) => restoreInputAfterError(prev, questionRef.current));
+      setState('idle');
+    }
+  }, [open]);
   // State changes unmount the clicked control (starter chip, Retry):
   // if focus fell to <body>/outside the modal, rescue it to the
   // composer instead of dropping keyboard users out of the dialog.
@@ -558,38 +760,79 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
         if (!ok) throw new Error('copy failed');
       }
       setCopied(true);
-    } catch { setCopied(false); }
+      return true;
+    } catch { setCopied(false); return false; }
   };
+
+  const submitFeedback = async (
+    rating: 'up' | 'down', reason: AiFeedbackReasonCode | null,
+  ) => {
+    // Repeated clicks / double-taps: one POST per answer, ever.
+    if (feedbackBusyRef.current || feedbackSentRef.current) return;
+    feedbackPayloadRef.current = { rating, reason };
+    if (!interactionRef.current) {
+      setFeedbackError(
+        'Feedback could not be logged — this answer has no interaction id.');
+      return;
+    }
+    feedbackBusyRef.current = true;
+    setFeedbackPending(true); setFeedbackError(null);
+    try {
+      await sendAiFeedback(interactionRef.current, rating, reason);
+      feedbackSentRef.current = true;
+      setFeedbackSent(true); // success only after the POST resolves
+    } catch {
+      setFeedbackError('Feedback could not be sent. Retry?');
+    } finally {
+      feedbackBusyRef.current = false;
+      setFeedbackPending(false);
+    }
+  };
+
+  const stop = () => {
+    generationRef.current += 1;
+    abortRef.current?.abort();
+    cancelAnimationFrame(rafRef.current); rafRef.current = 0;
+    const partial = pendingAnswerRef.current || answer;
+    if (partial) {
+      // Distinct unverified state: never grounded, no Insert/feedback.
+      setAnswer(partial); setCitations([]); setState('stopped');
+    } else {
+      setInput((prev) => restoreInputAfterError(prev, question));
+      setState('idle');
+    }
+  };
+
+  const unavailable = !!health && (!health.enabled || !health.healthy);
+  // Health flip while open: idle becomes the disabled panel, but the
+  // component (and typed question / answer) stays mounted. A
+  // grounded/streaming answer is never wiped by a health blip.
+  const effectiveState: CopilotState = unavailable
+    && (state === 'idle' || state === 'disabled') ? 'disabled' : state;
 
   return (
     <>
       <div className="ai-drawer-backdrop" aria-hidden="true" onClick={onClose} />
       <div ref={wrapRef}>
         <CopilotDrawerView
-          state={state} scopeLabel={scope} model={model ?? health?.model ?? null}
+          state={effectiveState} unavailable={unavailable}
+          insertNote={insertNote}
+          scopeLabel={scope} model={model ?? health?.model ?? null}
           question={question} answer={answer} citations={citations}
           latencyMs={latencyMs} errorNote={errorNote} input={input}
           inserted={inserted} copied={copied} feedback={feedback}
           feedbackReason={feedbackReason} feedbackSent={feedbackSent}
-          onClose={onClose} onInput={setInput}
-          onAsk={(q) => void ask(q)}
-          onStop={() => {
-            abortRef.current?.abort();
-            cancelAnimationFrame(rafRef.current); rafRef.current = 0;
-            const partial = pendingAnswerRef.current || answer;
-            if (partial) setAnswer(partial);
-            if (partial) {
-              setState(classifyChatResult({
-                text: partial, citations, refused: false,
-                interactionId: null, model, latencyMs,
-              }));
-            } else {
-              // Stopped before any answer: give the question back.
-              setInput((prev) => restoreInputAfterError(prev, question));
-              setState('idle');
-            }
+          feedbackPending={feedbackPending} feedbackError={feedbackError}
+          retryAfterSec={retryAfterSec}
+          onFeedbackRetry={() => {
+            const payload = feedbackPayloadRef.current;
+            if (payload) void submitFeedback(payload.rating, payload.reason);
           }}
+          onClose={onClose} onInput={setInput}
+          onAsk={(q, lang) => void ask(q, lang)}
+          onStop={stop}
           onRetry={() => {
+            if (state === 'stopped') { void ask(question || input); return; }
             if (state === 'refusal') {
               // "Edit question": restore it into the cleared textarea.
               setInput((prev) => restoreInputAfterError(prev, question));
@@ -602,24 +845,29 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
             const ok = props.onInsertDraft
               ? props.onInsertDraft(answer)
               : insertDraftIntoPage(answer);
-            if (ok) { setInserted(true); onClose(); }
-            else void copy(); // no remarks field: clipboard fallback
+            if (ok) { setInserted(true); setInsertNote(null); onClose(); }
+            else {
+              // No explicit data-ai-draft-target field on this page:
+              // never guess a textarea — offer Copy instead.
+              void copy().then((copiedOk) => setInsertNote(copiedOk
+                ? 'No draft-note field on this page — answer copied '
+                  + 'instead. Paste it where you need it.'
+                : 'No draft-note field on this page — use Copy and '
+                  + 'paste the answer where you need it.'));
+            }
           }}
           onCopy={() => void copy()}
           onFeedback={(r) => {
-            setFeedback(r);
-            if (r === 'up') {
-              setFeedbackSent(true);
-              void sendAiFeedback(interactionRef.current, r).catch(() => {});
-            }
+            if (feedbackBusyRef.current || feedbackSentRef.current) return;
+            setFeedback(r); setFeedbackError(null);
+            if (r === 'up') void submitFeedback('up', null);
             // Thumbs-down waits for a reason pill (or explicit skip)
             // so one ticket carries the reason_code, not two tickets.
           }}
           onFeedbackReason={(code) => {
+            if (feedbackBusyRef.current || feedbackSentRef.current) return;
             setFeedbackReason(code);
-            setFeedbackSent(true);
-            void sendAiFeedback(interactionRef.current, 'down', code)
-              .catch(() => {});
+            void submitFeedback('down', code);
           }}
         />
       </div>

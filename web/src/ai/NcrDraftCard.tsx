@@ -17,12 +17,14 @@ import './ai.css';
 
 export interface NcrDraftViewProps {
   ncrNumber: string;
-  state: 'idle' | 'loading' | 'ready' | 'refusal' | 'disabled' | 'rate_limited';
+  state: 'idle' | 'loading' | 'ready' | 'refusal' | 'disabled' | 'rate_limited' | 'error';
   whys: string[];
   citations: AiCitation[];
   similarCount: number | null;
   errorNote: string | null;
   copied: boolean;
+  /** Merge outcome note (human rows kept / nothing overwritten). */
+  copyNote?: string | null;
   onGenerate: () => void;
   onCopyToForm: () => void;
   onDiscard: () => void;
@@ -85,6 +87,9 @@ export function NcrDraftCardView(p: NcrDraftViewProps) {
               Discard
             </button>
           </div>
+          {p.copyNote && (
+            <p className="ai-ncr-note" role="status">{p.copyNote}</p>
+          )}
           <p className="ai-ncr-note">
             AI never auto-fills the official record, never advances the
             D-stage and never bypasses the Effectiveness Check before D8.
@@ -103,12 +108,15 @@ export function NcrDraftCardView(p: NcrDraftViewProps) {
           </div>
         </>
       )}
-      {(p.state === 'disabled' || p.state === 'rate_limited') && (
+      {(p.state === 'disabled' || p.state === 'rate_limited'
+        || p.state === 'error') && (
         <>
           <p className="ai-ncr-note" role="alert">
             {p.state === 'disabled'
               ? 'Copilot paused / offline — the official 5-Why form below works normally.'
-              : (p.errorNote ?? 'Request timed out. Retry, or write the 5-Why manually.')}
+              : p.state === 'rate_limited'
+                ? (p.errorNote ?? 'Request timed out or rate limited. Retry, or write the 5-Why manually.')
+                : (p.errorNote ?? 'Draft request failed. Retry, or write the 5-Why manually.')}
           </p>
           <div className="ai-ncr-actions" style={{ marginTop: 10 }}>
             <button type="button" className="ai-ncr-discard" onClick={p.onGenerate}>
@@ -122,11 +130,29 @@ export function NcrDraftCardView(p: NcrDraftViewProps) {
   );
 }
 
+/** Merge a draft 5-Why into the human's rows positionally, filling
+ * ONLY empty rows. A human row is never erased or overwritten;
+ * skipped counts draft rows that had nowhere empty to land. */
+export function mergeDraftWhys(
+  existing: string[], draft: string[],
+): { rows: string[]; filled: number; skipped: number } {
+  const rows = ['', '', '', '', ''].map((_, i) => existing[i] ?? '');
+  let filled = 0; let skipped = 0;
+  draft.slice(0, 5).forEach((w, i) => {
+    if (!w.trim()) return;
+    if (rows[i].trim()) { skipped += 1; return; }
+    rows[i] = w; filled += 1;
+  });
+  return { rows, filled, skipped };
+}
+
 export default function NcrDraftCard({ ncrId, ncrNumber, onCopyToForm }: {
   ncrId: string;
   ncrNumber: string;
-  /** Fill local editable form fields only — must NOT save. */
-  onCopyToForm: (whys: string[]) => void;
+  /** Fill local editable form fields only — must NOT save, and must
+   * not erase human rows. Returns the merge outcome when known. */
+  onCopyToForm: (whys: string[]) =>
+    { filled: number; skipped: number } | void;
 }) {
   const { aiEnabled, loading } = useAiHealth();
   const [state, setState] = useState<NcrDraftViewProps['state']>('idle');
@@ -135,6 +161,7 @@ export default function NcrDraftCard({ ncrId, ncrNumber, onCopyToForm }: {
   const [similarCount, setSimilarCount] = useState<number | null>(null);
   const [errorNote, setErrorNote] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copyNote, setCopyNote] = useState<string | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   // Generate/Discard unmount the clicked button; if focus fell to
   // <body>, rescue it to the card's first action instead of losing
@@ -151,6 +178,7 @@ export default function NcrDraftCard({ ncrId, ncrNumber, onCopyToForm }: {
 
   const generate = async () => {
     setState('loading'); setErrorNote(null); setCopied(false);
+    setCopyNote(null);
     try {
       const draft = await draftNcr5Why(ncrId);
       setWhys(draft.whys);
@@ -159,7 +187,10 @@ export default function NcrDraftCard({ ncrId, ncrNumber, onCopyToForm }: {
       setState(draft.refused || draft.whys.length === 0 ? 'refusal' : 'ready');
     } catch (err) {
       const s: CopilotState = stateForError(err);
-      setState(s === 'disabled' ? 'disabled' : 'rate_limited');
+      // Only 503 is disabled and only 429/timeout is rate_limited;
+      // 401/403/5xx/network are a plain error, never throttling.
+      setState(s === 'disabled' ? 'disabled'
+        : s === 'rate_limited' ? 'rate_limited' : 'error');
       if (err instanceof ApiError) setErrorNote(err.message);
     }
   };
@@ -170,10 +201,25 @@ export default function NcrDraftCard({ ncrId, ncrNumber, onCopyToForm }: {
       ncrNumber={ncrNumber} state={state} whys={whys} citations={citations}
       similarCount={similarCount} errorNote={errorNote} copied={copied}
       onGenerate={() => void generate()}
-      onCopyToForm={() => { onCopyToForm(whys); setCopied(true); }}
+      copyNote={copyNote}
+      onCopyToForm={() => {
+        const r = onCopyToForm(whys);
+        if (r && r.filled === 0) {
+          setCopied(false);
+          setCopyNote('All 5-Why rows already have your text — '
+            + 'nothing was overwritten. Clear a row first to copy '
+            + 'the draft into it.');
+        } else {
+          setCopied(true);
+          setCopyNote(r && r.skipped > 0
+            ? `Filled ${r.filled} empty row${r.filled === 1 ? '' : 's'}; `
+              + `kept your ${r.skipped} existing row${r.skipped === 1 ? '' : 's'} unchanged.`
+            : null);
+        }
+      }}
       onDiscard={() => {
         setState('idle'); setWhys([]); setCitations([]);
-        setSimilarCount(null); setCopied(false);
+        setSimilarCount(null); setCopied(false); setCopyNote(null);
       }}
     />
     </div>

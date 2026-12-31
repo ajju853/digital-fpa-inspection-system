@@ -147,6 +147,7 @@ export const en = {
   'voice.retry': 'Retry voice',
   'voice.language': 'Speaking language',
   'voice.privacy': 'Only the reviewed text is saved. No audio is stored or uploaded by this app.',
+  'voice.privacyWeb': 'Only the reviewed text is saved by this app. On web, your browser vendor (e.g. Chrome) may process audio online to create the transcript.',
 } as const;
 
 export type TranslationKey = keyof typeof en;

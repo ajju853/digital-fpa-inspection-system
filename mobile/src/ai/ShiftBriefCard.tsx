@@ -9,6 +9,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { useApp } from '../lib/store';
 import { hasAnyRole } from '../lib/roles';
 import { C, FONT, R, S } from '../theme';
@@ -37,6 +38,27 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
     fetchAiHealth().then((h) => { if (alive) setHealth(h); });
     return () => { alive = false; };
   }, []);
+  // Recovery without remount: after re-login (auth) or Wi-Fi/model
+  // returning (offline/unavailable), returning to this screen
+  // re-probes instead of leaving the card stuck with no button.
+  const healthRef = useRef(health);
+  healthRef.current = health;
+  const errorRef = useRef(error);
+  errorRef.current = error;
+  useFocusEffect(useCallback(() => {
+    let alive = true;
+    const stale = (healthRef.current.kind !== 'enabled'
+      && healthRef.current.kind !== 'loading')
+      || errorRef.current?.kind === 'auth';
+    if (stale) {
+      fetchAiHealth(true).then((h) => {
+        if (!alive) return;
+        setHealth(h);
+        if (h.kind === 'enabled') setError(null);
+      });
+    }
+    return () => { alive = false; };
+  }, []));
 
   // A brief drafted for one handover/language must never be copied
   // into another: reset on switch, and drop in-flight results that
@@ -55,6 +77,7 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
       if (gen !== genRef.current) return;
       setHealth(h);
       if (h.kind === 'disabled') return;
+      if (h.kind === 'auth') { setError({ kind: h.kind, code: h.code }); return; }
       if (h.kind === 'offline' || h.kind === 'unavailable') {
         setError({ kind: h.kind, code: h.code });
         return;
@@ -68,6 +91,9 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
       if (kind === 'disabled') setHealth({ kind: 'disabled' });
       // 403 (role changed / not QE-QM): hide cleanly, no dead card.
       else if (kind === 'forbidden') setForbidden(true);
+      // 401: re-login copy below, no retry loop. Timeout gets its
+      // own copy via the generic setError path (kind preserved).
+      else if (kind === 'auth') setError({ kind, code });
       else setError({ kind, code });
     } finally { if (gen === genRef.current) setBusy(false); }
   }, [busy, handoverId, lang]);
@@ -80,6 +106,11 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
   if (!shouldShowCopilotEntry(health)) return null;
 
   const tiles = brief ? lockedStatTiles(brief.stats) : [];
+  // Health already says auth (401/403): show re-login copy at once
+  // and offer no Generate/Retry button that can only fail again.
+  const authBlocked = health.kind === 'auth' || error?.kind === 'auth';
+  const shownError = error ?? (health.kind === 'auth'
+    ? { kind: health.kind, code: health.code } : null);
 
   return (
     <View style={{
@@ -198,28 +229,39 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
         </>
       ) : null}
 
-      {error ? (
+      {shownError ? (
         <View style={{ marginTop: S.md }}>
           <Text accessibilityLiveRegion="polite" style={{
             color: C.text, fontSize: 14, fontFamily: FONT.heading, fontWeight: '700',
-          }}>{error.kind === 'offline' ? t('ai.offlineTitle')
-            : error.kind === 'unavailable' ? t('ai.unavailableTitle')
-              : t('ai.genericError')}</Text>
-          {error.kind === 'offline' || error.kind === 'unavailable' ? (
+          }}>{shownError.kind === 'offline' ? t('ai.offlineTitle')
+            : shownError.kind === 'unavailable' ? t('ai.unavailableTitle')
+              : shownError.kind === 'auth' ? t('ai.authTitle')
+                : shownError.kind === 'timeout' ? t('ai.timeoutTitle')
+                  : t('ai.genericError')}</Text>
+          {shownError.kind === 'offline' || shownError.kind === 'unavailable' ? (
             <Text style={{ color: C.muted, fontSize: 13.5, lineHeight: 19, marginTop: 4 }}>
-              {error.kind === 'offline' ? t('ai.offlineBody') : t('ai.unavailableBody')}
+              {shownError.kind === 'offline' ? t('ai.offlineBody') : t('ai.unavailableBody')}
             </Text>
-          ) : error.kind === 'rate_limited' ? (
+          ) : shownError.kind === 'auth' ? (
+            <Text style={{ color: C.muted, fontSize: 13.5, lineHeight: 19, marginTop: 4 }}>
+              {t('ai.authBody')}
+            </Text>
+          ) : shownError.kind === 'timeout' ? (
+            <Text style={{ color: C.muted, fontSize: 13.5, lineHeight: 19, marginTop: 4 }}>
+              {t('ai.timeoutBody')}
+            </Text>
+          ) : shownError.kind === 'rate_limited' ? (
             <Text style={{ color: C.muted, fontSize: 13.5, lineHeight: 19, marginTop: 4 }}>
               {t('ai.rateLimited')}
             </Text>
           ) : null}
           <Text style={{
             color: C.faint, fontSize: 11.5, fontFamily: FONT.mono, marginTop: 6,
-          }}>{t('ai.statusLine', { code: error.code })}</Text>
+          }}>{t('ai.statusLine', { code: shownError.code })}</Text>
         </View>
       ) : null}
 
+      {!authBlocked ? (
       <Pressable accessibilityRole="button"
         accessibilityLabel={error ? t('ai.retry') : t('ai.shiftGenerate')}
         accessibilityState={{ disabled: busy, busy }} disabled={busy}
@@ -238,6 +280,7 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
           fontFamily: FONT.heading, fontWeight: '700', textAlign: 'center',
         }}>{busy ? t('ai.shiftGenerating') : error ? t('ai.retry') : t('ai.shiftGenerate')}</Text>
       </Pressable>
+      ) : null}
     </View>
   );
 }

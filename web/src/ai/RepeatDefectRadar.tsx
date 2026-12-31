@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Icon, useDebouncedValue, useToast } from '../ui';
 import {
-  RADAR_DEBOUNCE_MS, RADAR_MIN_CHARS, aiErrorStatus,
+  RADAR_DEBOUNCE_MS, RADAR_MIN_CHARS, RADAR_MIN_MATCH_PCT, aiErrorStatus,
   fetchSimilarDefects, insertDraftNoteValue, lessonsDraftText,
   radarQueryReady, useAiHealth,
   type SimilarDefect,
@@ -59,8 +59,9 @@ export function RepeatDefectRadarView(p: RadarViewProps) {
       )}
       {p.state === 'empty' && (
         <p className="ai-radar-note">
-          No Data — no similar closed NCRs found for this problem yet.
-          Raise the NCR as planned; nothing is blocked.
+          No Data — no strong match (≥{RADAR_MIN_MATCH_PCT}%) among
+          similar closed NCRs for this problem yet. Weak matches are
+          hidden as noise. Raise the NCR as planned; nothing is blocked.
         </p>
       )}
       {p.state === 'unavailable' && (
@@ -69,7 +70,13 @@ export function RepeatDefectRadarView(p: RadarViewProps) {
           raise the NCR normally.
         </p>
       )}
-      {p.state === 'ready' && (
+      {p.state === 'ready' && p.results.length === 0 && (
+        <p className="ai-radar-note">
+          No strong match (≥{RADAR_MIN_MATCH_PCT}%) — weak matches
+          are hidden as noise.
+        </p>
+      )}
+      {p.state === 'ready' && p.results.length > 0 && (
         <>
           <p className="ai-radar-note">
             This defect may have happened before. Check the verified
@@ -134,9 +141,11 @@ export default function RepeatDefectRadar({ problemText, machineId,
   machineId?: string | null;
   partId?: string | null;
   windowDays?: number;
-  /** Append lessons to the editable draft (never saves anything).
+  /** Append lessons to the separate editable lessons draft (never
+   * into a submitted field, never saves anything). Return false
+   * when those lessons are already in the draft (no duplicate).
    * Without it, lessons go to the clipboard. */
-  onCopyLessons?: (text: string, defect: SimilarDefect) => void;
+  onCopyLessons?: (text: string, defect: SimilarDefect) => boolean | void;
   onOpenDefect?: (defect: SimilarDefect) => void;
 }) {
   const toast = useToast();
@@ -168,8 +177,12 @@ export default function RepeatDefectRadar({ problemText, machineId,
   const copyLessons = async (d: SimilarDefect) => {
     const text = lessonsDraftText(d);
     if (onCopyLessons) {
-      onCopyLessons(text, d);
+      const added = onCopyLessons(text, d);
       setCopiedId(d.id);
+      if (added === false) {
+        toast('success',
+          `Lessons from ${d.ncrNumber} are already in the draft — not duplicated.`);
+      }
       return;
     }
     try {
@@ -192,9 +205,15 @@ export default function RepeatDefectRadar({ problemText, machineId,
   );
 }
 
-/** Append radar lessons below the human's own draft text. */
+/** Append radar lessons to the separate lessons draft, at most once
+ * per source NCR: the "Lessons from <NCR> …" marker line dedupes
+ * repeat clicks even after the human edits the block, and nothing
+ * is truncated. This draft is never submitted — the human copies
+ * what is relevant into the problem statement themselves. */
 export function appendLessonsToDraft(
   existing: string, lessons: string,
 ): string {
+  const marker = lessons.trim().split('\n')[0]?.trim();
+  if (marker && existing.includes(marker)) return existing;
   return insertDraftNoteValue(existing, lessons);
 }

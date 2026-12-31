@@ -78,8 +78,14 @@ _HOST_TAIL_RE = re.compile(r"//[\w.-]*$")
 # optional @domain) or a phone-like digit run (digits with space/
 # hyphen separators, optional leading +). Held, never flushed,
 # until a delimiter or finish() proves what it is.
+# Phone runs include dot separators and a parenthesised area code
+# ("98765.43210", "(98765) 43210") so a split token can never flush
+# the "(" or first half raw; email tails include dot-less intranet
+# domains ("qa@nexvitech"). Holding a harmless trailing number/date
+# one token longer is safe: finish() only redacts true PII shapes.
 _PII_TAIL_RE = re.compile(
-    r"(?:\+?\d(?:[\s-]?\d)*[\s-]?|[\w.+-]+(?:@[\w.-]*)?)$")
+    r"(?:\(?\+?\d(?:[\s.()-]?\d)*[\s.()-]?"
+    r"|[\w.+-]+(?:@[\w.-]*)?)$")
 
 
 class TagBufferFilter:

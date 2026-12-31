@@ -469,6 +469,10 @@ def patch_gauge(gauge_id: uuid.UUID, body: GaugePatch,
     gauge.updated_by = user.id
     audit(db, user, "GAUGE_UPDATED", "gauge", gauge.id,
           after={k: str(v) for k, v in updates.items()})
+    # AI index hook: PATCH can change name/notes/range/is_active —
+    # without this the indexed gauge doc stayed stale until reindex.
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GAUGE_UPSERT", "gauge", gauge.id)
     db.commit()
     db.refresh(gauge)
     return gauge_out(gauge)

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import and_, or_
 
+from .cross_lingual import expand_query
 from .models import ALL_ROLES, AiChunk, AiDocument
 from .ollama_client import tokenize
 
@@ -137,44 +138,97 @@ def _cosine(a, b):
     return value if math.isfinite(value) else 0.0
 
 
+# Stopwords never count toward BM25 term coverage: a chunk matching
+# only "what/is/the" plus one rare domain word has not matched the
+# question. EN + Hinglish + Devanagari question words (expansion
+# terms are domain words and always count).
+_STOPWORDS = frozenset({
+    "the", "a", "an", "is", "are", "was", "were", "what", "how",
+    "when", "where", "why", "which", "who", "for", "of", "to", "in",
+    "on", "at", "and", "or", "do", "does", "did", "should", "can",
+    "could", "please", "tell", "me", "kya", "kaise", "kab", "hai",
+    "hain", "ka", "ki", "ke", "mein", "par", "se", "batao",
+    "क्या", "कैसे", "कब", "है", "हैं", "का", "की", "के", "में", "पर",
+    "से", "काय", "कसे", "आहे", "चा", "ची", "चे",
+})
+# Cap for a BM25 score earned by a single matched content term of a
+# multi-term query: one rare word's IDF alone must not clear the
+# relevance gate (default AI_MIN_SCORE 0.35).
+_SINGLE_TERM_BM25_CAP = 0.2
+
+
 def retrieve(db, user, query_text, client, machine_id=None,
              part_id=None, source_types=None, keep=KEEP_TOP,
-             exclude_source_ids=None):
+             exclude_source_ids=None, min_score=None):
     """Return (top Retrieved list, best_relevance_score).
 
     Raises AiUnavailable (via client.embed) when Ollama is down so
     the router can answer an honest 503 instead of guessing.
+    Sub-threshold chunks are dropped from the returned context (a
+    weak doc must not become citable just because a strong doc
+    cleared the gate); best_relevance still reports the best score
+    seen so the router's refusal gate judges the same evidence.
     """
-    rows = (prefilter_query(db, user, machine_id, part_id, source_types)
-            .limit(CANDIDATE_CAP).all())
-    if exclude_source_ids:
-        excluded = {str(s) for s in exclude_source_ids}
-        rows = [(c, d) for c, d in rows if d.source_id not in excluded]
-    if not rows:
-        return [], 0.0
-    # Embed before the embed-model filter below so an Ollama outage
-    # still surfaces as AiUnavailable (503), not a silent refusal.
-    query_vec = client.embed([query_text])[0]
-    # Vectors from a different embed model live in a different space:
-    # comparing them to this model's query vector fabricates
+    if min_score is None:
+        from ..config import get_settings
+        min_score = get_settings().ai_min_score
+    # Cross-lingual expansion (HI/Hinglish/MR domain terms -> the
+    # English SOP vocabulary): retrieval-only, the prompt/audit keep
+    # the original wording. Without it a Devanagari question has
+    # zero lexical overlap with English chunks (BM25=0) and the
+    # min-score gate refuses answerable questions. RBAC prefilter
+    # above is untouched; the gate threshold is not lowered.
+    expanded_query = expand_query(query_text)
+    # Embed first so an Ollama outage still surfaces as
+    # AiUnavailable (503), not a silent refusal.
+    query_vec = client.embed([expanded_query])[0]
+    query = prefilter_query(db, user, machine_id, part_id,
+                            source_types)
+    # Exclusions and the embed-model filter run in SQL BEFORE the
+    # candidate cap: filtering after LIMIT let excluded/foreign-
+    # model rows eat cap slots and starve permitted candidates.
+    # Vectors from a different embed model live in a different
+    # space: comparing them to this model's query vector fabricates
     # relevance. Only chunks embedded by the active model score;
     # after a model change an admin reindex repopulates them.
+    if exclude_source_ids:
+        query = query.filter(AiDocument.source_id.notin_(
+            [str(s) for s in exclude_source_ids]))
     embed_model = getattr(client, "embed_model", None)
     if embed_model:
-        rows = [(c, d) for c, d in rows
-                if c.embed_model == embed_model]
+        query = query.filter(AiChunk.embed_model == embed_model)
+    # Deterministic candidate order before the cap (newest documents
+    # first, stable id/chunk tiebreaks): an unordered LIMIT 2000
+    # returned an arbitrary, run-varying subset once the corpus
+    # outgrew the cap.
+    rows = (query.order_by(AiDocument.updated_at.desc(),
+                           AiDocument.id, AiChunk.chunk_idx,
+                           AiChunk.id)
+            .limit(CANDIDATE_CAP).all())
     if not rows:
         return [], 0.0
-    query_tokens = tokenize(query_text)
+    query_tokens = tokenize(expanded_query)
     docs_tokens = [tokenize(c.text) for c, _ in rows]
     bm25 = _bm25_scores(query_tokens, docs_tokens)
     cosines = [_cosine(query_vec, c.embedding or []) for c, _ in rows]
 
     def ranks(values):
-        order = sorted(range(len(values)), key=lambda i: -values[i])
+        # Index tiebreak: rows arrive in deterministic SQL order, so
+        # equal scores rank identically on every run.
+        order = sorted(range(len(values)),
+                       key=lambda i: (-values[i], i))
         return {idx: rank + 1 for rank, idx in enumerate(order)}
 
     bm25_rank, cos_rank = ranks(bm25), ranks(cosines)
+    # Term-coverage guard: distinct content terms of the (expanded)
+    # query. Hindi expansion terms are content terms, so a Hindi
+    # question matching gauge+calibration in an English SOP has
+    # coverage 2 and is untouched; a chunk matching ONE rare word
+    # of a 3+-term question is capped below the gate no matter how
+    # high that word's IDF pushed BM25. Cosine is not capped: a
+    # genuine semantic match is not a lexical accident. Single- and
+    # two-term queries are exempt (one match is real coverage).
+    content_terms = {t for t in query_tokens if t not in _STOPWORDS}
     fused = []
     for i, (chunk, doc) in enumerate(rows):
         rrf = (1.0 / (RRF_K + bm25_rank[i])
@@ -182,14 +236,19 @@ def retrieve(db, user, query_text, client, machine_id=None,
         # Relevance gate score: vector similarity, boosted by a
         # saturating BM25 term so exact SOP wording matches pass
         # while a single incidental word does not.
-        relevance = max(cosines[i], bm25[i] / (bm25[i] + 8.0)
-                        if bm25[i] > 0 else 0.0)
+        bm25_rel = bm25[i] / (bm25[i] + 8.0) if bm25[i] > 0 else 0.0
+        if len(content_terms) >= 3 and bm25_rel > 0:
+            matched = content_terms & set(docs_tokens[i])
+            if len(matched) <= 1:
+                bm25_rel = min(bm25_rel, _SINGLE_TERM_BM25_CAP)
+        relevance = max(cosines[i], bm25_rel)
         if not math.isfinite(relevance):
             relevance = 0.0
         relevance = min(1.0, max(0.0, relevance))
         fused.append(Retrieved(doc, chunk, relevance, rrf,
                                bm25[i], cosines[i]))
-    fused.sort(key=lambda r: -r.rrf)
+    fused.sort(key=lambda r: (-r.rrf, str(r.document.id),
+                              r.chunk.chunk_idx))
     top = fused[:FUSE_TOP]
     # One chunk per document in the final context (diversity + the
     # citation list stays readable), best chunk wins.
@@ -205,4 +264,10 @@ def retrieve(db, user, query_text, client, machine_id=None,
     # that fusion/diversity dropped: otherwise a strong but excluded
     # chunk could wave through an answer citing only weak evidence.
     best = max((r.score for r in kept), default=0.0)
+    # Weak docs are not citable context: drop sub-threshold chunks
+    # so the LLM cannot cite (and the answer cannot launder) a doc
+    # that never cleared the gate just because another doc did.
+    # `best` is preserved for the router's refusal decision; when
+    # best < min_score kept is empty and the router refuses anyway.
+    kept = [r for r in kept if r.score >= min_score]
     return kept, best

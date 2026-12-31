@@ -321,8 +321,11 @@ function Shell({ children }: { children: ReactNode }) {
         <main id="main-content" ref={mainRef} tabIndex={-1} className="content" key={location.pathname}>{children}</main>
       </div>
 
-      {aiEnabled && (
-        <CopilotDrawer open={aiOpen} onClose={() => setAiOpen(false)}
+      {/* Drawer stays mounted even if health flips off mid-question:
+          unmounting on !aiEnabled destroyed the typed question and
+          answer. Triggers/cmdk above hide on !aiEnabled (flag +
+          healthy); the closed drawer makes no AI calls. */}
+      <CopilotDrawer open={aiOpen} onClose={() => setAiOpen(false)}
           health={aiHealth}
           scopeLabel={`Grounded: ${title?.[1] ?? 'Digital FPA'} · role-scoped${
             aiHealth?.scopeDocs != null ? ` · ${aiHealth.scopeDocs} current docs` : ' current docs'}`}
@@ -331,8 +334,7 @@ function Shell({ children }: { children: ReactNode }) {
             inspection_id: location.pathname.startsWith('/inspections/')
               ? location.pathname.split('/')[2] : null,
           }}
-          initialQuery={aiQuery} initialQueryKey={aiQueryKey} />
-      )}
+        initialQuery={aiQuery} initialQueryKey={aiQueryKey} />
 
       {confirmSignOut && (
         <div className="modal-backdrop" role="presentation"

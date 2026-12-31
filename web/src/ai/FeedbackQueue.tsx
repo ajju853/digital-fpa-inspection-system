@@ -38,6 +38,11 @@ export function FeedbackQueueView(p: FeedbackQueueViewProps) {
   const workerLabel = p.data?.worker.label
     ?? (workerHealthy === null ? 'UNKNOWN'
       : workerHealthy ? 'HEALTHY' : 'UNREACHABLE');
+  // DLQ retry is ai:admin (QM + Administrator per backend — Admin is
+  // NOT locked out), but it must not fire from a queue that failed
+  // to load: in error/forbidden/disabled/loading the count may be a
+  // stale fallback and the POST would fail the same way.
+  const dlqRetryBlocked = p.state !== 'ready' && p.state !== 'empty';
   return (
     <div className="ai-v2" data-ai-feedback-queue data-state={p.state}>
       <div className="card">
@@ -85,10 +90,13 @@ export function FeedbackQueueView(p: FeedbackQueueViewProps) {
         </div>
         <div className="ai-v2-actions" style={{ marginTop: 14 }}>
           <button type="button" className="ai-v2-btn"
-            disabled={p.retrying || dlqFailed === null || dlqFailed === 0}
-            title={dlqFailed === null
-              ? 'Failed-job count unavailable (No Data)'
-              : dlqFailed === 0 ? 'No failed jobs to retry' : undefined}
+            disabled={p.retrying || dlqRetryBlocked
+              || dlqFailed === null || dlqFailed === 0}
+            title={dlqRetryBlocked
+              ? 'Retry is unavailable until the feedback queue loads'
+              : dlqFailed === null
+                ? 'Failed-job count unavailable (No Data)'
+                : dlqFailed === 0 ? 'No failed jobs to retry' : undefined}
             onClick={p.onRetryDlq}>
             <Icon name="sync" size={14} />
             {p.retrying ? 'Retrying…' : 'Retry Failed Jobs'}

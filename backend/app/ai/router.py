@@ -37,11 +37,13 @@ from ..deps import ApiError, get_current_user, require_permission
 from ..rate_limit import limiter
 from . import dossier as dossier_mod
 from . import prompts, radar as radar_mod, safety, sop_vault
+from .cross_lingual import detect_language
 from .models import (AiChunk, AiDocument, AiFeedbackTicket,
                      AiIndexOutbox, AiInteraction, SopDocument,
                      SopVersion)
 from .ollama_client import AiUnavailable, get_client
-from .outbox_worker import process_outbox, reindex_all
+from .outbox_worker import (process_outbox, reindex_all,
+                            stale_current_count)
 from .retriever import primary_role, retrieve, user_role_codes
 
 router = APIRouter(prefix="/ai", tags=["ai-copilot"])
@@ -203,6 +205,26 @@ def _citations(retrieved, cited_indexes):
     return out
 
 
+def _evidence_texts(retrieved):
+    """Chunk text + title + rev_code: the only sources an answer's
+    numbers may come from (M1 grounded-number guard)."""
+    texts = []
+    for item in retrieved or []:
+        texts.append(item.chunk.text or "")
+        texts.append(item.document.title or "")
+        texts.append(item.document.rev_code or "")
+    return texts
+
+
+def _answer_language(language, question):
+    """Explicit hi/mr wins; a HI/MR/Hinglish question overrides an
+    English UI default/absent language (prompts.py same rule)."""
+    key = str(language or "").strip().lower()
+    if key in ("hi", "mr"):
+        return key
+    return detect_language(question) or (key or None)
+
+
 def _generate(db, user, mode, question, retrieved, best_score,
               settings, stats=None, language=None):
     """Score gate -> LLM -> citation verification. Returns dict."""
@@ -212,13 +234,15 @@ def _generate(db, user, mode, question, retrieved, best_score,
     question = (question or "")[:4000]
     started = time.perf_counter()
     client = get_client(settings)
+    answer_lang = _answer_language(language, question)
     if mode != "DRAFT_SHIFT_BRIEF" and (
             not retrieved or best_score < settings.ai_min_score):
         latency = (time.perf_counter() - started) * 1000
         row = _log_interaction(db, user, mode, question, [],
                                client.chat_model, True, latency,
                                best_score)
-        return {"answer": safety.REFUSAL_TEXT, "citations": [],
+        return {"answer": safety.refusal_text(answer_lang),
+                "citations": [],
                 "refused": True, "interaction_id": str(row.id),
                 "model": client.chat_model, "draft_only": True}
     try:
@@ -237,9 +261,17 @@ def _generate(db, user, mode, question, retrieved, best_score,
         text, cited = safety.strip_invalid_citations(
             raw, len(retrieved))
         text = safety.replace_numbers_outside_stats(text, stats or {})
+        text = safety.strip_verdict_phrases(text)
         refused = False
     else:
         text, cited, refused = safety.verify_answer(raw, len(retrieved))
+        if refused:
+            text = safety.refusal_text(answer_lang)
+        if not refused:
+            # M1: a valid citation must not launder invented specs
+            # or an AI verdict (CHAT/NCR/SCAR all land here).
+            text = safety.guard_answer(
+                text, _evidence_texts(retrieved), stats)
     latency = (time.perf_counter() - started) * 1000
     cited_docs = [retrieved[n - 1].document.id for n in cited]
     row = _log_interaction(db, user, mode, question, cited_docs,
@@ -253,7 +285,8 @@ def _generate(db, user, mode, question, retrieved, best_score,
 def _retrieve_or_503(db, user, query, settings, **kw):
     client = get_client(settings)
     try:
-        return retrieve(db, user, (query or "")[:4000], client, **kw)
+        return retrieve(db, user, (query or "")[:4000], client,
+                        min_score=settings.ai_min_score, **kw)
     except AiUnavailable as exc:
         raise ApiError(503, "AI_UNAVAILABLE",
                        "Local AI service is unreachable; core FPA "
@@ -261,12 +294,18 @@ def _retrieve_or_503(db, user, query, settings, **kw):
 
 
 @router.get("/health", response_model=dict)
-def ai_health(user: models.User = Depends(get_current_user)):
+def ai_health(user: models.User = Depends(get_current_user),
+              db: Session = Depends(get_db)):
     settings = get_settings()
+    # Mobile Copilot subtitle reads this field; it must exist in
+    # both states (count of citable, is_current documents).
+    indexed_current = db.query(func.count(AiDocument.id)).filter(
+        AiDocument.is_current.is_(True)).scalar() or 0
     if not settings.ai_enabled:
         return {"enabled": False, "ollama": "disabled",
                 "chat_model": settings.ai_chat_model,
                 "embed_model": settings.ai_embed_model,
+                "indexed_documents_current": indexed_current,
                 "draft_only": True}
     client = get_client(settings)
     return {"enabled": True,
@@ -275,6 +314,7 @@ def ai_health(user: models.User = Depends(get_current_user)):
             "chat_model": settings.ai_chat_model,
             "embed_model": settings.ai_embed_model,
             "min_score": settings.ai_min_score,
+            "indexed_documents_current": indexed_current,
             "draft_only": True}
 
 
@@ -301,8 +341,13 @@ def _make_tag_filter(max_citations):
 
 def _stream_chat(db, user, body, retrieved, best, settings):
     """SSE generator using chat_stream + TagBufferFilter, or None
-    when streaming is unavailable (caller falls back). End of
-    stream with 0 valid citations / INSUFFICIENT_EVIDENCE emits
+    when streaming is unavailable (caller falls back to the verified
+    non-stream path). Tokens are yielded incrementally as Ollama
+    produces them (M2: no list(iterator), no eager next() blocking
+    the handler). A stream-start AiUnavailable emits an error/503
+    event directly — it must NOT fall back to a second, non-stream
+    generation (double Ollama call). End of stream with 0 valid
+    citations / INSUFFICIENT_EVIDENCE / mid-stream error emits
     event: replace_refusal so the client swaps any partial text
     for the honest refusal."""
     client = get_client(settings)
@@ -312,23 +357,18 @@ def _stream_chat(db, user, body, retrieved, best, settings):
         return None
     messages = prompts.build_messages(
         "CHAT", body.message, retrieved, language=body.language)
-    try:
-        iterator = iter(chat_stream(messages))
-        first = next(iterator, None)
-    except Exception:
-        return None  # broken stream start: verified fallback path
-    started = time.perf_counter()
 
     def _gen():
+        started = time.perf_counter()
         yield _sse_event("meta", {"refused": False,
                                   "model": client.chat_model,
                                   "draft_only": True,
                                   "streaming": True})
         emitted, raw_parts = [], []
         stream_error = False
-        pending = [first] if first is not None else []
+        unavailable_at_start = False
         try:
-            for token in pending + list(iterator):
+            for token in chat_stream(messages):
                 if token is None:
                     continue
                 token = str(token)
@@ -337,8 +377,29 @@ def _stream_chat(db, user, body, retrieved, best, settings):
                 if piece:
                     emitted.append(piece)
                     yield _sse_event("token", {"token": piece})
+        except AiUnavailable:
+            # No token ever arrived => Ollama is down at stream
+            # start: 503 event, no fallback re-generate. Partial
+            # tokens already sent => replace_refusal below.
+            if raw_parts:
+                stream_error = True
+            else:
+                unavailable_at_start = True
         except Exception:
             stream_error = True
+        if unavailable_at_start:
+            latency = (time.perf_counter() - started) * 1000
+            row = _log_interaction(db, user, "CHAT", body.message,
+                                   [], client.chat_model, True,
+                                   latency, best)
+            yield _sse_event("error", {
+                "status": 503, "code": "AI_UNAVAILABLE",
+                "message": "Local AI service is unreachable; core "
+                           "FPA screens stay fully operational",
+                "refused": True,
+                "interaction_id": str(row.id),
+                "model": client.chat_model, "draft_only": True})
+            return
         final_text, valid_count = "", None
         try:
             finished = tag_filter.finish()
@@ -361,7 +422,17 @@ def _stream_chat(db, user, body, retrieved, best, settings):
         if stream_error or valid_count == 0 or \
                 safety.INSUFFICIENT in raw or \
                 safety.INSUFFICIENT in candidate:
-            text, cited, refused = safety.REFUSAL_TEXT, [], True
+            text, cited, refused = safety.refusal_text(
+                _answer_language(body.language, body.message)), [], True
+        elif refused:
+            text = safety.refusal_text(
+                _answer_language(body.language, body.message))
+        if not refused:
+            # M1 on the final text too (done.answer replaces the
+            # streamed partial on the client): invented numbers ->
+            # [verify], verdict phrases stripped.
+            text = safety.guard_answer(
+                text, _evidence_texts(retrieved))
         latency = (time.perf_counter() - started) * 1000
         row = _log_interaction(
             db, user, "CHAT", body.message,
@@ -369,8 +440,7 @@ def _stream_chat(db, user, body, retrieved, best, settings):
             client.chat_model, refused, latency, best)
         if refused:
             yield _sse_event("replace_refusal",
-                             {"answer": safety.REFUSAL_TEXT,
-                              "refused": True})
+                             {"answer": text, "refused": True})
         yield _sse_event("done", {
             "answer": text,
             "citations": _citations(retrieved, cited),
@@ -445,8 +515,10 @@ def ai_chat(body: ChatIn, request: Request,
         for token in result["answer"].split(" "):
             yield _sse_event("token", {"token": token + " "})
         if result["refused"]:
+            # result["answer"] is already the refusal in the
+            # asker's language; never swap it for English here.
             yield _sse_event("replace_refusal",
-                             {"answer": safety.REFUSAL_TEXT,
+                             {"answer": result["answer"],
                               "refused": True})
         yield _sse_event("done", {
             "answer": result["answer"],
@@ -617,7 +689,22 @@ def ai_feedback(body: FeedbackIn,
     # rewrite another user's feedback signal.
     if row is None or row.user_id != user.id:
         raise ApiError(404, "NOT_FOUND", "Interaction not found")
+    # Bogus context ids are a client validation error (422), not a
+    # 409 FK IntegrityError from the ticket insert.
+    if body.machine_id is not None and db.query(models.Machine.id) \
+            .filter_by(id=body.machine_id).first() is None:
+        raise ApiError(422, "VALIDATION_ERROR", "machine_id not found")
+    if body.part_id is not None and db.query(models.Part.id) \
+            .filter_by(id=body.part_id).first() is None:
+        raise ApiError(422, "VALIDATION_ERROR", "part_id not found")
     row.feedback = body.feedback
+    if body.feedback == "UP":
+        # DOWN->UP flip: the complaint is withdrawn, so any open
+        # triage ticket for this interaction closes with it.
+        for ticket in db.query(AiFeedbackTicket).filter_by(
+                interaction_id=row.id, status="OPEN").all():
+            ticket.status = "RESOLVED"
+            ticket.resolved_by = user.id
     ticket_id = None
     if body.feedback == "DOWN" and body.reason_code:
         # Triage ticket: reason + role + machine/part ONLY. The raw
@@ -667,6 +754,10 @@ def ai_admin_status(user: models.User = Depends(
                 AiDocument.is_current.is_(True)).scalar() or 0,
         "indexed_documents_total": db.query(
             func.count(AiDocument.id)).scalar() or 0,
+        # Current docs whose source changed under them (sha/scope/
+        # owner mismatch or no longer indexable): >0 means run
+        # reindex; the sweep archives/re-scopes them immediately.
+        "indexed_documents_stale": stale_current_count(db),
         "chunks": db.query(func.count(AiChunk.id)).scalar() or 0,
         "outbox_pending": db.query(func.count(AiIndexOutbox.id)).filter(
             AiIndexOutbox.status == "PENDING").scalar() or 0,
@@ -805,7 +896,7 @@ def similar_defects(
         hints = radar_mod.similar_defects(
             db, user, body.query, client, machine_id=body.machine_id,
             part_id=body.part_id, window_days=body.window_days,
-            limit=body.limit)
+            limit=body.limit, min_score=settings.ai_min_score)
     except ValueError as exc:
         raise ApiError(422, "VALIDATION_ERROR", str(exc)) from exc
     except AiUnavailable as exc:

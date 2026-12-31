@@ -25,10 +25,13 @@ import { Icon } from '../components/icons';
 import { keyboardBehavior, WEB_NO_OUTLINE } from '../lib/layout';
 import {
   AiContext, AiHealthState, AiMessage, appendAiMessage, askCopilot,
-  citationSegments, classifyAiError, fetchAiHealth, getAiSessionMessages,
-  AI_MAX_QUESTION_CHARS, aiSessionEpoch, sendAiFeedback, shouldShowCopilotEntry,
-  shouldShowVoiceTrigger, subscribeAiSession, wipeAiSession,
+  citationSegments, classifyAiError, copilotChipPrompts, fetchAiHealth,
+  getAiSessionMessages,
+  AI_MAX_QUESTION_CHARS, aiSessionEpoch, isAiAbortError, sendAiFeedback,
+  shouldShowCopilotEntry, shouldShowVoiceTrigger, subscribeAiSession,
+  wipeAiSession,
 } from './aiApi';
+import { getSpeechRecognizer } from '../voice/recognizer';
 import { VoiceAskModal } from './VoiceAskModal';
 
 function DraftPill() {
@@ -73,11 +76,14 @@ export function CopilotSheet({ visible, onClose, context }: {
   const [messages, setMessages] = useState<AiMessage[]>(getAiSessionMessages());
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const [errorKind, setErrorKind] = useState<'rate_limited' | 'error' | null>(null);
+  const [errorKind, setErrorKind] =
+    useState<'rate_limited' | 'timeout' | 'error' | null>(null);
+  const [stopped, setStopped] = useState(false);
   const [feedback, setFeedback] = useState<Record<string, 'pending' | 'sent' | 'error'>>({});
   const [voiceOpen, setVoiceOpen] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const busyRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => subscribeAiSession(() => setMessages([...getAiSessionMessages()])), []);
   useEffect(() => {
@@ -106,14 +112,19 @@ export function CopilotSheet({ visible, onClose, context }: {
     const question = raw.trim();
     if (!question || busyRef.current) return;
     busyRef.current = true; setBusy(true); setErrorKind(null);
+    setStopped(false);
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     const epoch = aiSessionEpoch();
     appendAiMessage({ role: 'user', text: question });
     setInput('');
-    // Restore the failed question only into an empty box — never
-    // clobber a next question typed while this one was in flight.
-    const restore = () => setInput((cur) => cur || question);
+    // On failure the question stays as its chat bubble (the record
+    // of what was asked) and is NOT restored into the input — that
+    // duplicated it in both places at once.
     try {
-      const reply = await askCopilot({ message: question, language: lang, context });
+      const reply = await askCopilot({
+        message: question, language: lang, context, signal: ctrl.signal,
+      });
       // Logout / clear-chat during the request wiped the session:
       // the late reply must not resurrect history.
       if (epoch !== aiSessionEpoch()) return;
@@ -125,12 +136,23 @@ export function CopilotSheet({ visible, onClose, context }: {
       });
     } catch (e) {
       if (epoch !== aiSessionEpoch()) return;
+      // Stop pressed during the buffered wait: honest stopped
+      // state, and no partial/late reply is ever appended as an
+      // answer (askCopilot discards it on abort).
+      if (isAiAbortError(e)) { setStopped(true); return; }
       const { kind, code } = classifyAiError(e);
       if (kind === 'disabled') { setHealth({ kind: 'disabled' }); }
-      else if (kind === 'offline') { setHealth({ kind: 'offline', code }); restore(); }
-      else if (kind === 'unavailable') { setHealth({ kind: 'unavailable', code }); restore(); }
-      else { setErrorKind(kind === 'forbidden' ? 'error' : kind); restore(); }
+      else if (kind === 'offline') { setHealth({ kind: 'offline', code }); }
+      else if (kind === 'unavailable') { setHealth({ kind: 'unavailable', code }); }
+      else if (kind === 'auth' || kind === 'forbidden') {
+        setHealth({ kind: 'auth', code });
+      }
+      // Timeout stays inline (not the offline sheet): the question
+      // bubble and chat context stay visible for an immediate retry.
+      else if (kind === 'timeout') { setErrorKind('timeout'); }
+      else { setErrorKind(kind === 'rate_limited' ? kind : 'error'); }
     } finally {
+      if (abortRef.current === ctrl) abortRef.current = null;
       busyRef.current = false; setBusy(false);
     }
   }, [context, lang, t]);
@@ -152,16 +174,13 @@ export function CopilotSheet({ visible, onClose, context }: {
     }
   }, [feedback]);
 
+  // Context-free prompts on Home (no locked context): never send a
+  // literal "—" placeholder as if it were a checkpoint/part code.
+  const chipPrompts = copilotChipPrompts(context, t);
   const chips = [
-    {
-      key: 'sop', label: t('ai.chipSop'),
-      prompt: t('ai.chipSopPrompt', { checkpoint: context?.checkpoint_code ?? '—' }),
-    },
-    {
-      key: 'past', label: t('ai.chipPastDefect'),
-      prompt: t('ai.chipPastDefectPrompt', { part: context?.part_number ?? '—' }),
-    },
-    { key: 'gauge', label: t('ai.chipGauge'), prompt: t('ai.chipGaugePrompt') },
+    { key: 'sop', label: t('ai.chipSop'), prompt: chipPrompts.sop },
+    { key: 'past', label: t('ai.chipPastDefect'), prompt: chipPrompts.past },
+    { key: 'gauge', label: t('ai.chipGauge'), prompt: chipPrompts.gauge },
   ];
   const contextLine = context?.machine_code || context?.part_number
     ? t('ai.contextLine', {
@@ -169,7 +188,11 @@ export function CopilotSheet({ visible, onClose, context }: {
       part: context?.part_number ?? '—',
       rev: context?.revision_code ?? '—',
     }) : null;
-  const calm = health.kind === 'offline' || health.kind === 'unavailable';
+  const calm = health.kind === 'offline' || health.kind === 'unavailable'
+    || health.kind === 'auth';
+  // Chips stay disabled while health is still loading too — tapping
+  // one before we know AI is up would fire a doomed request.
+  const chipsDisabled = busy || calm || health.kind === 'loading';
 
   return (
     <>
@@ -220,7 +243,11 @@ export function CopilotSheet({ visible, onClose, context }: {
                 </View>
                 {messages.length > 0 ? (
                   <Pressable accessibilityRole="button" accessibilityLabel={t('ai.clearChat')}
-                    onPress={() => { wipeAiSession(); setFeedback({}); setErrorKind(null); }}
+                    onPress={() => {
+                      wipeAiSession(); setFeedback({});
+                      setErrorKind(null); setInput('');
+                      setStopped(false);
+                    }}
                     style={({ pressed }) => ({
                       width: 48, height: 48, borderRadius: R.pill,
                       alignItems: 'center', justifyContent: 'center',
@@ -248,14 +275,14 @@ export function CopilotSheet({ visible, onClose, context }: {
                 {chips.map((chip, i) => (
                   <Pressable key={chip.key} accessibilityRole="button"
                     accessibilityLabel={chip.label}
-                    accessibilityState={{ disabled: busy || calm }}
-                    disabled={busy || calm} onPress={() => ask(chip.prompt)}
+                    accessibilityState={{ disabled: chipsDisabled }}
+                    disabled={chipsDisabled} onPress={() => ask(chip.prompt)}
                     style={({ pressed }) => ({
                       minHeight: 48, justifyContent: 'center', maxWidth: '100%',
                       paddingHorizontal: 14, borderRadius: R.pill,
                       backgroundColor: i === 0 ? C.primary : C.card,
                       borderWidth: 1, borderColor: i === 0 ? C.primary : C.border,
-                      opacity: busy || calm ? 0.5 : pressed ? 0.8 : 1,
+                      opacity: chipsDisabled ? 0.5 : pressed ? 0.8 : 1,
                     })}>
                     <Text style={{
                       flexShrink: 1,
@@ -277,7 +304,7 @@ export function CopilotSheet({ visible, onClose, context }: {
                 <View style={{ alignItems: 'center', paddingVertical: S.lg, gap: S.sm }}>
                   <ActivityIndicator color={C.primaryDeep} />
                   <Text accessibilityLiveRegion="polite"
-                    style={{ color: C.muted, fontSize: 13.5 }}>{t('ai.searching')}</Text>
+                    style={{ color: C.muted, fontSize: 13.5 }}>{t('ai.connecting')}</Text>
                 </View>
               ) : calm ? (
                 <View style={{
@@ -289,20 +316,26 @@ export function CopilotSheet({ visible, onClose, context }: {
                     backgroundColor: C.surfaceMuted, alignItems: 'center',
                     justifyContent: 'center', marginBottom: S.md,
                   }}>
-                    <Icon name="wifiOff" size={26} color={C.muted} />
+                    <Icon name={health.kind === 'auth' ? 'lock' : 'wifiOff'}
+                      size={26} color={C.muted} />
                   </View>
                   <Text accessibilityRole="header" style={{
                     color: C.text, fontSize: 17, fontFamily: FONT.heading,
                     fontWeight: '700', textAlign: 'center', lineHeight: 22,
-                  }}>{health.kind === 'offline' ? t('ai.offlineTitle') : t('ai.unavailableTitle')}</Text>
+                  }}>{health.kind === 'offline' ? t('ai.offlineTitle')
+                    : health.kind === 'auth' ? t('ai.authTitle')
+                      : t('ai.unavailableTitle')}</Text>
                   <Text style={{
                     color: C.muted, fontSize: 13.5, lineHeight: 20,
                     textAlign: 'center', marginTop: 6,
-                  }}>{health.kind === 'offline' ? t('ai.offlineBody') : t('ai.unavailableBody')}</Text>
+                  }}>{health.kind === 'offline' ? t('ai.offlineBody')
+                    : health.kind === 'auth' ? t('ai.authBody')
+                      : t('ai.unavailableBody')}</Text>
                   <Text style={{
                     color: C.faint, fontSize: 11.5, fontFamily: FONT.mono,
                     marginTop: S.md, textAlign: 'center',
                   }}>{t('ai.statusLine', { code: health.code })}</Text>
+                  {health.kind !== 'auth' ? (
                   <Pressable accessibilityRole="button" accessibilityLabel={t('ai.retry')}
                     onPress={retryHealth}
                     style={({ pressed }) => ({
@@ -316,6 +349,7 @@ export function CopilotSheet({ visible, onClose, context }: {
                       fontWeight: '700',
                     }}>{t('ai.retry')}</Text>
                   </Pressable>
+                  ) : null}
                   <Pressable accessibilityRole="button"
                     accessibilityLabel={t('ai.backToChecklist')} onPress={onClose}
                     style={({ pressed }) => ({
@@ -473,20 +507,46 @@ export function CopilotSheet({ visible, onClose, context }: {
                     </View>
                   )))}
                   {busy ? (
-                    <View style={{
-                      flexDirection: 'row', alignItems: 'center', gap: S.sm,
-                      marginTop: S.md, paddingHorizontal: 4,
-                    }}>
-                      <ActivityIndicator color={C.primaryDeep} />
-                      <Text accessibilityLiveRegion="polite"
-                        style={{ color: C.muted, fontSize: 13.5 }}>{t('ai.searching')}</Text>
+                    <View style={{ marginTop: S.md, gap: S.md }}>
+                      <View style={{
+                        flexDirection: 'row', alignItems: 'center', gap: S.sm,
+                        paddingHorizontal: 4,
+                      }}>
+                        <ActivityIndicator color={C.primaryDeep} />
+                        <Text accessibilityLiveRegion="polite"
+                          style={{ color: C.muted, fontSize: 13.5 }}>{t('ai.searching')}</Text>
+                      </View>
+                      <Pressable accessibilityRole="button"
+                        accessibilityLabel={t('ai.stopAnswer')}
+                        onPress={() => abortRef.current?.abort()}
+                        style={({ pressed }) => ({
+                          minHeight: 52, alignSelf: 'stretch', borderRadius: R.pill,
+                          backgroundColor: C.card, borderWidth: 1,
+                          borderColor: C.amber, flexDirection: 'row', gap: S.sm,
+                          alignItems: 'center', justifyContent: 'center',
+                          paddingHorizontal: S.md, opacity: pressed ? 0.85 : 1,
+                        })}>
+                        <Icon name="x" size={17} color={C.amberDark} />
+                        <Text style={{
+                          color: C.text, fontSize: 15, fontFamily: FONT.semibold,
+                          fontWeight: '600',
+                        }}>{t('ai.stopAnswer')}</Text>
+                      </Pressable>
                     </View>
+                  ) : null}
+                  {!busy && stopped ? (
+                    <Text accessibilityLiveRegion="polite" style={{
+                      color: C.amberDark, fontSize: 13.5, lineHeight: 19,
+                      marginTop: S.md,
+                    }}>{t('ai.stopped')}</Text>
                   ) : null}
                   {errorKind ? (
                     <Text accessibilityLiveRegion="polite" style={{
                       color: C.amberDark, fontSize: 13.5, lineHeight: 19,
                       marginTop: S.md,
-                    }}>{errorKind === 'rate_limited' ? t('ai.rateLimited') : t('ai.genericError')}</Text>
+                    }}>{errorKind === 'rate_limited' ? t('ai.rateLimited')
+                      : errorKind === 'timeout' ? t('ai.timeoutBody')
+                        : t('ai.genericError')}</Text>
                   ) : null}
                 </>
               )}
@@ -499,7 +559,8 @@ export function CopilotSheet({ visible, onClose, context }: {
               }}>
                 {shouldShowVoiceTrigger(health) ? (
                   <Pressable accessibilityRole="button"
-                    accessibilityLabel={t('ai.voiceEntryA11y')}
+                    accessibilityLabel={getSpeechRecognizer().kind === 'web'
+                      ? t('ai.voiceEntryA11yWeb') : t('ai.voiceEntryA11y')}
                     accessibilityState={{ disabled: busy, expanded: voiceOpen }}
                     disabled={busy} onPress={() => setVoiceOpen(true)}
                     style={({ pressed }) => ({

@@ -158,7 +158,9 @@ export function VoiceRemarkPanel({
           placeholder={t('checkpoint.remarkNgPlaceholder')} multiline />
       </View>
       <Text style={{ color: C.muted, fontSize: 12, lineHeight: 17 }}>
-        {t('voice.review')} {t('voice.manualAlways')} {t('voice.privacy')}
+        {t('voice.review')} {t('voice.manualAlways')}{' '}
+        {recognizerRef.current.kind === 'web'
+          ? t('voice.privacyWeb') : t('voice.privacy')}
       </Text>
 
       <View style={{ marginTop: S.md }}>

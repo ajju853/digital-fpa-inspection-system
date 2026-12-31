@@ -733,6 +733,12 @@ def submit_iqc(iqc_id: uuid.UUID, body: IqcSubmitIn | None = None,
              entity_type="iqc_inspection", entity_id=iqc_id)
     iqc, replayed = svc.submit_iqc(
         db, user, iqc_id, body.model_dump() if body else {})
+    if not replayed:
+        # IQC verdict refreshes the parent GRN status; reindex it
+        # (no GRN cancel route exists — extractor archives
+        # CANCELLED GRNs when an event/reindex reaches them).
+        from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+        _ai_enqueue(db, "GRN_IQC_STATUS", "grn", iqc.batch.grn_id)
     db.commit()
     out = svc.iqc_out(iqc)
     out["duplicate"] = replayed
@@ -751,6 +757,9 @@ def release_batch(batch_id: uuid.UUID,
              entity_type="material_batch", entity_id=batch_id)
     batch, replayed = svc.release_batch(
         db, user, batch_id, body.model_dump() if body else {})
+    if not replayed:
+        from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+        _ai_enqueue(db, "GRN_IQC_STATUS", "grn", batch.grn_id)
     db.commit()
     out = svc.batch_out(batch)
     out["duplicate"] = replayed

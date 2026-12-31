@@ -48,6 +48,8 @@ export interface AiChatRequest {
     machine_code?: string | null;
     part_number?: string | null;
     revision?: string | null;
+    revision_code?: string | null;
+    checkpoint_code?: string | null;
     inspection_id?: string | null;
     ncr_id?: string | null;
   };
@@ -60,6 +62,9 @@ export interface AiChatResult {
   interactionId: string | null;
   model: string | null;
   latencyMs: number | null;
+  /** Latched by replace_refusal: later token/done events must never
+   * resurrect the retracted grounded draft. */
+  refusalLatched?: boolean;
 }
 
 export interface AiStreamHandlers {
@@ -104,8 +109,12 @@ export interface AiAdminStatus {
   /** null => render "No Data", never a fake 0%. */
   refusalRate: number | null;
   queries: number | null;
-  corpora: AiCorpus[];
-  recent: AiInteractionMeta[];
+  /** null => backend did not report corpora at all (render No Data /
+   * not-reported, never fabricated ON rows). [] => reported empty. */
+  corpora: AiCorpus[] | null;
+  /** null => backend did not report recent interactions (render
+   * not-reported, never "no interactions"). [] => reported empty. */
+  recent: AiInteractionMeta[] | null;
   /** V2 indexer worker (heartbeat) + open feedback tickets. */
   workerHealthy?: boolean | null;
   workerLabel?: string | null;
@@ -114,7 +123,8 @@ export interface AiAdminStatus {
 
 /** The 6 blueprint UI states (p.8). */
 export type CopilotState =
-  | 'idle' | 'streaming' | 'grounded' | 'refusal' | 'disabled' | 'rate_limited';
+  | 'idle' | 'streaming' | 'grounded' | 'refusal' | 'disabled' | 'rate_limited'
+  | 'error' | 'stopped';
 
 /* ---------------- normalisation (tolerant of backend aliases) ---------------- */
 
@@ -174,9 +184,13 @@ export function normalizeHealth(v: unknown): AiHealth {
 export function normalizeAdminStatus(v: unknown): AiAdminStatus {
   const r = rec(v);
   const h = normalizeHealth(v);
-  const corporaRaw = Array.isArray(r.corpora) ? r.corpora : [];
-  const recentRaw = Array.isArray(r.recent_interactions) ? r.recent_interactions
-    : Array.isArray(r.recent) ? r.recent : [];
+  // The real /ai/admin/status payload omits corpora and recent
+  // interactions entirely — keep that as null (not-reported) instead
+  // of collapsing it to a fabricated empty/ON picture.
+  const corporaRaw = Array.isArray(r.corpora) ? r.corpora : null;
+  const recentRaw = Array.isArray(r.recent_interactions)
+    ? r.recent_interactions
+    : Array.isArray(r.recent) ? r.recent : null;
   const queries = num(r.queries, r.query_count, r.total_queries, r.interactions);
   let refusalRate = num(r.refusal_rate, r.refusalRate);
   if (refusalRate !== null && refusalRate > 1) refusalRate /= 100;
@@ -191,11 +205,15 @@ export function normalizeAdminStatus(v: unknown): AiAdminStatus {
     failed: num(r.failed, r.outbox_failed, rec(r.outbox).failed),
     refusalRate,
     queries,
-    corpora: corporaRaw.map((c) => {
+    corpora: corporaRaw === null ? null : corporaRaw.map((c) => {
       const cr = rec(c);
+      const on = bool(cr.enabled, cr.on);
       return {
         name: str(cr.name, cr.label, cr.corpus) ?? 'Corpus',
-        status: str(cr.status, cr.state) ?? (bool(cr.enabled, cr.on) ? 'ON' : 'OFF'),
+        // No status and no enabled flag => UNKNOWN, never a
+        // fabricated ON (or OFF).
+        status: str(cr.status, cr.state)
+          ?? (on === null ? 'UNKNOWN' : on ? 'ON' : 'OFF'),
         docs: num(cr.docs, cr.doc_count, cr.count),
       };
     }),
@@ -207,7 +225,7 @@ export function normalizeAdminStatus(v: unknown): AiAdminStatus {
     workerLabel: str(rec(r.worker).status),
     feedbackOpen: num(r.feedback_open),
     // Audit summary metadata only — never prompt/answer contents.
-    recent: recentRaw.slice(0, 8).map((c) => {
+    recent: recentRaw === null ? null : recentRaw.slice(0, 8).map((c) => {
       const cr = rec(c);
       return {
         at: str(cr.at, cr.created_at, cr.time, cr.timestamp),
@@ -232,56 +250,88 @@ const INTERNAL_PREFIXES = [
 
 /** Evidence links resolve strictly to internal routes (blueprint p.3).
  * Anything external / protocol-relative / off-allowlist => null
- * (card renders non-clickable). /tv is deliberately not allowlisted. */
+ * (card renders non-clickable). /tv is deliberately not allowlisted.
+ * Dot segments (raw or %-encoded, e.g. /inspections/../tv,
+ * /inspections/%2e%2e/tv) are rejected outright BEFORE allowlisting,
+ * and the allowlist runs on the URL-normalised pathname. */
 export function internalRoute(route: string | null | undefined): string | null {
   if (!route) return null;
   const r = route.trim();
   if (!r.startsWith('/') || r.startsWith('//') || r.includes('://')
-      || r.includes('\\') || /[\s<>"']/.test(r)) return null;
-  const path = r.split(/[?#]/)[0];
+      || r.includes('\\') || /[\s<>"'\u0000-\u001f]/.test(r)) return null;
+  const rawPath = r.split(/[?#]/)[0];
+  for (const seg of rawPath.split('/')) {
+    if (!seg) continue;
+    // Encoded separators/dots can smuggle a traversal past a naive
+    // prefix check while the router/browser decodes it later.
+    if (/%2e|%2f|%5c/i.test(seg)) return null;
+    let decoded: string;
+    try { decoded = decodeURIComponent(seg); } catch { return null; }
+    if (decoded === '.' || decoded === '..'
+        || decoded.includes('/') || decoded.includes('\\')) return null;
+  }
+  let url: URL;
+  try { url = new URL(r, 'http://internal.invalid'); } catch { return null; }
+  if (url.origin !== 'http://internal.invalid') return null;
+  const path = url.pathname;
   if (!INTERNAL_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`))) {
     return null;
   }
   // Legacy citation routes stored in the index before the extractor
   // fix match no App.tsx route (catch-all redirect home). Map them to
-  // the registered landing pages until a reindex rewrites them.
-  const suffix = r.slice(path.length);
-  if (/^\/ncr\/[^/]+$/.test(path)) return `/ncr${suffix}`;
-  if (/^\/suppliers\/scars(\/.*)?$/.test(path)) return `/suppliers/reports${suffix}`;
-  if (path === '/suppliers/grn') return `/suppliers${suffix}`;
-  return r;
+  // the registered landing pages, preserving the record id as the
+  // deep-link query param those pages actually read (?id= / ?scar= /
+  // ?grn=), until a reindex rewrites them.
+  const legacy = (base: string, param: string, id: string | undefined) => {
+    const params = new URLSearchParams(url.search);
+    if (id && /^[A-Za-z0-9._-]+$/.test(id) && !params.has(param)) {
+      params.set(param, id);
+    }
+    const q = params.toString();
+    return `${base}${q ? `?${q}` : ''}${url.hash}`;
+  };
+  const ncr = /^\/ncr\/([^/]+)$/.exec(path);
+  if (ncr) return legacy('/ncr', 'id', ncr[1]);
+  const scar = /^\/suppliers\/scars(?:\/([^/]+))?$/.exec(path);
+  if (scar) return legacy('/suppliers/reports', 'scar', scar[1]);
+  const grn = /^\/suppliers\/grn(?:\/([^/]+))?$/.exec(path);
+  if (grn) return legacy('/suppliers', 'grn', grn[1]);
+  return `${path}${url.search}${url.hash}`;
 }
 
 /* ---------------- draft-note insertion (never auto-submit) ---------------- */
 
-/** Append draft below any existing human text; never replaces it. */
+/** Append draft below any existing human text; never replaces it and
+ * never duplicates a draft that is already present verbatim. */
 export function insertDraftNoteValue(existing: string, draft: string): string {
   const d = draft.trim();
   if (!d) return existing;
   if (!existing.trim()) return d;
+  if (existing.includes(d)) return existing;
   return `${existing.replace(/\s+$/, '')}\n\n${d}`;
 }
 
-/** Find the page's remarks/note field (outside the drawer) and insert
- * the draft for human edit. Sets the value only — dispatches input so
- * React controlled fields update — and NEVER submits/saves anything.
- * Returns false when no field exists (caller falls back to Copy). */
+/** Insert the draft ONLY into a field that explicitly opted in with
+ * data-ai-draft-target (outside the drawer). Guessing a textarea by
+ * id/placeholder dropped AI text into submitted fields (problem
+ * statement, remarks, …) the human never chose. Sets the value only
+ * — dispatches input so React controlled fields update — and NEVER
+ * submits/saves anything. Returns false when no opt-in field exists
+ * so the caller offers Copy instead. */
 export function insertDraftIntoPage(draft: string, doc: Document = document): boolean {
-  const fields = Array.from(doc.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(
-    'textarea:not([disabled]), input[type="text"]:not([disabled])'))
-    .filter((el) => !el.closest('[data-ai-copilot]') && el.offsetParent !== null);
-  const score = (el: HTMLElement) => {
-    const key = `${el.id} ${el.getAttribute('name') ?? ''} ${el.getAttribute('placeholder') ?? ''}`.toLowerCase();
-    if (el.hasAttribute('data-ai-draft-target')) return 100;
-    if (/remark|note|comment/.test(key)) return 50;
-    if (/why|root|cause|containment|preventive|summary|description|problem/.test(key)) return 30;
-    return el.tagName === 'TEXTAREA' ? 10 : 1;
-  };
-  const target = fields.sort((a, b) => score(b) - score(a))[0];
+  if (!draft.trim()) return false;
+  const target = Array.from(
+    doc.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(
+      'textarea[data-ai-draft-target]:not([disabled]), '
+      + 'input[type="text"][data-ai-draft-target]:not([disabled])'))
+    .filter((el) => !el.closest('[data-ai-copilot]')
+      && el.offsetParent !== null)[0];
   if (!target) return false;
   const proto = target.tagName === 'TEXTAREA'
-    ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    ? globalThis.HTMLTextAreaElement?.prototype
+    : globalThis.HTMLInputElement?.prototype;
+  const setter = proto
+    ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : undefined;
   const next = insertDraftNoteValue(target.value, draft);
   if (setter) setter.call(target, next); else target.value = next;
   target.dispatchEvent(new Event('input', { bubbles: true }));
@@ -294,24 +344,60 @@ export function insertDraftIntoPage(draft: string, doc: Document = document): bo
 
 export interface SseEvent { event: string; data: string }
 
-/** Incremental SSE frame parser: feed decoded chunks, get whole events.
- * Tolerates \n and \r\n, comments (":"), multi-line data. */
+/** Incremental SSE parser: feed decoded chunks, get whole events.
+ * Line-based (not frame-regex): a trailing CR is HELD across chunk
+ * boundaries until the next byte decides CRLF vs CR vs CR-CR, so a
+ * CRLF split between chunks can never eat/merge event names. Handles
+ * LF / CRLF / CR endings, a leading BOM, comments (":"), multi-line
+ * data, and trims the event value (a stray CR/space must not turn
+ * "replace_refusal" into an unknown event). Data values keep their
+ * whitespace (only the single spec space after the colon is eaten),
+ * so whitespace-only tokens survive. */
 const MAX_SSE_BUFFER = 1_000_000; // bound memory on a broken/hostile stream
 
 export function createSseParser(onEvent: (e: SseEvent) => void) {
   let buf = '';
-  const flushFrame = (frame: string) => {
-    let event = 'message';
-    const data: string[] = [];
-    for (const line of frame.split(/\r\n|\r|\n/)) {
-      if (!line || line.startsWith(':')) continue;
-      const i = line.indexOf(':');
-      const field = i === -1 ? line : line.slice(0, i);
-      const value = i === -1 ? '' : line.slice(i + 1).replace(/^ /, '');
-      if (field === 'event') event = value;
-      else if (field === 'data') data.push(value);
-    }
+  let started = false;
+  let event = 'message';
+  let data: string[] = [];
+  const dispatch = () => {
     if (data.length) onEvent({ event, data: data.join('\n') });
+    event = 'message'; data = [];
+  };
+  const processLine = (rawLine: string) => {
+    const line = rawLine.replace(/^\uFEFF/, '');
+    if (!line) { dispatch(); return; }
+    if (line.startsWith(':')) return;
+    const i = line.indexOf(':');
+    const field = (i === -1 ? line : line.slice(0, i)).trim();
+    const value = i === -1 ? '' : line.slice(i + 1).replace(/^ /, '');
+    if (field === 'event') event = value.trim() || 'message';
+    else if (field === 'data') data.push(value);
+  };
+  const extract = (final: boolean) => {
+    if (!started) {
+      if (!buf && !final) return;
+      buf = buf.replace(/^\uFEFF/, '');
+      started = true;
+    }
+    for (;;) {
+      const idx = buf.search(/[\r\n]/);
+      if (idx === -1) break;
+      // Trailing CR: hold it — the next chunk may start with LF
+      // (CRLF) or another CR (blank line); guessing here is what
+      // corrupted event names under split-CRLF delivery.
+      if (buf[idx] === '\r' && idx === buf.length - 1 && !final) break;
+      const line = buf.slice(0, idx);
+      let consumed = idx + 1;
+      if (buf[idx] === '\r' && buf[consumed] === '\n') consumed += 1;
+      buf = buf.slice(consumed);
+      processLine(line);
+    }
+    if (final) {
+      if (buf) processLine(buf);
+      buf = '';
+      dispatch();
+    }
   };
   return {
     push(chunk: string) {
@@ -319,13 +405,9 @@ export function createSseParser(onEvent: (e: SseEvent) => void) {
       if (buf.length > MAX_SSE_BUFFER) {
         throw new ApiError(502, 'AI_STREAM_TOO_LARGE', 'AI stream exceeded safe size.');
       }
-      let m: RegExpExecArray | null;
-      while ((m = /(?:\r\n|\r|\n)(?:\r\n|\r|\n)/.exec(buf)) !== null) {
-        flushFrame(buf.slice(0, m.index));
-        buf = buf.slice(m.index + m[0].length);
-      }
+      extract(false);
     },
-    end() { if (buf.trim()) flushFrame(buf); buf = ''; },
+    end() { extract(true); },
   };
 }
 
@@ -343,6 +425,20 @@ export function applyStreamEvent(
   if (e.data === '[DONE]') return acc;
   let payload: unknown;
   try { payload = JSON.parse(e.data); } catch { payload = null; }
+  if (acc.refusalLatched && e.event !== 'replace_refusal') {
+    // Latched retraction: a later token/done/final must not
+    // resurrect the withdrawn draft or its citations. Only benign
+    // metadata (interaction id / model / latency) may still land.
+    let meta: Rec = {};
+    try { meta = rec(JSON.parse(e.data)); } catch { /* plain text: ignore */ }
+    return {
+      ...acc,
+      interactionId: str(meta.interaction_id, meta.interactionId, meta.id)
+        ?? acc.interactionId,
+      model: str(meta.model) ?? acc.model,
+      latencyMs: num(meta.latency_ms, meta.latencyMs) ?? acc.latencyMs,
+    };
+  }
   if (e.event === 'replace_refusal') {
     // V2 grounding retraction: the streamed draft is withdrawn whole.
     // Replace (never append), drop its citations, mark refused — the
@@ -353,7 +449,7 @@ export function applyStreamEvent(
       : (str(r.answer, r.text, r.refusal_text, r.message, r.content)
         ?? DEFAULT_REFUSAL_TEXT);
     return {
-      ...acc, text, citations: [], refused: true,
+      ...acc, text, citations: [], refused: true, refusalLatched: true,
       interactionId: str(r.interaction_id, r.interactionId, r.id)
         ?? acc.interactionId,
       model: str(r.model) ?? acc.model,
@@ -366,13 +462,18 @@ export function applyStreamEvent(
   }
   const r = rec(payload);
   const citations = normalizeCitations(r.citations ?? r.sources ?? r.evidence);
-  const delta = str(r.delta, r.token, r.text_delta)
-    ?? (e.event === 'token' || e.event === 'delta' ? str(r.text, r.content) : null);
+  // Whitespace-only deltas are real tokens (word spacing) — str()
+  // would drop them and glue words together, so read them raw.
+  const rawDelta = [r.delta, r.token, r.text_delta,
+    ...(e.event === 'token' || e.event === 'delta'
+      ? [r.text, r.content] : [])]
+    .find((v): v is string => typeof v === 'string');
+  const delta = rawDelta ?? null;
   const fullText = e.event === 'done' || e.event === 'final' || e.event === 'answer'
     ? str(r.answer, r.text, r.content) : null;
   const refused = bool(r.refused, r.refusal) ?? (e.event === 'refusal' ? true : null);
   return {
-    text: fullText ?? (delta ? acc.text + delta : acc.text),
+    text: fullText ?? (delta !== null ? acc.text + delta : acc.text),
     citations: citations.length ? citations : acc.citations,
     refused: refused ?? acc.refused,
     interactionId: str(r.interaction_id, r.interactionId, r.id) ?? acc.interactionId,
@@ -386,16 +487,29 @@ export function classifyChatResult(r: AiChatResult): 'grounded' | 'refusal' {
   return 'grounded';
 }
 
-/** Map a failure to a blueprint state. User Stop (AbortError with the
+/** Map a failure to a blueprint state. Only 429 / timeouts are
+ * rate_limited; 401/403/5xx/network are a plain error state (never
+ * mislabelled as throttling). User Stop (AbortError with the
  * caller's own signal) is handled by the drawer, not here. */
 export function stateForError(err: unknown): CopilotState {
   if (err instanceof ApiError) {
     if (err.status === 503) return 'disabled';
     if (err.status === 429 || err.status === 408 || err.status === 504
         || err.code === 'TIMEOUT') return 'rate_limited';
+    return 'error';
   }
   if (err instanceof Error && /timed? ?out/i.test(err.message)) return 'rate_limited';
-  return 'rate_limited';
+  return 'error';
+}
+
+/** Seconds to wait before retrying, from error details
+ * (retry_after_seconds, as the backend rate limiter sends) or a
+ * Retry-After value captured into details. Null when unknown. */
+export function retryAfterSeconds(err: unknown): number | null {
+  const details = rec((err as { details?: unknown } | null)?.details);
+  const v = num(details.retry_after_seconds, details.retryAfterSec,
+    details.retry_after, details.retryAfterSeconds);
+  return v !== null && v > 0 ? Math.ceil(v) : null;
 }
 
 /* ---------------- endpoints ---------------- */
@@ -405,8 +519,16 @@ export async function fetchAiHealth(): Promise<AiHealth> {
 }
 
 /** Shared health gate. Any failure (503 disabled, 404 not deployed,
- * network) => enabled:false so triggers hide cleanly, zero dead UI.
- * Never called from /tv (Shell-only mount). */
+ * network) => aiEnabled:false so triggers hide cleanly, zero dead UI.
+ * Never called from /tv (Shell-only mount).
+ *
+ * aiEnabled = flag ON *and* Ollama healthy: every generation trigger
+ * (drawer, radar, dossier, NCR draft, nav/cmdk) must hide when the
+ * model is unreachable, not just when AI_ENABLED=0 — otherwise the
+ * trigger is live and every click 503s. flagEnabled is the raw
+ * AI_ENABLED flag for surfaces that only need the flag (SOP Vault
+ * list/upload/approve, admin console), which stay accessible while
+ * Ollama is down so QM/Admin can see and fix the state. */
 export function useAiHealth(enabled = true) {
   const q = useQuery({
     queryKey: ['ai-health'],
@@ -419,7 +541,9 @@ export function useAiHealth(enabled = true) {
   });
   return {
     health: q.data ?? null,
-    aiEnabled: !!q.data?.enabled,
+    aiEnabled: !!q.data?.enabled && !!q.data?.healthy,
+    flagEnabled: !!q.data?.enabled,
+    healthy: !!q.data?.healthy,
     loading: q.isLoading,
     refetch: q.refetch,
   };
@@ -432,28 +556,71 @@ async function parseAiError(res: Response): Promise<ApiError> {
     : res.status === 429
       ? 'Too many AI requests. Wait a moment and retry.'
       : `AI request failed (${res.status}).`;
+  let details: Rec = {};
   try {
     const body = await res.json();
     const e = rec(body).error ? rec(rec(body).error) : rec(body);
     code = str(e.code) ?? code;
     const m = str(e.message, e.detail);
     if (m && m.length < 300) message = m;
+    details = rec(e.details);
   } catch { /* non-JSON */ }
   const retryAfter = Number(res.headers.get('retry-after'));
+  if (Number.isFinite(retryAfter) && retryAfter > 0
+      && details.retry_after_seconds === undefined) {
+    details = { ...details, retry_after_seconds: retryAfter };
+  }
   return new ApiError(res.status, code, message,
-    Number.isFinite(retryAfter) && retryAfter > 0 ? { retryAfterSec: retryAfter } : undefined);
+    Object.keys(details).length ? details : undefined);
+}
+
+/** Backend generation budget: AI_TIMEOUT_SECONDS defaults to 30s
+ * and may be configured up to 300s, and retrieval/embedding runs
+ * before the first token — a 30s idle cap killed healthy >30s
+ * generations. Idle 120s (reset on every chunk), total 180s. */
+export const AI_CHAT_IDLE_TIMEOUT_MS = 120_000;
+export const AI_CHAT_TOTAL_TIMEOUT_MS = 180_000;
+
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+// Same shape the backend ChatIn pattern enforces for display codes.
+const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._\-/ ]{0,63}$/;
+const validCode = (v: string | null | undefined): string | undefined => {
+  const t = v?.trim();
+  return t && CODE_RE.test(t) ? t : undefined;
+};
+
+/** Chat request body: context is flattened to the top-level fields
+ * the backend ChatIn schema actually reads (nested context was
+ * silently dropped). Invalid shapes are dropped, never sent — a
+ * malformed inspection_id would 422 the whole question. */
+export function buildChatBody(req: AiChatRequest): Record<string, unknown> {
+  const c = req.context ?? {};
+  const inspectionId = c.inspection_id?.trim();
+  return {
+    message: req.query,
+    ...(req.language && ['en', 'hi', 'mr'].includes(req.language)
+      ? { language: req.language } : {}),
+    ...(inspectionId && UUID_RE.test(inspectionId)
+      ? { inspection_id: inspectionId } : {}),
+    ...(validCode(c.machine_code) ? { machine_code: validCode(c.machine_code) } : {}),
+    ...(validCode(c.part_number) ? { part_number: validCode(c.part_number) } : {}),
+    ...(validCode(c.revision_code ?? c.revision)
+      ? { revision_code: validCode(c.revision_code ?? c.revision) } : {}),
+    ...(validCode(c.checkpoint_code)
+      ? { checkpoint_code: validCode(c.checkpoint_code) } : {}),
+  };
 }
 
 /** POST /ai/chat as SSE. Caller owns the AbortController (Stop button);
- * an internal timeout (default 90s) aborts separately and is reported
+ * an internal timeout aborts separately and is reported
  * as TIMEOUT so the drawer can show the 429/timeout state, while a
  * user Stop rethrows the AbortError untouched. */
 export async function streamAiChat(
   req: AiChatRequest,
   handlers: AiStreamHandlers = {},
   signal?: AbortSignal,
-  timeoutMs = 90_000,
-  idleTimeoutMs = 30_000,
+  timeoutMs = AI_CHAT_TOTAL_TIMEOUT_MS,
+  idleTimeoutMs = AI_CHAT_IDLE_TIMEOUT_MS,
 ): Promise<AiChatResult> {
   // No automatic reconnect/retry: POST /chat starts model work and is
   // not safely replayable without a server idempotency/resume contract.
@@ -478,7 +645,7 @@ export async function streamAiChat(
     try {
       res = await fetch(`${BASE}/ai/chat`, {
         method: 'POST', headers, credentials: 'same-origin',
-        body: JSON.stringify({ message: req.query, language: req.language }), signal: ctrl.signal,
+        body: JSON.stringify(buildChatBody(req)), signal: ctrl.signal,
       });
     } catch (err) {
       if (timedOut) throw new ApiError(408, 'TIMEOUT', 'Request timed out.');
@@ -532,6 +699,12 @@ export async function streamAiChat(
       // Non-streaming fallback (mock / proxy buffering): one JSON answer.
       const body = rec(await res.json().catch(() => ({})));
       acc = applyStreamEvent(acc, { event: 'done', data: JSON.stringify(body) });
+      if (!acc.text.trim() && !acc.refused) {
+        // Empty JSON fallback is a broken response, not a grounded
+        // empty answer (same rule as the empty-stream check below).
+        throw new ApiError(502, 'AI_EMPTY_STREAM',
+          'AI returned an empty response. Retry the question.');
+      }
       if (acc.text) handlers.onToken?.(acc.text, acc.text);
       if (acc.citations.length) handlers.onCitations?.(acc.citations);
       return acc;
@@ -655,7 +828,12 @@ export async function sendAiFeedback(
   interactionId: string | null, rating: 'up' | 'down',
   reasonCode?: AiFeedbackReasonCode | null,
 ): Promise<void> {
-  if (!interactionId) return; // backend requires the interaction id
+  if (!interactionId) {
+    // Backend requires the interaction id; resolving silently here
+    // faked a successful log that never happened.
+    throw new ApiError(400, 'AI_FEEDBACK_NO_INTERACTION',
+      'Feedback could not be logged — this answer has no interaction id.');
+  }
   await api('/ai/feedback', {
     method: 'POST',
     body: {
@@ -786,11 +964,16 @@ export function normalizeSopDoc(v: unknown, index = 0): SopDocVersion {
   const r = rec(v);
   const statusRaw = (str(r.status, r.state, r.approval_status) ?? 'PENDING')
     .toUpperCase();
-  const status = statusRaw.includes('APPROV') || statusRaw === 'CURRENT'
-    || statusRaw === 'PUBLISHED' ? 'APPROVED'
-    : statusRaw.includes('ARCHIV') || statusRaw === 'SUPERSEDED' ? 'ARCHIVED'
-    : statusRaw.includes('PEND') || statusRaw.includes('REVIEW')
-      || statusRaw.includes('QM') ? 'PENDING'
+  // Exact-match only: substring matching turned PENDING_APPROVAL /
+  // NOT_APPROVED into APPROVED. Unknown statuses pass through raw
+  // and are never treated as approved/current.
+  const status = ['APPROVED', 'CURRENT', 'PUBLISHED'].includes(statusRaw)
+    ? 'APPROVED'
+    : ['PENDING', 'PENDING_APPROVAL', 'PENDING_QM_SIGN',
+      'PENDING_REVIEW', 'IN_REVIEW', 'QM_SIGN', 'AWAITING_APPROVAL']
+      .includes(statusRaw) ? 'PENDING'
+    : ['ARCHIVED', 'SUPERSEDED'].includes(statusRaw) ? 'ARCHIVED'
+    : ['NOT_APPROVED', 'REJECTED'].includes(statusRaw) ? 'REJECTED'
     : statusRaw;
   const previewRaw = r.chunk_preview ?? r.chunks_preview ?? r.preview_chunks;
   return {
@@ -919,6 +1102,27 @@ export function sopApproveState(
   return { canApprove: true, reason: null };
 }
 
+/** Which revision the inspector auto-selects. A manual click
+ * (selectedId) always wins. Otherwise the deep-linked document's
+ * APPROVED/current revision first — a pending revision is NEVER
+ * auto-selected (it made the vault open on an unapproved rev and
+ * invited approving the wrong one); the QM clicks it explicitly. */
+export function pickSopSelection(
+  docs: SopDocVersion[], highlightId: string | null,
+  selectedId: string | null,
+): SopDocVersion | null {
+  const manual = docs.find((d) => d.id === selectedId);
+  if (manual) return manual;
+  const pool = highlightId
+    ? docs.filter((d) => d.id === highlightId
+      || d.docCode === highlightId || d.docId === highlightId)
+    : docs;
+  return pool.find((d) => d.status === 'APPROVED' && d.isCurrent)
+    ?? pool.find((d) => d.status === 'APPROVED')
+    ?? pool.find((d) => d.status === 'ARCHIVED')
+    ?? null;
+}
+
 export async function fetchSopVault(): Promise<SopVaultData> {
   return normalizeSopVault(await api<unknown>('/ai/sop-vault'));
 }
@@ -966,6 +1170,8 @@ export async function downloadSopOriginal(
 /* ---------------- repeat-defect radar ---------------- */
 
 export const RADAR_MIN_CHARS = 15;
+/** Below this, a cosine hint is noise, not a repeat defect. */
+export const RADAR_MIN_MATCH_PCT = 20;
 export const RADAR_DEBOUNCE_MS = 500;
 
 export function radarQueryReady(text: string): boolean {
@@ -993,10 +1199,14 @@ export function normalizeSimilarDefect(
   v: unknown, index = 0,
 ): SimilarDefect {
   const r = rec(v);
-  let match = num(r.match_pct, r.match_percent, r.similarity_pct,
-    r.match, r.similarity, r.score);
+  // Backend radar.py sends `score` = cosine fraction (0–1, can be
+  // negative). Fields NAMED *_pct/*_percent are already percent —
+  // match_pct: 1 means 1%, not 100%.
+  const pct = num(r.match_pct, r.match_percent, r.similarity_pct);
+  const fraction = num(r.match, r.similarity, r.score);
+  let match = pct ?? (fraction === null ? null
+    : fraction <= 1 ? fraction * 100 : fraction);
   if (match !== null) {
-    if (match <= 1) match *= 100;
     match = Math.max(0, Math.min(100, Math.round(match)));
   }
   const ncrId = str(r.ncr_id, r.id);
@@ -1025,6 +1235,11 @@ export function normalizeSimilarDefects(v: unknown): SimilarDefect[] {
   return (Array.isArray(v) ? v
     : firstArr(r, ['hints', 'similar', 'results', 'ncrs', 'items', 'data', 'matches']))
     .map(normalizeSimilarDefect)
+    // Hide weak/noise matches (incl. 0% and negative cosines)
+    // instead of presenting them as repeat defects. A missing
+    // score stays (labelled MATCH —, never a faked %).
+    .filter((d) => d.matchPct === null
+      || d.matchPct >= RADAR_MIN_MATCH_PCT)
     .sort((a, b) => (b.matchPct ?? -1) - (a.matchPct ?? -1));
 }
 

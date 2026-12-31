@@ -25,7 +25,7 @@
  * shop-floor tablets stay clean.
  */
 import { api, ApiError, onBaseUrlChange } from '../lib/api';
-import type { Locale, TranslationKey } from '../i18n';
+import type { Locale, TranslationKey, Translator } from '../i18n';
 
 export interface AiCitation {
   /** Inline tag as cited in the answer, e.g. "SRC-1". */
@@ -71,9 +71,15 @@ export type AiHealthState =
   | { kind: 'enabled'; model?: string; indexedDocs?: number }
   | { kind: 'disabled' }
   | { kind: 'unavailable'; code: string }
-  | { kind: 'offline'; code: string };
+  | { kind: 'offline'; code: string }
+  /** 401/403 on the health probe: session expired or role not
+   * allowed. Distinct from unavailable — retrying the connection
+   * cannot fix it, re-login (or a role grant) can. */
+  | { kind: 'auth'; code: string };
 
-export type AiErrorKind = 'disabled' | 'offline' | 'unavailable' | 'rate_limited' | 'forbidden' | 'error';
+export type AiErrorKind =
+  | 'disabled' | 'offline' | 'unavailable' | 'rate_limited'
+  | 'forbidden' | 'auth' | 'timeout' | 'error';
 
 /** Classify a failed AI call into the calm UI states (blueprint p.06/08).
  * Raw stack traces / ECONNREFUSED / ports never reach the UI: callers
@@ -82,7 +88,15 @@ export function classifyAiError(e: unknown): { kind: AiErrorKind; code: string }
   const status = e instanceof ApiError ? e.status : (e as any)?.status;
   const code = String((e as any)?.code ?? '').toUpperCase();
   if (code.includes('DISABLED')) return { kind: 'disabled', code: 'AI_DISABLED' };
+  // Our own deadline (api.ts TIMEOUT, status 0) is not offline:
+  // the server may be up but slow. Must precede the status-0 rule.
+  if (code === 'TIMEOUT' || code.includes('TIMED_OUT') || status === 504) {
+    return { kind: 'timeout', code: 'TIMEOUT' };
+  }
   if (status === 0 || code === 'NETWORK') return { kind: 'offline', code: 'OFFLINE' };
+  if (status === 401 || code === 'UNAUTHORIZED') {
+    return { kind: 'auth', code: code || 'UNAUTHORIZED' };
+  }
   if (status === 403) return { kind: 'forbidden', code: code || 'FORBIDDEN' };
   if (status === 429 || code.includes('RATE')) return { kind: 'rate_limited', code: 'RATE_LIMITED' };
   if (status === 503) return { kind: 'unavailable', code: code || 'OLLAMA_UNREACHABLE' };
@@ -98,9 +112,12 @@ export function classifyAiError(e: unknown): { kind: AiErrorKind; code: string }
  * retry, instead of wondering where the assistant went.
  */
 export function shouldShowCopilotEntry(health: AiHealthState): boolean {
+  // 'auth' also shows: the sheet explains re-login calmly instead
+  // of the entry silently vanishing (or looping on unavailable).
   return health.kind === 'enabled'
     || health.kind === 'unavailable'
-    || health.kind === 'offline';
+    || health.kind === 'offline'
+    || health.kind === 'auth';
 }
 
 /**
@@ -159,6 +176,13 @@ export function fetchAiHealth(force = false): Promise<AiHealthState> {
       const { kind, code } = classifyAiError(e);
       if (kind === 'disabled') return { kind: 'disabled' };
       if (kind === 'offline') return { kind: 'offline', code };
+      // 401 (auth) and 403 (forbidden) are not a sick AI service:
+      // surface the re-login state, never an unavailable retry loop.
+      // A health-probe timeout keeps unavailable + TIMEOUT code
+      // (retry-connection is the right action there).
+      if (kind === 'auth' || kind === 'forbidden') {
+        return { kind: 'auth', code };
+      }
       return { kind: 'unavailable', code };
     }
   })();
@@ -173,6 +197,16 @@ export function fetchAiHealth(force = false): Promise<AiHealthState> {
 }
 
 // ------------------------------------------------------- normalization
+/** Canonical citation tag: "src-01" / "SRC-007" -> "SRC-1" / "SRC-7"
+ * (zero padding is formatting, not a different source); null when the
+ * value is not a positive SRC-n tag at all. */
+export function normalizeSrcTag(raw: string): string | null {
+  const m = /^SRC-(\d+)$/i.exec(String(raw ?? '').trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 10);
+  return n > 0 ? `SRC-${n}` : null;
+}
+
 function normalizeCitations(raw: unknown): AiCitation[] {
   if (!Array.isArray(raw)) return [];
   const out: AiCitation[] = [];
@@ -180,7 +214,7 @@ function normalizeCitations(raw: unknown): AiCitation[] {
     if (!c || typeof c !== 'object') return;
     const tag = String(c.tag ?? c.id ?? `SRC-${i + 1}`).replace(/^\[|\]$/g, '');
     out.push({
-      tag: /^SRC-\d+$/i.test(tag) ? tag.toUpperCase() : `SRC-${i + 1}`,
+      tag: normalizeSrcTag(tag) ?? `SRC-${i + 1}`,
       title: String(c.title ?? c.doc_title ?? c.source_title ?? tag),
       docId: c.doc_id ?? c.document_id ?? undefined,
       sourceType: c.source_type ?? undefined,
@@ -194,14 +228,21 @@ function normalizeCitations(raw: unknown): AiCitation[] {
 /** Strip [SRC-n] tags the server did not verify (mirror of the backend
  * citation validator): an unverified tag must never look like proof. */
 export function sanitizeAnswerCitations(answer: string, citations: AiCitation[]): string {
-  const valid = new Set(citations.map((c) => c.tag.toUpperCase()));
+  const valid = new Set(
+    citations.map((c) => normalizeSrcTag(c.tag) ?? c.tag.toUpperCase()));
   // OWASP LLM05 (improper output handling): model output is untrusted.
   // Unverified [SRC-n] tags and external URLs (injection exfil/phish
   // vector; citations resolve to internal routes only) never render.
+  // Bare "www.…" hosts are URLs too — no scheme required to phish.
+  // Zero-padded tags ([SRC-01]) normalize to the verified tag
+  // instead of being stripped as unknown.
   return answer
     .replace(/https?:\/\/[^\s)\]]+/gi, '')
-    .replace(/\[SRC-(\d+)\]/gi, (m, n) =>
-      (valid.has(`SRC-${n}`) ? `[SRC-${n}]` : ''));
+    .replace(/\bwww\.[^\s)\]]+/gi, '')
+    .replace(/\[SRC-(\d+)\]/gi, (_m, n) => {
+      const tag = normalizeSrcTag(`SRC-${n}`);
+      return tag && valid.has(tag) ? `[${tag}]` : '';
+    });
 }
 
 /** Blueprint prompt-length gate, enforced client-side too. */
@@ -216,7 +257,8 @@ export function citationSegments(
   let last = 0; let m: RegExpExecArray | null;
   while ((m = re.exec(answer)) !== null) {
     if (m.index > last) parts.push({ text: answer.slice(last, m.index) });
-    parts.push({ text: `[${m[1].toUpperCase()}]`, tag: m[1].toUpperCase() });
+    const tag = normalizeSrcTag(m[1]) ?? m[1].toUpperCase();
+    parts.push({ text: `[${tag}]`, tag });
     last = m.index + m[0].length;
   }
   if (last < answer.length) parts.push({ text: answer.slice(last) });
@@ -224,25 +266,70 @@ export function citationSegments(
 }
 
 // -------------------------------------------------------------- calls
-/** Backend /ai/chat streams SSE (meta/token/done); the `done` frame
- * carries the full answer + citations. Exported for contract tests. */
+/** Retryable stream failure: the SSE body ended without a verified
+ * `done` frame (truncated / token-only / error-event stream). The
+ * partial token text is UNVERIFIED model output — it must never
+ * render as an answer, so callers surface the calm retry copy via
+ * classifyAiError instead. */
+export function aiStreamError(code = 'AI_STREAM_INCOMPLETE'):
+Error & { code: string } {
+  const e = new Error('AI stream ended without a verified reply') as
+    Error & { code: string };
+  e.code = code;
+  return e;
+}
+
+/** Backend /ai/chat streams SSE (meta/token/[replace_refusal]/done);
+ * only the `done` frame carries the verified answer + citations.
+ * A `replace_refusal` frame means any partial token text failed
+ * server-side verification: the result is the refusal, never the
+ * partial. No `done` frame -> aiStreamError (retryable), whatever
+ * tokens arrived. Exported for contract tests. */
 export function parseChatSse(raw: string): any {
-  let done: any = null; let text = '';
-  for (const frame of String(raw ?? '').split(/\r?\n\r?\n/)) {
+  // Strip a UTF-8 BOM some proxies prepend; it would otherwise
+  // poison the first frame's `event:` line.
+  const body = String(raw ?? '').replace(/^\uFEFF/, '');
+  let done: any = null;
+  let refusal: any = null;
+  let streamErrorCode: string | null = null;
+  // Frame separators may be CRLF, LF or lone CR (old proxies).
+  for (const frame of body.split(/\r\n\r\n|\n\n|\r\r/)) {
     let event = ''; const dataLines: string[] = [];
-    for (const line of frame.split(/\r?\n/)) {
+    for (const line of frame.split(/\r\n|\n|\r/)) {
       if (line.startsWith('event:')) event = line.slice(6).trim();
       else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
     }
     if (!dataLines.length) continue;
+    let data: any;
     try {
-      const data = JSON.parse(dataLines.join('\n'));
-      if (event === 'done') done = data;
-      else if (event === 'token' && typeof data?.token === 'string') text += data.token;
-    } catch { /* ignore malformed frame */ }
+      data = JSON.parse(dataLines.join('\n'));
+    } catch { continue; /* malformed frame: never an answer */ }
+    if (event === 'done') done = data;
+    else if (event === 'replace_refusal') refusal = data;
+    else if (event === 'error') {
+      const code = data?.code ?? data?.error?.code;
+      streamErrorCode = typeof code === 'string' && code
+        ? code.toUpperCase() : 'AI_STREAM_ERROR';
+    }
+    // meta/token frames are progress only — token text is never
+    // promoted to an answer without the verified done frame.
   }
-  if (done) return done;
-  return text ? { answer: text.trim(), citations: [], refused: false } : {};
+  if (streamErrorCode) throw aiStreamError(streamErrorCode);
+  if (!done || typeof done !== 'object') {
+    throw aiStreamError();
+  }
+  if (refusal) {
+    // Server swapped the partial for the honest refusal: honor it
+    // even if a done frame still carries partial text/citations.
+    return {
+      ...done,
+      answer: typeof refusal.answer === 'string' && refusal.answer
+        ? refusal.answer : done.answer,
+      citations: [],
+      refused: true,
+    };
+  }
+  return done;
 }
 
 /**
@@ -252,21 +339,58 @@ export function parseChatSse(raw: string): any {
  * client — voice input reaches here as reviewed text only.
  * Exported for contract tests.
  */
+/** Backend ChatIn code pattern (router.py _CODE): a code outside it
+ * 422s the WHOLE chat request, so an odd display code (placeholder
+ * "—", "M/C #3", overlong label) must be dropped client-side —
+ * context is a retrieval hint, never worth killing the question. */
+const AI_CONTEXT_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._\-/ ]{0,63}$/;
+const AI_UUID_RE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const validCode = (v?: string): v is string =>
+  typeof v === 'string' && AI_CONTEXT_CODE_RE.test(v);
+const validUuid = (v?: string): v is string =>
+  typeof v === 'string' && AI_UUID_RE.test(v);
+
 export function buildAiChatBody(args: {
   message: string; language: Locale; context?: AiContext;
 }): Record<string, string> {
+  const ctx = args.context;
   return {
     message: args.message.slice(0, AI_MAX_QUESTION_CHARS), language: args.language,
     // Full locked context: UUID ids scope retrieval directly;
     // codes are resolved server-side (router.py) when ids are
     // absent, revision/checkpoint sharpen the retrieval query.
-    ...(args.context?.machine_id ? { machine_id: args.context.machine_id } : {}),
-    ...(args.context?.part_id ? { part_id: args.context.part_id } : {}),
-    ...(args.context?.machine_code ? { machine_code: args.context.machine_code } : {}),
-    ...(args.context?.part_number ? { part_number: args.context.part_number } : {}),
-    ...(args.context?.revision_code ? { revision_code: args.context.revision_code } : {}),
-    ...(args.context?.checkpoint_code ? { checkpoint_code: args.context.checkpoint_code } : {}),
-    ...(args.context?.inspection_id ? { inspection_id: args.context.inspection_id } : {}),
+    // Anything failing the backend's own validation is dropped
+    // here instead of failing the request with a 422.
+    ...(validUuid(ctx?.machine_id) ? { machine_id: ctx.machine_id } : {}),
+    ...(validUuid(ctx?.part_id) ? { part_id: ctx.part_id } : {}),
+    ...(validCode(ctx?.machine_code) ? { machine_code: ctx.machine_code } : {}),
+    ...(validCode(ctx?.part_number) ? { part_number: ctx.part_number } : {}),
+    ...(validCode(ctx?.revision_code) ? { revision_code: ctx.revision_code } : {}),
+    ...(validCode(ctx?.checkpoint_code) ? { checkpoint_code: ctx.checkpoint_code } : {}),
+    ...(validUuid(ctx?.inspection_id) ? { inspection_id: ctx.inspection_id } : {}),
+  };
+}
+
+/**
+ * Quick-chip prompts. With locked context the prompt names the
+ * checkpoint/part; without it (Home entry) a context-free prompt is
+ * sent — never a literal "—" placeholder the model would treat as a
+ * real checkpoint/part code.
+ */
+export function copilotChipPrompts(
+  context: AiContext | undefined, t: Translator,
+): { sop: string; past: string; gauge: string } {
+  const hasScope = !!(context?.machine_code || context?.part_number);
+  return {
+    sop: context?.checkpoint_code
+      ? t('ai.chipSopPrompt', { checkpoint: context.checkpoint_code })
+      : t('ai.chipSopPromptNoContext'),
+    past: context?.part_number
+      ? t('ai.chipPastDefectPrompt', { part: context.part_number })
+      : t('ai.chipPastDefectPromptNoContext'),
+    gauge: hasScope
+      ? t('ai.chipGaugePrompt') : t('ai.chipGaugePromptNoContext'),
   };
 }
 

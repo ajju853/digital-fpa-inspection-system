@@ -8,13 +8,23 @@ an unpermitted chunk can never surface here either.
 import math
 from datetime import datetime, timedelta, timezone
 
+from .cross_lingual import expand_query
 from .retriever import _cosine, prefilter_query
 
 MIN_QUERY_CHARS = 15
+# Minimum pure-cosine floor (M5): without it the radar returned the
+# "least unrelated" closed NCRs as hints for any query. 0.35 matches
+# the AI_MIN_SCORE default, but note that gate is cosine OR a BM25
+# boost, so as a pure-cosine floor this is the stricter of the two;
+# the router passes settings.ai_min_score so operator tuning of the
+# relevance floor moves the radar floor with it. Below-floor hints
+# are dropped entirely (empty list = honest "no similar defect").
+RADAR_MIN_COSINE = 0.35
 
 
 def similar_defects(db, user, query_text, client, machine_id=None,
-                    part_id=None, window_days=90, limit=10):
+                    part_id=None, window_days=90, limit=10,
+                    min_score=None):
     """Ranked closed-NCR hints. Raises ValueError on short query;
     AiUnavailable propagates from client.embed (router -> 503)."""
     query_text = (query_text or "").strip()
@@ -23,8 +33,19 @@ def similar_defects(db, user, query_text, client, machine_id=None,
             f"query must be at least {MIN_QUERY_CHARS} characters")
     window_days = max(1, min(int(window_days or 90), 366))
     limit = max(1, min(int(limit or 10), 25))
-    rows = (prefilter_query(db, user, machine_id, part_id,
-                            source_types=["NCR"]).limit(2000).all())
+    from .models import AiChunk, AiDocument
+    # Deterministic order before the cap (newest first), same rule
+    # as retriever.retrieve: unordered LIMIT = arbitrary subset.
+    # Embed-model filter also in SQL before the cap.
+    query = prefilter_query(db, user, machine_id, part_id,
+                            source_types=["NCR"])
+    embed_model = getattr(client, "embed_model", None)
+    if embed_model:
+        query = query.filter(AiChunk.embed_model == embed_model)
+    rows = (query.order_by(AiDocument.updated_at.desc(),
+                           AiDocument.id, AiChunk.chunk_idx,
+                           AiChunk.id)
+            .limit(2000).all())
     if not rows:
         return []
     # Window on the NCR's closed_at (extractor only indexes CLOSED
@@ -39,13 +60,11 @@ def similar_defects(db, user, query_text, client, machine_id=None,
             NcrRecord.closed_at >= since).all():
         closed[str(rec.id)] = rec
     rows = [(c, d) for c, d in rows if d.source_id in closed]
-    embed_model = getattr(client, "embed_model", None)
-    if embed_model:
-        rows = [(c, d) for c, d in rows
-                if c.embed_model == embed_model]
     if not rows:
         return []
-    query_vec = client.embed([query_text[:4000]])[0]
+    # Same HI/Hinglish/MR -> English expansion as chat retrieval,
+    # so a Hindi defect description can match English NCR lessons.
+    query_vec = client.embed([expand_query(query_text)[:4000]])[0]
     best = {}
     for chunk, doc in rows:
         score = _cosine(query_vec, chunk.embedding or [])
@@ -54,7 +73,10 @@ def similar_defects(db, user, query_text, client, machine_id=None,
         current = best.get(doc.id)
         if current is None or score > current[0]:
             best[doc.id] = (score, chunk, doc)
-    ranked = sorted(best.values(), key=lambda item: -item[0])[:limit]
+    floor = RADAR_MIN_COSINE if min_score is None else float(min_score)
+    ranked = sorted(
+        (item for item in best.values() if item[0] >= floor),
+        key=lambda item: -item[0])[:limit]
     out = []
     for score, chunk, doc in ranked:
         rec = closed[doc.source_id]

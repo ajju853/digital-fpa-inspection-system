@@ -23,6 +23,9 @@ interface MachineRow { id: string; code: string; name: string }
 export interface DossierViewProps {
   state: AiPanelState | 'idle' | 'loading';
   machines: MachineRow[];
+  machinesLoading?: boolean;
+  machinesError?: boolean;
+  onRetryMachines?: () => void;
   machineId: string;
   windowDays: number;
   dossier: AuditDossier | null;
@@ -33,8 +36,23 @@ export interface DossierViewProps {
   onExport: (format: 'pdf' | 'csv') => void;
 }
 
+/** A generated dossier only counts for the exact machine+window it
+ * was generated for — changing either invalidates it (including an
+ * in-flight generation that resolves after the change). */
+export function dossierMatchesSelection(
+  vars: { machineId: string; windowDays: number } | undefined,
+  machineId: string, windowDays: number,
+): boolean {
+  return !!vars && vars.machineId === machineId
+    && vars.windowDays === windowDays;
+}
+
 export function AuditDossierView(p: DossierViewProps) {
   const d = p.dossier;
+  // Export only a dossier that was actually generated for the
+  // current selection — never before generate, never mid-generation.
+  const exportDisabled = !p.machineId || p.exporting !== null
+    || p.state !== 'ready' || !d || !!p.machinesError;
   return (
     <div className="ai-v2" data-ai-dossier data-state={p.state}>
       <div className="card">
@@ -52,8 +70,10 @@ export function AuditDossierView(p: DossierViewProps) {
           <div className="ai-v2-field">
             <label htmlFor="dossier-machine">Machine</label>
             <select id="dossier-machine" value={p.machineId}
+              disabled={!!p.machinesLoading || !!p.machinesError}
               onChange={(e) => p.onMachine(e.target.value)}>
-              <option value="">Select machine…</option>
+              <option value="">{p.machinesLoading
+                ? 'Loading machines…' : 'Select machine…'}</option>
               {p.machines.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.code} — {cleanMachineDisplayName(m.name, m.code).name}
@@ -71,22 +91,41 @@ export function AuditDossierView(p: DossierViewProps) {
             </select>
           </div>
         </div>
+        {p.machinesError && (
+          <div className="ai-v2-state" role="alert"
+            style={{ marginTop: 14 }}>
+            <h3>Machine list could not be loaded</h3>
+            <p>The dossier needs a machine — retry loading the list.
+              Standard reports still work.</p>
+            <button type="button" className="ai-v2-btn"
+              onClick={p.onRetryMachines}>
+              <Icon name="sync" size={14} /> Retry machines
+            </button>
+          </div>
+        )}
         <div className="ai-v2-actions" style={{ marginTop: 14 }}>
           <button type="button" className="ai-v2-primary"
-            disabled={!p.machineId || p.state === 'loading'}
+            disabled={!p.machineId || p.state === 'loading'
+              || !!p.machinesError || !!p.machinesLoading}
             onClick={p.onGenerate}>
             {p.state === 'loading'
               ? <><span className="spinner" aria-hidden="true" /> Building dossier…</>
               : '✦ Generate dossier'}
           </button>
           <button type="button" className="ai-v2-btn"
-            disabled={!p.machineId || p.exporting !== null}
+            disabled={exportDisabled}
+            title={exportDisabled && p.state !== 'loading'
+              ? 'Generate the dossier first, then export it'
+              : undefined}
             onClick={() => p.onExport('pdf')}>
             <Icon name="download" size={14} />
             {p.exporting === 'pdf' ? 'Exporting…' : 'Export PDF'}
           </button>
           <button type="button" className="ai-v2-btn"
-            disabled={!p.machineId || p.exporting !== null}
+            disabled={exportDisabled}
+            title={exportDisabled && p.state !== 'loading'
+              ? 'Generate the dossier first, then export it'
+              : undefined}
             onClick={() => p.onExport('csv')}>
             <Icon name="download" size={14} />
             {p.exporting === 'csv' ? 'Exporting…' : 'Export CSV'}
@@ -218,7 +257,8 @@ export default function AuditDossierTab() {
       '/machines?page_size=200&is_active=true'),
   });
   const generate = useMutation({
-    mutationFn: () => fetchDossier({ machineId, windowDays }),
+    mutationFn: (vars: { machineId: string; windowDays: number }) =>
+      fetchDossier(vars),
     onError: (e) => {
       // 403/503 render as panel states; other errors toast + state.
       const s = panelStateForError(e);
@@ -237,13 +277,19 @@ export default function AuditDossierTab() {
     );
   }
 
-  const state: DossierViewProps['state'] = generate.isPending
-    ? 'loading'
-    : generate.isError ? panelStateForError(generate.error)
-    : generate.data ? 'ready' : 'idle';
+  const selectionMatches = dossierMatchesSelection(
+    generate.variables, machineId, windowDays);
+  const state: DossierViewProps['state'] =
+    generate.isPending && selectionMatches ? 'loading'
+    : generate.isError && selectionMatches
+      ? panelStateForError(generate.error)
+    : generate.data && selectionMatches ? 'ready' : 'idle';
 
   const onExport = async (format: 'pdf' | 'csv') => {
-    if (!machineId || exporting) return;
+    // No export before a dossier exists for this exact selection,
+    // and none while a generation is in flight.
+    if (!machineId || exporting || generate.isPending
+        || !generate.data || !selectionMatches) return;
     setExporting(format);
     try {
       const { blob, filename } = await exportDossier(
@@ -263,11 +309,16 @@ export default function AuditDossierTab() {
       machines={machines.data?.data ?? []}
       machineId={machineId}
       windowDays={windowDays}
-      dossier={generate.data ?? null}
+      dossier={selectionMatches ? (generate.data ?? null) : null}
       exporting={exporting}
+      machinesLoading={machines.isLoading}
+      machinesError={machines.isError}
+      onRetryMachines={() => void machines.refetch()}
       onMachine={(id) => { setMachineId(id); generate.reset(); }}
       onWindow={(days) => { setWindowDays(days); generate.reset(); }}
-      onGenerate={() => { if (machineId) generate.mutate(); }}
+      onGenerate={() => {
+        if (machineId) generate.mutate({ machineId, windowDays });
+      }}
       onExport={(f) => void onExport(f)}
     />
   );

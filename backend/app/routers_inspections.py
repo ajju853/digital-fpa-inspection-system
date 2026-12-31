@@ -1434,6 +1434,9 @@ def delete_inspection(inspection_id: uuid.UUID,
             rev.status = "CANCELLED"
         rev.superseding_inspection_id = None
     db.flush()
+    # AI hook before hard delete: archives any stale current doc.
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "INSPECTION_DELETED", "inspection", insp.id)
     db.query(GaugeUsage).filter_by(inspection_id=insp.id).delete()
     db.query(models.InspectionCheckpoint).filter_by(inspection_id=insp.id).delete()
     db.query(models.InspectionBarcode).filter_by(inspection_id=insp.id).delete()
@@ -2181,6 +2184,11 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
                  "review_id": str(review.id),
                  "revision_inspection_id": (str(revision_id)
                                             if revision_id else None)})
+    # AI hook: review/close changes status (extracted rev_code +
+    # text); without this the indexed inspection stayed at its
+    # submit-time status until reindex. Close delegates here.
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "INSPECTION_REVIEWED", "inspection", insp.id)
     out = {"inspection_id": insp.id, "from_status": from_status,
            "to_status": to_status, "review_id": review.id,
            "revision_inspection_id": revision_id}

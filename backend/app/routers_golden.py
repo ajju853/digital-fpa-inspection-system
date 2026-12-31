@@ -463,6 +463,8 @@ def patch_golden_sample(
     s.version += 1
     audit(db, user, "GOLDEN_SAMPLE_UPDATED", "golden_sample", s.id,
           after={k: str(v) for k, v in changes.items()})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GOLDEN_UPDATED", "golden_sample", s.id)
     db.commit()
     db.refresh(s)
     return _out(db, s)
@@ -483,6 +485,10 @@ def delete_golden_sample(
     audit(db, user, "GOLDEN_SAMPLE_DRAFT_DELETED", "golden_sample", s.id,
           after={"revision_number": s.revision_number,
                  "view_label": s.view_label})
+    # Enqueue BEFORE delete so the worker archives any stale
+    # current AI doc for this sample (extractor then finds none).
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GOLDEN_DELETED", "golden_sample", s.id)
     db.delete(s)
     db.commit()
     if os.path.exists(path):

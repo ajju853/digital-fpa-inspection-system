@@ -11,6 +11,29 @@ REFUSAL_TEXT = (
     "I found no current approved SOP or record covering this in the "
     "documents your role can access. Check Templates or escalate to "
     "your Quality Manager — I will not guess.")
+# Same honest refusal in the asker's language: a Hindi question must
+# not get an English "no evidence" wall. Fixed server-side strings
+# only; the language key is whitelisted/detected, never raw input.
+REFUSAL_TEXTS = {
+    "hi": ("मुझे इसके लिए कोई वर्तमान स्वीकृत SOP या रिकॉर्ड नहीं "
+           "मिला — आपके रोल को उपलब्ध दस्तावेज़ों में इसका प्रमाण "
+           "नहीं है। Templates देखें या Quality Manager को बताएँ — "
+           "मैं अनुमान नहीं लगाऊँगा।"),
+    "mr": ("मला यासाठी कोणताही सध्याचा मंजूर SOP किंवा रेकॉर्ड "
+           "सापडला नाही — तुमच्या भूमिकेला उपलब्ध दस्तऐवजांमध्ये "
+           "याचा पुरावा नाही. Templates पहा किंवा Quality Manager "
+           "यांना कळवा — मी अंदाज लावणार नाही."),
+    "hinglish": ("Mujhe iske liye koi current approved SOP ya record "
+                 "nahi mila — aapke role ko available documents mein "
+                 "iska evidence nahi hai. Templates dekhein ya "
+                 "Quality Manager ko batayein — main guess nahi "
+                 "karunga."),
+}
+
+
+def refusal_text(language=None) -> str:
+    return REFUSAL_TEXTS.get(
+        str(language or "").strip().lower(), REFUSAL_TEXT)
 INSUFFICIENT = "INSUFFICIENT_EVIDENCE"
 
 # {1,6}: an unbounded \d+ let model output like [SRC-999...5000
@@ -23,11 +46,18 @@ _URL_RE = re.compile(
 # is dropped, the visible text kept. Internal [SRC-n] tags have no
 # "(...)" suffix and are handled by _CITE_RE first.
 _MD_LINK_RE = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
-_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+# Intranet addresses have no dot in the domain (qa@nexvitech,
+# store@plant-server): requiring a dot leaked those verbatim.
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*")
 # 10-15 actual digits (separators don't count): the old pattern
-# matched 8-digit dates like 2026-12-31 as "phone numbers".
+# matched 8-digit dates like 2026-12-31 as "phone numbers". Dotted
+# (98765.43210) and parenthesised ((98765) 43210, (022) 4890 1234)
+# forms are phone numbers too; dotted/hyphenated dates stay safe
+# because they carry only 8 digits, below the 10-digit floor.
 _PHONE_RE = re.compile(
-    r"(?<!\d)(?:\+\d{1,3}[\s-]?)?\d(?:[\s-]?\d){9,14}(?!\d)")
+    r"(?<![\d(])(?:\+\d{1,3}[\s.-]?)?"
+    r"(?:\(\d{2,5}\)[\s.-]?\d(?:[\s.-]?\d){4,9}"
+    r"|\d(?:[\s.-]?\d){9,14})(?!\d)")
 
 
 def redact(text: str) -> str:
@@ -142,3 +172,110 @@ def replace_numbers_outside_stats(answer: str, stats: dict) -> str:
     for i, tag in enumerate(tags):
         text = text.replace(chr(0xE000 + i), tag)
     return text
+
+
+# ---- Grounded-number + verdict guard (CHAT / NCR / SCAR) ----------
+# A citation alone must not launder an invented spec: "torque 999 Nm
+# [SRC-1]" passed verify_answer before. Every number in the answer
+# (digits, decimals, spelled-out) must appear in the retrieved chunk
+# text / document title / rev_code, or in deterministic SQL stats.
+# Invented numbers become [verify], mirroring the shift-brief guard.
+# Citation tags are protected; dates/rev codes present in the chunks
+# pass because their numeric parts are in the evidence set.
+_EVIDENCE_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+# (?!\d) not (?!\w): "999Nm" is still an invented spec, while a
+# leading letter ("cavity2", "W2") is an identifier, not a number.
+_ANSWER_NUMBER_RE = re.compile(
+    r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?!\d)(?!\.\d)")
+
+
+def _number_value(raw: str):
+    try:
+        value = float(str(raw).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+    return value
+
+
+def allowed_numbers(evidence_texts=(), stats: dict | None = None) -> set:
+    """Numeric values the answer may legitimately repeat."""
+    allowed = set()
+    for text in evidence_texts or ():
+        for raw in _EVIDENCE_NUMBER_RE.findall(str(text or "")):
+            value = _number_value(raw)
+            if value is not None:
+                allowed.add(value)
+        # Spelled numbers in evidence ("fifty Nm") ground both the
+        # word and its digit form in the answer.
+        for match in _NUMBER_WORD_RE.finditer(str(text or "")):
+            allowed.add(float(_NUMBER_WORDS[match.group(1).lower()]))
+    for value in (stats or {}).values():
+        if isinstance(value, (int, float)) \
+                and not isinstance(value, bool):
+            allowed.add(float(value))
+    return allowed
+
+
+def guard_grounded_numbers(answer: str, evidence_texts=(),
+                           stats: dict | None = None) -> str:
+    """Replace numbers absent from evidence/stats with [verify]."""
+    allowed = allowed_numbers(evidence_texts, stats)
+    tags = []
+
+    def _stash(match):
+        tags.append(match.group(0))
+        return chr(0xE000 + len(tags) - 1)
+
+    text = _CITE_RE.sub(_stash, re.sub(
+        r"[\ue000-\ue0ff]", "", answer or ""))
+
+    def _digit_repl(match):
+        value = _number_value(match.group(0))
+        return match.group(0) if value in allowed else "[verify]"
+
+    text = _ANSWER_NUMBER_RE.sub(_digit_repl, text)
+
+    def _word_repl(match):
+        value = float(_NUMBER_WORDS[match.group(1).lower()])
+        return match.group(0) if value in allowed else "[verify]"
+
+    text = _NUMBER_WORD_RE.sub(_word_repl, text)
+    for i, tag in enumerate(tags):
+        text = text.replace(chr(0xE000 + i), tag)
+    return text
+
+
+# The copilot is draft-only: it must never issue the quality verdict.
+# Procedural SOP wording ("if NG, reject the lot per SOP") is not an
+# AI decision on *this* part and is left alone; demonstrative /
+# first-person / labelled verdicts are stripped.
+_VERDICT_RES = (
+    re.compile(r"(?i)\b(?:i|we|the ai|ai|copilot)\s+"
+               r"(?:approve|reject|pass|fail|accept)\b[^.\n]*"),
+    re.compile(r"(?i)\b(?:approve|reject|pass|fail|accept)\s+"
+               r"(?:this|the)\s+(?:part|inspection|lot|batch|piece|"
+               r"component|material)\b"),
+    re.compile(r"(?i)\b(?:this|the)\s+(?:part|inspection|lot|batch|"
+               r"piece|component)\s+(?:is|was|has been|should be|"
+               r"must be)?\s*(?:approved|rejected|passed|failed|"
+               r"accepted|ok|ng)\b"),
+    re.compile(r"(?i)\bmark\s+(?:it|this|the\s+part)\s+(?:as\s+)?"
+               r"(?:approved|rejected|pass|passed|fail|failed|ok|ng)\b"),
+    re.compile(r"(?i)\b(?:verdict|decision|result)\s*[:=]\s*"
+               r"(?:approved?|rejected?|pass|fail|ok|ng)\b"),
+)
+VERDICT_PLACEHOLDER = "[human decision required]"
+
+
+def strip_verdict_phrases(answer: str) -> str:
+    text = answer or ""
+    for pattern in _VERDICT_RES:
+        text = pattern.sub(VERDICT_PLACEHOLDER, text)
+    return text
+
+
+def guard_answer(answer: str, evidence_texts=(),
+                 stats: dict | None = None) -> str:
+    """Verdict strip + grounded-number guard, in that order."""
+    return guard_grounded_numbers(
+        strip_verdict_phrases(answer), evidence_texts, stats)

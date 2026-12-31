@@ -102,8 +102,9 @@ describe('evidence routes: internal only', () => {
   it('legacy extractor routes map to registered App.tsx routes', () => {
     // Stored in the index pre-fix; none of these match an App.tsx
     // <Route> (/ncr, /suppliers/reports, /suppliers are registered).
-    expect(internalRoute('/ncr/abc-123')).toBe('/ncr');
-    expect(internalRoute('/suppliers/scars/abc-123')).toBe('/suppliers/reports');
+    expect(internalRoute('/ncr/abc-123')).toBe('/ncr?id=abc-123');
+    expect(internalRoute('/suppliers/scars/abc-123'))
+      .toBe('/suppliers/reports?scar=abc-123');
     expect(internalRoute('/suppliers/grn')).toBe('/suppliers');
     // Registered routes pass through untouched.
     expect(internalRoute('/ncr')).toBe('/ncr');

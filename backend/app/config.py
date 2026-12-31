@@ -151,6 +151,12 @@ class Settings:
         # for a max-size photo upload plus multipart overhead.
         self.max_request_body_bytes = int(env.get(
             "MAX_REQUEST_BODY_BYTES", str(12 * 1024 * 1024)))
+        # SOP Vault PDFs are capped at 15MB in app.ai.sop_vault, so
+        # the global 12MB body cap would 413 a legal SOP upload.
+        # The upload route alone gets 15MB + multipart overhead;
+        # every other route keeps the tighter global cap (M7).
+        self.max_sop_upload_body_bytes = int(env.get(
+            "MAX_SOP_UPLOAD_BODY_BYTES", str(16 * 1024 * 1024)))
         # per minute per IP+username
         self.login_rate_limit = int(env.get("LOGIN_RATE_LIMIT", "20"))
         # API rate limiting (audit finding 4): in-memory sliding window,
@@ -200,8 +206,12 @@ class Settings:
             or "gemma3:4b"
         self.ai_embed_model = str(
             env.get("AI_EMBED_MODEL", "bge-m3")).strip()[:128] or "bge-m3"
+        # Floor > 0: AI_MIN_SCORE=0 silently disabled the refusal
+        # gate (every best_score >= 0 passes, weak/no evidence gets
+        # answered). Clamp to 0.05 so the gate can be loosened but
+        # never switched off by configuration.
         self.ai_min_score = _ai_float(
-            env, "AI_MIN_SCORE", 0.35, 0.0, 1.0)
+            env, "AI_MIN_SCORE", 0.35, 0.05, 1.0)
         self.ai_timeout_seconds = _ai_float(
             env, "AI_TIMEOUT_SECONDS", 30, 1.0, 300.0,
             fallback_name="OLLAMA_TIMEOUT_SECONDS")

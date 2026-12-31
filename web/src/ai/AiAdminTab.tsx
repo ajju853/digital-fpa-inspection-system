@@ -22,12 +22,6 @@ const LOCKED_ROWS = [
   { name: 'Audit Logs / Secrets / Tokens', status: 'EXCLUDED', cls: 'excluded' },
 ] as const;
 
-const DEFAULT_CORPORA = [
-  'Published Templates (is_current)',
-  'Closed NCRs / Verified 8D',
-  'SOP PDFs & Gauge Certs',
-];
-
 export function AiAdminTabView({ status, busy, onResync, onProbe, unavailable = false }: {
   status: AiAdminStatus;
   busy: boolean;
@@ -37,18 +31,18 @@ export function AiAdminTabView({ status, busy, onResync, onProbe, unavailable = 
   onResync: () => void;
   onProbe: () => void;
 }) {
-  const corpora = status.corpora.length
-    ? status.corpora.filter((c) => !/tv|audit|secret|token/i.test(c.name))
-    : DEFAULT_CORPORA.map((name) => ({
-      name, status: status.enabled ? 'ON' : unavailable ? 'UNKNOWN' : 'OFF', docs: null,
-    }));
+  // Backend /ai/admin/status does not report corpora: show that
+  // honestly instead of fabricating approved corpora as ON.
+  const corpora = status.corpora === null ? null
+    : status.corpora.filter(
+      (c) => !/tv|audit|secret|token/i.test(c.name));
   return (
     <div className="ai-admin" data-ai-admin>
       <div className="card">
         <div className="card-head">
           <div>
             <h2>AI Copilot Controls</h2>
-            <div className="sub">Ollama local · On-prem only · 127.0.0.1:11434</div>
+            <div className="sub">Ollama local · On-prem only · loopback only (server-configured OLLAMA_BASE_URL)</div>
           </div>
           <span className={`ai-health-pill ${status.healthy ? '' : 'off'}`} role="status">
             ● {status.healthy ? 'HEALTHY' : status.enabled || unavailable ? 'UNREACHABLE' : 'DISABLED'}
@@ -71,7 +65,7 @@ export function AiAdminTabView({ status, busy, onResync, onProbe, unavailable = 
         <div className="ai-admin-kpi">
           <label>Chat model</label>
           <b>{status.model ?? 'No Data'}</b>
-          <span>127.0.0.1:11434 · loopback only</span>
+          <span>Loopback only · server-configured endpoint</span>
         </div>
         <div className="ai-admin-kpi">
           <label>Indexed docs</label>
@@ -97,7 +91,18 @@ export function AiAdminTabView({ status, busy, onResync, onProbe, unavailable = 
         <div className="card-head"><div><h2>Approved index corpora</h2>
           <div className="sub">Only Quality Manager approves which SOP corpora are published into the RAG index</div>
         </div></div>
-        {corpora.map((c) => (
+        {corpora === null && (
+          <p className="small muted" style={{ margin: '0 0 8px' }}>
+            No Data — the backend did not report approved corpora, so
+            no corpus is shown as ON or OFF here.
+          </p>
+        )}
+        {corpora !== null && corpora.length === 0 && (
+          <p className="small muted" style={{ margin: '0 0 8px' }}>
+            No Data — no approved corpora reported.
+          </p>
+        )}
+        {(corpora ?? []).map((c) => (
           <div className="ai-corpus-row" key={c.name}>
             <span>{c.name}{c.docs !== null && <span className="small muted"> · {c.docs} docs</span>}</span>
             <span className={`ai-corpus-status ${/^on$/i.test(c.status) ? 'on' : 'locked'}`}>
@@ -133,8 +138,10 @@ export function AiAdminTabView({ status, busy, onResync, onProbe, unavailable = 
         <div className="card-head"><div><h2>Recent AI interactions</h2>
           <div className="sub">Audit summary metadata only — prompt contents are never shown here</div>
         </div></div>
-        {status.recent.length === 0
-          ? <p className="small muted" style={{ margin: 0 }}>No Data — no AI interactions recorded yet.</p>
+        {status.recent === null
+          ? <p className="small muted" style={{ margin: 0 }}>No Data — the backend did not report recent interactions.</p>
+          : status.recent.length === 0
+          ? <p className="small muted" style={{ margin: 0 }}>No AI interactions recorded yet.</p>
           : (
             <div className="ai-recent">
               {status.recent.map((r, i) => (
@@ -182,7 +189,7 @@ export default function AiAdminTab() {
   const status: AiAdminStatus = statusQ.data ?? {
     enabled: false, healthy: false, model: null, indexedDocs: null,
     pending: null, failed: null, refusalRate: null, queries: null,
-    corpora: [], recent: [],
+    corpora: null, recent: null,
   };
   const unavailable = !statusQ.data && statusQ.isError
     && !(statusQ.error instanceof ApiError && statusQ.error.status === 503);

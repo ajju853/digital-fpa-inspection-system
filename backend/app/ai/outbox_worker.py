@@ -33,6 +33,13 @@ from .ollama_client import AiUnavailable, get_client
 
 logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 5
+LEASE_SECONDS = 300
+
+
+class LeaseLost(Exception):
+    """This worker's claim was taken over (lease expired and a
+    newer worker reclaimed the row). The stale worker must not
+    overwrite is_current, archive, or mark the row DONE/FAILED."""
 
 
 def _register_source_models():
@@ -103,7 +110,23 @@ def _archive(db, source_type, source_id):
         is_current=True).update({"is_current": False})
 
 
-def _index_extracted(db, extracted, client):
+def _index_extracted(db, extracted, client, heartbeat=None):
+    # Chunk + embed BEFORE any DB write: embedding is the long pole
+    # (a big SOP can outlive the 5-minute lease), and holding an
+    # uncommitted write transaction across it would block the
+    # heartbeat's lease extension on SQLite's writer lock. The
+    # heartbeat (lease extension, fenced on the claim token) runs
+    # between embed batches and raises LeaseLost if a newer worker
+    # owns the row now — before anything is written.
+    pieces = chunk_text(extracted.text)
+    vectors = []
+    for start in range(0, len(pieces), 32):
+        if heartbeat is not None:
+            heartbeat()
+        vectors.extend(client.embed(
+            [p["text"] for p in pieces[start:start + 32]]))
+    if heartbeat is not None:
+        heartbeat()
     digest = sha256_text(extracted.text)
     doc = (db.query(AiDocument)
            .filter_by(source_type=extracted.source_type,
@@ -128,13 +151,6 @@ def _index_extracted(db, extracted, client):
         doc.machine_id = extracted.machine_id
         doc.part_id = extracted.part_id
         doc.internal_route = extracted.internal_route
-    pieces = chunk_text(extracted.text)
-    # Embed in bounded batches: one giant document must not become
-    # one giant Ollama payload (timeout/memory) that retries forever.
-    vectors = []
-    for start in range(0, len(pieces), 32):
-        vectors.extend(client.embed(
-            [p["text"] for p in pieces[start:start + 32]]))
     db.query(AiChunk).filter_by(document_id=doc.id).delete()
     for idx, (piece, vector) in enumerate(zip(pieces, vectors)):
         db.add(AiChunk(
@@ -150,6 +166,65 @@ def _index_extracted(db, extracted, client):
     doc.is_current = True
     db.flush()
     return doc
+
+
+class _Claim:
+    """Fencing token for one claimed outbox row.
+
+    (attempts, locked_until) identifies the claim: attempts only
+    ever increases (every claim increments it) and locked_until is
+    the lease expiry this claim set. Every later write by this
+    worker — heartbeat extension, DONE, retry/FAILED marking — is
+    conditional on BOTH still matching, so a worker whose lease
+    expired and whose row was reclaimed can no longer touch the
+    row or (via the same-transaction conditional DONE) commit an
+    is_current swap over the newer worker's result."""
+
+    def __init__(self, db, row_id, attempts, locked_until):
+        self._db = db
+        self.row_id = row_id
+        self.attempts = attempts
+        self.locked_until = locked_until
+
+    def _fence(self):
+        return (AiIndexOutbox.id == self.row_id,
+                AiIndexOutbox.status == "PROCESSING",
+                AiIndexOutbox.attempts == self.attempts,
+                AiIndexOutbox.locked_until == self.locked_until)
+
+    def heartbeat(self):
+        """Extend the lease during long extraction/embedding.
+
+        Runs on a SEPARATE session (the worker session may hold a
+        read transaction; the extension must commit immediately to
+        keep other workers from reclaiming). Raises LeaseLost when
+        the fence no longer matches."""
+        from sqlalchemy.orm import sessionmaker
+        new_until = datetime.now(timezone.utc) + timedelta(
+            seconds=LEASE_SECONDS)
+        session = sessionmaker(bind=self._db.get_bind())()
+        try:
+            extended = session.execute(
+                update(AiIndexOutbox).where(*self._fence())
+                .values(locked_until=new_until))
+            session.commit()
+        finally:
+            session.close()
+        if extended.rowcount != 1:
+            raise LeaseLost(
+                f"outbox row {self.row_id} reclaimed by a newer "
+                "worker; stale worker aborting")
+        self.locked_until = new_until
+
+    def finish(self, db, status, locked_until, last_error):
+        """Conditional terminal/retry marking inside the caller's
+        transaction. Returns False when the fence is stale (caller
+        must roll back, discarding any is_current swap)."""
+        done = db.execute(
+            update(AiIndexOutbox).where(*self._fence())
+            .values(status=status, locked_until=locked_until,
+                    last_error=last_error))
+        return done.rowcount == 1
 
 
 def process_outbox(db, client=None, limit=20,
@@ -180,16 +255,21 @@ def process_outbox(db, client=None, limit=20,
     candidate_ids = [r[0] for r in query
                      .order_by(AiIndexOutbox.created_at)
                      .limit(limit).all()]
-    done = failed = claimed = 0
+    done = failed = claimed = lease_lost = 0
     for row_id in candidate_ids:
+        # Fresh `now` per claim: a batch-wide timestamp made every
+        # row's lease start when the batch started, so a slow early
+        # row could leave later rows already near expiry (and gave
+        # identical locked_until fencing values across claims).
+        now = datetime.now(timezone.utc)
+        lease_until = now + timedelta(seconds=LEASE_SECONDS)
         claim = db.execute(
             update(AiIndexOutbox)
             .where(AiIndexOutbox.id == row_id,
                    AiIndexOutbox.status.in_(("PENDING", "PROCESSING")),
                    (AiIndexOutbox.locked_until.is_(None))
                    | (AiIndexOutbox.locked_until <= now))
-            .values(status="PROCESSING",
-                    locked_until=now + timedelta(minutes=5),
+            .values(status="PROCESSING", locked_until=lease_until,
                     attempts=AiIndexOutbox.attempts + 1))
         db.commit()
         if claim.rowcount != 1:
@@ -197,12 +277,18 @@ def process_outbox(db, client=None, limit=20,
         claimed += 1
         row = (db.query(AiIndexOutbox).filter_by(id=row_id)
                .populate_existing().first())
+        fence = _Claim(db, row_id, row.attempts, lease_until)
         try:
             extractor = EXTRACTORS.get(row.entity_type)
             if extractor is None:
                 raise ValueError(
                     f"entity_type not allowlisted: {row.entity_type}")
             extracted = extractor(db, row.entity_id)
+            # Release the read transaction before the long embed:
+            # the heartbeat extends the lease on a separate
+            # connection, which SQLite cannot commit while this
+            # session holds a read lock. ExtractedDoc is plain data.
+            db.commit()
             if extracted is None:
                 # Not indexable any more (retired/draft/superseded):
                 # archive whatever revision was current. Template
@@ -221,47 +307,123 @@ def process_outbox(db, client=None, limit=20,
                 else:
                     _archive(db, source_type, source_id)
             else:
-                _index_extracted(db, extracted, client)
-            row.status = "DONE"
-            row.locked_until = None
-            row.last_error = None
+                _index_extracted(db, extracted, client,
+                                 heartbeat=fence.heartbeat)
+            # Conditional DONE in the SAME transaction as the
+            # is_current swap/archive: if the lease was lost, the
+            # fence matches nothing and the rollback discards the
+            # swap — a stale worker can neither overwrite the newer
+            # worker's current revision nor mark its row DONE.
+            if not fence.finish(db, "DONE", None, None):
+                db.rollback()
+                lease_lost += 1
+                continue
             db.commit()
             done += 1
+        except LeaseLost:
+            db.rollback()
+            lease_lost += 1
         except Exception as exc:
             db.rollback()
-            row = (db.query(AiIndexOutbox).filter_by(id=row_id)
-                   .populate_existing().first())
-            row.last_error = str(exc)[:1000]
             # Retryable: Ollama down, or a concurrent worker indexed
             # the same document first (unique chunk/doc constraint or
             # SQLite writer lock). Indexing is idempotent, so a later
             # retry lands cleanly instead of a spurious FAILED.
             retryable = isinstance(
                 exc, (AiUnavailable, IntegrityError, OperationalError))
-            if row.attempts >= MAX_ATTEMPTS or not retryable:
-                row.status = "FAILED"
-                row.locked_until = None
-                failed += 1
+            if fence.attempts >= MAX_ATTEMPTS or not retryable:
+                status, locked_until = "FAILED", None
             else:
-                row.status = "PENDING"
-                row.locked_until = now + timedelta(
+                status = "PENDING"
+                locked_until = datetime.now(timezone.utc) + timedelta(
                     seconds=10 if not isinstance(exc, AiUnavailable)
-                    else 60 * min(30, 2 ** row.attempts))
+                    else 60 * min(30, 2 ** fence.attempts))
+            # Fenced marking: if a newer worker owns the row now,
+            # its state is not ours to reset to PENDING/FAILED.
+            if not fence.finish(db, status, locked_until,
+                                str(exc)[:1000]):
+                db.rollback()
+                lease_lost += 1
+                continue
             db.commit()
-    return {"processed": claimed, "done": done, "failed": failed}
+            if status == "FAILED":
+                failed += 1
+    return {"processed": claimed, "done": done, "failed": failed,
+            "lease_lost": lease_lost}
 
 
 _SOURCE_ENTITY_TYPE = {v: k for k, v in ENTITY_SOURCE_TYPE.items()}
 
 
+def _source_extracted(db, doc):
+    """Current extracted form of a current doc's source, or None
+    when the source is no longer indexable. TEMPLATE source_id is
+    the template id, so resolve its PUBLISHED version first."""
+    if doc.source_type == "TEMPLATE":
+        from .. import models
+        import uuid as _uuid
+        try:
+            tid = _uuid.UUID(str(doc.source_id))
+        except (ValueError, TypeError):
+            return None
+        version = (db.query(models.InspectionTemplateVersion)
+                   .filter_by(template_id=tid, status="PUBLISHED")
+                   .order_by(
+                       models.InspectionTemplateVersion
+                       .version_number.desc()).first())
+        if version is None:
+            return None
+        return EXTRACTORS["template_version"](db, version.id)
+    extractor = EXTRACTORS.get(
+        _SOURCE_ENTITY_TYPE.get(doc.source_type, ""))
+    if extractor is None:
+        return None
+    return extractor(db, doc.source_id)
+
+
+def _doc_mismatch(doc, extracted):
+    """None when current doc == source; else the mismatch kind.
+    Content (sha), role_scope and owner are compared: a scope or
+    owner change with identical text is still a stale ACL."""
+    if extracted is None:
+        return "not_indexable"
+    if sha256_text(extracted.text) != doc.sha256:
+        return "content"
+    if extracted.role_scope != doc.role_scope or \
+            str(extracted.owner_id or "") != str(doc.owner_id or ""):
+        return "scope"
+    return None
+
+
+def stale_current_count(db) -> int:
+    """Current docs that no longer match their source (admin
+    status surface; read-only, fail-closed count on extractor
+    errors)."""
+    stale = 0
+    for doc in db.query(AiDocument).filter_by(is_current=True).all():
+        try:
+            mismatch = _doc_mismatch(doc, _source_extracted(db, doc))
+        except Exception:
+            db.rollback()
+            mismatch = "error"
+        if mismatch:
+            stale += 1
+    return stale
+
+
 def _archive_stale_current(db) -> int:
-    """Archive current docs whose source is no longer indexable.
+    """Reconcile current docs against their sources immediately.
 
     Reconciles changes made while AI_ENABLED=0 (hooks are no-ops
     then): e.g. a template retired while AI was off has no outbox
     event, and reindex only enqueues PUBLISHED versions — without
     this sweep its old revision would stay is_current and citable
-    forever. Runs inside the caller's transaction."""
+    forever. The sweep compares extracted sha + role_scope +
+    owner, not just indexability: a revised source archives the
+    stale revision NOW (the reindex enqueue that follows rebuilds
+    the new one; until then nothing stale is citable), and a
+    scope/owner-only change is re-scoped in place NOW so the old
+    ACL never survives the sweep. Runs in the caller's TX."""
     archived = 0
     current_ids = [row[0] for row in db.query(AiDocument.id)
                    .filter_by(is_current=True).all()]
@@ -269,32 +431,30 @@ def _archive_stale_current(db) -> int:
         doc = db.query(AiDocument).filter_by(id=doc_id).first()
         if doc is None or not doc.is_current:
             continue
-        if doc.source_type == "TEMPLATE":
-            # source_id is the template id; indexable only while a
-            # PUBLISHED version exists for it.
-            indexable = _template_has_published(db, doc.source_id)
-        else:
-            extractor = EXTRACTORS.get(
-                _SOURCE_ENTITY_TYPE.get(doc.source_type, ""))
-            try:
-                indexable = (extractor is not None
-                             and extractor(db, doc.source_id)
-                             is not None)
-            except Exception:
-                # One corrupt source row must not 500 the whole admin
-                # reindex. Fail closed: archive the doc (a reindex
-                # re-adds it once the source is readable again)
-                # rather than leaving a possibly-stale doc citable.
-                logger.exception(
-                    "AI archive sweep extractor failed for %s %s; "
-                    "archiving fail-closed",
-                    doc.source_type, doc.source_id)
-                db.rollback()
-                doc = db.query(AiDocument).filter_by(id=doc_id).first()
-                if doc is None or not doc.is_current:
-                    continue
-                indexable = False
-        if not indexable:
+        try:
+            extracted = _source_extracted(db, doc)
+        except Exception:
+            # One corrupt source row must not 500 the whole admin
+            # reindex. Fail closed: archive the doc (a reindex
+            # re-adds it once the source is readable again)
+            # rather than leaving a possibly-stale doc citable.
+            logger.exception(
+                "AI archive sweep extractor failed for %s %s; "
+                "archiving fail-closed",
+                doc.source_type, doc.source_id)
+            db.rollback()
+            doc = db.query(AiDocument).filter_by(id=doc_id).first()
+            if doc is None or not doc.is_current:
+                continue
+            extracted = None
+        mismatch = _doc_mismatch(doc, extracted)
+        if mismatch == "scope":
+            # Same content, new ACL: re-scope in place, keep citable
+            # under the correct scope/owner only.
+            doc.role_scope = extracted.role_scope
+            doc.owner_id = extracted.owner_id
+            db.flush()
+        elif mismatch:
             doc.is_current = False
             # Flush per doc so a later extractor rollback cannot
             # resurrect an already-archived stale document.

@@ -41,6 +41,12 @@ Mobile (Expo) / Web ──HTTPS+JWT──> FastAPI /api/v1/ai/*
   source model itself; no app startup needed).
   Secrets, password hashes, tokens, audit logs and PII are
   never indexed.
+- Thinking-capable chat models (e.g. Gemma 4) are called with
+  `"think": false`: omitted, Ollama thinks by default and the trace
+  burns the `num_predict` budget + `AI_TIMEOUT_SECONDS` before any
+  answer content. Streamed tokens pass the tag/PII guard — a
+  trailing word/digit run that could grow into an email/phone
+  across token boundaries is held and redacted, never flushed raw.
 - Factory TV (`/tv`) has no AI. Ever.
 
 ## Setup (plant server)

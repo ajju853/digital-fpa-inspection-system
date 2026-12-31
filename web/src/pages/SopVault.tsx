@@ -11,7 +11,7 @@ import {
 } from '../ui';
 import {
   approveSopVersion, deepLinkId, downloadSopOriginal, fetchSopVault,
-  panelStateForError, sopApproveState, uploadSopPdf,
+  panelStateForError, pickSopSelection, sopApproveState, uploadSopPdf,
   useAiHealth, useDeepLinkHighlight, validateSopUpload,
   type AiPanelState, type SopDocVersion, type SopVaultData,
 } from '../ai/aiApi';
@@ -78,10 +78,11 @@ export function SopVaultView(p: SopVaultViewProps) {
     <div className="ai-v2" data-sop-vault data-state={p.state}>
       {p.aiPaused && (
         <div className="ai-v2-state calm" role="status">
-          <h3>AI indexing paused</h3>
-          <p>The Copilot/indexer is offline — vault records below are
-            still the controlled truth, and approvals still work.
-            New revisions index when AI returns.</p>
+          <h3>AI paused — uploads &amp; approvals unavailable</h3>
+          <p>The Copilot/indexer is offline (AI disabled), so SOP
+            uploads and Approve &amp; Swap are paused too — the backend
+            rejects them while AI is off. Vault records below remain
+            the controlled truth; retry when AI returns.</p>
         </div>
       )}
 
@@ -161,11 +162,11 @@ export function SopVaultView(p: SopVaultViewProps) {
                   <Icon name="upload" size={14} />
                   {p.file ? 'Choose a different PDF' : 'Choose PDF / drop here'}
                   <input type="file" hidden accept="application/pdf,.pdf"
-                    aria-label="SOP PDF file"
+                    aria-label="SOP PDF file" disabled={p.aiPaused}
                     onChange={(e) => p.onFile(e.target.files?.[0] ?? null)} />
                 </label>
                 <button type="button" className="ai-v2-primary"
-                  disabled={!p.file || !!p.fileError || p.uploading
+                  disabled={p.aiPaused || !p.file || !!p.fileError || p.uploading
                     || metaMissing.length > 0}
                   title={metaMissing.length
                     ? `Fill ${metaMissing.join(', ')} first` : undefined}
@@ -360,8 +361,10 @@ export function SopVaultView(p: SopVaultViewProps) {
               </dl>
               <div className="ai-v2-actions">
                 <button type="button" className="ai-v2-primary"
-                  disabled={!approve?.canApprove || p.approving}
-                  title={approve?.reason ?? undefined}
+                  disabled={p.aiPaused || !approve?.canApprove || p.approving}
+                  title={p.aiPaused
+                    ? 'Approvals are paused while AI is disabled'
+                    : approve?.reason ?? undefined}
                   onClick={() => p.onApprove(sel)}>
                   {p.approving ? 'Approving…' : 'Approve & Swap Rev'}
                 </button>
@@ -389,7 +392,11 @@ export default function SopVault() {
   const qc = useQueryClient();
   const [searchParams] = useSearchParams();
   const highlightId = deepLinkId(searchParams, 'doc');
-  const { aiEnabled, loading: healthLoading } = useAiHealth();
+  // SOP Vault list/upload/approve need only the AI_ENABLED flag
+  // (backend _require_enabled), not a healthy Ollama — indexing
+  // queues while the model is down. Generation triggers elsewhere
+  // use aiEnabled (flag + healthy).
+  const { flagEnabled, loading: healthLoading } = useAiHealth();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -407,15 +414,8 @@ export default function SopVault() {
     staleTime: 30_000,
   });
   const docs = q.data?.docs ?? [];
-  const deepLinked = highlightId ? docs.filter((d) =>
-    d.id === highlightId || d.docCode === highlightId
-    || d.docId === highlightId) : [];
-  const selected = docs.find((d) => d.id === selectedId)
-    ?? deepLinked.find((d) => d.status === 'PENDING')
-    ?? deepLinked.find((d) => d.status === 'APPROVED')
-    ?? deepLinked[0]
-    ?? docs.find((d) => d.status === 'PENDING')
-    ?? docs[0] ?? null;
+  // Approved/current first; a pending revision is never auto-selected.
+  const selected = pickSopSelection(docs, highlightId, selectedId);
 
   useDeepLinkHighlight(!!highlightId && docs.length > 0, [docs.length]);
   useEffect(() => {
@@ -467,7 +467,7 @@ export default function SopVault() {
         canUpload={hasRole(user, 'QUALITY_ENGINEER', 'QUALITY_MANAGER')}
         userId={user?.id ?? null}
         roles={user?.roles ?? []}
-        aiPaused={!healthLoading && !aiEnabled && state === 'ready'}
+        aiPaused={!healthLoading && !flagEnabled && state === 'ready'}
         file={file}
         fileError={fileError}
         meta={meta}
@@ -486,8 +486,18 @@ export default function SopVault() {
           }
         }}
         onMeta={(patch) => setMeta((m) => ({ ...m, ...patch }))}
-        onUpload={() => { if (file && !fileError) upload.mutate(); }}
-        onApprove={(d) => approve.mutate(d)}
+        onUpload={() => {
+          if (file && !fileError && flagEnabled) upload.mutate();
+        }}
+        onApprove={(d) => {
+          if (!flagEnabled || approve.isPending) return;
+          if (window.confirm(
+            `Approve & Swap Rev: ${d.docCode ?? ''} ${d.title} `
+            + `Rev ${d.revision ?? '?'} becomes the current approved `
+            + 'revision and the previous rev archives. Continue?')) {
+            approve.mutate(d);
+          }
+        }}
         onDownload={async (d) => {
           if (downloading) return;
           setDownloading(true);

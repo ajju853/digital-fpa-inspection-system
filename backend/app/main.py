@@ -76,19 +76,31 @@ class BodySizeLimitMiddleware:
     routing/body parsing. Counts streamed bytes too (chunked bodies
     carry no Content-Length to trust)."""
 
-    def __init__(self, app, max_bytes: int):
+    def __init__(self, app, max_bytes: int,
+                 sop_upload_max_bytes: int = 0):
         self.app = app
         self.max_bytes = max_bytes
+        # SOP Vault upload only: 15MB PDF cap + multipart overhead
+        # (config.max_sop_upload_body_bytes); never below global.
+        self.sop_upload_max_bytes = max(
+            max_bytes, sop_upload_max_bytes or 0)
+
+    def _limit_for(self, scope) -> int:
+        path = scope.get("path") or ""
+        if path.endswith("/ai/sop-vault/upload"):
+            return self.sop_upload_max_bytes
+        return self.max_bytes
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or self.max_bytes <= 0:
             await self.app(scope, receive, send)
             return
+        limit = self._limit_for(scope)
         declared = dict(scope.get("headers") or []).get(b"content-length")
         if declared is not None:
             try:
-                if int(declared) > self.max_bytes:
-                    await self._reject(scope, send)
+                if int(declared) > limit:
+                    await self._reject(scope, send, limit)
                     return
             except ValueError:
                 pass
@@ -100,13 +112,13 @@ class BodySizeLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body") or b"")
-                if received > self.max_bytes:
+                if received > limit:
                     exceeded = True
             return message
 
         async def guarded_send(message):
             if exceeded and message["type"] == "http.response.start":
-                await self._reject(scope, send)
+                await self._reject(scope, send, limit)
                 raise _BodyTooLarge
             await send(message)
 
@@ -115,12 +127,12 @@ class BodySizeLimitMiddleware:
         except _BodyTooLarge:
             pass
 
-    async def _reject(self, scope, send):
+    async def _reject(self, scope, send, limit=None):
         import json as _json
         body = _json.dumps({"error": {
             "code": "PAYLOAD_TOO_LARGE",
             "message": "Request body too large",
-            "details": {"max_bytes": self.max_bytes},
+            "details": {"max_bytes": limit or self.max_bytes},
             "request_id": str(uuid.uuid4())}}).encode()
         await send({"type": "http.response.start", "status": 413,
                     "headers": [(b"content-type", b"application/json"),
@@ -133,8 +145,10 @@ class _BodyTooLarge(Exception):
     pass
 
 
-app.add_middleware(BodySizeLimitMiddleware,
-                   max_bytes=settings.max_request_body_bytes)
+app.add_middleware(
+    BodySizeLimitMiddleware,
+    max_bytes=settings.max_request_body_bytes,
+    sop_upload_max_bytes=settings.max_sop_upload_body_bytes)
 
 
 @app.middleware("http")
@@ -173,7 +187,15 @@ async def request_context(request: Request, call_next):
 
 @app.exception_handler(ApiError)
 async def api_error_handler(request: Request, exc: ApiError):
-    return error_response(request, exc.status_code, exc.code, exc.message, exc.details)
+    resp = error_response(request, exc.status_code, exc.code,
+                          exc.message, exc.details)
+    # 429s must carry Retry-After (clients already read it); the AI
+    # limiter puts retry_after_seconds in details.
+    if exc.status_code == 429:
+        retry = (exc.details or {}).get("retry_after_seconds")
+        if retry is not None:
+            resp.headers["Retry-After"] = str(max(1, int(retry)))
+    return resp
 
 
 @app.exception_handler(RequestValidationError)

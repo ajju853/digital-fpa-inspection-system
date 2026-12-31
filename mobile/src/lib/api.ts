@@ -230,11 +230,20 @@ async function apiInner<T = any>(path: string, opts: Opts = {}, retried = false)
   const ctrl = new AbortController();
   const timeoutMs = opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
     ? opts.timeoutMs : 20000;
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  // Distinguish our own deadline from a dead network: a 60s AI chat
+  // timeout is NOT "offline". Status stays 0 so isNetworkError /
+  // offline-queue callers keep their existing behaviour; only the
+  // code changes (TIMEOUT vs NETWORK).
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
   let res: Response;
   try {
     res = await fetch(`${base}${path}`, { method: opts.method ?? 'GET', headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined, signal: ctrl.signal });
-  } catch { clearTimeout(timer); throw new ApiError(0, 'NETWORK', 'Cannot reach server. Check connection / server URL.'); }
+  } catch {
+    clearTimeout(timer);
+    if (timedOut) throw new ApiError(0, 'TIMEOUT', 'Request timed out. Please retry.');
+    throw new ApiError(0, 'NETWORK', 'Cannot reach server. Check connection / server URL.');
+  }
   if (res.status === 401 && !retried && opts.auth !== false) {
     clearTimeout(timer);
     if (await tryRefresh()) return api<T>(path, opts, true);
@@ -244,7 +253,10 @@ async function apiInner<T = any>(path: string, opts: Opts = {}, retried = false)
   // headers arrive let a stalled body hang the caller forever.
   let text: string;
   try { text = await res.text(); }
-  catch { throw new ApiError(0, 'NETWORK', 'Cannot reach server. Check connection / server URL.'); }
+  catch {
+    if (timedOut) throw new ApiError(0, 'TIMEOUT', 'Request timed out. Please retry.');
+    throw new ApiError(0, 'NETWORK', 'Cannot reach server. Check connection / server URL.');
+  }
   finally { clearTimeout(timer); }
   let data: any = null; try { data = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
   if (!res.ok) {

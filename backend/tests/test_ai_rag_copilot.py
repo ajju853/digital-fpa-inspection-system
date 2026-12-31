@@ -715,14 +715,14 @@ def test_ai_migration_up_down_up(tmp_path):
 
     run_alembic_upgrade(url)
     assert ai_tables <= _tables()
-    assert _head() == {"b3c4d5e6f7a8"}
+    assert _head() == {"c5d6e7f8a9b0"}
     command.check(alembic_config(url))  # no model/migration drift
     command.downgrade(alembic_config(url), "a9b8c7d6e5f4")
     assert not (ai_tables & _tables())
     assert _head() == {"a9b8c7d6e5f4"}
     run_alembic_upgrade(url)
     assert ai_tables <= _tables()
-    assert _head() == {"b3c4d5e6f7a8"}
+    assert _head() == {"c5d6e7f8a9b0"}
 
 
 # ---- citation routes must be real web routes ------------------------
@@ -1092,7 +1092,9 @@ def test_config_ai_numeric_fail_safe():
     assert Settings({"AI_MIN_SCORE": "abc"}).ai_min_score == 0.35
     assert Settings({"AI_MIN_SCORE": "nan"}).ai_min_score == 0.35
     assert Settings({"AI_MIN_SCORE": "inf"}).ai_min_score == 0.35
-    assert Settings({"AI_MIN_SCORE": "-5"}).ai_min_score == 0.0
+    # Floor is 0.05, not 0: AI_MIN_SCORE=0 must not disable the gate.
+    assert Settings({"AI_MIN_SCORE": "-5"}).ai_min_score == 0.05
+    assert Settings({"AI_MIN_SCORE": "0"}).ai_min_score == 0.05
     assert Settings({"AI_MIN_SCORE": "7"}).ai_min_score == 1.0
     assert Settings({"AI_RATE_LIMIT_PER_MINUTE": "0"}
                     ).ai_rate_limit_per_minute == 1
