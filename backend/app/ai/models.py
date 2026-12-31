@@ -99,7 +99,8 @@ class AiDocument(Base, TimestampMixin):
         ForeignKey("machines.id"), nullable=True)
     part_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("parts.id"), nullable=True)
-    # Internal UI route only (e.g. /ncr/<id>); never an external URL.
+    # Internal UI route only (e.g. /ncr, /inspections/<id> — must match
+    # a route registered in web/src/App.tsx); never an external URL.
     internal_route: Mapped[str | None] = mapped_column(
         String(255), nullable=True)
     is_current: Mapped[bool] = mapped_column(

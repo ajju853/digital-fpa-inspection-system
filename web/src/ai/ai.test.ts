@@ -8,7 +8,10 @@ import {
   internalRoute, normalizeAdminStatus, normalizeCitation, normalizeHealth, stateForError,
   type AiChatResult, type CopilotState,
 } from './aiApi';
-import { CopilotDrawerView, STARTER_CHIPS, renderAnswerWithSrcChips } from './CopilotDrawer';
+import {
+  CopilotDrawerView, STARTER_CHIPS, renderAnswerWithSrcChips,
+  restoreInputAfterError,
+} from './CopilotDrawer';
 import { NcrDraftCardView } from './NcrDraftCard';
 import { AiAdminTabView } from './AiAdminTab';
 import drawerSrc from './CopilotDrawer.tsx?raw';
@@ -95,6 +98,17 @@ describe('evidence routes: internal only', () => {
     expect(internalRoute('/tv')).toBeNull();
     expect(internalRoute('/admin/secret')).toBeNull();
     expect(internalRoute(null)).toBeNull();
+  });
+  it('legacy extractor routes map to registered App.tsx routes', () => {
+    // Stored in the index pre-fix; none of these match an App.tsx
+    // <Route> (/ncr, /suppliers/reports, /suppliers are registered).
+    expect(internalRoute('/ncr/abc-123')).toBe('/ncr');
+    expect(internalRoute('/suppliers/scars/abc-123')).toBe('/suppliers/reports');
+    expect(internalRoute('/suppliers/grn')).toBe('/suppliers');
+    // Registered routes pass through untouched.
+    expect(internalRoute('/ncr')).toBe('/ncr');
+    expect(internalRoute('/suppliers/reports')).toBe('/suppliers/reports');
+    expect(internalRoute('/suppliers')).toBe('/suppliers');
   });
   it('grounded drawer links internal evidence, never external', () => {
     const html = renderDrawer('grounded');
@@ -289,8 +303,8 @@ describe('backend contract alignment (router.py field names)', () => {
   });
   it('citation: internal_route + rev_code map', () => {
     const c = normalizeCitation({ tag: 'SRC-1', title: 'SOP', rev_code: 'R2',
-      section_ref: '4.1', internal_route: '/ncr/abc', source_type: 'NCR' }, 0);
-    expect(c.route).toBe('/ncr/abc'); expect(c.revision).toBe('R2');
+      section_ref: '4.1', internal_route: '/ncr', source_type: 'NCR' }, 0);
+    expect(c.route).toBe('/ncr'); expect(c.revision).toBe('R2');
     expect(c.subtitle).toBe('4.1');
   });
   it('chat/feedback/shift bodies use backend field names', () => {
@@ -299,5 +313,34 @@ describe('backend contract alignment (router.py field names)', () => {
     expect(apiSrc).toContain('shift_label: payload.shift');
     expect(apiSrc).toContain("r.evidence_status === 'INSUFFICIENT_EVIDENCE'");
     expect(apiSrc).toContain('r.missing_items');
+  });
+});
+
+describe('textarea: clear on send, preserve on error', () => {
+  it('restoreInputAfterError returns sent question when input is empty', () => {
+    expect(restoreInputAfterError('', 'Why sink marks?')).toBe('Why sink marks?');
+    expect(restoreInputAfterError('   ', 'Why sink marks?')).toBe('Why sink marks?');
+  });
+  it('restoreInputAfterError never clobbers a newly typed question', () => {
+    expect(restoreInputAfterError('Next question', 'Why sink marks?'))
+      .toBe('Next question');
+  });
+  it('ask() clears input on send and restores it on error paths', () => {
+    expect(drawerSrc).toContain("setQuestion(query); setInput('');");
+    expect(drawerSrc).not.toContain('setInput(query)');
+    // Disabled pre-check, stream failure, stop-with-no-answer and
+    // refusal "Edit question" all restore via the same helper.
+    expect(drawerSrc.match(/restoreInputAfterError\(prev, (query|question)\)/g))
+      .toHaveLength(4);
+    expect(drawerSrc).toContain(
+      'setInput((prev) => restoreInputAfterError(prev, query));');
+  });
+  it('sent question shows as bubble with empty textarea; error keeps text', () => {
+    const sent = renderDrawer('grounded', { input: '' });
+    expect(sent).toContain('ai-user-msg');
+    expect(sent).toContain('Why sink marks?');
+    expect(sent).toMatch(/<textarea[^>]*><\/textarea>/);
+    const failed = renderDrawer('rate_limited', { answer: '' });
+    expect(failed).toMatch(/<textarea[^>]*>Why sink marks\?<\/textarea>/);
   });
 });

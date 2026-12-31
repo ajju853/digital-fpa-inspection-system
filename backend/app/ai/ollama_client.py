@@ -121,11 +121,20 @@ class MockOllamaClient:
         sources = re.findall(
             r"\[SRC-(\d+)[^\]]*\]\s*(.*?)(?=\[SRC-\d+|</retrieved_context>)",
             prompt, flags=re.S)
-        stats = re.search(r"<sql_stats>(.*?)</sql_stats>", prompt, re.S)
+        # Last block wins: the mode instruction itself mentions
+        # "<sql_stats>" inline before the real block (a naive first
+        # match would swallow the instruction + retrieved context
+        # into the stats), and any earlier fenced text must never
+        # supply the numbers. build_messages appends the genuine
+        # SQL stats block, tags on their own lines, after the
+        # retrieved context — anchor on that shape, take the last.
+        stats_blocks = re.findall(
+            r"(?m)^<sql_stats>\n(.*?)\n</sql_stats>$", prompt, re.S)
+        stats = stats_blocks[-1] if stats_blocks else None
         mode = re.search(r"MODE:\s*(\w+)", prompt)
         mode = mode.group(1) if mode else "CHAT"
         if mode == "DRAFT_SHIFT_BRIEF" and stats:
-            lines = [ln.strip() for ln in stats.group(1).strip().splitlines()
+            lines = [ln.strip() for ln in stats.strip().splitlines()
                      if ln.strip()]
             return "Shift brief (draft): " + "; ".join(lines) + "."
         if not sources:

@@ -62,3 +62,18 @@ def numbers_outside_stats(answer: str, stats: dict) -> list:
                if isinstance(v, (int, float))}
     found = re.findall(r"(?<!\w)\d+(?!\w)", answer or "")
     return sorted({n for n in found if n not in allowed})
+
+
+def replace_numbers_outside_stats(answer: str, stats: dict) -> str:
+    """Replace invented integers with [verify], word-boundary only.
+
+    A plain str.replace would corrupt allowed numbers that merely
+    contain an invented one as a substring (invented "2" turning an
+    allowed "12"/"20" into "1[verify]"/"[verify]0") and identifiers
+    like "cavity2". The (?<!\\w)/(?!\\w) anchors mirror the detector
+    in numbers_outside_stats, so only standalone integers change.
+    """
+    text = answer or ""
+    for n in numbers_outside_stats(text, stats):
+        text = re.sub(rf"(?<!\w){re.escape(n)}(?!\w)", "[verify]", text)
+    return text

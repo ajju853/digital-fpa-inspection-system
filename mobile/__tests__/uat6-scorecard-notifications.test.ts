@@ -4,8 +4,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+// Normalize CRLF/CR to LF: on a Windows checkout (autocrlf) sources
+// arrive with \r\n and multi-line toContain assertions below (which
+// embed \n) would fail on line endings alone, not on real changes.
 const read = (p: string) =>
-  fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
+  fs.readFileSync(path.join(__dirname, '..', p), 'utf8')
+    .replace(/\r\n?/g, '\n');
 const scorecard = read('app/supplier-scorecard.tsx');
 const notif = read('app/(tabs)/notifications.tsx');
 

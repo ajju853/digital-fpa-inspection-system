@@ -161,6 +161,7 @@ def reindex_all(db) -> int:
     from ..gauge_models import Gauge
     from ..golden_sample_models import GoldenSample
     from ..ncr_models import NcrRecord
+    from ..sqm_models import GrnReceipt
     queued = 0
     for tv in db.query(models.InspectionTemplateVersion).filter_by(
             status="PUBLISHED").all():
@@ -181,6 +182,20 @@ def reindex_all(db) -> int:
             status="APPROVED").all():
         queued += enqueue_ai_event(
             db, "REINDEX", "golden_sample", sample.id)
+    # GRN is the store receiver's only corpus (role_scope on the
+    # indexed document keeps it from quality-only leak paths and
+    # vice versa); without this a rebuild silently drops it.
+    for grn in db.query(GrnReceipt).all():
+        queued += enqueue_ai_event(db, "REINDEX", "grn", grn.id)
+    # Submitted inspections only, mirroring extract_inspection:
+    # DRAFT/PENDING are never indexable. The extractor stamps
+    # owner_id=inspector_id, so the SQL prefilter keeps inspectors
+    # to their own rows and store receivers out entirely.
+    for insp in db.query(models.Inspection).filter(
+            models.Inspection.status.notin_(
+                ("DRAFT", "PENDING"))).all():
+        queued += enqueue_ai_event(
+            db, "REINDEX", "inspection", insp.id)
     return queued
 
 

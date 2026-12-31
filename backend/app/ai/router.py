@@ -4,7 +4,7 @@ Contract (blueprint p.10):
   GET  /ai/health              any authed; flag + Ollama status
   POST /ai/chat                ai:use; SSE stream, RBAC RAG + citations
   POST /ai/draft/ncr-5why      QE/QM; editable draft JSON, no mutation
-  POST /ai/draft/shift-brief   ai:use; SQL stats + prose draft
+  POST /ai/draft/shift-brief   QE/QM; SQL stats + prose draft
   POST /ai/draft/scar-triage   QE/QM; summary + missing-items flags
   POST /ai/feedback            caller; thumbs on own interaction
   GET  /ai/admin/status        ai:admin (QM/Admin); counts only
@@ -153,9 +153,7 @@ def _generate(db, user, mode, question, retrieved, best_score,
     if mode == "DRAFT_SHIFT_BRIEF":
         # Numbers come from SQL only: strip any prose integer SQL
         # did not supply rather than presenting invented counts.
-        bad = safety.numbers_outside_stats(raw, stats or {})
-        for n in bad:
-            raw = raw.replace(n, "[verify]")
+        raw = safety.replace_numbers_outside_stats(raw, stats or {})
         text, cited, refused = raw, list(range(1, len(retrieved) + 1)), False
         # Shift brief cites stats, not documents; keep citations
         # only if the model actually emitted valid tags.
@@ -308,6 +306,11 @@ def draft_shift_brief(body: ShiftBriefIn,
                           require_permission("ai:use")),
                       db: Session = Depends(get_db)):
     settings = _require_enabled()
+    # Plant-wide SQL stats are a QE/QM handover surface: Inspector,
+    # Administrator and Store Receiver are denied even though every
+    # role holds ai:use for role-scoped chat.
+    _require_roles(user, ("QUALITY_ENGINEER", "QUALITY_MANAGER"),
+                   "Shift brief draft")
     _rate_limit(user)
     stats = _shift_stats(db, body.hours)
     label = body.shift_label or "current shift"

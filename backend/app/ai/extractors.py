@@ -101,8 +101,10 @@ def extract_ncr(db, entity_id):
     for act in rec.actions:
         lines.append(f"Action {act.action_type}: {act.description} "
                      f"status {act.status}")
+    # Web has no /ncr/:id detail route (App.tsx registers /ncr only);
+    # citation must land on a registered route, not the catch-all.
     return _doc("NCR", rec.id, rec.ncr_number, "CLOSED", lines,
-                internal_route=f"/ncr/{rec.id}",
+                internal_route="/ncr",
                 machine_id=rec.machine_id, part_id=rec.part_id)
 
 
@@ -122,8 +124,9 @@ def extract_scar(db, entity_id):
              f"Preventive: {rec.preventive_summary or '-'}"]
     for why in rec.five_whys:
         lines.append(f"Why {why.level}: {why.question} {why.answer}")
+    # SCARs surface on Supplier Reports; no /suppliers/scars/:id route.
     return _doc("SCAR", rec.id, rec.ncr_number, rec.status, lines,
-                internal_route=f"/suppliers/scars/{rec.id}",
+                internal_route="/suppliers/reports",
                 part_id=rec.part_id)
 
 
@@ -214,7 +217,8 @@ def extract_grn(db, entity_id):
     return _doc("GRN", grn.id,
                 f"GRN {getattr(grn, 'grn_number', grn.id)}",
                 getattr(grn, "status", None), lines,
-                internal_route="/suppliers/grn")
+                # GRN receiving lives on /suppliers; no /suppliers/grn.
+                internal_route="/suppliers")
 
 
 # entity_type (outbox) -> extractor. Anything else is rejected.

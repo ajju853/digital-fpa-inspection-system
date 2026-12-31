@@ -224,8 +224,17 @@ export function internalRoute(route: string | null | undefined): string | null {
   if (!r.startsWith('/') || r.startsWith('//') || r.includes('://')
       || r.includes('\\') || /[\s<>"']/.test(r)) return null;
   const path = r.split(/[?#]/)[0];
-  return INTERNAL_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`))
-    ? r : null;
+  if (!INTERNAL_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`))) {
+    return null;
+  }
+  // Legacy citation routes stored in the index before the extractor
+  // fix match no App.tsx route (catch-all redirect home). Map them to
+  // the registered landing pages until a reindex rewrites them.
+  const suffix = r.slice(path.length);
+  if (/^\/ncr\/[^/]+$/.test(path)) return `/ncr${suffix}`;
+  if (/^\/suppliers\/scars(\/.*)?$/.test(path)) return `/suppliers/reports${suffix}`;
+  if (path === '/suppliers/grn') return `/suppliers${suffix}`;
+  return r;
 }
 
 /* ---------------- draft-note insertion (never auto-submit) ---------------- */

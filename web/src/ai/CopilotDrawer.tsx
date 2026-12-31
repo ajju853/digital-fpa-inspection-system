@@ -44,6 +44,15 @@ export function renderAnswerWithSrcChips(
   });
 }
 
+/** Input to restore after a failed send: the sent question comes back
+ * for edit/retry — unless the user already typed a new question while
+ * streaming, which is never clobbered. */
+export function restoreInputAfterError(
+  currentInput: string, sentQuery: string,
+): string {
+  return currentInput.trim() ? currentInput : sentQuery;
+}
+
 export interface CopilotViewProps {
   state: CopilotState;
   scopeLabel: string;
@@ -297,10 +306,15 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
-    setQuestion(query); setInput(query); setAnswer(''); setCitations([]);
+    // Clear the textarea on send (question stays visible as the user
+    // bubble); a failed send restores it via restoreInputAfterError.
+    setQuestion(query); setInput(''); setAnswer(''); setCitations([]);
     setErrorNote(null); setInserted(false); setCopied(false); setFeedback(null);
     setLatencyMs(null); interactionRef.current = null;
-    if (health && !health.enabled) { setState('disabled'); return; }
+    if (health && !health.enabled) {
+      setInput((prev) => restoreInputAfterError(prev, query));
+      setState('disabled'); return;
+    }
     setState('streaming');
     const started = performance.now();
     try {
@@ -333,6 +347,8 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
       setState(classifyChatResult(result));
     } catch (err) {
       if (ctrl.signal.aborted) return; // user Stop — keep partial answer
+      // Preserve the question in the textarea for edit/retry.
+      setInput((prev) => restoreInputAfterError(prev, query));
       const next = stateForError(err);
       setState(next);
       if (next === 'rate_limited' && err instanceof Error) {
@@ -438,14 +454,25 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
           onStop={() => {
             abortRef.current?.abort();
             cancelAnimationFrame(rafRef.current); rafRef.current = 0;
-            if (pendingAnswerRef.current) setAnswer(pendingAnswerRef.current);
-            setState(answer ? classifyChatResult({
-              text: answer, citations, refused: false,
-              interactionId: null, model, latencyMs,
-            }) : 'idle');
+            const partial = pendingAnswerRef.current || answer;
+            if (partial) setAnswer(partial);
+            if (partial) {
+              setState(classifyChatResult({
+                text: partial, citations, refused: false,
+                interactionId: null, model, latencyMs,
+              }));
+            } else {
+              // Stopped before any answer: give the question back.
+              setInput((prev) => restoreInputAfterError(prev, question));
+              setState('idle');
+            }
           }}
           onRetry={() => {
-            if (state === 'refusal') { setState('idle'); return; }
+            if (state === 'refusal') {
+              // "Edit question": restore it into the cleared textarea.
+              setInput((prev) => restoreInputAfterError(prev, question));
+              setState('idle'); return;
+            }
             void ask(question || input);
           }}
           onInsert={() => {
