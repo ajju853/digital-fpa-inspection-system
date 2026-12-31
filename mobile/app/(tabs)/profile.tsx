@@ -27,10 +27,10 @@ import { useTheme } from '../../src/lib/themeContext';
 const INK = '#121412'; // black text/icon on lime & white
 const ON_WHITE_MUTED = '#4A4F4A';
 
-const MENU: { icon: IconName; labelKey: TranslationKey; href: string }[] = [
-  { icon: 'settings', labelKey: 'settings.title', href: '/settings' },
+const MENU: { icon: IconName; labelKey: TranslationKey; href: string; hintKey?: TranslationKey }[] = [
+  { icon: 'settings', labelKey: 'settings.title', href: '/settings', hintKey: 'profile.menuSettingsHint' },
   { icon: 'wifiOff', labelKey: 'shared.offlineDraftsSync', href: '/offline-drafts' },
-  { icon: 'grade', labelKey: 'profile.menuGradeRefs', href: '/grades' },
+  { icon: 'grade', labelKey: 'profile.menuGradeRefs', href: '/grades', hintKey: 'profile.menuGradeHint' },
 ];
 
 const LANG_LABEL: Record<string, string> = { en: 'EN', hi: 'हिन्दी', mr: 'मराठी' };
@@ -46,9 +46,8 @@ const StatBlock = memo(function StatBlock({ label, value, highlight, isDaylight 
   return (
     <View accessible accessibilityLabel={`${label}: ${value}`}
       style={{
-        flex: 1, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8,
-        backgroundColor: highlight ? C.amberBg : C.card,
-        borderWidth: 1, borderColor: highlight ? C.amber : C.border,
+        flex: 1, paddingHorizontal: 14, paddingVertical: 10,
+        backgroundColor: highlight ? C.amberBg : 'transparent',
       }}>
       <Text style={{ color: highlight ? C.amberDark : C.text, fontSize: 26, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, fontVariant: ['tabular-nums'] }}>
         {value}
@@ -60,19 +59,29 @@ const StatBlock = memo(function StatBlock({ label, value, highlight, isDaylight 
   );
 });
 
-const MenuRow = memo(function MenuRow({ icon, label, href, first, isDaylight, onNavigate }: {
+const MenuRow = memo(function MenuRow({ icon, label, href, first, hint, hintTone, isDaylight, onNavigate }: {
   icon: IconName; label: string; href: string; first: boolean;
+  hint?: string; hintTone?: 'muted' | 'ok' | 'amber';
   isDaylight: boolean; onNavigate: (href: string) => void;
 }) {
   void isDaylight;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={() => onNavigate(href)}
       style={({ pressed }) => ({
-        flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, paddingVertical: 3,
+        flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingVertical: 3,
         opacity: pressed ? 0.7 : 1, borderTopWidth: first ? 0 : 1, borderTopColor: C.border,
       })}>
-      <Icon name={icon} size={22} color={C.neutralIcon} />
+      <View style={{ width: 32, height: 32, borderRadius: 9, backgroundColor: C.surfaceMuted, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <Icon name={icon} size={19} color={C.neutralIcon} />
+      </View>
       <Text style={{ color: C.text, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 15.5, flex: 1, lineHeight: 20 }} numberOfLines={2} ellipsizeMode="tail">{label}</Text>
+      {hint ? (
+        <View style={hintTone === 'ok' || hintTone === 'amber'
+          ? { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2.5, flexShrink: 0, backgroundColor: hintTone === 'ok' ? C.okBg : C.amberBg }
+          : { flexShrink: 0 }}>
+          <Text numberOfLines={1} style={{ color: hintTone === 'ok' ? C.okDark : hintTone === 'amber' ? C.amberDark : C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{hint}</Text>
+        </View>
+      ) : null}
       <Icon name="chevronRight" size={20} color={C.muted} />
     </Pressable>
   );
@@ -101,7 +110,7 @@ const LanguageOption = memo(function LanguageOption({ code, labelKey, selected, 
 });
 
 export default function Profile() {
-  const { user, pendingSync, lang, setLang, t, canInspect } = useApp();
+  const { user, pendingSync, lang, setLang, t, canInspect, online } = useApp();
   const router = useRouter(); const confirmLogout = useLogoutFlow(); const insets = useSafeAreaInsets(); const tabBarInset = useTabBarInset(); const layout = useLayout(); const { isDaylight } = useTheme();
   const [me, setMe] = useState<User | null>(user); const [loading, setLoading] = useState(!user);
   // Tab screens stay mounted: a mount-only /auth/me kept a stale
@@ -147,9 +156,22 @@ export default function Profile() {
   const cardBg = isDaylight ? '#121412' : '#1C1F1C';
   return (
     <Screen><ScrollView contentContainerStyle={contentStyle}>
-      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, lineHeight: 26, textAlign: 'center' }}>
-        {t('profile.title')}
-      </Text>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text accessibilityRole="header" style={{ color: C.text, fontSize: 24, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, lineHeight: 28 }}>
+            {t('profile.title')}
+          </Text>
+          <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12.5, fontFamily: FONT.body, lineHeight: 17, marginTop: 1 }}>
+            {t('profile.subtitle')}
+          </Text>
+        </View>
+        <View accessible accessibilityLabel={online ? t('profile.online') : t('profile.offline')}
+          style={{ flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, marginTop: 4, borderWidth: 1,
+            backgroundColor: online ? C.okBg : C.amberBg, borderColor: online ? C.ok : C.amber }}>
+          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: online ? C.ok : C.amber }} />
+          <Text style={{ color: online ? C.okDark : C.amberDark, fontSize: 9.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.8 }}>{online ? t('profile.onlineBadge') : t('profile.offlineBadge')}</Text>
+        </View>
+      </View>
 
       {/* Option A — Obsidian dark identity card (both themes) */}
       <View style={{
@@ -165,20 +187,22 @@ export default function Profile() {
           <View style={{ position: 'absolute', right: -1, bottom: -1, width: 12, height: 12, borderRadius: 6, backgroundColor: isActive ? '#22C55E' : '#8A8F8A', borderWidth: 2, borderColor: cardBg }} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: '#A6ABA6', fontSize: 9.5, letterSpacing: 1.2, fontFamily: FONT.medium, fontWeight: '500' }}>{showScanCard ? t('profile.operatorPass') : t('profile.adminPass')}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text numberOfLines={1} style={{ color: '#A6ABA6', fontSize: 9.5, letterSpacing: 1.2, fontFamily: FONT.medium, fontWeight: '500', flex: 1 }}>{showScanCard ? t('profile.operatorPass') : t('profile.adminPass')}</Text>
+            <View accessible accessibilityLabel={isActive ? t('profile.active') : t('profile.inactive')} style={{ flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1,
+              backgroundColor: isActive ? 'rgba(34,197,94,0.14)' : 'rgba(138,143,138,0.14)', borderColor: isActive ? 'rgba(34,197,94,0.34)' : 'rgba(138,143,138,0.34)' }}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: isActive ? '#4ADE80' : '#8A8F8A' }} />
+              <Text style={{ color: isActive ? '#4ADE80' : '#A6ABA6', fontSize: 9, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.8 }}>{isActive ? t('profile.activeBadge') : t('profile.inactiveBadge')}</Text>
+            </View>
+          </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
-            <Text style={{ color: '#FFFFFF', fontSize: layout.isNarrow ? 18 : 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, flexShrink: 1 }} numberOfLines={1} ellipsizeMode="tail">{displayName}</Text>
+            <Text style={{ color: '#FFFFFF', fontSize: layout.isNarrow ? 18 : 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4, flexShrink: 1, lineHeight: 24 }} numberOfLines={2} ellipsizeMode="tail">{displayName}</Text>
             {isDemo ? (<View style={{ backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, flexShrink: 0 }}><Text style={{ color: '#E5E8E5', fontSize: 9.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.6 }}>DEMO</Text></View>) : null}
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
             {roleLabel ? <Text accessible accessibilityLabel={t('profile.roleA11y', { role: roleLabel })} style={{ color: '#C5CCC7', fontSize: 12.5, fontFamily: FONT.medium }} numberOfLines={1} ellipsizeMode="tail">{roleLabel}</Text> : null}
             {me?.username ? (<View style={{ backgroundColor: 'rgba(220,255,0,0.12)', borderWidth: 1, borderColor: 'rgba(220,255,0,0.28)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, maxWidth: '100%' }}><Text numberOfLines={1} ellipsizeMode="tail" style={{ color: '#DCFF00', fontSize: 10.5, fontFamily: FONT.monoSemibold, fontVariant: ['tabular-nums'] }}>@{me.username}</Text></View>) : null}
           </View>
-        </View>
-        <View accessible accessibilityLabel={isActive ? t('profile.active') : t('profile.inactive')} style={{ flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4, borderWidth: 1,
-          backgroundColor: isActive ? 'rgba(34,197,94,0.14)' : 'rgba(138,143,138,0.14)', borderColor: isActive ? 'rgba(34,197,94,0.34)' : 'rgba(138,143,138,0.34)' }}>
-          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: isActive ? '#4ADE80' : '#8A8F8A' }} />
-          {layout.width >= 340 ? <Text style={{ color: isActive ? '#4ADE80' : '#A6ABA6', fontSize: 9.5, fontFamily: FONT.medium, fontWeight: '500', letterSpacing: 0.8 }}>{isActive ? t('profile.activeBadge') : t('profile.inactiveBadge')}</Text> : null}
         </View>
       </View>
 
@@ -191,24 +215,25 @@ export default function Profile() {
         backgroundColor: C.primary, borderRadius: 28, padding: 16, marginTop: 12,
         shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2,
       }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Text numberOfLines={1} style={{ color: INK, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 1.3, flex: 1 }}>{t('profile.traceability')}</Text>
+          <View style={{ backgroundColor: INK, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3, flexShrink: 0 }}>
+            <Text style={{ color: C.white, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.4 }}>{t('profile.notLinked')}</Text>
+          </View>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md, marginTop: 8 }}>
           <View accessible accessibilityLabel={t('profile.noMachineQrA11y')}
             style={{
-              width: layout.isNarrow ? 48 : 56, height: layout.isNarrow ? 48 : 56, borderRadius: 16, flexShrink: 0,
-              borderWidth: 2, borderStyle: 'dashed', borderColor: INK,
+              width: layout.isNarrow ? 48 : 56, height: layout.isNarrow ? 48 : 56, borderRadius: 14, flexShrink: 0,
+              backgroundColor: 'rgba(255,255,255,0.52)',
+              borderWidth: 1.5, borderStyle: 'dashed', borderColor: 'rgba(18,20,18,0.55)',
               alignItems: 'center', justifyContent: 'center',
             }}>
             <Icon name="qr" size={30} color={INK} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={{ color: INK, fontSize: 11, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 1.3 }}>{t('profile.traceability')}</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
-              <Text numberOfLines={1} style={{ color: INK, fontSize: layout.isNarrow ? 17 : 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4 }}>{t('profile.machineQr')}</Text>
-              <View style={{ backgroundColor: INK, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
-                <Text style={{ color: C.white, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.4 }}>{t('profile.notLinked')}</Text>
-              </View>
-            </View>
-            <Text style={{ color: INK, fontSize: 13, lineHeight: 18, marginTop: 3 }}>
+            <Text numberOfLines={1} style={{ color: INK, fontSize: layout.isNarrow ? 18 : 20, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.4 }}>{t('profile.machineQr')}</Text>
+            <Text style={{ color: INK, fontSize: 13, fontFamily: FONT.body, lineHeight: 18, marginTop: 2 }}>
               {t('profile.noMachineLinked')}
             </Text>
           </View>
@@ -221,7 +246,7 @@ export default function Profile() {
             transform: [{ scale: pressed ? 0.988 : 1 }],
           })}>
           <Text style={{ color: C.white, fontSize: 15.5, fontFamily: FONT.semibold, fontWeight: '600' }}>{t('shared.scanMachineQr')}</Text>
-          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="arrowRight" size={20} color={INK} />
           </View>
         </Pressable>
@@ -242,7 +267,7 @@ export default function Profile() {
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2 }}>{blockedCopy.kind === 'admin' ? t('profile.adminAccount') : t('shared.blockedRestrictedTitle')}</Text>
-            <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 3 }}>
+            <Text style={{ color: C.muted, fontSize: 13, fontFamily: FONT.body, lineHeight: 18, marginTop: 3 }}>
               {blockedCopy.kind === 'admin'
                 ? t('profile.adminHint')
                 : t('shared.blockedRestrictedHint')}
@@ -261,19 +286,34 @@ export default function Profile() {
       )}
 
       {/* Real on-device stat blocks */}
-      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, marginTop: S.md, marginBottom: 6 }}>
-        {t('profile.onThisDevice')}
-      </Text>
-      <View style={{ flexDirection: 'row', gap: 10 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: S.md, marginBottom: 6 }}>
+        <Text accessibilityRole="header" style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, flex: 1 }}>
+          {t('profile.onThisDevice')}
+        </Text>
+        <View accessible accessibilityLabel={pendingSync.total === 0 ? t('profile.allSynced') : t('profile.pendingSyncCount', { count: pendingSync.total })}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: pendingSync.total === 0 ? C.ok : C.amber }} />
+          <Text style={{ color: pendingSync.total === 0 ? C.okDark : C.amberDark, fontSize: 10, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 0.8 }}>
+            {pendingSync.total === 0 ? t('profile.allSyncedBadge') : t('profile.pendingSyncBadge', { count: pendingSync.total })}
+          </Text>
+        </View>
+      </View>
+      <View style={{ flexDirection: 'row', backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 16, overflow: 'hidden' }}>
         <StatBlock label={t('status.PENDING')} value={pendingSync.total} highlight={pendingSync.total > 0} isDaylight={isDaylight} />
-        <StatBlock label={t('shared.drafts')} value={pendingSync.drafts} highlight={false} isDaylight={isDaylight} />
-        <StatBlock label={t('profile.statQueuedOps')} value={pendingSync.outbox + pendingSync.voice} highlight={false} isDaylight={isDaylight} />
+        <View style={{ width: 1, backgroundColor: C.border, marginVertical: 10 }} />
+        <StatBlock label={t('shared.drafts')} value={pendingSync.drafts} highlight={pendingSync.drafts > 0} isDaylight={isDaylight} />
+        <View style={{ width: 1, backgroundColor: C.border, marginVertical: 10 }} />
+        <StatBlock label={t('profile.statQueuedOps')} value={pendingSync.outbox + pendingSync.voice} highlight={pendingSync.outbox + pendingSync.voice > 0} isDaylight={isDaylight} />
       </View>
 
       {/* Dark grouped menu */}
       <View style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 24, paddingHorizontal: 18, paddingVertical: 2, marginTop: S.md }}>
-        {MENU.map(({ icon, labelKey, href }, i) => (
+        {MENU.map(({ icon, labelKey, href, hintKey }, i) => (
           <MenuRow key={href} icon={icon} label={t(labelKey)} href={href} first={i === 0}
+            hint={href === '/offline-drafts'
+              ? (pendingSync.total === 0 ? t('profile.menuSynced') : t('profile.pendingSyncBadge', { count: pendingSync.total }))
+              : hintKey ? t(hintKey) : undefined}
+            hintTone={href === '/offline-drafts' ? (pendingSync.total === 0 ? 'ok' : 'amber') : 'muted'}
             isDaylight={isDaylight} onNavigate={onNavigate} />
         ))}
       </View>
@@ -289,7 +329,7 @@ export default function Profile() {
             selected={lang === code} isDaylight={isDaylight} onSelect={setLang} />
         ))}
       </View>
-      <Text style={{ color: C.faint, fontSize: 11, lineHeight: 15, marginTop: 6, marginLeft: 6 }}>
+      <Text style={{ color: C.faint, fontSize: 11.5, fontFamily: FONT.body, lineHeight: 16, marginTop: 6, marginLeft: 6 }}>
         {t('profile.languageNote')}
       </Text>
 
@@ -304,6 +344,9 @@ export default function Profile() {
         <Icon name="logout" size={20} color={C.ng} />
         <Text maxFontSizeMultiplier={1.3} style={{ color: C.ngDark, fontSize: 16, fontFamily: FONT.semibold, fontWeight: '600' }}>{t('shared.logout')}</Text>
       </Pressable>
+      <Text style={{ color: C.faint, fontSize: 10.5, fontFamily: FONT.mono, letterSpacing: 0.4, textAlign: 'center', marginTop: 12 }}>
+        {t('profile.versionFooter')}
+      </Text>
     </ScrollView></Screen>
   );
 }

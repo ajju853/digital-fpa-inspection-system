@@ -94,7 +94,7 @@ describe('offline sync + profile pending + scan back + DEF-014', () => {
   });
   it('profile pending stat is amber, not alarm-white', () => {
     const s = read('app/(tabs)/profile.tsx');
-    expect(s).toContain('backgroundColor: highlight ? C.amberBg : C.card');
+    expect(s).toContain("backgroundColor: highlight ? C.amberBg : 'transparent'"); // grouped KPI card
   });
   it('scan is a tab with no back arrow; no root profile shadow (DEF-014)', () => {
     expect(read('app/(tabs)/scan.tsx')).not.toContain('ScreenHeader');
