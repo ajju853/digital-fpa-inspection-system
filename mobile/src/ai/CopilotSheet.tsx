@@ -16,6 +16,7 @@ import {
   ScrollView, Text, TextInput, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 import { useApp } from '../lib/store';
 import { C, FONT, R, S } from '../theme';
 import { Icon } from '../components/icons';
@@ -124,7 +125,7 @@ export function CopilotSheet({ visible, onClose, context }: {
       if (kind === 'disabled') { setHealth({ kind: 'disabled' }); }
       else if (kind === 'offline') { setHealth({ kind: 'offline', code }); restore(); }
       else if (kind === 'unavailable') { setHealth({ kind: 'unavailable', code }); restore(); }
-      else { setErrorKind(kind); restore(); }
+      else { setErrorKind(kind === 'forbidden' ? 'error' : kind); restore(); }
     } finally {
       busyRef.current = false; setBusy(false);
     }
@@ -504,11 +505,19 @@ export function CopilotEntry({ context }: { context?: AiContext }) {
   const { t } = useApp();
   const [health, setHealth] = useState<AiHealthState>({ kind: 'loading' });
   const [open, setOpen] = useState(false);
-  useEffect(() => {
+  const healthRef = useRef(health);
+  healthRef.current = health;
+  // Probe on mount; on every later focus, re-probe when the last
+  // state was offline/unavailable/disabled (Wi-Fi back, Ollama up,
+  // or server URL fixed in Settings) so the entry never stays
+  // hidden/stale behind the health-cache TTL.
+  useFocusEffect(useCallback(() => {
     let alive = true;
-    fetchAiHealth().then((h) => { if (alive) setHealth(h); });
+    const stale = healthRef.current.kind !== 'enabled'
+      && healthRef.current.kind !== 'loading';
+    fetchAiHealth(stale).then((h) => { if (alive) setHealth(h); });
     return () => { alive = false; };
-  }, []);
+  }, []));
   if (!shouldShowCopilotEntry(health)) return null;
   const close = () => {
     setOpen(false);

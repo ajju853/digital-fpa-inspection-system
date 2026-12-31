@@ -43,10 +43,22 @@ from .retriever import primary_role, retrieve, user_role_codes
 router = APIRouter(prefix="/ai", tags=["ai-copilot"])
 
 
+_CODE = r"^[A-Za-z0-9][A-Za-z0-9._\-/ ]{0,63}$"
+
+
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     machine_id: uuid.UUID | None = None
     part_id: uuid.UUID | None = None
+    # Mobile locked context (checklist/Home): display codes are
+    # resolved to ids server-side when UUIDs are absent; revision /
+    # checkpoint codes only sharpen the retrieval query. Strict
+    # pattern so context can never forge prompt blocks.
+    machine_code: str | None = Field(default=None, pattern=_CODE)
+    part_number: str | None = Field(default=None, pattern=_CODE)
+    revision_code: str | None = Field(default=None, pattern=_CODE)
+    checkpoint_code: str | None = Field(default=None, pattern=_CODE)
+    inspection_id: uuid.UUID | None = None
     # Whitelisted EN/HI/MR only; the value selects a fixed prompt
     # phrase and never enters the prompt verbatim.
     language: str | None = Field(
@@ -236,9 +248,44 @@ def ai_chat(body: ChatIn, request: Request,
             db: Session = Depends(get_db)):
     settings = _require_enabled()
     _rate_limit(user)
+    machine_id, part_id = body.machine_id, body.part_id
+    if machine_id is None and body.machine_code:
+        row = (db.query(models.Machine)
+               .filter(func.upper(models.Machine.code)
+                       == body.machine_code.strip().upper(),
+                       models.Machine.deleted_at.is_(None)).first())
+        machine_id = row.id if row else None
+    if part_id is None and body.part_number:
+        row = (db.query(models.Part)
+               .filter(func.upper(models.Part.part_number)
+                       == body.part_number.strip().upper(),
+                       models.Part.deleted_at.is_(None)).first())
+        part_id = row.id if row else None
+    if body.inspection_id is not None and (
+            machine_id is None or part_id is None):
+        # Derive scope from the inspection ONLY when the caller may
+        # see it (owner inspector, or QE/QM/Admin): another
+        # inspector's draft must not even scope retrieval.
+        insp = db.query(models.Inspection).filter_by(
+            id=body.inspection_id).first()
+        if insp is not None and (
+                insp.inspector_id == user.id
+                or set(user_role_codes(user)) & {
+                    "QUALITY_ENGINEER", "QUALITY_MANAGER",
+                    "ADMINISTRATOR"}):
+            machine_id = machine_id or insp.machine_id
+            if part_id is None:
+                rev = db.query(models.PartRevision).filter_by(
+                    id=insp.part_revision_id).first()
+                part_id = rev.part_id if rev else None
+    query = body.message
+    hints = [c for c in (body.machine_code, body.part_number,
+                         body.revision_code, body.checkpoint_code) if c]
+    if hints:
+        query = f"{query} {' '.join(hints)}"
     retrieved, best = _retrieve_or_503(
-        db, user, body.message, settings,
-        machine_id=body.machine_id, part_id=body.part_id)
+        db, user, query, settings,
+        machine_id=machine_id, part_id=part_id)
     result = _generate(db, user, "CHAT", body.message, retrieved,
                        best, settings, language=body.language)
 

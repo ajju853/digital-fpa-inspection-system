@@ -11,7 +11,7 @@
  *                              -> { answer, citations[], refused,
  *                                   interaction_id?, model?,
  *                                   grounded_doc_count? }
- *   POST /ai/draft/shift-brief { handover_id?, language }
+ *   POST /ai/draft/shift-brief { hours, shift_label?, language }
  *                              -> { stats{...SQL integers}, draft_text,
  *                                   citations[], interaction_id? }
  *   POST /ai/feedback          { interaction_id, feedback: "UP"|"DOWN" }
@@ -24,7 +24,7 @@
  * and wiped on logout (store.logout -> wipeAiSession) so shared
  * shop-floor tablets stay clean.
  */
-import { api, ApiError } from '../lib/api';
+import { api, ApiError, onBaseUrlChange } from '../lib/api';
 import type { Locale, TranslationKey } from '../i18n';
 
 export interface AiCitation {
@@ -73,7 +73,7 @@ export type AiHealthState =
   | { kind: 'unavailable'; code: string }
   | { kind: 'offline'; code: string };
 
-export type AiErrorKind = 'disabled' | 'offline' | 'unavailable' | 'rate_limited' | 'error';
+export type AiErrorKind = 'disabled' | 'offline' | 'unavailable' | 'rate_limited' | 'forbidden' | 'error';
 
 /** Classify a failed AI call into the calm UI states (blueprint p.06/08).
  * Raw stack traces / ECONNREFUSED / ports never reach the UI: callers
@@ -83,6 +83,7 @@ export function classifyAiError(e: unknown): { kind: AiErrorKind; code: string }
   const code = String((e as any)?.code ?? '').toUpperCase();
   if (code.includes('DISABLED')) return { kind: 'disabled', code: 'AI_DISABLED' };
   if (status === 0 || code === 'NETWORK') return { kind: 'offline', code: 'OFFLINE' };
+  if (status === 403) return { kind: 'forbidden', code: code || 'FORBIDDEN' };
   if (status === 429 || code.includes('RATE')) return { kind: 'rate_limited', code: 'RATE_LIMITED' };
   if (status === 503) return { kind: 'unavailable', code: code || 'OLLAMA_UNREACHABLE' };
   return { kind: 'error', code: code || 'AI_ERROR' };
@@ -241,10 +242,16 @@ export async function askCopilot(args: {
     method: 'POST', timeoutMs: 60000, rawText: true,
     body: {
       message: args.message.slice(0, AI_MAX_QUESTION_CHARS), language: args.language,
-      // Backend ChatIn scopes retrieval by UUID ids; display codes
-      // (machine_code/part_number/...) are never sent as context.
+      // Full locked context: UUID ids scope retrieval directly;
+      // codes are resolved server-side (router.py) when ids are
+      // absent, revision/checkpoint sharpen the retrieval query.
       ...(args.context?.machine_id ? { machine_id: args.context.machine_id } : {}),
       ...(args.context?.part_id ? { part_id: args.context.part_id } : {}),
+      ...(args.context?.machine_code ? { machine_code: args.context.machine_code } : {}),
+      ...(args.context?.part_number ? { part_number: args.context.part_number } : {}),
+      ...(args.context?.revision_code ? { revision_code: args.context.revision_code } : {}),
+      ...(args.context?.checkpoint_code ? { checkpoint_code: args.context.checkpoint_code } : {}),
+      ...(args.context?.inspection_id ? { inspection_id: args.context.inspection_id } : {}),
     },
   });
   const d = parseChatSse(raw);
@@ -261,13 +268,17 @@ export async function askCopilot(args: {
 }
 
 export async function draftShiftBrief(args: {
-  handoverId?: string; language: Locale;
+  /** Kept for caller compatibility; backend ShiftBriefIn has no
+   * handover_id — stats are a rolling SQL window, not per-handover. */
+  handoverId?: string;
+  hours?: number; shiftLabel?: string; language: Locale;
 }): Promise<AiShiftBrief> {
   const d = await api<any>('/ai/draft/shift-brief', {
     method: 'POST', timeoutMs: 60000,
     body: {
+      hours: args.hours ?? 12,
+      ...(args.shiftLabel ? { shift_label: args.shiftLabel } : {}),
       language: args.language,
-      ...(args.handoverId ? { handover_id: args.handoverId } : {}),
     },
   });
   const rawStats = (d?.stats ?? d?.metrics ?? {}) as Record<string, unknown>;
@@ -343,6 +354,12 @@ export function wipeAiSession(): void {
   healthInFlight = null;
   notifySession();
 }
+
+// Server URL fixed in Settings/Login: cached health (offline /
+// disabled / unavailable) belongs to the OLD server — wipe it (and
+// ephemeral history) so the entry re-probes the new server at once
+// instead of staying hidden/stale for the 60s-5m TTL.
+if (typeof onBaseUrlChange === 'function') onBaseUrlChange(wipeAiSession);
 
 /** Known SQL stat keys -> i18n tile labels (aliases deduped, first wins). */
 const STAT_LABELS: [string, TranslationKey][] = [

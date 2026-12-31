@@ -21,6 +21,14 @@ export const DEFAULT_BASE = (() => {
   return env && validateServerUrl(env).ok ? validateServerUrl(env).value : FALLBACK_BASE;
 })();
 let baseCache: string | null = null;
+/** Base-URL change listeners (e.g. AI health cache): a server switch
+ * must not leave stale per-server state behind. Listener registry
+ * avoids an api <-> aiApi import cycle. */
+const baseChangeListeners = new Set<() => void>();
+export function onBaseUrlChange(fn: () => void): () => void {
+  baseChangeListeners.add(fn);
+  return () => { baseChangeListeners.delete(fn); };
+}
 export async function getBase(): Promise<string> {
   if (baseCache) return baseCache;
   const saved = await AsyncStorage.getItem(KEYS.serverUrl).catch(() => null);
@@ -35,8 +43,10 @@ export async function getBase(): Promise<string> {
 export async function setBase(url: string): Promise<string> {
   const v = validateServerUrl(url);
   if (!v.ok) throw new Error(v.error ?? 'Invalid server URL.');
+  const changed = baseCache !== v.value;
   baseCache = v.value;
   clearApiCache(); // cached reads belong to the previous server
+  if (changed) baseChangeListeners.forEach((fn) => { try { fn(); } catch { /* listener best-effort */ } });
   await AsyncStorage.setItem(KEYS.serverUrl, v.value);
   return v.value;
 }

@@ -15,17 +15,26 @@ jest.mock('../src/lib/api', () => {
       super(message); this.status = status; this.code = code;
     }
   }
-  return { ApiError, api: jest.fn() };
+  const listeners = new Set<() => void>();
+  return {
+    ApiError, api: jest.fn(),
+    onBaseUrlChange: (fn: () => void) => {
+      listeners.add(fn); return () => listeners.delete(fn);
+    },
+    __fireBaseChange: () => listeners.forEach((fn) => fn()),
+  };
 });
 
 import { LOCALES, translate } from '../src/i18n';
 import { aiEn, aiHi, aiMr } from '../src/i18n/fragments/ai';
 import {
   appendAiMessage, askCopilot, citationSegments, classifyAiError,
+  draftShiftBrief,
   fetchAiHealth, getAiSessionMessages, lockedStatTiles, parseChatSse,
   sanitizeAnswerCitations, shouldShowCopilotEntry, wipeAiSession,
 } from '../src/ai/aiApi';
 import { api } from '../src/lib/api';
+import * as apiModule from '../src/lib/api';
 const mockApi = api as unknown as jest.Mock;
 
 const read = (rel: string) =>
@@ -211,7 +220,7 @@ describe('audit fixes: context ids, backend stats, races, overflow', () => {
       ['ai.shiftStatOpenHolds', 1], ['ai.shiftStatPatrolDue', 4],
     ]);
   });
-  it('chat sends machine_id/part_id UUIDs, never display codes', async () => {
+  it('chat forwards full locked context (ids + codes)', async () => {
     mockApi.mockResolvedValue(
       'event: done\ndata: {"answer":"ok [SRC-1]","citations":'
       + '[{"tag":"SRC-1","title":"SOP"}],"refused":false}\n\n');
@@ -219,13 +228,16 @@ describe('audit fixes: context ids, backend stats, races, overflow', () => {
       message: 'q', language: 'en',
       context: {
         machine_id: 'm-uuid', part_id: 'p-uuid',
-        machine_code: 'M1', part_number: 'P1',
+        machine_code: 'M1', part_number: 'P1', revision_code: 'Rev B',
+        checkpoint_code: 'CP-04', inspection_id: 'i-uuid',
       },
     });
     const body = mockApi.mock.calls[0][1].body;
-    expect(body).toMatchObject({ machine_id: 'm-uuid', part_id: 'p-uuid' });
-    expect(body).not.toHaveProperty('machine_code');
-    expect(body).not.toHaveProperty('context');
+    expect(body).toMatchObject({
+      machine_id: 'm-uuid', part_id: 'p-uuid', machine_code: 'M1',
+      part_number: 'P1', revision_code: 'Rev B',
+      checkpoint_code: 'CP-04', inspection_id: 'i-uuid',
+    });
     const checklist = read('app/checklist.tsx');
     expect(checklist).toContain('machine_id: draft.machine?.id');
     expect(checklist).toContain('part_id: draft.part?.id');
@@ -300,5 +312,58 @@ describe('backend contract alignment (router.py field names)', () => {
     expect(src).toContain('d?.brief ??');
     expect(src).toContain("d?.ollama ?? d?.status");
     expect(src).toContain('rawText: true');
+  });
+});
+
+describe('mobile home entry + shift payload + server-url reset', () => {
+  beforeEach(() => { wipeAiSession(); mockApi.mockReset(); });
+  it('Home mounts CopilotEntry (all roles, self-hides disabled)', () => {
+    const home = read('app/(tabs)/index.tsx');
+    expect(home).toContain(
+      "import { CopilotEntry } from '../../src/ai/CopilotSheet'");
+    expect(home).toContain('<CopilotEntry />');
+    // Entry itself hides when AI_ENABLED=0 (zero dead buttons).
+    expect(shouldShowCopilotEntry({ kind: 'disabled' })).toBe(false);
+    const sheet = read('src/ai/CopilotSheet.tsx');
+    expect(sheet).toContain('useFocusEffect');
+    expect(sheet).toContain('fetchAiHealth(stale)');
+  });
+  it('shift-brief sends {hours:12, shift_label}, never handover_id', async () => {
+    mockApi.mockResolvedValue({
+      stats: {
+        inspections_submitted: 20, ok_approved: 15, ng_rejected: 2,
+        pending_review: 3, open_holds: 1, patrol_due: 4,
+      },
+      brief: 'draft', citations: [],
+    });
+    const brief = await draftShiftBrief({
+      handoverId: 'h1', shiftLabel: 'Shift B', language: 'hi',
+    });
+    expect(mockApi.mock.calls[0][0]).toBe('/ai/draft/shift-brief');
+    expect(mockApi.mock.calls[0][1].body).toEqual({
+      hours: 12, shift_label: 'Shift B', language: 'hi',
+    });
+    // All 6 real backend stat keys render as locked tiles.
+    expect(lockedStatTiles(brief.stats)).toHaveLength(6);
+  });
+  it('403 classifies forbidden; shift card hides on it', () => {
+    expect(classifyAiError({ status: 403, code: 'FORBIDDEN' }))
+      .toEqual({ kind: 'forbidden', code: 'FORBIDDEN' });
+    const card = read('src/ai/ShiftBriefCard.tsx');
+    expect(card).toContain("kind === 'forbidden'");
+    expect(card).toContain('if (forbidden) return null;');
+  });
+  it('server URL change wipes cached AI health + history', async () => {
+    mockApi.mockResolvedValue({ enabled: false, ollama: 'disabled' });
+    await expect(fetchAiHealth()).resolves.toEqual({ kind: 'disabled' });
+    appendAiMessage({ role: 'user', text: 'old server question' });
+    (apiModule as any).__fireBaseChange(); // setBase() listener
+    expect(getAiSessionMessages()).toEqual([]);
+    mockApi.mockResolvedValue({ enabled: true, ollama: 'healthy' });
+    // Cache cleared: re-probes new server instead of stale disabled.
+    await expect(fetchAiHealth()).resolves.toMatchObject({ kind: 'enabled' });
+    const apiSrc = read('src/lib/api.ts');
+    expect(apiSrc).toContain('export function onBaseUrlChange');
+    expect(apiSrc).toContain('baseChangeListeners.forEach');
   });
 });

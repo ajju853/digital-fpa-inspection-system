@@ -29,6 +29,7 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ kind: string; code: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [forbidden, setForbidden] = useState(false);
   const genRef = useRef(0);
 
   useEffect(() => {
@@ -65,6 +66,8 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
       if (gen !== genRef.current) return;
       const { kind, code } = classifyAiError(e);
       if (kind === 'disabled') setHealth({ kind: 'disabled' });
+      // 403 (role changed / not QE-QM): hide cleanly, no dead card.
+      else if (kind === 'forbidden') setForbidden(true);
       else setError({ kind, code });
     } finally { if (gen === genRef.current) setBusy(false); }
   }, [busy, handoverId, lang]);
@@ -72,6 +75,7 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
   // Shop-floor rule: no AI, no card — zero dead buttons. Backend
   // shift-brief is QE/QM-only (_require_roles), so Admin (who can
   // view handover read-only) never gets a card that only 403s.
+  if (forbidden) return null;
   if (!hasAnyRole(user, ['QUALITY_ENGINEER', 'QUALITY_MANAGER'])) return null;
   if (!shouldShowCopilotEntry(health)) return null;
 
