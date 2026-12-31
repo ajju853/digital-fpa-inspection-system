@@ -1987,3 +1987,16 @@ td:last-child .row-actions,td .row-actions{flex-wrap:wrap}
 .coa-upload:focus-within{outline:2px solid var(--focus,var(--lime));outline-offset:2px}
 .field-label{font-size:12.5px;font-weight:600}
 .trace{overflow-x:auto}
+
+/* Containment actions: 5 buttons (Ledger/Raise NCR/Tag/Move/Dispose)
+   in a nowrap row overflowed the 340px-capped cell leftwards over
+   the Age >24h pill. Wrap inside the cell instead; age pill sits
+   under the hours so it never collides with the action column. */
+.containment-table td:last-child{max-width:372px}
+.containment-table .row-actions{flex-wrap:wrap;justify-content:flex-end}
+.containment-table .age-pill{display:inline-flex;margin-top:6px}
+@media(max-width:1024px){
+  /* Sticky action column must not collapse to one-button width
+     (5 stacked buttons); keep a 2-row wrap width. */
+  .containment-table td:last-child{min-width:308px}
+}

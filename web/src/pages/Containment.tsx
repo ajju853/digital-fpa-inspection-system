@@ -210,7 +210,8 @@ export default function Containment() {
           <EmptyState icon="shield" title={(status !== 'ALL' || search.trim() || agingOnly) ? 'No holds match these filters' : 'No quarantine holds'}
             hint="Rejected lots placed on hold appear here with their custody ledger." />)
         : (
-          <div className="table-wrap"><table style={{ minWidth: 1080 }}>
+          <div className="table-wrap"><table className="containment-table"
+            style={{ minWidth: 1080 }}>
             <thead><tr>
               <th>Hold tag</th><th>Machine / Part</th><th>Batch / Lot</th>
               <th>Qty remaining</th><th>Location</th><th>Status</th>
@@ -237,7 +238,7 @@ export default function Containment() {
                   <td className="num">{r.age_hours != null
                     ? `${Math.floor(r.age_hours)}h` : '—'}
                     {r.aging_over_24h && (
-                      <span className="pill pill-warn" style={{ marginLeft: 6 }}>
+                      <span className="pill pill-warn age-pill">
                         <i className="pill-dot" />&gt;24h</span>)}
                   </td>
                   <td><div className="row-actions">
