@@ -108,9 +108,11 @@ export class ApiError extends Error {
   }
 }
 let refreshing: Promise<boolean> | null = null;
-/** Single-flight access-token refresh, exported for AuthImage's
- * 401-retry (image loads bypass api()). Concurrent callers share
- * one in-flight refresh; resolves true when a new token was saved. */
+/** Shared single-flight refresh for non-api() callers (AuthImage):
+ * photo <Image> loads bypass api(), so an access token that expired
+ * while a screen sat open 401'd every thumbnail with no recovery.
+ * AuthImage calls this on load error and retries once with the new
+ * token; concurrent image errors share this one refresh. */
 export function refreshAccessToken(): Promise<boolean> {
   return tryRefresh();
 }
