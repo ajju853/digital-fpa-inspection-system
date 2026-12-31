@@ -3,11 +3,11 @@
  * from any other origin (see lib/authImage.ts). Loading, refused and
  * failed loads render a labelled placeholder in the same box — never
  * a blank/black rectangle the inspector cannot interpret. */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, ImageProps, Text, View } from 'react-native';
-import { getBase } from '../lib/api';
+import { getBase, refreshAccessToken } from '../lib/api';
 import { tokens } from '../lib/storage';
-import { AuthImageSource, imagePropsEqual, serverImageSource } from '../lib/authImage';
+import { AuthImageSource, imagePropsEqual, refreshedImageSource, serverImageSource } from '../lib/authImage';
 import { Icon } from './icons';
 import { C, FONT } from '../theme';
 import { useApp } from '../lib/store';
@@ -62,16 +62,48 @@ function AuthImageInner(
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [resolved, setResolved] = useState(false);
+  // 401 recovery: photo URLs are unsigned, so the Bearer token is the
+  // only auth. Access tokens live 15 min; a screen left open past
+  // that mounted thumbnails with a dead token and every photo 401'd
+  // (api() refresh-retries, <Image> never did). On the first load
+  // error we run the shared single-flight refresh and retry ONCE
+  // with the new token; a second error (or a refresh that produced
+  // no new token) falls through to the labelled placeholder.
+  const [attempt, setAttempt] = useState(0);
+  const tokenRef = useRef<string | null>(null);
+  const liveRef = useRef(true);
   useEffect(() => {
     let live = true;
-    setFailed(false); setLoaded(false); setSource(null); setResolved(false);
+    liveRef.current = true;
+    setFailed(false); setLoaded(false); setSource(null); setResolved(false); setAttempt(0);
+    tokenRef.current = null;
     resolveCreds()
       .then(({ base, token }) => {
-        if (live) { setSource(serverImageSource(uri, base, token)); setResolved(true); }
+        if (live) {
+          tokenRef.current = token;
+          setSource(serverImageSource(uri, base, token)); setResolved(true);
+        }
       })
       .catch(() => { if (live) setFailed(true); });
-    return () => { live = false; };
+    return () => { live = false; liveRef.current = false; };
   }, [uri]);
+  const handleError = () => {
+    if (attempt >= 1) { setFailed(true); return; }
+    setAttempt(1);
+    refreshAccessToken()
+      .then(async (refreshed) => {
+        if (!liveRef.current) return;
+        if (!refreshed) { setFailed(true); return; }
+        const { base, token } = await resolveCreds();
+        if (!liveRef.current) return;
+        const next = refreshedImageSource(uri, base, tokenRef.current, token);
+        if (!next) { setFailed(true); return; }
+        tokenRef.current = token;
+        setLoaded(false);
+        setSource(next);
+      })
+      .catch(() => { if (liveRef.current) setFailed(true); });
+  };
   if (failed || (resolved && !source)) {
     return <ImagePlaceholder style={props.style} label={t('img.photoUnavailable')} />;
   }
@@ -87,10 +119,13 @@ function AuthImageInner(
           loading; Android's default 300ms fade per grid cell is pure
           compositing cost. Both defaults sit before {...props} so a
           caller can still override them. */}
-      <Image resizeMethod="resize" fadeDuration={0} {...props} source={source}
+      {/* key={attempt}: the 401 retry must remount the native image —
+          same uri with only the Authorization header changed is not
+          guaranteed to reload. */}
+      <Image key={attempt} resizeMethod="resize" fadeDuration={0} {...props} source={source}
         style={[props.style as any, { width: '100%', height: '100%' }]}
         onLoad={() => setLoaded(true)}
-        onError={() => setFailed(true)} />
+        onError={handleError} />
       {!loaded ? (
         <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
           <ImagePlaceholder style={{ flex: 1 }} label={t('img.loadingPhoto')} loading />

@@ -42,6 +42,21 @@ export function serverImageSource(
 export const isRemoteImageUri = (uri: string | null | undefined): boolean =>
   !!uri && /^https?:\/\//i.test(uri);
 
+/** Source for the single AuthImage retry after a load error (401 from
+ * an access token that expired while the screen sat open). Returns a
+ * source ONLY when the refresh actually produced a different token —
+ * retrying with the same/absent token would just 401 again and loop
+ * the placeholder. Origin rules stay serverImageSource's. */
+export function refreshedImageSource(
+  rawUrl: string,
+  base: string,
+  prevToken: string | null | undefined,
+  nextToken: string | null | undefined,
+): AuthImageSource | null {
+  if (!nextToken || nextToken === prevToken) return null;
+  return serverImageSource(rawUrl, base, nextToken);
+}
+
 /** React.memo comparator for AuthImage/VaultImage. Every call site
  * passes an inline style object, so default memo (Object.is per
  * prop) would never bail out and photo grids re-rendered every
