@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -16,6 +17,10 @@ from ..config import get_settings, ollama_url_is_loopback
 
 class AiUnavailable(Exception):
     """Ollama unreachable/misconfigured -> 503, never a guess."""
+
+
+# Alias: V2 infra/integrator code may use the longer name.
+AiUnavailableError = AiUnavailable
 
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+|[\u0900-\u097F]+")
@@ -95,6 +100,86 @@ class OllamaClient:
         if not isinstance(content, str) or not content.strip():
             raise AiUnavailable("Ollama returned an empty response")
         return content.strip()[:20000]
+
+    def chat_stream(self, messages, timeout=None):
+        """Yield raw answer tokens from Ollama /api/chat (stream=True).
+
+        Loopback is enforced eagerly (before any iteration) exactly
+        like chat(); tokens are yielded unstripped so callers can run
+        them through ai.stream_guard.TagBufferFilter. Hard overall
+        deadline (timeout or AI_TIMEOUT_SECONDS): a peer trickling
+        tokens forever is cut off, total output is capped like
+        chat(), and any connection/HTTP/malformed-line error raises
+        AiUnavailable — including mid-stream, after partial tokens,
+        so callers must discard partial output on error. An empty
+        stream is AiUnavailable, mirroring chat().
+        """
+        self._require_loopback()
+        return self._chat_stream(messages, timeout)
+
+    def _chat_stream(self, messages, timeout=None):
+        budget = float(timeout or self.timeout)
+        deadline = time.monotonic() + budget
+        req = urllib.request.Request(
+            self.base_url + "/api/chat",
+            data=json.dumps({
+                "model": self.chat_model, "messages": messages,
+                "stream": True,
+                "options": {"temperature": 0.1,
+                            "num_predict": 768}}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST")
+        total = 0
+        yielded = False
+        try:
+            # Socket timeout bounds a single blocked read; the
+            # monotonic deadline below bounds the whole stream.
+            with self._opener().open(req, timeout=budget) as resp:
+                while True:
+                    if time.monotonic() > deadline:
+                        raise AiUnavailable(
+                            "Ollama stream exceeded hard timeout")
+                    line = resp.readline(1024 * 1024 + 1)
+                    if not line:
+                        break
+                    if len(line) > 1024 * 1024:
+                        raise AiUnavailable("Ollama stream line too large")
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        chunk = json.loads(line.decode())
+                    except Exception as exc:
+                        raise AiUnavailable(
+                            "Ollama returned a malformed stream") from exc
+                    if not isinstance(chunk, dict) or chunk.get("error"):
+                        raise AiUnavailable(
+                            "Ollama returned a malformed stream")
+                    message = chunk.get("message")
+                    content = message.get("content") if isinstance(
+                        message, dict) else None
+                    if content is None and chunk.get("done"):
+                        break
+                    if not isinstance(content, str):
+                        raise AiUnavailable(
+                            "Ollama returned a malformed stream")
+                    if not content:
+                        if chunk.get("done"):
+                            break
+                        continue
+                    total += len(content)
+                    if total > 20000:
+                        raise AiUnavailable("Ollama response too large")
+                    yielded = True
+                    yield content
+                    if chunk.get("done"):
+                        break
+        except AiUnavailable:
+            raise
+        except Exception as exc:  # URLError/timeout/HTTP
+            raise AiUnavailable(f"Ollama unavailable: {exc}") from exc
+        if not yielded:
+            raise AiUnavailable("Ollama returned an empty response")
 
     def embed(self, texts) -> list:
         texts = list(texts)
@@ -213,6 +298,13 @@ class MockOllamaClient:
                     "Missing items are flagged separately for QE/QM "
                     "verification; do not close the SCAR from this draft.")
         return (f"Based on current approved records: {snippet} {cites}")
+
+    def chat_stream(self, messages, timeout=None):
+        """Deterministic streaming twin of OllamaClient.chat_stream:
+        same interface, yields the mock chat() answer word by word
+        (whitespace preserved, [SRC-n] tags stay whole tokens)."""
+        text = self.chat(messages)
+        return iter(re.findall(r"\S+\s*|\s+", text))
 
 
 def get_client(settings=None):

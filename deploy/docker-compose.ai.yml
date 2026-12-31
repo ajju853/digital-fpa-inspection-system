@@ -1,0 +1,94 @@
+# Optional AI worker (Advanced AI V2). Core FPA never depends on
+# this file: without `--profile ai` nothing here starts, and the
+# api/web/db services neither wait for nor talk to the worker.
+#
+# Merged with the production stack (from the repo root):
+#   AI_ENABLED=1 docker compose -f docker-compose.yml \
+#     -f deploy/docker-compose.ai.yml --profile ai up -d ai-worker
+# Paths below are relative to this deploy/ directory.
+#
+# AI_ENABLED stays 0 by default even here: starting the profile is
+# not enough, the operator must explicitly set AI_ENABLED=1 (the
+# worker logs and exits 0 while disabled; restart: on-failure keeps
+# it stopped instead of crash-looping).
+#
+# Ollama loopback rule: the app only talks to 127.0.0.1:11434, so
+# the ollama sidecar shares the worker's network namespace
+# (network_mode: service:ai-worker) and is reachable on loopback
+# while the worker still reaches `db` on the compose network.
+# Models are pulled by the operator once, e.g.:
+#   docker compose ... exec ai-worker ollama pull gemma3:4b
+# (exec lands in the shared netns; or pull into the ollama_models
+# volume from a host Ollama install). No cloud calls at runtime.
+services:
+  ai-worker:
+    profiles: ["ai"]
+    build: ../backend
+    image: digital-fpa-backend:ai-worker
+    restart: on-failure
+    command: ["python", "-m", "app.ai.worker_loop"]
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      # Same least-privilege app role as `api` when merged with the
+      # main stack; override AI_DATABASE_URL for standalone/SQLite.
+      DATABASE_URL: ${AI_DATABASE_URL:-postgresql+psycopg://fpa_app:${FPA_APP_PASSWORD:-}@db:5432/fpa}
+      AI_ENABLED: ${AI_ENABLED:-0}
+      AI_MOCK: ${AI_MOCK:-0}
+      OLLAMA_BASE_URL: http://127.0.0.1:11434
+      AI_CHAT_MODEL: ${AI_CHAT_MODEL:-gemma3:4b}
+      AI_EMBED_MODEL: ${AI_EMBED_MODEL:-bge-m3}
+      AI_WORKER_POLL_SECONDS: ${AI_WORKER_POLL_SECONDS:-5}
+      AI_VECTOR_BACKEND: ${AI_VECTOR_BACKEND:-sqlite_numpy}
+      AI_RERANKER_ENABLED: ${AI_RERANKER_ENABLED:-0}
+      AI_OCR_ENABLED: ${AI_OCR_ENABLED:-0}
+      AI_INDEX_DIR: /data/ai_index
+      STORAGE_DIR: /data/storage
+    # Heartbeat file only; tmpfs is fine (liveness, not data).
+    tmpfs:
+      - /tmp
+      - /data/ai_index:uid=10001,gid=10001,mode=0700
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "from app.ai.worker_loop import worker_health; raise SystemExit(0 if worker_health()['status'] == 'healthy' else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  ollama:
+    profiles: ["ai"]
+    image: ollama/ollama:latest
+    restart: on-failure
+    # Share the worker's netns so 127.0.0.1:11434 works (see header).
+    network_mode: "service:ai-worker"
+    depends_on:
+      - ai-worker
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11434
+    volumes:
+      - ollama_models:/root/.ollama
+    # GPU passthrough is host-specific; uncomment on a GPU host:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  ollama_models:

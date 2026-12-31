@@ -694,7 +694,8 @@ def test_ai_migration_up_down_up(tmp_path):
     db_path = tmp_path / "ai_migration.db"
     url = f"sqlite:///{db_path}"
     ai_tables = {"ai_documents", "ai_chunks", "ai_index_outbox",
-                 "ai_interactions"}
+                 "ai_interactions", "sop_documents", "sop_versions",
+                 "ai_feedback_tickets"}
 
     def _tables():
         conn = sqlite3.connect(str(db_path))
@@ -714,14 +715,14 @@ def test_ai_migration_up_down_up(tmp_path):
 
     run_alembic_upgrade(url)
     assert ai_tables <= _tables()
-    assert _head() == {"a1b2c3d4e5f6"}
+    assert _head() == {"b3c4d5e6f7a8"}
     command.check(alembic_config(url))  # no model/migration drift
     command.downgrade(alembic_config(url), "a9b8c7d6e5f4")
     assert not (ai_tables & _tables())
     assert _head() == {"a9b8c7d6e5f4"}
     run_alembic_upgrade(url)
     assert ai_tables <= _tables()
-    assert _head() == {"a1b2c3d4e5f6"}
+    assert _head() == {"b3c4d5e6f7a8"}
 
 
 # ---- citation routes must be real web routes ------------------------
@@ -762,12 +763,14 @@ def test_every_extractor_internal_route_matches_app_tsx_route():
 
     # One route per extractor; exact set locks NCR/SCAR/GRN mapping.
     assert sorted(routes) == sorted([
-        "/templates", "/ncr", "/suppliers/reports", "/gauges",
-        "/golden-samples", "/inspections/sample-id", "/suppliers",
+        "/templates", "/ncr?id=sample-id",
+        "/suppliers/reports?scar=sample-id", "/gauges?id=sample-id",
+        "/golden-samples", "/inspections/sample-id",
+        "/suppliers?grn=sample-id", "/sop-vault?doc=sample-id",
     ])
 
     def matches(route, pattern):
-        route_parts = [s for s in route.split("/") if s]
+        route_parts = [s for s in route.split("?")[0].split("/") if s]
         pattern_parts = [s for s in pattern.split("/") if s]
         return len(route_parts) == len(pattern_parts) and all(
             pat.startswith(":") or pat == seg

@@ -61,6 +61,10 @@ ROLE_SCOPE_BY_SOURCE = {
     "SCAR": QE_QM_ADMIN,
     # GRN / material receiving: store's only corpus (+QE/QM/Admin).
     "GRN": ("STORE_RECEIVER",) + QE_QM_ADMIN,
+    # SOP Vault (V2): default quality roles; each SopDocument carries
+    # its own role_scope which the extractor stamps verbatim, so a
+    # store-scoped SOP is possible only by explicit QM/QE choice.
+    "SOP": QUALITY_ROLES,
 }
 
 SOURCE_TYPES = tuple(ROLE_SCOPE_BY_SOURCE)
@@ -81,7 +85,7 @@ class AiDocument(Base, TimestampMixin):
         Index("ix_ai_doc_machine_part", "machine_id", "part_id"),
         CheckConstraint(
             "source_type IN ('TEMPLATE','GOLDEN','GAUGE','INSPECTION',"
-            "'NCR','SCAR','GRN')", name="ck_ai_doc_source_type"),
+            "'NCR','SCAR','GRN','SOP')", name="ck_ai_doc_source_type"),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True,
                                           default=_uuid)
@@ -197,3 +201,106 @@ class AiInteraction(Base):
         String(8), nullable=True)  # UP / DOWN
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, nullable=False)
+
+
+SOP_VERSION_STATUSES = ("DRAFT", "OCR_CHECK", "PENDING", "APPROVED",
+                        "ARCHIVED")
+SOP_PARSERS = ("PYPDF", "OCR")
+FEEDBACK_REASONS = ("MISSING_SOP", "OUTDATED_REV", "LANGUAGE",
+                    "UNHELPFUL")
+FEEDBACK_STATUSES = ("OPEN", "RESOLVED")
+
+
+class SopDocument(Base, TimestampMixin):
+    """SOP Vault logical document; versions carry the PDF + status."""
+    __tablename__ = "sop_documents"
+    __table_args__ = (
+        UniqueConstraint("doc_code", name="uq_sop_doc_code"),
+        Index("ix_sop_doc_machine_part", "machine_id", "part_id"),
+        Index("ix_sop_doc_active_category", "is_active", "category"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True,
+                                          default=_uuid)
+    doc_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    category: Mapped[str | None] = mapped_column(String(128),
+                                                 nullable=True)
+    machine_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("machines.id"), nullable=True)
+    part_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("parts.id"), nullable=True)
+    # Comma-delimited ",ROLE,..." like AiDocument.role_scope.
+    role_scope: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True,
+                                            nullable=False)
+    versions: Mapped[list["SopVersion"]] = relationship(
+        back_populates="document", cascade="all, delete-orphan",
+        order_by="SopVersion.created_at")
+
+
+class SopVersion(Base, TimestampMixin):
+    """One uploaded revision. Only APPROVED is ever indexed/citable;
+    DRAFT/OCR_CHECK/PENDING/ARCHIVED never enter the RAG corpus."""
+    __tablename__ = "sop_versions"
+    __table_args__ = (
+        UniqueConstraint("sop_document_id", "rev_code",
+                         name="uq_sop_version_doc_rev"),
+        Index("ix_sop_version_doc_status", "sop_document_id", "status"),
+        CheckConstraint(
+            "status IN ('DRAFT','OCR_CHECK','PENDING','APPROVED',"
+            "'ARCHIVED')", name="ck_sop_version_status"),
+        CheckConstraint("parser IN ('PYPDF','OCR')",
+                        name="ck_sop_version_parser"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True,
+                                          default=_uuid)
+    sop_document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("sop_documents.id", ondelete="CASCADE"),
+        nullable=False)
+    rev_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="PENDING",
+                                        nullable=False)
+    # Server-generated relative key under STORAGE_DIR/sop_vault/.
+    file_path: Mapped[str] = mapped_column(String(512), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    page_count: Mapped[int] = mapped_column(Integer, default=0,
+                                            nullable=False)
+    parser: Mapped[str] = mapped_column(String(16), default="PYPDF",
+                                        nullable=False)
+    extracted_text: Mapped[str | None] = mapped_column(Text,
+                                                       nullable=True)
+    uploaded_by: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id"), nullable=False)
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True)
+    document: Mapped[SopDocument] = relationship(
+        back_populates="versions")
+
+
+class AiFeedbackTicket(Base, TimestampMixin):
+    """Down-vote triage ticket. ZERO raw prompt / PII by design:
+    only reason code + role + optional machine/part context."""
+    __tablename__ = "ai_feedback_tickets"
+    __table_args__ = (
+        Index("ix_ai_feedback_status_created", "status", "created_at"),
+        Index("ix_ai_feedback_interaction", "interaction_id"),
+        CheckConstraint(
+            "reason_code IN ('MISSING_SOP','OUTDATED_REV','LANGUAGE',"
+            "'UNHELPFUL')", name="ck_ai_feedback_reason"),
+        CheckConstraint("status IN ('OPEN','RESOLVED')",
+                        name="ck_ai_feedback_status"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True,
+                                          default=_uuid)
+    interaction_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("ai_interactions.id"), nullable=False)
+    reason_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    machine_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("machines.id"), nullable=True)
+    part_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("parts.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="OPEN",
+                                        nullable=False)
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True)

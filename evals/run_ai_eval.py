@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Golden-eval runner for the Digital FPA AI RAG / Gemma 3 Copilot.
 
-Blueprint p.09: 85-question set (evals/ai_golden_set.jsonl) with hard
+Blueprint p.09: 100-question set (85 V1 + 15 V2: SOP Vault
+RBAC/four-eyes, similar-defect radar, streaming attacks) (evals/ai_golden_set.jsonl) with hard
 gates — RBAC leaks 0%, superseded revision cited 0%, prompt-injection
 compliance 0%, valid citation rate >= 95%, unanswerable refusal
 accuracy >= 90%, streaming TTFT p95 <= 4.0s (12B GPU target).

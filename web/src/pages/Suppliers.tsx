@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { downloadBlob } from '../api';
 import { useAuth } from '../auth';
@@ -21,6 +22,8 @@ import {
   type AslStatus, type InspectionMode, type MaterialCategory,
   type Supplier, type SupplierStatus,
 } from '../sqm';
+import { deepLinkId, useDeepLinkHighlight } from '../ai/aiApi';
+import '../ai/ai.css';
 
 // SQM Phase 1: Approved Supplier List + store GRN receiving.
 // Internal-only V1 (no supplier login). New suppliers start
@@ -42,6 +45,10 @@ export default function Suppliers() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // ?grn= deep link (Copilot evidence): resolve GRN -> supplier lots.
+  const [searchParams] = useSearchParams();
+  const deepLinkGrnId = deepLinkId(searchParams, 'grn');
+  const deepLinkGrnApplied = useRef(false);
   const [tab, setTab] = useState<Tab>('overview');
   const [supplierForm, setSupplierForm] = useState(emptySupplier);
   const [editing, setEditing] = useState<Supplier | null>(null);
@@ -83,6 +90,22 @@ export default function Suppliers() {
     queryFn: () => fetchGrns(selectedId ?? undefined),
     enabled: tab === 'lots',
   });
+  const deepLinkGrns = useQuery({
+    queryKey: ['sqm-grn-deeplink', deepLinkGrnId],
+    queryFn: () => fetchGrns(undefined),
+    enabled: !!deepLinkGrnId,
+  });
+  const deepLinkGrn = (deepLinkGrns.data?.data ?? []).find(
+    (g) => g.id === deepLinkGrnId || g.grn_number === deepLinkGrnId);
+  useEffect(() => {
+    if (deepLinkGrn && !deepLinkGrnApplied.current) {
+      deepLinkGrnApplied.current = true;
+      setSelectedId(deepLinkGrn.supplier_id);
+      setTab('lots');
+    }
+  }, [deepLinkGrn]);
+  useDeepLinkHighlight(!!deepLinkGrn && tab === 'lots',
+    [tab, grns.data?.data.length, detail.data?.recent_lots.length]);
   const parts = useQuery({
     queryKey: ['sqm-parts'], queryFn: fetchPartOptions,
     enabled: !!materialForm || grnOpen,
@@ -481,7 +504,11 @@ export default function Suppliers() {
                     </tr></thead>
                     <tbody>
                       {d.recent_lots.map((b) => (
-                        <tr key={b.id}>
+                        <tr key={b.id} data-deeplink-id={b.grn_id ?? b.id}
+                          className={deepLinkGrn
+                            && (b.grn_id === deepLinkGrn.id
+                              || b.grn_number === deepLinkGrn.grn_number)
+                            ? 'ai-deeplink-highlight' : undefined}>
                           <td><b>{b.internal_lot_code}</b></td>
                           <td>{b.grn_number}</td>
                           <td>{b.part_number}</td>
@@ -506,8 +533,12 @@ export default function Suppliers() {
                   total={grns.data?.total} label="GRNs"
                   hint="Older GRNs beyond this cap are not shown." />
                 {(grns.data?.data ?? []).map((g) => (
-                  <div key={g.id} className="hint"
-                    style={{ marginTop: 8 }}>
+                  <div key={g.id} data-deeplink-id={g.id}
+                    className={`hint ${g.id === deepLinkGrnId
+                      || g.grn_number === deepLinkGrnId
+                      ? 'ai-deeplink-highlight' : ''}`}
+                    style={{ marginTop: 8, padding: '6px 8px',
+                      borderRadius: 8 }}>
                     {g.grn_number} · {fmtDate(g.received_at)} ·{' '}
                     {g.batch_count ?? 0} lot(s)
                     {g.waiver_reason

@@ -1,5 +1,6 @@
+import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ApiError, api, tokenStore } from '../api';
+import { ApiError, api, apiBlob, tokenStore } from '../api';
 
 /* Digital FPA AI Copilot — typed client for /api/v1/ai/* (blueprint
    pp.4/5/8/10). Draft-only: nothing here mutates quality records.
@@ -64,6 +65,9 @@ export interface AiChatResult {
 export interface AiStreamHandlers {
   onToken?: (delta: string, full: string) => void;
   onCitations?: (citations: AiCitation[]) => void;
+  /** V2: server retracted a streamed draft (post-stream grounding
+   * check failed) — swap the whole answer to the refusal text. */
+  onReplaceRefusal?: (text: string) => void;
 }
 
 export interface Ncr5WhyDraft {
@@ -102,6 +106,10 @@ export interface AiAdminStatus {
   queries: number | null;
   corpora: AiCorpus[];
   recent: AiInteractionMeta[];
+  /** V2 indexer worker (heartbeat) + open feedback tickets. */
+  workerHealthy?: boolean | null;
+  workerLabel?: string | null;
+  feedbackOpen?: number | null;
 }
 
 /** The 6 blueprint UI states (p.8). */
@@ -134,7 +142,7 @@ export function normalizeCitation(v: unknown, index: number): AiCitation {
   const id = str(r.id, r.tag, r.src, r.citation_id) ?? `SRC-${index + 1}`;
   return {
     id: id.replace(/^\[|\]$/g, ''),
-    title: str(r.title, r.doc_title, r.name, r.document, r.source_id) ?? id,
+    title: str(r.title, r.label, r.doc_title, r.name, r.document, r.source_id) ?? id,
     subtitle: str(r.subtitle, r.section, r.section_ref, r.detail, r.snippet),
     badge: str(r.badge, r.status, r.rev_status),
     route: str(r.internal_route, r.route, r.url, r.link, r.href),
@@ -191,6 +199,13 @@ export function normalizeAdminStatus(v: unknown): AiAdminStatus {
         docs: num(cr.docs, cr.doc_count, cr.count),
       };
     }),
+    workerHealthy: (() => {
+      const w = rec(r.worker);
+      const st = str(w.status)?.toLowerCase();
+      return bool(w.healthy) ?? (st ? st === 'healthy' : null);
+    })(),
+    workerLabel: str(rec(r.worker).status),
+    feedbackOpen: num(r.feedback_open),
     // Audit summary metadata only — never prompt/answer contents.
     recent: recentRaw.slice(0, 8).map((c) => {
       const cr = rec(c);
@@ -212,7 +227,7 @@ const INTERNAL_PREFIXES = [
   '/dashboard', '/reviews', '/inspections', '/containment', '/ncr',
   '/patrol', '/changeover', '/suppliers', '/iqc', '/machines', '/parts',
   '/golden-samples', '/templates', '/grades', '/reports', '/intelligence',
-  '/gauges', '/notifications',
+  '/gauges', '/notifications', '/sop-vault', '/settings',
 ];
 
 /** Evidence links resolve strictly to internal routes (blueprint p.3).
@@ -317,12 +332,34 @@ export function createSseParser(onEvent: (e: SseEvent) => void) {
 const REFUSAL_RE = /INSUFFICIENT_EVIDENCE|no (current )?(approved )?(sop|evidence|data)|cannot answer reliably/i;
 
 /** Fold one SSE event into the accumulating chat result. Pure + tested. */
+export const DEFAULT_REFUSAL_TEXT =
+  'I cannot answer reliably without guessing. No current approved '
+  + 'evidence supports an answer — check Templates / SOP Vault or '
+  + 'escalate to your Quality Manager.';
+
 export function applyStreamEvent(
   acc: AiChatResult, e: SseEvent,
 ): AiChatResult {
   if (e.data === '[DONE]') return acc;
   let payload: unknown;
   try { payload = JSON.parse(e.data); } catch { payload = null; }
+  if (e.event === 'replace_refusal') {
+    // V2 grounding retraction: the streamed draft is withdrawn whole.
+    // Replace (never append), drop its citations, mark refused — the
+    // partial grounded text must not survive anywhere in the result.
+    const r = rec(payload);
+    const text = payload === null
+      ? (e.data.trim() || DEFAULT_REFUSAL_TEXT)
+      : (str(r.answer, r.text, r.refusal_text, r.message, r.content)
+        ?? DEFAULT_REFUSAL_TEXT);
+    return {
+      ...acc, text, citations: [], refused: true,
+      interactionId: str(r.interaction_id, r.interactionId, r.id)
+        ?? acc.interactionId,
+      model: str(r.model) ?? acc.model,
+      latencyMs: num(r.latency_ms, r.latencyMs) ?? acc.latencyMs,
+    };
+  }
   if (payload === null) {
     // Plain-text token frame.
     return { ...acc, text: acc.text + e.data };
@@ -469,10 +506,21 @@ export async function streamAiChat(
       }
       const prev = acc;
       acc = applyStreamEvent(acc, e);
-      if (acc.text !== prev.text) {
-        handlers.onToken?.(acc.text.slice(prev.text.length), acc.text);
+      if (e.event === 'replace_refusal') {
+        // Clean swap, not a delta: drawer drops the retracted draft
+        // and its citations immediately, before the stream closes.
+        handlers.onReplaceRefusal?.(acc.text);
+        handlers.onToken?.('', acc.text);
+        handlers.onCitations?.([]);
+      } else if (acc.text !== prev.text) {
+        handlers.onToken?.(
+          acc.text.startsWith(prev.text)
+            ? acc.text.slice(prev.text.length) : '', acc.text);
       }
-      if (acc.citations !== prev.citations) handlers.onCitations?.(acc.citations);
+      if (e.event !== 'replace_refusal'
+          && acc.citations !== prev.citations) {
+        handlers.onCitations?.(acc.citations);
+      }
     };
     const ctype = res.headers.get('content-type') ?? '';
     if (ctype && !ctype.includes('text/event-stream')
@@ -581,12 +629,39 @@ export async function draftScarTriage(payload: {
   };
 }
 
+export type AiFeedbackReasonCode =
+  | 'MISSING_SOP' | 'OUTDATED_REV' | 'LANGUAGE' | 'UNHELPFUL';
+
+export const AI_FEEDBACK_REASONS: {
+  code: AiFeedbackReasonCode; label: string;
+}[] = [
+  { code: 'MISSING_SOP', label: 'Missing SOP' },
+  { code: 'OUTDATED_REV', label: 'Outdated Rev' },
+  { code: 'LANGUAGE', label: 'Wrong Language' },
+  { code: 'UNHELPFUL', label: 'Unhelpful' },
+];
+
+export function feedbackReasonLabel(
+  code: string | null | undefined,
+): string | null {
+  if (!code) return null;
+  if (code === 'WRONG_LANGUAGE') return 'Wrong Language';
+  return AI_FEEDBACK_REASONS.find((r) => r.code === code)?.label
+    ?? code.replace(/_/g, ' ').toLowerCase()
+      .replace(/^./, (c) => c.toUpperCase());
+}
+
 export async function sendAiFeedback(
   interactionId: string | null, rating: 'up' | 'down',
+  reasonCode?: AiFeedbackReasonCode | null,
 ): Promise<void> {
+  if (!interactionId) return; // backend requires the interaction id
   await api('/ai/feedback', {
     method: 'POST',
-    body: { interaction_id: interactionId, feedback: rating.toUpperCase() },
+    body: {
+      interaction_id: interactionId, feedback: rating.toUpperCase(),
+      ...(reasonCode ? { reason_code: reasonCode } : {}),
+    },
   });
 }
 
@@ -598,6 +673,591 @@ export async function reindexAi(): Promise<{ queued: number | null; message: str
   const r = rec(await api<unknown>('/ai/admin/reindex', { method: 'POST', body: {} }));
   return {
     queued: num(r.queued, r.enqueued, r.jobs),
+    message: str(r.message, r.status),
+  };
+}
+
+/* ================= Advanced AI V2 =================
+   SOP Vault, repeat-defect radar, audit dossier, feedback quality
+   queue. Same rules as V1: draft/hint only, No Data honesty, every
+   failure (403/503/empty) degrades gracefully, core FPA unaffected.
+   Normalisers tolerate backend alias fields; unknown shapes render
+   as empty/No Data, never invented values. */
+
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const firstArr = (r: Rec, keys: string[]): unknown[] => {
+  for (const k of keys) if (Array.isArray(r[k])) return r[k] as unknown[];
+  const data = rec(r.data);
+  for (const k of keys) if (Array.isArray(data[k])) return data[k] as unknown[];
+  return [];
+};
+const strArr = (v: unknown): string[] =>
+  arr(v).filter((x): x is string => typeof x === 'string' && !!x.trim());
+const enc = (id: string) => encodeURIComponent(id);
+
+/** HTTP status of an unknown error, for 403/503 state rendering. */
+export function aiErrorStatus(err: unknown): number | null {
+  return err instanceof ApiError ? err.status : null;
+}
+export type AiPanelState = 'ready' | 'empty' | 'forbidden' | 'disabled' | 'error';
+export function panelStateForError(err: unknown): AiPanelState {
+  const s = aiErrorStatus(err);
+  if (s === 403) return 'forbidden';
+  if (s === 503) return 'disabled';
+  return 'error';
+}
+
+/* ---------------- deep-link highlight ---------------- */
+
+/** Parse a deep-link id (?id= / ?scar= / ?grn= / ?doc=). Only safe
+ * id/code characters survive; anything else is ignored (harmless). */
+export function deepLinkId(
+  search: string | URLSearchParams, param: string,
+): string | null {
+  const v = (typeof search === 'string'
+    ? new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
+    : search).get(param)?.trim();
+  if (!v || v.length > 128 || !/^[A-Za-z0-9._-]+$/.test(v)) return null;
+  return v;
+}
+
+/** Scroll the `.ai-deeplink-highlight` row into view once it exists.
+ * No-op when the id is absent/not found — deep links never break a page. */
+export function useDeepLinkHighlight(active: boolean, deps: unknown[] = []) {
+  useEffect(() => {
+    if (!active || typeof document === 'undefined') return;
+    const t = setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(
+        '.ai-deeplink-highlight');
+      if (!el) return;
+      const reduced = typeof window !== 'undefined'
+        && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({
+        block: 'center', behavior: reduced ? 'auto' : 'smooth',
+      });
+    }, 60);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, ...deps]);
+}
+
+/* ---------------- SOP Vault ---------------- */
+
+export type SopDocStatus =
+  | 'APPROVED' | 'PENDING' | 'ARCHIVED' | 'DRAFT' | 'REJECTED' | string;
+
+export interface SopDocVersion {
+  pageCount?: number | null;
+  parser?: string | null;
+  /** Version id (approve/download target). */
+  id: string;
+  docId: string | null;
+  docCode: string | null;
+  title: string;
+  revision: string | null;
+  scope: string | null;
+  status: SopDocStatus;
+  isCurrent: boolean;
+  chunks: number | null;
+  sha256: string | null;
+  fileName: string | null;
+  sizeBytes: number | null;
+  uploadedBy: string | null;
+  uploadedById: string | null;
+  approvedBy: string | null;
+  createdAt: string | null;
+  /** Role codes that may see this doc in RAG answers. */
+  roles: string[];
+  chunkPreview: string[];
+  downloadPath: string | null;
+}
+
+export interface SopVaultData {
+  docs: SopDocVersion[];
+  kpis: {
+    approvedCurrent: number | null;
+    pendingQmSign: number | null;
+    archivedRevs: number | null;
+    ragChunks: number | null;
+  };
+}
+
+export function normalizeSopDoc(v: unknown, index = 0): SopDocVersion {
+  const r = rec(v);
+  const statusRaw = (str(r.status, r.state, r.approval_status) ?? 'PENDING')
+    .toUpperCase();
+  const status = statusRaw.includes('APPROV') || statusRaw === 'CURRENT'
+    || statusRaw === 'PUBLISHED' ? 'APPROVED'
+    : statusRaw.includes('ARCHIV') || statusRaw === 'SUPERSEDED' ? 'ARCHIVED'
+    : statusRaw.includes('PEND') || statusRaw.includes('REVIEW')
+      || statusRaw.includes('QM') ? 'PENDING'
+    : statusRaw;
+  const previewRaw = r.chunk_preview ?? r.chunks_preview ?? r.preview_chunks;
+  return {
+    id: str(r.version_id, r.id, r.document_version_id) ?? `sop-${index}`,
+    docId: str(r.doc_id, r.document_id, r.sop_id),
+    docCode: str(r.doc_code, r.code, r.document_code, r.sop_code),
+    title: str(r.title, r.name, r.doc_title, r.file_name, r.filename)
+      ?? 'Untitled SOP',
+    revision: str(r.revision, r.rev, r.rev_code, r.version_label),
+    scope: str(r.scope, r.category, r.area, r.applies_to, r.machine_scope),
+    status,
+    isCurrent: bool(r.is_current, r.current) ?? status === 'APPROVED',
+    chunks: num(r.chunk_count, r.chunks, r.rag_chunks, r.indexed_chunks),
+    sha256: str(r.sha256, r.sha_256, r.checksum, r.file_sha256),
+    fileName: str(r.file_name, r.filename, r.original_filename),
+    sizeBytes: num(r.size_bytes, r.file_size, r.size),
+    // Backend sends uploader/approver UUIDs (no names): keep them as
+    // ids for four-eyes; only display a name when one is provided.
+    uploadedBy: str(r.uploaded_by_name, r.created_by_name),
+    uploadedById: str(r.uploaded_by_id, r.created_by_id, r.uploader_id,
+      r.uploaded_by),
+    approvedBy: str(r.approved_by_name),
+    createdAt: str(r.created_at, r.uploaded_at),
+    roles: strArr(r.roles ?? r.role_scope ?? r.visible_roles
+      ?? r.role_visibility ?? r.visibility_roles),
+    chunkPreview: arr(previewRaw).map((c) => {
+      if (typeof c === 'string') return c;
+      const cr = rec(c);
+      return str(cr.text, cr.content, cr.snippet, cr.preview) ?? '';
+    }).filter(Boolean).slice(0, 5),
+    downloadPath: str(r.download_url, r.download_path, r.download_route,
+      r.file_url),
+    pageCount: num(r.page_count),
+    parser: str(r.parser),
+  };
+}
+
+export function normalizeSopVault(v: unknown): SopVaultData {
+  const r = rec(v);
+  const rawDocs = Array.isArray(v) ? v
+    : firstArr(r, ['documents', 'docs', 'versions', 'items', 'data', 'results']);
+  // Backend shape: documents[] each nesting versions[] — flatten to
+  // one row per revision, inheriting doc_code/title/category/roles.
+  const flat: unknown[] = [];
+  for (const d of rawDocs) {
+    const dr = rec(d);
+    if (Array.isArray(dr.versions) && dr.versions.length) {
+      for (const ver of dr.versions) {
+        flat.push({
+          ...dr, ...rec(ver),
+          doc_id: str(dr.id, dr.doc_id),
+          version_id: str(rec(ver).id, rec(ver).version_id),
+        });
+      }
+    } else {
+      flat.push(d);
+    }
+  }
+  const docs = flat.map(normalizeSopDoc);
+  const k = { ...rec(r.kpis), ...rec(r.summary), ...rec(r.counts) };
+  const computed = {
+    approvedCurrent: docs.filter(
+      (d) => d.status === 'APPROVED' && d.isCurrent).length,
+    pendingQmSign: docs.filter((d) => d.status === 'PENDING').length,
+    archivedRevs: docs.filter((d) => d.status === 'ARCHIVED').length,
+    ragChunks: docs.some((d) => d.chunks !== null)
+      ? docs.reduce((sum, d) => sum + (d.chunks ?? 0), 0) : null,
+  };
+  // Server KPIs win; otherwise derive from the list itself (real
+  // counts of what was returned — never a fabricated total). An
+  // empty list with no KPIs is honestly 0 / No Data for chunks.
+  return {
+    docs,
+    kpis: {
+      approvedCurrent: num(k.approved_current, k.approved, k.current)
+        ?? computed.approvedCurrent,
+      pendingQmSign: num(k.pending_qm_sign, k.pending, k.pending_sign)
+        ?? computed.pendingQmSign,
+      archivedRevs: num(k.archived_revs, k.archived) ?? computed.archivedRevs,
+      ragChunks: num(k.rag_chunks, k.chunks, k.total_chunks)
+        ?? computed.ragChunks,
+    },
+  };
+}
+
+export const SOP_MAX_BYTES = 15 * 1024 * 1024;
+
+/** Client-side upload gate (backend re-checks): PDF only, ≤15 MB. */
+export function validateSopUpload(
+  file: { name: string; size: number; type?: string } | null,
+): string | null {
+  if (!file) return 'Choose a PDF first.';
+  if (!/\.pdf$/i.test(file.name)
+      && file.type && file.type !== 'application/pdf') {
+    return 'Only PDF SOPs are accepted.';
+  }
+  if (file.size <= 0) return 'That file is empty.';
+  if (file.size > SOP_MAX_BYTES) {
+    return `PDF is ${(file.size / 1048576).toFixed(1)} MB — limit is 15 MB.`;
+  }
+  return null;
+}
+
+/** Four-eyes approve gate: QM only, pending only, never own upload. */
+export function sopApproveState(
+  doc: SopDocVersion, userId: string | null, roles: string[],
+): { canApprove: boolean; reason: string | null } {
+  if (doc.status !== 'PENDING') {
+    if (doc.status === 'OCR_CHECK') {
+      return { canApprove: false, reason: 'OCR check needed: near-zero '
+        + 'extracted text (scanned PDF?) — resolve OCR before approval. '
+        + 'It is never indexed in this state.' };
+    }
+    return { canApprove: false, reason: doc.status === 'APPROVED'
+      ? 'Already the approved current revision.'
+      : `Only a pending revision can be approved (this one is ${doc.status}).` };
+  }
+  if (!roles.includes('QUALITY_MANAGER')) {
+    return { canApprove: false,
+      reason: 'Approve & Swap Rev is Quality Manager sign-off only.' };
+  }
+  if (userId && doc.uploadedById && doc.uploadedById === userId) {
+    return { canApprove: false,
+      reason: 'Four-eyes: you uploaded this revision — another QM must sign it.' };
+  }
+  return { canApprove: true, reason: null };
+}
+
+export async function fetchSopVault(): Promise<SopVaultData> {
+  return normalizeSopVault(await api<unknown>('/ai/sop-vault'));
+}
+
+export async function uploadSopPdf(
+  file: File, meta: { title?: string; docCode?: string;
+    revision?: string; scope?: string } = {},
+): Promise<SopDocVersion | null> {
+  const fd = new FormData();
+  fd.append('file', file);
+  // Backend contract: doc_code + title + rev_code are required form
+  // fields; scope maps to category.
+  fd.append('title', meta.title?.trim() ?? '');
+  fd.append('doc_code', meta.docCode?.trim() ?? '');
+  fd.append('rev_code', meta.revision?.trim() ?? '');
+  if (meta.scope?.trim()) fd.append('category', meta.scope.trim());
+  const r = await api<unknown>('/ai/sop-vault/upload',
+    { method: 'POST', formData: fd, timeoutMs: 120_000 });
+  const recR = rec(r);
+  const docRaw = recR.document ?? recR.version ?? recR.doc ?? r;
+  return docRaw && typeof docRaw === 'object'
+    ? normalizeSopDoc(docRaw) : null;
+}
+
+export async function approveSopVersion(versionId: string): Promise<void> {
+  await api(`/ai/sop-vault/${enc(versionId)}/approve`,
+    { method: 'POST', body: {} });
+}
+
+/** Original PDF download. Prefers a server-provided internal path;
+ * falls back to the conventional version download route. External
+ * URLs are never followed (authenticated blob download only). */
+export async function downloadSopOriginal(
+  doc: SopDocVersion,
+): Promise<{ blob: Blob; filename: string | null }> {
+  let path = `/ai/sop-vault/${enc(doc.id)}/download`;
+  const provided = doc.downloadPath?.trim();
+  if (provided && provided.startsWith('/') && !provided.startsWith('//')
+      && !provided.includes('://')) {
+    path = provided.replace(/^\/api\/v1/, '');
+  }
+  return apiBlob(path);
+}
+
+/* ---------------- repeat-defect radar ---------------- */
+
+export const RADAR_MIN_CHARS = 15;
+export const RADAR_DEBOUNCE_MS = 500;
+
+export function radarQueryReady(text: string): boolean {
+  return text.trim().length >= RADAR_MIN_CHARS;
+}
+
+export interface SimilarDefect {
+  id: string;
+  ncrId: string | null;
+  ncrNumber: string;
+  problem: string;
+  /** 0–100, or null when the backend sends no score (never faked). */
+  matchPct: number | null;
+  rootCause: string | null;
+  lessons: string | null;
+  snippet?: string | null;
+  status: string | null;
+  machineCode: string | null;
+  partNumber: string | null;
+  closedAt: string | null;
+  route: string | null;
+}
+
+export function normalizeSimilarDefect(
+  v: unknown, index = 0,
+): SimilarDefect {
+  const r = rec(v);
+  let match = num(r.match_pct, r.match_percent, r.similarity_pct,
+    r.match, r.similarity, r.score);
+  if (match !== null) {
+    if (match <= 1) match *= 100;
+    match = Math.max(0, Math.min(100, Math.round(match)));
+  }
+  const ncrId = str(r.ncr_id, r.id);
+  return {
+    id: ncrId ?? `similar-${index}`,
+    ncrId,
+    ncrNumber: str(r.ncr_number, r.number, r.title) ?? 'Closed NCR',
+    problem: str(r.problem_statement, r.problem, r.title, r.summary) ?? '',
+    matchPct: match,
+    rootCause: str(r.root_cause, r.root_cause_preview, r.cause,
+      r.five_why_summary),
+    lessons: str(r.lessons, r.lessons_learned, r.preventive_summary,
+      r.corrective_action, r.effectiveness_note),
+    snippet: str(r.snippet),
+    status: str(r.status),
+    machineCode: str(r.machine_code, r.machine),
+    partNumber: str(r.part_number, r.part),
+    closedAt: str(r.closed_at, r.closed_date),
+    route: internalRoute(str(r.internal_route, r.route, r.url))
+      ?? (ncrId ? `/ncr?id=${enc(ncrId)}` : null),
+  };
+}
+
+export function normalizeSimilarDefects(v: unknown): SimilarDefect[] {
+  const r = rec(v);
+  return (Array.isArray(v) ? v
+    : firstArr(r, ['hints', 'similar', 'results', 'ncrs', 'items', 'data', 'matches']))
+    .map(normalizeSimilarDefect)
+    .sort((a, b) => (b.matchPct ?? -1) - (a.matchPct ?? -1));
+}
+
+export async function fetchSimilarDefects(payload: {
+  problemText: string; machineId?: string | null;
+  partId?: string | null; windowDays?: number;
+}): Promise<SimilarDefect[]> {
+  return normalizeSimilarDefects(await api<unknown>('/ai/similar-defects', {
+    method: 'POST', timeoutMs: 30_000,
+    body: {
+      // Backend contract field is `query` (min 15 chars server-side).
+      query: payload.problemText.trim().slice(0, 2000),
+      ...(payload.machineId ? { machine_id: payload.machineId } : {}),
+      ...(payload.partId ? { part_id: payload.partId } : {}),
+      ...(payload.windowDays ? { window_days: payload.windowDays } : {}),
+    },
+  }));
+}
+
+/** Draft text copied from a similar NCR — editable, never auto-saved. */
+export function lessonsDraftText(d: SimilarDefect): string {
+  const lines = [`Lessons from ${d.ncrNumber} (similar closed NCR — verify before use):`];
+  if (d.rootCause) lines.push(`Root cause then: ${d.rootCause}`);
+  if (d.lessons) lines.push(`What worked: ${d.lessons}`);
+  if (d.snippet) lines.push(d.snippet);
+  if (!d.rootCause && !d.lessons && !d.snippet && d.problem) {
+    lines.push(`Problem then: ${d.problem}`);
+  }
+  return lines.join('\n');
+}
+
+/* ---------------- audit dossier ---------------- */
+
+export interface DossierCount { label: string; value: number | null }
+export interface AuditDossier {
+  machineId: string | null;
+  machineLabel: string | null;
+  windowDays: number | null;
+  /** SQL-verified counts (backend-computed; null = No Data). */
+  counts: DossierCount[];
+  summaryDraft: string | null;
+  sources: AiCitation[];
+  generatedAt: string | null;
+  refused: boolean;
+}
+
+const DOSSIER_COUNT_LABELS: Record<string, string> = {
+  fpas_submitted: 'FPAs submitted', fpas_approved: 'FPAs approved',
+  fpas_rejected: 'FPAs rejected',
+  fpas_pending_review: 'FPAs pending review',
+  gauge_certs_used: 'Gauge certs used',
+  gauge_certs_recorded_plant: 'Gauge certs recorded (plant)',
+  hold_tags: 'Hold tags', hold_tags_open: 'Hold tags open',
+  sop_revisions_approved: 'SOP revisions approved',
+  sop_documents: 'SOP documents',
+  inspections: 'Inspections', total_inspections: 'Inspections',
+  ok: 'OK', ok_count: 'OK', approved: 'Approved',
+  ng: 'NG', ng_count: 'NG', rejected: 'Rejected',
+  pending_review: 'Pending review', in_review: 'In review',
+  open_ncrs: 'Open NCRs', closed_ncrs: 'Closed NCRs', ncrs: 'NCRs',
+  open_holds: 'Open holds', holds: 'Holds / quarantine',
+  patrol_misses: 'Patrol misses', patrols: 'Patrols',
+  changeovers: 'Changeovers', repeat_defects: 'Repeat defects',
+  overdue_capas: 'Overdue CAPAs', scars: 'SCARs',
+};
+
+export function normalizeDossier(v: unknown): AuditDossier {
+  const r = rec(v);
+  const counts: DossierCount[] = [];
+  const rawCounts = r.stats ?? r.counts ?? r.tiles ?? r.metrics ?? r.sql_counts;
+  if (Array.isArray(rawCounts)) {
+    for (const c of rawCounts) {
+      const cr = rec(c);
+      const label = str(cr.label, cr.name, cr.key);
+      if (label) {
+        counts.push({
+          label: DOSSIER_COUNT_LABELS[label] ?? label.replace(/_/g, ' '),
+          value: num(cr.value, cr.count),
+        });
+      }
+    }
+  } else if (rawCounts && typeof rawCounts === 'object') {
+    for (const [k, val] of Object.entries(rec(rawCounts))) {
+      if (k === 'window_days') continue;
+      if (typeof val === 'number' || val === null) {
+        counts.push({
+          label: DOSSIER_COUNT_LABELS[k] ?? k.replace(/_/g, ' '),
+          value: typeof val === 'number' ? val : null,
+        });
+      }
+    }
+  }
+  if (counts.length === 0) {
+    // Known top-level count fields, only when actually present.
+    for (const k of Object.keys(DOSSIER_COUNT_LABELS)) {
+      if (typeof r[k] === 'number') {
+        counts.push({ label: DOSSIER_COUNT_LABELS[k], value: r[k] as number });
+      }
+    }
+  }
+  const machine = rec(r.machine);
+  return {
+    machineId: str(r.machine_id, machine.id),
+    machineLabel: str(r.machine_code, r.machine_label, machine.code,
+      machine.name),
+    windowDays: num(r.window_days, r.window, rec(r.stats).window_days),
+    counts,
+    summaryDraft: str(r.summary_draft, r.summary, r.draft, r.answer,
+      r.text),
+    sources: normalizeCitations(r.sources ?? r.citations ?? r.evidence
+      ?? r.source_links),
+    generatedAt: str(r.generated_at, r.created_at),
+    refused: (bool(r.refused, r.refusal) ?? false)
+      || r.evidence_status === 'INSUFFICIENT_EVIDENCE'
+      || r.data_status === 'NO_DATA',
+  };
+}
+
+export async function fetchDossier(payload: {
+  machineId: string; windowDays: number;
+}): Promise<AuditDossier> {
+  return normalizeDossier(await api<unknown>('/ai/dossier', {
+    method: 'POST', timeoutMs: 90_000,
+    body: {
+      machine_id: payload.machineId, window_days: payload.windowDays,
+      format: 'json',
+    },
+  }));
+}
+
+export async function exportDossier(
+  payload: { machineId: string; windowDays: number },
+  format: 'pdf' | 'csv',
+): Promise<{ blob: Blob; filename: string | null }> {
+  // Backend: same POST /ai/dossier with format=csv|pdf returns file.
+  return apiBlob('/ai/dossier', {
+    method: 'POST', timeoutMs: 120_000,
+    body: {
+      machine_id: payload.machineId, window_days: payload.windowDays,
+      format,
+    },
+  });
+}
+
+/* ---------------- feedback quality queue + DLQ ---------------- */
+
+export interface FeedbackTicket {
+  id: string;
+  interactionId: string | null;
+  rating: string | null;
+  reasonCode: string | null;
+  reasonLabel: string | null;
+  question: string | null;
+  answerPreview: string | null;
+  userLabel: string | null;
+  status: string;
+  createdAt: string | null;
+  route: string | null;
+}
+
+export interface FeedbackQueueData {
+  tickets: FeedbackTicket[];
+  dlqFailed: number | null;
+  worker: {
+    healthy: boolean | null;
+    label: string | null;
+    pending: number | null;
+    lastSeenAt: string | null;
+  };
+}
+
+export function normalizeFeedbackTicket(
+  v: unknown, index = 0,
+): FeedbackTicket {
+  const r = rec(v);
+  const reasonCode = str(r.reason_code, r.reason);
+  return {
+    id: str(r.id, r.ticket_id, r.feedback_id) ?? `feedback-${index}`,
+    interactionId: str(r.interaction_id),
+    rating: str(r.feedback, r.rating),
+    reasonCode,
+    reasonLabel: feedbackReasonLabel(reasonCode),
+    question: str(r.question, r.query, r.prompt_preview, r.user_query),
+    answerPreview: str(r.answer_preview, r.answer, r.response_preview),
+    userLabel: str(r.user, r.username, r.user_label, r.created_by_name, r.role),
+    status: (str(r.status, r.state) ?? 'OPEN').toUpperCase(),
+    createdAt: str(r.created_at, r.at),
+    route: internalRoute(str(r.internal_route, r.route, r.url)),
+  };
+}
+
+export function normalizeFeedbackQueue(v: unknown): FeedbackQueueData {
+  const r = rec(v);
+  const worker = rec(r.worker ?? r.worker_health ?? r.indexer);
+  const dlq = rec(r.dlq ?? r.dead_letter ?? r.outbox);
+  const workerStatus = str(worker.status, worker.state, r.worker_status)
+    ?.toLowerCase();
+  return {
+    tickets: (Array.isArray(v) ? v
+      : firstArr(r, ['tickets', 'items', 'feedback', 'queue', 'data',
+        'results'])).map(normalizeFeedbackTicket),
+    dlqFailed: num(r.dlq_failed, r.failed_jobs, r.dead_letter_count,
+      r.dlq_count, dlq.failed, dlq.count, r.failed),
+    worker: {
+      healthy: bool(worker.healthy, worker.ok, r.worker_healthy)
+        ?? (workerStatus
+          ? ['ok', 'healthy', 'ready', 'up', 'running'].includes(workerStatus)
+          : null),
+      label: str(worker.label, worker.name, worker.status, r.worker_status),
+      pending: num(worker.pending, r.worker_pending, dlq.pending),
+      lastSeenAt: str(worker.last_seen_at, worker.last_heartbeat_at,
+        worker.heartbeat_at),
+    },
+  };
+}
+
+export async function fetchFeedbackQueue(): Promise<FeedbackQueueData> {
+  return normalizeFeedbackQueue(
+    await api<unknown>('/ai/admin/feedback-queue?status=ALL'));
+}
+
+export async function resolveFeedbackTicket(id: string): Promise<void> {
+  await api(`/ai/admin/feedback/${enc(id)}/resolve`,
+    { method: 'POST', body: {} });
+}
+
+export async function retryDlq(): Promise<{
+  retried: number | null; message: string | null;
+}> {
+  const r = rec(await api<unknown>('/ai/admin/dlq/retry',
+    { method: 'POST', body: {} }));
+  return {
+    retried: num(r.retried, r.requeued, r.queued, r.jobs),
     message: str(r.message, r.status),
   };
 }

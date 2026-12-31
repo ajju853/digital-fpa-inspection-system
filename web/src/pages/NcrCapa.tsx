@@ -22,6 +22,9 @@ import {
 } from '../ncr';
 import { cleanMachineDisplayName, cleanPartDisplayName, formatRevisionLabel } from '../displayLabels';
 import NcrDraftCard from '../ai/NcrDraftCard';
+import RepeatDefectRadar, { appendLessonsToDraft }
+  from '../ai/RepeatDefectRadar';
+import { deepLinkId, useDeepLinkHighlight } from '../ai/aiApi';
 
 interface MachineRow { id: string; code: string; name: string }
 interface PartRow { id: string; part_number: string; name: string }
@@ -37,17 +40,21 @@ export default function NcrCapa() {
   const { user } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const [status, setStatus] = useState<string>('OPEN');
+  const [searchParams, setSearchParams] = useSearchParams();
+  // ?id= deep link (radar / SCAR / Copilot evidence): open detail +
+  // highlight the row; ALL filter so a closed similar NCR is visible.
+  const deepLinkNcrId = searchParams.get('id')
+    ? deepLinkId(searchParams, 'id') : null;
+  const [status, setStatus] = useState<string>(
+    deepLinkNcrId ? 'ALL' : 'OPEN');
   const [severity, setSeverity] = useState<string>('ALL');
   const [search, setSearch] = useState('');
-  const [searchParams] = useSearchParams();
   const prefillInspection = searchParams.get('inspection_id');
   const prefillQuarantine = searchParams.get('quarantine_id');
   const [creating, setCreating] = useState(
     !!(prefillInspection || prefillQuarantine));
   // Deep link (e.g. Supplier Reports SCAR row -> CAPA / 8D).
-  const [detailId, setDetailId] = useState<string | null>(
-    searchParams.get('id'));
+  const [detailId, setDetailId] = useState<string | null>(deepLinkNcrId);
   const [form, setForm] = useState({
     machine_id: '', part_id: '', severity: 'MAJOR' as Severity,
     problem_statement: searchParams.get('problem') ?? '',
@@ -139,6 +146,9 @@ export default function NcrCapa() {
 
   const summary = list.data?.summary;
   const rows = list.data?.data ?? [];
+  useDeepLinkHighlight(
+    !!deepLinkNcrId && rows.some((r) => r.id === deepLinkNcrId),
+    [rows.length]);
   const d = detail.data;
 
   return (
@@ -220,7 +230,9 @@ export default function NcrCapa() {
             </tr></thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.id}>
+                <tr key={r.id} data-deeplink-id={r.id}
+                  className={r.id === deepLinkNcrId
+                    ? 'ai-deeplink-highlight' : undefined}>
                   <td className="td-main mono">{r.ncr_number}
                     {r.hold_tag_no && (
                       <div className="td-sub mono">{r.hold_tag_no}</div>)}
@@ -307,6 +319,24 @@ export default function NcrCapa() {
                   value={form.problem_statement}
                   onChange={(e) => setForm({
                     ...form, problem_statement: e.target.value })} />
+                <RepeatDefectRadar
+                  problemText={form.problem_statement}
+                  machineId={form.machine_id || null}
+                  partId={form.part_id || null}
+                  onOpenDefect={(d) => {
+                    // Same page: close raise modal, open the similar
+                    // NCR detail, reflect ?id= in the URL.
+                    setCreating(false);
+                    if (d.ncrId) {
+                      setDetailId(d.ncrId);
+                      setSearchParams({ id: d.ncrId });
+                    }
+                  }}
+                  onCopyLessons={(lessons) => setForm((f) => ({
+                    ...f,
+                    problem_statement: appendLessonsToDraft(
+                      f.problem_statement, lessons).slice(0, 4000),
+                  }))} />
               </div>
             </div>
             <div className="row-actions" style={{ marginTop: 16 }}>

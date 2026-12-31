@@ -23,7 +23,8 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import (APIRouter, Depends, File, Form, Request, Response,
+                     UploadFile)
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
@@ -34,8 +35,11 @@ from ..config import get_settings, ollama_url_is_loopback
 from ..database import get_db
 from ..deps import ApiError, get_current_user, require_permission
 from ..rate_limit import limiter
-from . import prompts, safety
-from .models import (AiChunk, AiDocument, AiIndexOutbox, AiInteraction)
+from . import dossier as dossier_mod
+from . import prompts, radar as radar_mod, safety, sop_vault
+from .models import (AiChunk, AiDocument, AiFeedbackTicket,
+                     AiIndexOutbox, AiInteraction, SopDocument,
+                     SopVersion)
 from .ollama_client import AiUnavailable, get_client
 from .outbox_worker import process_outbox, reindex_all
 from .retriever import primary_role, retrieve, user_role_codes
@@ -100,6 +104,38 @@ class ScarTriageIn(BaseModel):
 class FeedbackIn(BaseModel):
     interaction_id: uuid.UUID
     feedback: str = Field(pattern="^(UP|DOWN)$")
+    # V2 triage: on DOWN, a reason-coded ticket (no raw prompt/PII).
+    reason_code: str | None = Field(
+        default=None,
+        pattern="^(MISSING_SOP|OUTDATED_REV|LANGUAGE|UNHELPFUL)$")
+    machine_id: uuid.UUID | None = None
+    part_id: uuid.UUID | None = None
+
+
+class SimilarDefectsIn(BaseModel):
+    query: str = Field(min_length=15, max_length=2000)
+    machine_id: uuid.UUID | None = None
+    part_id: uuid.UUID | None = None
+    window_days: int = Field(default=90, ge=1, le=366)
+    limit: int = Field(default=10, ge=1, le=25)
+
+    @field_validator("query")
+    @classmethod
+    def _query_min(cls, value):
+        value = value.strip()
+        if len(value) < 15:
+            raise ValueError("query must be at least 15 characters")
+        return value
+
+
+class DossierIn(BaseModel):
+    machine_id: uuid.UUID
+    window_days: int = Field(default=90, ge=1, le=366)
+    format: str = Field(default="json", pattern="^(json|csv|pdf)$")
+
+
+class DlqRetryIn(BaseModel):
+    limit: int = Field(default=100, ge=1, le=500)
 
 
 def _require_enabled():
@@ -242,6 +278,108 @@ def ai_health(user: models.User = Depends(get_current_user)):
             "draft_only": True}
 
 
+def _sse_event(event, payload):
+    return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
+
+
+def _make_tag_filter(max_citations):
+    """Parallel-agent stream_guard, coded defensively: any shape
+    mismatch returns None and chat falls back to the verified
+    non-stream path."""
+    try:
+        from .stream_guard import TagBufferFilter
+    except Exception:
+        return None
+    for args, kwargs in (((), {"max_citations": max_citations}),
+                         ((max_citations,), {}), ((), {})):
+        try:
+            return TagBufferFilter(*args, **kwargs)
+        except TypeError:
+            continue
+    return None
+
+
+def _stream_chat(db, user, body, retrieved, best, settings):
+    """SSE generator using chat_stream + TagBufferFilter, or None
+    when streaming is unavailable (caller falls back). End of
+    stream with 0 valid citations / INSUFFICIENT_EVIDENCE emits
+    event: replace_refusal so the client swaps any partial text
+    for the honest refusal."""
+    client = get_client(settings)
+    chat_stream = getattr(client, "chat_stream", None)
+    tag_filter = _make_tag_filter(len(retrieved))
+    if chat_stream is None or tag_filter is None:
+        return None
+    messages = prompts.build_messages(
+        "CHAT", body.message, retrieved, language=body.language)
+    try:
+        iterator = iter(chat_stream(messages))
+        first = next(iterator, None)
+    except Exception:
+        return None  # broken stream start: verified fallback path
+    started = time.perf_counter()
+
+    def _gen():
+        yield _sse_event("meta", {"refused": False,
+                                  "model": client.chat_model,
+                                  "draft_only": True,
+                                  "streaming": True})
+        emitted, raw_parts = [], []
+        stream_error = False
+        pending = [first] if first is not None else []
+        try:
+            for token in pending + list(iterator):
+                if token is None:
+                    continue
+                token = str(token)
+                raw_parts.append(token)
+                piece = tag_filter.feed(token)
+                if piece:
+                    emitted.append(piece)
+                    yield _sse_event("token", {"token": piece})
+        except Exception:
+            stream_error = True
+        final_text, valid_count = "", None
+        try:
+            finished = tag_filter.finish()
+            if isinstance(finished, (tuple, list)):
+                final_text = str(finished[0]) if finished else ""
+                if len(finished) > 1:
+                    valid_count = finished[1]
+            elif isinstance(finished, str):
+                final_text = finished
+        except Exception:
+            stream_error = True
+        if isinstance(valid_count, (list, tuple, set)):
+            valid_count = len(valid_count)
+        # finish() returns only the held remainder (stream_guard
+        # contract); the full candidate is emitted + remainder.
+        candidate = "".join(emitted) + final_text
+        raw = "".join(raw_parts)
+        text, cited, refused = safety.verify_answer(
+            candidate, len(retrieved))
+        if stream_error or valid_count == 0 or \
+                safety.INSUFFICIENT in raw or \
+                safety.INSUFFICIENT in candidate:
+            text, cited, refused = safety.REFUSAL_TEXT, [], True
+        latency = (time.perf_counter() - started) * 1000
+        row = _log_interaction(
+            db, user, "CHAT", body.message,
+            [retrieved[n - 1].document.id for n in cited],
+            client.chat_model, refused, latency, best)
+        if refused:
+            yield _sse_event("replace_refusal",
+                             {"answer": safety.REFUSAL_TEXT,
+                              "refused": True})
+        yield _sse_event("done", {
+            "answer": text,
+            "citations": _citations(retrieved, cited),
+            "refused": refused, "interaction_id": str(row.id),
+            "model": client.chat_model, "draft_only": True})
+
+    return _gen()
+
+
 @router.post("/chat", response_model=dict)
 def ai_chat(body: ChatIn, request: Request,
             user: models.User = Depends(require_permission("ai:use")),
@@ -286,22 +424,36 @@ def ai_chat(body: ChatIn, request: Request,
     retrieved, best = _retrieve_or_503(
         db, user, query, settings,
         machine_id=machine_id, part_id=part_id)
+    # True streaming when the parallel stream_guard/chat_stream are
+    # present and the evidence gate passes; otherwise the existing
+    # verified generate-then-stream contract, unchanged.
+    if retrieved and best >= settings.ai_min_score:
+        stream = _stream_chat(db, user, body, retrieved, best,
+                              settings)
+        if stream is not None:
+            return StreamingResponse(
+                stream, media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache",
+                         "X-Accel-Buffering": "no"})
     result = _generate(db, user, "CHAT", body.message, retrieved,
                        best, settings, language=body.language)
 
     def _sse():
-        yield ("event: meta\ndata: " + json.dumps({
-            "refused": result["refused"], "model": result["model"],
-            "draft_only": True}) + "\n\n")
+        yield _sse_event("meta", {"refused": result["refused"],
+                                  "model": result["model"],
+                                  "draft_only": True})
         for token in result["answer"].split(" "):
-            yield ("event: token\ndata: "
-                   + json.dumps({"token": token + " "}) + "\n\n")
-        yield ("event: done\ndata: " + json.dumps({
+            yield _sse_event("token", {"token": token + " "})
+        if result["refused"]:
+            yield _sse_event("replace_refusal",
+                             {"answer": safety.REFUSAL_TEXT,
+                              "refused": True})
+        yield _sse_event("done", {
             "answer": result["answer"],
             "citations": result["citations"],
             "refused": result["refused"],
             "interaction_id": result["interaction_id"],
-            "model": result["model"], "draft_only": True}) + "\n\n")
+            "model": result["model"], "draft_only": True})
 
     return StreamingResponse(_sse(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",
@@ -466,8 +618,34 @@ def ai_feedback(body: FeedbackIn,
     if row is None or row.user_id != user.id:
         raise ApiError(404, "NOT_FOUND", "Interaction not found")
     row.feedback = body.feedback
+    ticket_id = None
+    if body.feedback == "DOWN" and body.reason_code:
+        # Triage ticket: reason + role + machine/part ONLY. The raw
+        # prompt was never stored (hash only) and is not copied here.
+        ticket = (db.query(AiFeedbackTicket).filter_by(
+            interaction_id=row.id, reason_code=body.reason_code,
+            status="OPEN").first())
+        if ticket is None:
+            ticket = AiFeedbackTicket(
+                interaction_id=row.id, reason_code=body.reason_code,
+                role=primary_role(user), machine_id=body.machine_id,
+                part_id=body.part_id, status="OPEN")
+            db.add(ticket)
+            db.flush()
+        ticket_id = str(ticket.id)
     db.commit()
-    return {"interaction_id": str(row.id), "feedback": row.feedback}
+    return {"interaction_id": str(row.id), "feedback": row.feedback,
+            "feedback_ticket_id": ticket_id}
+
+
+def _worker_health():
+    try:
+        from .worker_loop import worker_health
+        health = worker_health()
+        return health if isinstance(health, dict) else {
+            "status": str(health)}
+    except Exception:
+        return None
 
 
 @router.get("/admin/status", response_model=dict)
@@ -497,6 +675,14 @@ def ai_admin_status(user: models.User = Depends(
         "interactions": total,
         # Honest No Data, matching the scorecard convention.
         "refusal_rate": (round(refused / total, 4) if total else None),
+        "feedback_open": db.query(func.count(AiFeedbackTicket.id))
+        .filter(AiFeedbackTicket.status == "OPEN").scalar() or 0,
+        "sop_documents": db.query(func.count(SopDocument.id))
+        .scalar() or 0,
+        "sop_versions_approved": db.query(func.count(SopVersion.id))
+        .filter(SopVersion.status == "APPROVED").scalar() or 0,
+        # Parallel-agent worker_loop, when present.
+        "worker": _worker_health(),
         "draft_only": True,
     }
 
@@ -516,3 +702,234 @@ def ai_admin_reindex(process_now: bool = False,
     if process_now:
         result["worker"] = process_outbox(db, limit=200)
     return result
+
+
+# ---- AI V2: SOP Vault / Radar / Dossier / feedback queue / DLQ ----
+
+def _sop_http(exc: sop_vault.SopError):
+    return ApiError(exc.status_code, exc.code, exc.message)
+
+
+@router.post("/sop-vault/upload", response_model=dict)
+async def sop_vault_upload(
+        file: UploadFile = File(...),
+        doc_code: str = Form(...), title: str = Form(...),
+        rev_code: str = Form(...),
+        category: str | None = Form(default=None),
+        machine_id: uuid.UUID | None = Form(default=None),
+        part_id: uuid.UUID | None = Form(default=None),
+        role_scope: str | None = Form(default=None),
+        user: models.User = Depends(require_permission("ai:use")),
+        db: Session = Depends(get_db)):
+    _require_enabled()
+    _require_roles(user, ("QUALITY_ENGINEER", "QUALITY_MANAGER"),
+                   "SOP Vault upload")
+    _rate_limit(user)
+    data = await file.read(sop_vault.MAX_PDF_BYTES + 1)
+    try:
+        doc, version = sop_vault.upload_sop(
+            db, user, data, doc_code=doc_code, title=title,
+            rev_code=rev_code, category=category,
+            machine_id=machine_id, part_id=part_id,
+            role_scope=role_scope)
+    except sop_vault.SopError as exc:
+        db.rollback()
+        raise _sop_http(exc) from exc
+    db.commit()
+    return {"document_id": str(doc.id), "doc_code": doc.doc_code,
+            "version_id": str(version.id),
+            "rev_code": version.rev_code, "status": version.status,
+            "sha256": version.sha256,
+            "page_count": version.page_count,
+            "parser": version.parser, "draft_only": True}
+
+
+@router.post("/sop-vault/{version_id}/approve", response_model=dict)
+def sop_vault_approve(
+        version_id: uuid.UUID,
+        user: models.User = Depends(require_permission("ai:use")),
+        db: Session = Depends(get_db)):
+    _require_enabled()
+    _require_roles(user, ("QUALITY_MANAGER",), "SOP Vault approve")
+    _rate_limit(user)
+    try:
+        doc, version = sop_vault.approve_sop(db, user, version_id)
+    except sop_vault.SopError as exc:
+        db.rollback()
+        raise _sop_http(exc) from exc
+    db.commit()  # approval + archive + outbox: one transaction
+    return {"document_id": str(doc.id), "doc_code": doc.doc_code,
+            "version_id": str(version.id),
+            "rev_code": version.rev_code, "status": version.status,
+            "approved_by": str(version.approved_by),
+            "indexing": "QUEUED", "draft_only": True}
+
+
+@router.get("/sop-vault", response_model=dict)
+def sop_vault_list(
+        user: models.User = Depends(require_permission("ai:use")),
+        db: Session = Depends(get_db)):
+    _require_enabled()
+    return {"documents": sop_vault.list_sop_vault(db, user),
+            "draft_only": True}
+
+
+@router.get("/sop-vault/{version_id}/download")
+def sop_vault_download(
+        version_id: uuid.UUID,
+        user: models.User = Depends(require_permission("ai:use")),
+        db: Session = Depends(get_db)):
+    _require_enabled()
+    try:
+        data, filename = sop_vault.download_sop(db, user, version_id)
+    except sop_vault.SopError as exc:
+        raise _sop_http(exc) from exc
+    return Response(
+        content=data, media_type="application/pdf",
+        headers={"Content-Disposition":
+                 f'attachment; filename="{filename}"',
+                 "X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/similar-defects", response_model=dict)
+def similar_defects(
+        body: SimilarDefectsIn,
+        user: models.User = Depends(require_permission("ai:use")),
+        db: Session = Depends(get_db)):
+    settings = _require_enabled()
+    _require_roles(user, ("QUALITY_ENGINEER", "QUALITY_MANAGER"),
+                   "Similar-defect radar")
+    _rate_limit(user)
+    client = get_client(settings)
+    try:
+        hints = radar_mod.similar_defects(
+            db, user, body.query, client, machine_id=body.machine_id,
+            part_id=body.part_id, window_days=body.window_days,
+            limit=body.limit)
+    except ValueError as exc:
+        raise ApiError(422, "VALIDATION_ERROR", str(exc)) from exc
+    except AiUnavailable as exc:
+        raise ApiError(503, "AI_UNAVAILABLE",
+                       "Local AI service is unreachable") from exc
+    return {"hints": hints, "hint_only": True, "draft_only": True}
+
+
+@router.post("/dossier")
+def machine_dossier(
+        body: DossierIn,
+        user: models.User = Depends(require_permission("ai:use")),
+        db: Session = Depends(get_db)):
+    settings = _require_enabled()
+    _require_roles(user, ("QUALITY_ENGINEER", "QUALITY_MANAGER"),
+                   "Machine dossier")
+    _rate_limit(user)
+    machine = db.query(models.Machine).filter_by(
+        id=body.machine_id).first()
+    if machine is None:
+        raise ApiError(404, "NOT_FOUND", "Machine not found")
+    stats = dossier_mod.dossier_stats(db, machine.id,
+                                      body.window_days)
+    summary, source = dossier_mod.executive_summary(
+        machine.code, stats, client=get_client(settings))
+    has_data = any(v for k, v in stats.items()
+                   if k != "window_days")
+    if body.format == "csv":
+        return Response(
+            content=dossier_mod.dossier_csv(machine.code, stats),
+            media_type="text/csv",
+            headers={"Content-Disposition":
+                     f'attachment; filename="dossier-'
+                     f'{machine.code}.csv"'})
+    if body.format == "pdf":
+        pdf = dossier_mod.dossier_pdf(machine.code, stats, summary)
+        if pdf is None:
+            raise ApiError(503, "PDF_UNAVAILABLE",
+                           "ReportLab is not installed; use "
+                           "format=csv or format=json")
+        return Response(
+            content=pdf, media_type="application/pdf",
+            headers={"Content-Disposition":
+                     f'attachment; filename="dossier-'
+                     f'{machine.code}.pdf"'})
+    row = _log_interaction(db, user, "DOSSIER",
+                           f"dossier:{machine.id}", [],
+                           get_client(settings).chat_model,
+                           not has_data, 0, None)
+    return {"machine_id": str(machine.id),
+            "machine_code": machine.code, "stats": stats,
+            "summary": summary, "summary_source": source,
+            "data_status": "OK" if has_data else "NO_DATA",
+            "source_links": dossier_mod.source_links(machine.id),
+            "interaction_id": str(row.id), "draft_only": True}
+
+
+@router.get("/admin/feedback-queue", response_model=dict)
+def admin_feedback_queue(
+        status: str = "OPEN",
+        user: models.User = Depends(
+            require_permission("ai:admin")),
+        db: Session = Depends(get_db)):
+    _require_enabled()
+    _require_roles(user, ("QUALITY_MANAGER", "ADMINISTRATOR"),
+                   "Feedback queue")
+    if status not in ("OPEN", "RESOLVED", "ALL"):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "status must be OPEN, RESOLVED or ALL")
+    query = db.query(AiFeedbackTicket)
+    if status != "ALL":
+        query = query.filter_by(status=status)
+    rows = query.order_by(AiFeedbackTicket.created_at.desc()) \
+        .limit(200).all()
+    return {"tickets": [{
+        "id": str(t.id), "interaction_id": str(t.interaction_id),
+        "reason_code": t.reason_code, "role": t.role,
+        "machine_id": str(t.machine_id) if t.machine_id else None,
+        "part_id": str(t.part_id) if t.part_id else None,
+        "status": t.status,
+        "resolved_by": str(t.resolved_by) if t.resolved_by
+        else None,
+        "created_at": t.created_at.isoformat()
+        if t.created_at else None} for t in rows],
+        "draft_only": True}
+
+
+@router.post("/admin/feedback/{ticket_id}/resolve",
+             response_model=dict)
+def admin_feedback_resolve(
+        ticket_id: uuid.UUID,
+        user: models.User = Depends(
+            require_permission("ai:admin")),
+        db: Session = Depends(get_db)):
+    _require_enabled()
+    _require_roles(user, ("QUALITY_MANAGER",),
+                   "Feedback resolve")
+    ticket = db.query(AiFeedbackTicket).filter_by(
+        id=ticket_id).first()
+    if ticket is None:
+        raise ApiError(404, "NOT_FOUND", "Feedback ticket not found")
+    if ticket.status == "RESOLVED":
+        raise ApiError(409, "CONFLICT", "Ticket already resolved")
+    ticket.status = "RESOLVED"
+    ticket.resolved_by = user.id
+    db.commit()
+    return {"id": str(ticket.id), "status": ticket.status,
+            "resolved_by": str(user.id), "draft_only": True}
+
+
+@router.post("/admin/dlq/retry", response_model=dict)
+def admin_dlq_retry(
+        body: DlqRetryIn | None = None,
+        user: models.User = Depends(
+            require_permission("ai:admin")),
+        db: Session = Depends(get_db)):
+    _require_enabled()
+    _rate_limit(user)
+    limit = body.limit if body else 100
+    rows = (db.query(AiIndexOutbox).filter_by(status="FAILED")
+            .order_by(AiIndexOutbox.created_at).limit(limit).all())
+    for row in rows:
+        row.status = "PENDING"
+        row.attempts = 0
+        row.locked_until = None
+    db.commit()
+    return {"requeued": len(rows), "draft_only": True}
