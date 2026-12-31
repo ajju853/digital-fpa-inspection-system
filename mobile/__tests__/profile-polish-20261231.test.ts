@@ -59,6 +59,13 @@ describe('Machine Pass / Profile industrial polish', () => {
     expect(profile).toContain('minHeight: 52');
     expect(profile).toContain("t('profile.versionFooter')");
     expect(profile).toContain('fontFamily: FONT.mono');
+    // bottom content clears the floating tab bar when scrolled to end
+    expect(profile).toContain('paddingBottom: tabBarInset');
+  });
+
+  it('offline menu row uses short 1-line label (equal menu row heights)', () => {
+    expect(profile).toContain("labelKey: 'offline.title'");
+    expect(profile).not.toContain("labelKey: 'shared.offlineDraftsSync'");
   });
 
   it('new i18n keys exist in EN/HI/MR (3 each)', () => {
