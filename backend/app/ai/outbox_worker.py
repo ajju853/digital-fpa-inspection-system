@@ -7,11 +7,23 @@ template publish, NCR close, gauge/golden/SCAR flows.
 
 process_outbox() claims PENDING rows, extracts (allowlist), chunks,
 embeds via loopback Ollama, and atomically swaps is_current so a
-superseded revision can never be cited again. Run it from cron /
-a worker loop:  python -m app.ai.outbox_worker
+superseded revision can never be cited again.
+
+A daemon worker thread (start_background_worker, started at API
+startup and lazily on first enqueue) drains the outbox automatically
+when AI_ENABLED=1: a normal template publish indexes Rev B by itself,
+no admin reindex and no separate cron needed. The claim is a single
+conditional UPDATE, so two workers (threads or uvicorn processes)
+racing the same rows each claim a row exactly once — no duplicate
+chunks, no duplicate embedding work. `python -m app.ai.outbox_worker`
+still works as a manual one-shot drain.
 """
 import logging
+import threading
 from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from ..config import get_settings
 from .chunker import chunk_text, sha256_text
@@ -32,6 +44,18 @@ def enqueue_ai_event(db, event_type, entity_type, entity_id,
             return False
         if entity_type not in EXTRACTORS:
             return False
+        # Dedupe: a PENDING row for the same entity already covers
+        # this event — the extractor reads the latest state when the
+        # worker runs, so a second row would only double-index.
+        # (PROCESSING is not deduped: that worker may already have
+        # extracted the old state, so a fresh row must follow it.)
+        pending = (db.query(AiIndexOutbox.id)
+                   .filter_by(entity_type=entity_type,
+                              entity_id=str(entity_id),
+                              status="PENDING").first())
+        if pending is not None:
+            start_background_worker()
+            return True
         # SAVEPOINT: a failure here rolls back only the outbox row,
         # never the caller's core transaction.
         with db.begin_nested():
@@ -40,6 +64,7 @@ def enqueue_ai_event(db, event_type, entity_type, entity_id,
                 entity_id=str(entity_id), status="PENDING",
                 payload=payload or {}))
             db.flush()
+        start_background_worker()
         return True
     except Exception:  # AI must never break core FPA
         logger.exception("AI outbox enqueue failed (ignored)")
@@ -96,27 +121,50 @@ def _index_extracted(db, extracted, client):
     return doc
 
 
-def process_outbox(db, client=None, limit=20) -> dict:
+def process_outbox(db, client=None, limit=20,
+                   min_age_seconds=0) -> dict:
     """Process up to `limit` due outbox rows. Commits per row so one
-    bad entity cannot roll back the batch. Returns counters."""
+    bad entity cannot roll back the batch. Returns counters.
+
+    Claim is one conditional UPDATE (status/lock re-checked in the
+    WHERE clause): when two workers race, exactly one wins each row
+    and the loser skips it — never duplicate chunks or errors.
+    min_age_seconds lets the background worker leave fresh rows to an
+    explicit admin/manual drain instead of racing it."""
     settings = get_settings()
     if not settings.ai_enabled:
         return {"processed": 0, "done": 0, "failed": 0,
                 "skipped_disabled": True}
     client = client or get_client(settings)
     now = datetime.now(timezone.utc)
-    rows = (db.query(AiIndexOutbox)
-            .filter(AiIndexOutbox.status.in_(("PENDING", "PROCESSING")))
-            .filter((AiIndexOutbox.locked_until.is_(None))
-                    | (AiIndexOutbox.locked_until <= now))
-            .order_by(AiIndexOutbox.created_at)
-            .limit(limit).all())
-    done = failed = 0
-    for row in rows:
-        row.status = "PROCESSING"
-        row.locked_until = now + timedelta(minutes=5)
-        row.attempts += 1
+    query = (db.query(AiIndexOutbox.id)
+             .filter(AiIndexOutbox.status.in_(("PENDING", "PROCESSING")))
+             .filter((AiIndexOutbox.locked_until.is_(None))
+                     | (AiIndexOutbox.locked_until <= now)))
+    if min_age_seconds:
+        query = query.filter(
+            AiIndexOutbox.created_at
+            <= now - timedelta(seconds=min_age_seconds))
+    candidate_ids = [r[0] for r in query
+                     .order_by(AiIndexOutbox.created_at)
+                     .limit(limit).all()]
+    done = failed = claimed = 0
+    for row_id in candidate_ids:
+        claim = db.execute(
+            update(AiIndexOutbox)
+            .where(AiIndexOutbox.id == row_id,
+                   AiIndexOutbox.status.in_(("PENDING", "PROCESSING")),
+                   (AiIndexOutbox.locked_until.is_(None))
+                   | (AiIndexOutbox.locked_until <= now))
+            .values(status="PROCESSING",
+                    locked_until=now + timedelta(minutes=5),
+                    attempts=AiIndexOutbox.attempts + 1))
         db.commit()
+        if claim.rowcount != 1:
+            continue  # another worker won this row
+        claimed += 1
+        row = (db.query(AiIndexOutbox).filter_by(id=row_id)
+               .populate_existing().first())
         try:
             extractor = EXTRACTORS.get(row.entity_type)
             if extractor is None:
@@ -140,28 +188,80 @@ def process_outbox(db, client=None, limit=20) -> dict:
             done += 1
         except Exception as exc:
             db.rollback()
-            row = db.query(AiIndexOutbox).filter_by(id=row.id).first()
+            row = (db.query(AiIndexOutbox).filter_by(id=row_id)
+                   .populate_existing().first())
             row.last_error = str(exc)[:1000]
-            if row.attempts >= MAX_ATTEMPTS or not isinstance(
-                    exc, AiUnavailable):
+            # Retryable: Ollama down, or a concurrent worker indexed
+            # the same document first (unique chunk/doc constraint or
+            # SQLite writer lock). Indexing is idempotent, so a later
+            # retry lands cleanly instead of a spurious FAILED.
+            retryable = isinstance(
+                exc, (AiUnavailable, IntegrityError, OperationalError))
+            if row.attempts >= MAX_ATTEMPTS or not retryable:
                 row.status = "FAILED"
                 row.locked_until = None
                 failed += 1
-            else:  # Ollama down: retry with backoff, core unaffected
+            else:
                 row.status = "PENDING"
                 row.locked_until = now + timedelta(
-                    minutes=min(30, 2 ** row.attempts))
+                    seconds=10 if not isinstance(exc, AiUnavailable)
+                    else 60 * min(30, 2 ** row.attempts))
             db.commit()
-    return {"processed": len(rows), "done": done, "failed": failed}
+    return {"processed": claimed, "done": done, "failed": failed}
+
+
+_SOURCE_ENTITY_TYPE = {v: k for k, v in ENTITY_SOURCE_TYPE.items()}
+
+
+def _archive_stale_current(db) -> int:
+    """Archive current docs whose source is no longer indexable.
+
+    Reconciles changes made while AI_ENABLED=0 (hooks are no-ops
+    then): e.g. a template retired while AI was off has no outbox
+    event, and reindex only enqueues PUBLISHED versions — without
+    this sweep its old revision would stay is_current and citable
+    forever. Runs inside the caller's transaction."""
+    from .. import models
+    archived = 0
+    current = (db.query(AiDocument)
+               .filter_by(is_current=True).all())
+    for doc in current:
+        if doc.source_type == "TEMPLATE":
+            # source_id is the template id; indexable only while a
+            # PUBLISHED version exists for it.
+            import uuid as _uuid
+            try:
+                template_id = _uuid.UUID(str(doc.source_id))
+            except (ValueError, TypeError):
+                template_id = None
+            published = (db.query(models.InspectionTemplateVersion.id)
+                         .filter_by(template_id=template_id,
+                                    status="PUBLISHED").first()
+                         if template_id else None)
+            indexable = published is not None
+        else:
+            extractor = EXTRACTORS.get(
+                _SOURCE_ENTITY_TYPE.get(doc.source_type, ""))
+            indexable = (extractor is not None
+                         and extractor(db, doc.source_id) is not None)
+        if not indexable:
+            doc.is_current = False
+            archived += 1
+    if archived:
+        db.flush()
+    return archived
 
 
 def reindex_all(db) -> int:
-    """Enqueue a rebuild for every indexable entity (admin action)."""
+    """Enqueue a rebuild for every indexable entity (admin action),
+    and archive current docs whose source stopped being indexable
+    while AI was disabled (retired template, inactive gauge, ...)."""
     from .. import models
     from ..gauge_models import Gauge
     from ..golden_sample_models import GoldenSample
     from ..ncr_models import NcrRecord
     from ..sqm_models import GrnReceipt
+    _archive_stale_current(db)
     queued = 0
     for tv in db.query(models.InspectionTemplateVersion).filter_by(
             status="PUBLISHED").all():
@@ -197,6 +297,71 @@ def reindex_all(db) -> int:
         queued += enqueue_ai_event(
             db, "REINDEX", "inspection", insp.id)
     return queued
+
+
+# ---- background worker (auto-index on publish, no cron) -------------
+_worker_lock = threading.Lock()
+_worker_thread = None
+_worker_stop = threading.Event()
+
+
+def start_background_worker() -> bool:
+    """Start the daemon outbox drain thread (once per process).
+
+    Called at API startup and lazily on first enqueue, so enabling
+    AI is enough: normal publish/retire/NCR-close events index
+    themselves within ~poll+grace seconds. No-op while AI_ENABLED=0.
+    Multiple uvicorn workers each run one thread; the atomic claim
+    in process_outbox makes that safe. The loop re-checks ai_enabled
+    every tick, so flipping the kill-switch stops indexing."""
+    global _worker_thread
+    if not get_settings().ai_enabled:
+        return False
+    with _worker_lock:
+        if _worker_thread is not None and _worker_thread.is_alive():
+            return False
+        _worker_stop.clear()
+
+        def _loop():
+            from ..database import SessionLocal
+            failures = 0
+            while not _worker_stop.is_set():
+                settings = get_settings()
+                poll = min(60.0, max(
+                    0.2, float(getattr(
+                        settings, "ai_outbox_poll_seconds", 5) or 5)))
+                if _worker_stop.wait(poll):
+                    break
+                if not settings.ai_enabled:
+                    continue
+                try:
+                    session = SessionLocal()
+                    try:
+                        process_outbox(
+                            session, limit=50,
+                            min_age_seconds=float(getattr(
+                                settings, "ai_outbox_grace_seconds",
+                                3) or 0))
+                    finally:
+                        session.close()
+                    failures = 0
+                except Exception:
+                    failures += 1
+                    logger.exception(
+                        "AI outbox worker tick failed "
+                        "(consecutive=%d)", failures)
+                    _worker_stop.wait(min(60.0, poll * (2 ** min(
+                        failures, 4))))
+
+        _worker_thread = threading.Thread(
+            target=_loop, daemon=True, name="ai-outbox-worker")
+        _worker_thread.start()
+    return True
+
+
+def stop_background_worker() -> None:
+    """Stop the daemon thread (tests / clean shutdown)."""
+    _worker_stop.set()
 
 
 if __name__ == "__main__":  # pragma: no cover - operator entrypoint

@@ -35,7 +35,8 @@ def ai_settings():
     settings = get_settings()
     saved = {k: getattr(settings, k) for k in
              ("ai_enabled", "ai_mock", "ollama_base_url",
-              "ai_rate_limit_per_minute", "ai_min_score")}
+              "ai_rate_limit_per_minute", "ai_min_score",
+              "ai_outbox_poll_seconds", "ai_outbox_grace_seconds")}
     settings.ai_enabled = True
     settings.ai_mock = True
     settings.ai_rate_limit_per_minute = 100
@@ -777,3 +778,246 @@ def test_every_extractor_internal_route_matches_app_tsx_route():
         assert any(matches(route, pat) for pat in registered), (
             f"citation route {route!r} matches no App.tsx route "
             f"{registered}")
+
+
+# ---- auto-index / retire-while-disabled / concurrent workers --------
+
+def _make_template_version(marker, version_number=1, template=None):
+    """Template + DRAFT version with 20 enabled required checkpoints;
+    the marker text lands in checkpoint 1 so retrieval can find it."""
+    from app import models
+    db = _db()
+    try:
+        if template is None:
+            template = models.InspectionTemplate(
+                code=f"AI-AUTO-{uuid.uuid4().hex[:6]}",
+                name="AI Auto Index TPL")
+            db.add(template)
+            db.flush()
+        tv = models.InspectionTemplateVersion(
+            template_id=template.id, version_number=version_number,
+            status="DRAFT")
+        db.add(tv)
+        db.flush()
+        for i in range(20):
+            cp = models.Checkpoint(
+                code=f"A{uuid.uuid4().hex[:8]}"[:16])
+            db.add(cp)
+            db.flush()
+            text = (f"{marker} checkpoint instruction acceptance "
+                    f"criteria quality verification step {i}")
+            db.add(models.CheckpointVersion(
+                checkpoint_id=cp.id, template_version_id=tv.id,
+                label=f"{marker} check {i}" if i == 0
+                else f"Configured check {i}",
+                instruction=text, acceptance_criteria=text,
+                is_enabled=True, is_required=True, sort_order=i + 1))
+        db.commit()
+        return template.id, tv.id
+    finally:
+        db.close()
+
+
+def test_publish_rev_b_auto_indexes_without_admin_reindex(
+        client, tokens, ai_settings):
+    """Normal QM publish alone (no admin reindex, no manual
+    process_outbox) must index Rev B and swap Rev A out."""
+    import time
+
+    from app.ai.models import AiDocument
+    # Fast worker cadence for the test; production defaults are slower.
+    ai_settings.ai_outbox_poll_seconds = 0.2
+    ai_settings.ai_outbox_grace_seconds = 0
+    marker_a = f"alpharev{uuid.uuid4().hex[:6]}"
+    marker_b = f"bravorev{uuid.uuid4().hex[:6]}"
+    tpl_id, v1_id = _make_template_version(marker_a, 1)
+    r = client.post(f"/api/v1/template-versions/{v1_id}/publish",
+                    headers=auth(tokens, "qm01"))
+    assert r.status_code == 200, r.text
+
+    def _current_rev():
+        db = _db()
+        try:
+            doc = (db.query(AiDocument)
+                   .filter_by(source_type="TEMPLATE",
+                              source_id=str(tpl_id), is_current=True)
+                   .first())
+            return doc.rev_code if doc else None
+        finally:
+            db.close()
+
+    deadline = time.time() + 15
+    while time.time() < deadline and _current_rev() != "v1":
+        time.sleep(0.2)
+    assert _current_rev() == "v1", "Rev A never auto-indexed"
+
+    from app import models
+    db = _db()
+    try:
+        tpl = db.query(models.InspectionTemplate).filter_by(
+            id=tpl_id).first()
+        db.expunge(tpl)
+    finally:
+        db.close()
+    _, v2_id = _make_template_version(marker_b, 2, template=tpl)
+    r = client.post(f"/api/v1/template-versions/{v2_id}/publish",
+                    headers=auth(tokens, "qm01"))
+    assert r.status_code == 200, r.text
+    deadline = time.time() + 15
+    while time.time() < deadline and _current_rev() != "v2":
+        time.sleep(0.2)
+    assert _current_rev() == "v2", "Rev B never auto-indexed"
+    done = _chat(client, auth(tokens, "qe01"),
+                 f"{marker_b} checkpoint instruction acceptance")
+    assert done["refused"] is False
+    assert done["citations"][0]["rev_code"] == "v2"
+    done = _chat(client, auth(tokens, "qe01"),
+                 f"{marker_a} checkpoint instruction acceptance")
+    # Rev A text must never surface (other templates may cite as v1).
+    assert marker_a not in done["answer"]
+
+
+def test_retire_while_ai_disabled_then_reindex_never_cites(
+        client, tokens, ai_settings):
+    """Retire hook is a no-op while AI_ENABLED=0, so enable+reindex
+    must reconcile: the retired template must not stay citable."""
+    from app.ai.models import AiDocument, AiIndexOutbox
+    from app.ai.outbox_worker import enqueue_ai_event, process_outbox
+    marker = f"retiredrev{uuid.uuid4().hex[:6]}"
+    tpl_id, v1_id = _make_template_version(marker, 1)
+    r = client.post(f"/api/v1/template-versions/{v1_id}/publish",
+                    headers=auth(tokens, "qm01"))
+    assert r.status_code == 200, r.text
+    db = _db()
+    try:
+        # Ensure indexed (worker may beat us; manual drain is fine here,
+        # the scenario under test is retire-while-disabled + reindex).
+        process_outbox(db, limit=50)
+        doc = (db.query(AiDocument)
+               .filter_by(source_type="TEMPLATE", source_id=str(tpl_id),
+                          is_current=True).first())
+        assert doc is not None and doc.rev_code == "v1"
+    finally:
+        db.close()
+
+    ai_settings.ai_enabled = False
+    r = client.post(f"/api/v1/template-versions/{v1_id}/retire",
+                    headers=auth(tokens, "qm01"))
+    assert r.status_code == 200, r.text
+    db = _db()
+    try:
+        assert db.query(AiIndexOutbox).filter_by(
+            event_type="TEMPLATE_RETIRED",
+            entity_id=str(v1_id)).count() == 0
+    finally:
+        db.close()
+
+    ai_settings.ai_enabled = True
+    r = client.post("/api/v1/ai/admin/reindex?process_now=true",
+                    headers=auth(tokens, "qm01"))
+    assert r.status_code == 200, r.text
+    db = _db()
+    try:
+        current = (db.query(AiDocument)
+                   .filter_by(source_type="TEMPLATE",
+                              source_id=str(tpl_id), is_current=True)
+                   .count())
+        assert current == 0, "retired template still current after reindex"
+    finally:
+        db.close()
+    done = _chat(client, auth(tokens, "qe01"),
+                 f"{marker} checkpoint instruction acceptance")
+    assert marker not in done["answer"]
+
+
+def test_two_outbox_workers_no_duplicate_chunks_or_errors(
+        client, tokens, ai_settings):
+    """Two workers racing the same outbox: each row claimed once,
+    no duplicate chunks, no FAILED rows, no duplicate embedding work."""
+    import threading
+    import time
+
+    from app.ai.models import AiChunk, AiDocument, AiIndexOutbox
+    from app.ai.ollama_client import MockOllamaClient
+    from app.ai.outbox_worker import enqueue_ai_event, process_outbox
+    from app.sqm_models import GrnReceipt, Supplier
+    tag = uuid.uuid4().hex[:8]
+    db = _db()
+    grn_ids = []
+    try:
+        supplier = Supplier(supplier_code=f"SUP-{tag}"[:16],
+                            legal_name="AI Worker Supplier")
+        db.add(supplier)
+        db.flush()
+        for i in range(6):
+            grn = GrnReceipt(
+                grn_number=f"GRN-{tag}-{i}"[:20],
+                client_event_id=uuid.uuid4().hex,
+                supplier_id=supplier.id,
+                received_by=_user_id("store01"),
+                remarks=f"workerlot{i} {tag} material receiving")
+            db.add(grn)
+            db.flush()
+            grn_ids.append(grn.id)
+            # Duplicate event for the same entity must not double-index.
+            assert enqueue_ai_event(db, "REINDEX", "grn", grn.id)
+            assert enqueue_ai_event(db, "REINDEX", "grn", grn.id)
+        db.commit()
+    finally:
+        db.close()
+
+    embed_calls = []
+    lock = threading.Lock()
+
+    class SlowMock(MockOllamaClient):
+        def embed(self, texts):
+            with lock:
+                embed_calls.append(len(texts))
+            time.sleep(0.05)  # widen the race window
+            return super().embed(texts)
+
+    results, errors = [], []
+    barrier = threading.Barrier(2)
+
+    def run_worker():
+        session = _db()
+        try:
+            barrier.wait(timeout=10)
+            results.append(process_outbox(
+                session, client=SlowMock(), limit=50))
+        except Exception as exc:  # noqa: BLE001 - asserted below
+            errors.append(exc)
+        finally:
+            session.close()
+
+    threads = [threading.Thread(target=run_worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert not any(t.is_alive() for t in threads)
+    assert errors == []
+    assert sum(r["failed"] for r in results) == 0, results
+
+    db = _db()
+    try:
+        rows = (db.query(AiIndexOutbox)
+                .filter(AiIndexOutbox.entity_id.in_(
+                    [str(g) for g in grn_ids])).all())
+        assert rows and all(r.status == "DONE" for r in rows), [
+            (r.status, r.last_error) for r in rows]
+        assert sum(r["done"] for r in results) == len(rows), results
+        for grn_id in grn_ids:
+            doc = (db.query(AiDocument)
+                   .filter_by(source_type="GRN", source_id=str(grn_id))
+                   .one())
+            assert doc.is_current
+            chunks = (db.query(AiChunk)
+                      .filter_by(document_id=doc.id).all())
+            idx = [c.chunk_idx for c in chunks]
+            assert len(idx) == len(set(idx)), "duplicate chunks"
+            assert idx == list(range(len(idx)))
+    finally:
+        db.close()
+    # One embedding batch per GRN, not one per racing worker/duplicate.
+    assert len(embed_calls) == len(grn_ids), embed_calls

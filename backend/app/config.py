@@ -174,6 +174,15 @@ class Settings:
         # Deterministic in-process mock (CI/tests/demo without Ollama).
         # Never enable in production: validator refuses it there.
         self.ai_mock = _is_truthy(env.get("AI_MOCK", "0"))
+        # Background outbox worker cadence. Publishing a template must
+        # index itself (no admin reindex, no separate cron) when AI is
+        # enabled, so the API process runs a daemon worker thread.
+        # Grace = worker ignores rows younger than this, so an explicit
+        # admin reindex?process_now=true / manual drain is never raced.
+        self.ai_outbox_poll_seconds = float(
+            env.get("AI_OUTBOX_POLL_SECONDS", "5"))
+        self.ai_outbox_grace_seconds = float(
+            env.get("AI_OUTBOX_GRACE_SECONDS", "3"))
 
     @property
     def environment(self) -> str:

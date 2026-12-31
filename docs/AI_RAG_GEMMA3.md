@@ -27,7 +27,16 @@ Mobile (Expo) / Web ──HTTPS+JWT──> FastAPI /api/v1/ai/*
   routes never depend on Ollama or the vector store.
 - Indexing is a transactional outbox (`ai_index_outbox`) + atomic
   `is_current` revision swap: publishing Rev B makes Rev A uncitable
-  in seconds. Secrets, password hashes, tokens, audit logs and PII are
+  in seconds. A daemon worker thread in the API process drains the
+  outbox automatically when `AI_ENABLED=1` (poll
+  `AI_OUTBOX_POLL_SECONDS`, default 5; fresh-row grace
+  `AI_OUTBOX_GRACE_SECONDS`, default 3) — no admin reindex and no
+  separate cron needed for normal publish/retire events. The claim
+  is a single conditional UPDATE, so multiple workers/processes
+  never double-index. Admin reindex also reconciles: current docs
+  whose source stopped being indexable while AI was disabled (e.g.
+  a template retired with `AI_ENABLED=0`) are archived, never cited.
+  Secrets, password hashes, tokens, audit logs and PII are
   never indexed.
 - Factory TV (`/tv`) has no AI. Ever.
 

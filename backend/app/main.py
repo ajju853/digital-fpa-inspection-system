@@ -250,6 +250,11 @@ def startup():
         # lazy-on-read sync covers board/my-due/TV without it).
         from .patrol_service import start_background_sweep
         start_background_sweep()
+        # AI Copilot outbox worker: when AI_ENABLED=1, publish/retire
+        # events index themselves — no admin reindex, no cron.
+        # No-op while AI_ENABLED=0 (default).
+        from .ai.outbox_worker import start_background_worker
+        start_background_worker()
     finally:
         db.close()
 
