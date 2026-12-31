@@ -48,6 +48,22 @@ describe('mobile AI sheet polish', () => {
     expect(sheet).toContain("t('ai.entryBannerSub')");
     expect(read('app/checklist.tsx')).not.toContain('variant="banner"');
   });
+  it('feedback failure never shows false thank-you (stale reply 404)', () => {
+    // Awaited, not fire-and-forget optimistic success.
+    expect(sheet).toContain('await sendAiFeedback(m.interactionId, rating)');
+    expect(sheet).not.toContain('sendAiFeedback(m.interactionId, rating).catch');
+    expect(sheet).toContain("[m.id]: 'pending'");
+    expect(sheet).toContain("[m.id]: 'sent'");
+    expect(sheet).toContain("[m.id]: 'error'");
+    // Thanks renders only on confirmed success; error warns + buttons return.
+    expect(sheet).toContain("feedback[m.id] === 'sent'");
+    expect(sheet).toContain("feedback[m.id] === 'error'");
+    expect(sheet).toContain("t('ai.feedbackFailed')");
+    expect(sheet.match(/disabled=\{feedback\[m\.id\] === 'pending'\}/g)).toHaveLength(2);
+    for (const dict of [aiEn, aiHi, aiMr]) {
+      expect(dict['ai.feedbackFailed']).toBeTruthy();
+    }
+  });
   it('new labels present EN/HI/MR', () => {
     for (const k of ['ai.entryBanner', 'ai.entryBannerSub',
       'ai.sourceCount', 'ai.sourceCountPlural'] as const) {

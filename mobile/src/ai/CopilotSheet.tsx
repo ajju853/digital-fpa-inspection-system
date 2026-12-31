@@ -74,7 +74,7 @@ export function CopilotSheet({ visible, onClose, context }: {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorKind, setErrorKind] = useState<'rate_limited' | 'error' | null>(null);
-  const [feedback, setFeedback] = useState<Record<string, 'up' | 'down'>>({});
+  const [feedback, setFeedback] = useState<Record<string, 'pending' | 'sent' | 'error'>>({});
   const [voiceOpen, setVoiceOpen] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const busyRef = useRef(false);
@@ -135,10 +135,21 @@ export function CopilotSheet({ visible, onClose, context }: {
     }
   }, [context, lang, t]);
 
-  const giveFeedback = useCallback((m: AiMessage, rating: 'up' | 'down') => {
-    if (!m.interactionId || feedback[m.id]) return;
-    setFeedback((f) => ({ ...f, [m.id]: rating }));
-    sendAiFeedback(m.interactionId, rating).catch(() => undefined);
+  const giveFeedback = useCallback(async (m: AiMessage, rating: 'up' | 'down') => {
+    if (!m.interactionId || feedback[m.id] === 'pending' || feedback[m.id] === 'sent') return;
+    const epoch = aiSessionEpoch();
+    setFeedback((f) => ({ ...f, [m.id]: 'pending' }));
+    try {
+      await sendAiFeedback(m.interactionId, rating);
+      if (epoch !== aiSessionEpoch()) return;
+      setFeedback((f) => ({ ...f, [m.id]: 'sent' }));
+    } catch {
+      // Stale reply (e.g. backend restarted on another DB -> 404) or
+      // offline: never show a false thank-you. Revert to the buttons
+      // with an honest warning so the operator can ask again / retry.
+      if (epoch !== aiSessionEpoch()) return;
+      setFeedback((f) => ({ ...f, [m.id]: 'error' }));
+    }
   }, [feedback]);
 
   const chips = [
@@ -412,15 +423,23 @@ export function CopilotSheet({ visible, onClose, context }: {
                           color: C.amberDark, fontSize: 12.5, lineHeight: 17,
                         }}>{t('ai.humanDecision')}</Text>
                       </View>
-                      {m.interactionId ? (feedback[m.id] ? (
+                      {m.interactionId ? (feedback[m.id] === 'sent' ? (
                         <Text accessibilityLiveRegion="polite"
                           style={{ color: C.muted, fontSize: 12.5, marginTop: S.sm }}>
                           {t('ai.feedbackThanks')}
                         </Text>
                       ) : (
+                        <>
+                        {feedback[m.id] === 'error' ? (
+                          <Text accessibilityLiveRegion="polite" style={{
+                            color: C.amberDark, fontSize: 12.5, lineHeight: 17,
+                            marginTop: S.sm,
+                          }}>{t('ai.feedbackFailed')}</Text>
+                        ) : null}
                         <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.sm }}>
                           <Pressable accessibilityRole="button"
                             accessibilityLabel={t('ai.helpful')}
+                            disabled={feedback[m.id] === 'pending'}
                             onPress={() => giveFeedback(m, 'up')}
                             style={({ pressed }) => ({
                               flex: 1, minHeight: 48, paddingHorizontal: 12,
@@ -428,13 +447,14 @@ export function CopilotSheet({ visible, onClose, context }: {
                               borderColor: C.border, backgroundColor: C.surfaceMuted,
                               flexDirection: 'row', alignItems: 'center',
                               justifyContent: 'center', gap: 5,
-                              opacity: pressed ? 0.8 : 1,
+                              opacity: feedback[m.id] === 'pending' ? 0.55 : pressed ? 0.8 : 1,
                             })}>
                             <Icon name="check" size={15} color={C.okDark} />
                             <Text numberOfLines={1} style={{ color: C.text, fontSize: 13 }}>{t('ai.helpful')}</Text>
                           </Pressable>
                           <Pressable accessibilityRole="button"
                             accessibilityLabel={t('ai.notHelpful')}
+                            disabled={feedback[m.id] === 'pending'}
                             onPress={() => giveFeedback(m, 'down')}
                             style={({ pressed }) => ({
                               flex: 1, minHeight: 48, paddingHorizontal: 12,
@@ -442,12 +462,13 @@ export function CopilotSheet({ visible, onClose, context }: {
                               borderColor: C.border, backgroundColor: C.surfaceMuted,
                               flexDirection: 'row', alignItems: 'center',
                               justifyContent: 'center', gap: 5,
-                              opacity: pressed ? 0.8 : 1,
+                              opacity: feedback[m.id] === 'pending' ? 0.55 : pressed ? 0.8 : 1,
                             })}>
                             <Icon name="x" size={15} color={C.ngDark} />
                             <Text numberOfLines={1} style={{ color: C.text, fontSize: 13 }}>{t('ai.notHelpful')}</Text>
                           </Pressable>
                         </View>
+                        </>
                       )) : null}
                     </View>
                   )))}
