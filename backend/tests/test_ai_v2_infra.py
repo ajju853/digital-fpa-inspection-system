@@ -55,9 +55,27 @@ def test_guard_normal_prose_flushes_immediately():
     guard = TagBufferFilter(max_citations=3)
     assert guard.feed("Torque the bolt to spec. ") == \
         "Torque the bolt to spec. "
-    assert guard.feed("Check the gauge.") == "Check the gauge."
+    # Trailing word is held one token: it could still grow into an
+    # email ("gauge" + "@x.com") with the next token.
+    assert guard.feed("Check the gauge.") == "Check the "
     tail, count = guard.finish()
-    assert tail == "" and count == 0
+    assert tail == "gauge." and count == 0
+
+
+def test_guard_streamed_pii_never_flushes_raw_split_tokens():
+    text, count, flushed = run_guard(
+        ["Mail ajim@", "gmail.com now [SRC-1]."])
+    assert "ajim" not in text and "gmail" not in text
+    assert "[redacted-email]" in text and count == 1
+    assert all("ajim" not in f and "gmail" not in f for f in flushed)
+    text, _, flushed = run_guard(
+        ["Call 98765 ", "43210 please [SRC-1]"])
+    assert "98765" not in text and "43210" not in text
+    assert "[redacted-phone]" in text
+    assert all("98765" not in f for f in flushed)
+    # Dates are not phone numbers and survive.
+    text, _, _ = run_guard(["date 2026-12-31 ok"])
+    assert "2026-12-31" in text
 
 
 def test_guard_valid_citation_kept_and_counted_distinct():
@@ -218,6 +236,36 @@ def test_ollama_chat_stream_yields_tokens(monkeypatch):
                         staticmethod(lambda: fake))
     client = OllamaClient(Settings({}))
     assert list(client.chat_stream([])) == ["Torque ", "25 Nm [SRC-1]"]
+
+
+def test_ollama_chat_and_stream_disable_thinking(monkeypatch):
+    """Thinking models think by default when "think" is omitted,
+    burning num_predict + timeout before any content (Gemma 4)."""
+    seen = []
+
+    class FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_open(req, timeout=None):
+        seen.append(json.loads(req.data.decode()))
+        if seen[-1].get("stream"):
+            return _FakeStreamResponse([
+                json.dumps({"message": {"content": "ok [SRC-1]"},
+                            "done": True}).encode() + b"\n"])
+        return FakeResp(json.dumps(
+            {"message": {"content": "ok [SRC-1]"}}).encode())
+
+    fake = SimpleNamespace(open=fake_open)
+    monkeypatch.setattr(OllamaClient, "_opener",
+                        staticmethod(lambda: fake))
+    client = OllamaClient(Settings({}))
+    assert client.chat([]) == "ok [SRC-1]"
+    assert list(client.chat_stream([])) == ["ok [SRC-1]"]
+    assert [p.get("think") for p in seen] == [False, False]
 
 
 def test_ollama_chat_stream_malformed_raises(monkeypatch):

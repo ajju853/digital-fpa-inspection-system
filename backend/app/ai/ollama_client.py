@@ -91,6 +91,12 @@ class OllamaClient:
         out = self._post("/api/chat", {
             "model": self.chat_model, "messages": messages,
             "stream": False,
+            # Thinking-capable models (e.g. Gemma 4) think by
+            # default when "think" is omitted: the trace burns the
+            # num_predict budget + timeout before any content, and
+            # it is never shown to the user. Grounded copilot
+            # answers must not think.
+            "think": False,
             "options": {"temperature": 0.1, "num_predict": 768}})
         if not isinstance(out, dict):
             raise AiUnavailable("Ollama returned a malformed response")
@@ -98,6 +104,11 @@ class OllamaClient:
         content = message.get("content") if isinstance(
             message, dict) else None
         if not isinstance(content, str) or not content.strip():
+            if isinstance(message, dict) and message.get("thinking"):
+                raise AiUnavailable(
+                    "Ollama model spent its budget thinking and "
+                    "returned no answer (think=false not honoured; "
+                    "check model/Ollama version)")
             raise AiUnavailable("Ollama returned an empty response")
         return content.strip()[:20000]
 
@@ -124,7 +135,7 @@ class OllamaClient:
             self.base_url + "/api/chat",
             data=json.dumps({
                 "model": self.chat_model, "messages": messages,
-                "stream": True,
+                "stream": True, "think": False,
                 "options": {"temperature": 0.1,
                             "num_predict": 768}}).encode(),
             headers={"Content-Type": "application/json"},
@@ -136,10 +147,23 @@ class OllamaClient:
             # monotonic deadline below bounds the whole stream.
             with self._opener().open(req, timeout=budget) as resp:
                 while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise AiUnavailable(
+                            "Ollama stream exceeded hard timeout")
+                    # Bound this read by the time left, not the
+                    # whole budget: a read starting just before the
+                    # deadline must not block a second full budget
+                    # (thinking/slow models made total wait ~2x).
+                    try:
+                        resp.fp.raw._sock.settimeout(remaining)
+                    except Exception:
+                        pass  # fake/odd transports: deadline check
+                        # after the read still applies below
+                    line = resp.readline(1024 * 1024 + 1)
                     if time.monotonic() > deadline:
                         raise AiUnavailable(
                             "Ollama stream exceeded hard timeout")
-                    line = resp.readline(1024 * 1024 + 1)
                     if not line:
                         break
                     if len(line) > 1024 * 1024:

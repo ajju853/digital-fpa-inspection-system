@@ -30,11 +30,17 @@ Usage:
         ...discard streamed text, send refusal...
 
 valid_citation_count counts *distinct* valid [SRC-n] indexes that
-were emitted. This guard does not redact PII or check invented
-numbers; the complete answer should still pass safety.verify_answer
-/ numbers_outside_stats before it is stored or treated as final.
+were emitted. PII (email/phone) is redacted incrementally too: a
+trailing word/digit run that could still grow into an email or
+phone number across token boundaries is held until a delimiter
+disambiguates it, so "ajim@" + "gmail.com" or a split phone number
+is never flushed raw. Invented numbers are not checked here; the
+complete answer should still pass safety.verify_answer /
+numbers_outside_stats before it is stored or treated as final.
 """
 import re
+
+from .safety import redact as _redact_pii
 
 __all__ = ["TagBufferFilter", "EXTERNAL_LINK_REMOVED"]
 
@@ -67,6 +73,13 @@ _DROP_BLOCK_RE = re.compile(
     r".*?</\1\s*>", re.I | re.S)
 _TAG_NAME_RE = re.compile(r"(/?)\s*([a-zA-Z][\w-]*)")
 _HOST_TAIL_RE = re.compile(r"//[\w.-]*$")
+# Trailing run that could still become PII with the next token:
+# an email local-part / partial address (word chars, dots, +, -,
+# optional @domain) or a phone-like digit run (digits with space/
+# hyphen separators, optional leading +). Held, never flushed,
+# until a delimiter or finish() proves what it is.
+_PII_TAIL_RE = re.compile(
+    r"(?:\+?\d(?:[\s-]?\d)*[\s-]?|[\w.+-]+(?:@[\w.-]*)?)$")
 
 
 class TagBufferFilter:
@@ -83,6 +96,7 @@ class TagBufferFilter:
         self._cited = []          # distinct valid indexes, in order
         self._mode = None         # None | "consume" | "drop"
         self._drop_tag = None
+        self._pii_hold = ""       # trailing possible-PII run
 
     # -- public API -------------------------------------------------
     @property
@@ -98,7 +112,22 @@ class TagBufferFilter:
         if not token:
             return ""
         self._buf += str(token)
-        return self._drain(final=False)
+        return self._pii_filter(self._drain(final=False), final=False)
+
+    def _pii_filter(self, text: str, final: bool) -> str:
+        """Redact complete email/phone; hold a trailing run that
+        could still grow into PII with the next token."""
+        buf = self._pii_hold + text
+        if final:
+            self._pii_hold = ""
+            return _redact_pii(buf)
+        match = _PII_TAIL_RE.search(buf)
+        if match and match.start() < len(buf):
+            self._pii_hold = buf[match.start():]
+            buf = buf[:match.start()]
+        else:
+            self._pii_hold = ""
+        return _redact_pii(buf)
 
     def finish(self):
         """Flush the held remainder.
@@ -109,7 +138,7 @@ class TagBufferFilter:
         closed (dropped); harmless partial prose ("ht", "[SR") is
         emitted as-is.
         """
-        text = self._drain(final=True)
+        text = self._pii_filter(self._drain(final=True), final=True)
         return text, len(self._cited)
 
     # -- internals --------------------------------------------------
