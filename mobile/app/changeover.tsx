@@ -478,7 +478,7 @@ export default function Changeover() {
                         alignItems: 'center', gap: 5 }}>
                         <View style={{ width: 6, height: 6,
                           borderRadius: 3, backgroundColor: k.dot }} />
-                        <Text style={{ color: C.muted,
+                        <Text style={{ color: C.muted, flex: 1, minWidth: 0,
                           fontFamily: FONT.mono, letterSpacing: 0.8,
                           ...text(9.5, 13) }}>{k.label}</Text>
                       </View>

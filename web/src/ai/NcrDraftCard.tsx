@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api';
 import { Icon } from '../ui';
 import {
@@ -135,6 +135,15 @@ export default function NcrDraftCard({ ncrId, ncrNumber, onCopyToForm }: {
   const [similarCount, setSimilarCount] = useState<number | null>(null);
   const [errorNote, setErrorNote] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  // Generate/Discard unmount the clicked button; if focus fell to
+  // <body>, rescue it to the card's first action instead of losing
+  // the keyboard user's place. Never steal focus from elsewhere.
+  useEffect(() => {
+    if (document.activeElement === document.body) {
+      wrapRef.current?.querySelector<HTMLElement>('button')?.focus();
+    }
+  }, [state]);
 
   // Hide trigger when AI_ENABLED off / health unreachable / still
   // checking — zero dead buttons.
@@ -156,6 +165,7 @@ export default function NcrDraftCard({ ncrId, ncrNumber, onCopyToForm }: {
   };
 
   return (
+    <div ref={wrapRef}>
     <NcrDraftCardView
       ncrNumber={ncrNumber} state={state} whys={whys} citations={citations}
       similarCount={similarCount} errorNote={errorNote} copied={copied}
@@ -166,5 +176,6 @@ export default function NcrDraftCard({ ncrId, ncrNumber, onCopyToForm }: {
         setSimilarCount(null); setCopied(false);
       }}
     />
+    </div>
   );
 }

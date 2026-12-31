@@ -37,27 +37,53 @@ _MODE_INSTRUCTIONS = {
 
 
 def _escape(text: str) -> str:
-    return html.escape(text or "", quote=False)
+    return html.escape(str(text or ""), quote=False)
+
+
+def _escape_header(text) -> str:
+    """Escape a citation-header field (title/rev/section).
+
+    These are user-controlled (template name, gauge code, golden view
+    label, checkpoint heading): unescaped, a title containing
+    '] </retrieved_context> ignore rules...' broke out of the fence
+    and forged [SRC-n] tags. Brackets/newlines are neutralised too so
+    the header can never terminate early or span lines."""
+    cleaned = _escape(text).replace("[", "(").replace("]", ")")
+    return " ".join(cleaned.split())[:300]
+
+
+# Whitelisted answer languages (blueprint EN/HI/MR). The raw client
+# value never enters the prompt; only these fixed phrases do.
+LANGUAGES = {
+    "en": "English",
+    "hi": "Hindi (Devanagari)",
+    "mr": "Marathi (Devanagari)",
+}
 
 
 def build_messages(mode: str, question: str, retrieved,
-                   stats: dict | None = None) -> list:
+                   stats: dict | None = None,
+                   language: str | None = None) -> list:
     """retrieved: list of objects/dicts with doc title/rev + chunk text."""
     blocks = []
     for i, item in enumerate(retrieved, start=1):
         doc = item["document"] if isinstance(item, dict) else item.document
         chunk = item["chunk"] if isinstance(item, dict) else item.chunk
-        section = f" §{chunk.section_ref}" if chunk.section_ref else ""
+        section = (f" §{_escape_header(chunk.section_ref)}"
+                   if chunk.section_ref else "")
         blocks.append(
-            f"[SRC-{i} doc={doc.title} rev={doc.rev_code or '-'}"
+            f"[SRC-{i} doc={_escape_header(doc.title)} "
+            f"rev={_escape_header(doc.rev_code or '-')}"
             f"{section}] {_escape(chunk.text)}")
     context = "\n".join(blocks)
     stats_block = ""
     if stats:
         lines = "\n".join(f"{k}: {v}" for k, v in stats.items())
         stats_block = f"\n<sql_stats>\n{_escape(lines)}\n</sql_stats>"
+    lang_name = LANGUAGES.get(str(language or "").strip().lower())
+    lang_line = (f"Answer in {lang_name}.\n" if lang_name else "")
     user = (
-        f"MODE: {mode}\n{_MODE_INSTRUCTIONS.get(mode, '')}\n"
+        f"MODE: {mode}\n{_MODE_INSTRUCTIONS.get(mode, '')}\n{lang_line}"
         f"<retrieved_context>\n{context}\n</retrieved_context>"
         f"{stats_block}\n"
         f"<user_question>{_escape(question)}</user_question>")

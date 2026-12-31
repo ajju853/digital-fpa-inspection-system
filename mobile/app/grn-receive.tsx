@@ -336,6 +336,7 @@ export default function GrnReceive() {
                         }}>
                           <Text maxFontSizeMultiplier={1.2} numberOfLines={1}
                             style={{
+                              flexShrink: 1, minWidth: 0,
                               color: isActive ? C.obsidian
                                 : isDone ? C.lime : C.muted,
                               fontFamily: FONT.semibold, fontWeight: '600',

@@ -23,7 +23,7 @@ import { keyboardBehavior, WEB_NO_OUTLINE } from '../lib/layout';
 import {
   AiContext, AiHealthState, AiMessage, appendAiMessage, askCopilot,
   citationSegments, classifyAiError, fetchAiHealth, getAiSessionMessages,
-  AI_MAX_QUESTION_CHARS, sendAiFeedback, shouldShowCopilotEntry,
+  AI_MAX_QUESTION_CHARS, aiSessionEpoch, sendAiFeedback, shouldShowCopilotEntry,
   subscribeAiSession, wipeAiSession,
 } from './aiApi';
 
@@ -101,22 +101,30 @@ export function CopilotSheet({ visible, onClose, context }: {
     const question = raw.trim();
     if (!question || busyRef.current) return;
     busyRef.current = true; setBusy(true); setErrorKind(null);
+    const epoch = aiSessionEpoch();
     appendAiMessage({ role: 'user', text: question });
     setInput('');
+    // Restore the failed question only into an empty box — never
+    // clobber a next question typed while this one was in flight.
+    const restore = () => setInput((cur) => cur || question);
     try {
       const reply = await askCopilot({ message: question, language: lang, context });
+      // Logout / clear-chat during the request wiped the session:
+      // the late reply must not resurrect history.
+      if (epoch !== aiSessionEpoch()) return;
       appendAiMessage({
         role: 'assistant',
-        text: reply.refused && !reply.answer ? t('ai.noEvidence') : reply.answer,
-        citations: reply.citations, refused: reply.refused,
+        text: reply.answer ? reply.answer : t('ai.noEvidence'),
+        citations: reply.citations, refused: reply.refused || !reply.answer,
         interactionId: reply.interactionId, model: reply.model,
       });
     } catch (e) {
+      if (epoch !== aiSessionEpoch()) return;
       const { kind, code } = classifyAiError(e);
       if (kind === 'disabled') { setHealth({ kind: 'disabled' }); }
-      else if (kind === 'offline') { setHealth({ kind: 'offline', code }); setInput(question); }
-      else if (kind === 'unavailable') { setHealth({ kind: 'unavailable', code }); setInput(question); }
-      else { setErrorKind(kind); setInput(question); }
+      else if (kind === 'offline') { setHealth({ kind: 'offline', code }); restore(); }
+      else if (kind === 'unavailable') { setHealth({ kind: 'unavailable', code }); restore(); }
+      else { setErrorKind(kind); restore(); }
     } finally {
       busyRef.current = false; setBusy(false);
     }
@@ -164,7 +172,8 @@ export function CopilotSheet({ visible, onClose, context }: {
             borderTopColor: C.primary, maxHeight: '92%',
             paddingBottom: Math.max(insets.bottom, S.sm),
           }}>
-          <KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)}>
+          <KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)}
+            style={{ flexShrink: 1, maxHeight: '100%' }}>
             <View style={{
               alignSelf: 'center', width: 44, height: 5, borderRadius: R.pill,
               backgroundColor: C.border, marginTop: 10,
@@ -209,13 +218,14 @@ export function CopilotSheet({ visible, onClose, context }: {
                     accessibilityState={{ disabled: busy || calm }}
                     disabled={busy || calm} onPress={() => ask(chip.prompt)}
                     style={({ pressed }) => ({
-                      minHeight: 48, justifyContent: 'center',
+                      minHeight: 48, justifyContent: 'center', maxWidth: '100%',
                       paddingHorizontal: 14, borderRadius: R.pill,
                       backgroundColor: i === 0 ? C.primary : C.card,
                       borderWidth: 1, borderColor: i === 0 ? C.primary : C.border,
                       opacity: busy || calm ? 0.5 : pressed ? 0.8 : 1,
                     })}>
                     <Text style={{
+                      flexShrink: 1,
                       color: i === 0 ? C.onPrimary : C.text, fontSize: 13,
                       fontFamily: FONT.semibold, fontWeight: '600',
                     }}>{chip.label}</Text>
@@ -223,9 +233,9 @@ export function CopilotSheet({ visible, onClose, context }: {
                 ))}
                 {messages.length > 0 ? (
                   <Pressable accessibilityRole="button" accessibilityLabel={t('ai.clearChat')}
-                    onPress={() => { wipeAiSession(); setFeedback({}); }}
+                    onPress={() => { wipeAiSession(); setFeedback({}); setErrorKind(null); }}
                     style={({ pressed }) => ({
-                      minHeight: 48, justifyContent: 'center',
+                      minHeight: 48, justifyContent: 'center', maxWidth: '100%',
                       paddingHorizontal: 14, borderRadius: R.pill,
                       backgroundColor: C.card, borderWidth: 1,
                       borderColor: C.border, opacity: pressed ? 0.8 : 1,
@@ -240,6 +250,7 @@ export function CopilotSheet({ visible, onClose, context }: {
             </View>
 
             <ScrollView ref={scrollRef} scrollEnabled
+              style={{ flexShrink: 1 }}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={{
                 paddingHorizontal: S.md, paddingTop: S.md, paddingBottom: S.sm,
@@ -458,7 +469,8 @@ export function CopilotSheet({ visible, onClose, context }: {
                   returnKeyType="send" maxLength={AI_MAX_QUESTION_CHARS}
                   onSubmitEditing={() => ask(input)}
                   style={[{
-                    flex: 1, minHeight: 52, maxHeight: 110, borderWidth: 1,
+                    flex: 1, minWidth: 0, minHeight: 52, maxHeight: 110, borderWidth: 1,
+                    textAlignVertical: 'top',
                     borderRadius: R.pill, paddingHorizontal: 16,
                     paddingVertical: 12, borderColor: C.border,
                     backgroundColor: C.inputBg, color: C.text, fontSize: 15,
@@ -498,24 +510,32 @@ export function CopilotEntry({ context }: { context?: AiContext }) {
     return () => { alive = false; };
   }, []);
   if (!shouldShowCopilotEntry(health)) return null;
+  const close = () => {
+    setOpen(false);
+    // Forced re-probe: a 503 AI_DISABLED from /ai/chat does not
+    // update the health cache, so a cached "enabled" would leave a
+    // dead entry that reopens a self-closing sheet.
+    fetchAiHealth(true).then(setHealth);
+  };
   return (
     <>
       <Pressable accessibilityRole="button" accessibilityLabel={t('ai.entryA11y')}
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(true)}
         style={({ pressed }) => ({
-          minHeight: 48, paddingHorizontal: 14, borderRadius: R.pill,
+          minHeight: 48, maxWidth: '100%', paddingHorizontal: 14, borderRadius: R.pill,
           backgroundColor: C.card, borderWidth: 1.5, borderColor: C.primaryDeep,
           flexDirection: 'row', alignItems: 'center', gap: 7,
           opacity: pressed ? 0.8 : 1,
         })}>
         <Icon name="intelligence" size={17} color={C.primaryDeep} />
-        <Text style={{
+        <Text numberOfLines={1} style={{
+          flexShrink: 1,
           color: C.text, fontSize: 13.5, fontFamily: FONT.semibold, fontWeight: '600',
         }}>{t('ai.entry')}</Text>
         <DraftPill />
       </Pressable>
-      <CopilotSheet visible={open} onClose={() => setOpen(false)} context={context} />
+      <CopilotSheet visible={open} onClose={close} context={context} />
     </>
   );
 }

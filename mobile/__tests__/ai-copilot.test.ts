@@ -21,13 +21,16 @@ jest.mock('../src/lib/api', () => {
 import { LOCALES, translate } from '../src/i18n';
 import { aiEn, aiHi, aiMr } from '../src/i18n/fragments/ai';
 import {
-  appendAiMessage, citationSegments, classifyAiError,
-  getAiSessionMessages, lockedStatTiles, parseChatSse, sanitizeAnswerCitations,
-  shouldShowCopilotEntry, wipeAiSession,
+  appendAiMessage, askCopilot, citationSegments, classifyAiError,
+  fetchAiHealth, getAiSessionMessages, lockedStatTiles, parseChatSse,
+  sanitizeAnswerCitations, shouldShowCopilotEntry, wipeAiSession,
 } from '../src/ai/aiApi';
+import { api } from '../src/lib/api';
+const mockApi = api as unknown as jest.Mock;
 
 const read = (rel: string) =>
-  fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+  fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
+    .replace(/\r\n/g, '\n');
 const DEVANAGARI = /[ऀ-ॿ]/;
 
 describe('AI i18n parity (zero hardcoded labels)', () => {
@@ -45,6 +48,15 @@ describe('AI i18n parity (zero hardcoded labels)', () => {
         expect(LOCALES[loc][k as never]).toBe(v);
       }
     });
+  it('placeholders match EN in hi/mr for every key', () => {
+    const ph = (v: string) => (v.match(/\{\w+\}/g) ?? []).sort();
+    for (const k of keys) {
+      expect(ph((aiHi as Record<string, string>)[k]))
+        .toEqual(ph((aiEn as Record<string, string>)[k]));
+      expect(ph((aiMr as Record<string, string>)[k]))
+        .toEqual(ph((aiEn as Record<string, string>)[k]));
+    }
+  });
   it('offline/refusal copy differs per language', () => {
     expect(translate('hi', 'ai.offlineTitle'))
       .not.toBe(translate('en', 'ai.offlineTitle'));
@@ -186,6 +198,83 @@ describe('API contract + wiring + tokens', () => {
   });
 });
 
+describe('audit fixes: context ids, backend stats, races, overflow', () => {
+  beforeEach(() => { wipeAiSession(); mockApi.mockReset(); });
+  it('maps backend _shift_stats keys to locked tiles', () => {
+    const tiles = lockedStatTiles({
+      window_hours: 12, inspections_submitted: 20, ok_approved: 15,
+      ng_rejected: 2, pending_review: 3, open_holds: 1, patrol_due: 4,
+    });
+    expect(tiles.map((t) => [t.labelKey, t.value])).toEqual([
+      ['ai.shiftStatTotal', 20], ['ai.shiftStatApproved', 15],
+      ['ai.shiftStatRejected', 2], ['ai.shiftStatPendingReviews', 3],
+      ['ai.shiftStatOpenHolds', 1], ['ai.shiftStatPatrolDue', 4],
+    ]);
+  });
+  it('chat sends machine_id/part_id UUIDs, never display codes', async () => {
+    mockApi.mockResolvedValue(
+      'event: done\ndata: {"answer":"ok [SRC-1]","citations":'
+      + '[{"tag":"SRC-1","title":"SOP"}],"refused":false}\n\n');
+    await askCopilot({
+      message: 'q', language: 'en',
+      context: {
+        machine_id: 'm-uuid', part_id: 'p-uuid',
+        machine_code: 'M1', part_number: 'P1',
+      },
+    });
+    const body = mockApi.mock.calls[0][1].body;
+    expect(body).toMatchObject({ machine_id: 'm-uuid', part_id: 'p-uuid' });
+    expect(body).not.toHaveProperty('machine_code');
+    expect(body).not.toHaveProperty('context');
+    const checklist = read('app/checklist.tsx');
+    expect(checklist).toContain('machine_id: draft.machine?.id');
+    expect(checklist).toContain('part_id: draft.part?.id');
+  });
+  it('wipe during an in-flight health probe does not resurrect cache', async () => {
+    let resolve!: (v: any) => void;
+    mockApi.mockImplementationOnce(
+      () => new Promise((r) => { resolve = r; }));
+    const probe = fetchAiHealth(true);
+    wipeAiSession(); // logout while probing
+    resolve({ enabled: true, ollama: 'healthy' });
+    await probe;
+    mockApi.mockResolvedValue({ enabled: false, ollama: 'disabled' });
+    // Cache was not repopulated: next call re-probes and sees disabled.
+    await expect(fetchAiHealth()).resolves.toEqual({ kind: 'disabled' });
+    expect(mockApi).toHaveBeenCalledTimes(2);
+  });
+  it('slow stale probe cannot overwrite a fresher forced probe', async () => {
+    const resolvers: ((v: any) => void)[] = [];
+    mockApi.mockImplementation(
+      () => new Promise((r) => { resolvers.push(r); }));
+    const stale = fetchAiHealth(true);
+    const fresh = fetchAiHealth(true);
+    resolvers[1]({ enabled: false, ollama: 'disabled' });
+    await expect(fresh).resolves.toEqual({ kind: 'disabled' });
+    resolvers[0]({ enabled: true, ollama: 'healthy' });
+    await stale;
+    await expect(fetchAiHealth()).resolves.toEqual({ kind: 'disabled' });
+    expect(mockApi).toHaveBeenCalledTimes(2); // served from fresh cache
+  });
+  it('sheet scroll shrinks inside the 92% sheet; entry re-probes on close', () => {
+    const src = read('src/ai/CopilotSheet.tsx');
+    expect(src).toContain("style={{ flexShrink: 1, maxHeight: '100%' }}");
+    expect(src).toContain('style={{ flexShrink: 1 }}');
+    expect(src).toContain('fetchAiHealth(true).then(setHealth)');
+    expect(src).toContain('epoch !== aiSessionEpoch()');
+    expect(src).toContain('setInput((cur) => cur || question)');
+  });
+  it('shift card: QE/QM gate, stale reset, offline copy, spinner tone', () => {
+    const src = read('src/ai/ShiftBriefCard.tsx');
+    expect(src).toContain(
+      "hasAnyRole(user, ['QUALITY_ENGINEER', 'QUALITY_MANAGER'])");
+    expect(src).toContain('}, [handoverId, lang]);');
+    expect(src).toContain("error.kind === 'offline' ? t('ai.offlineTitle')");
+    expect(src).toContain('color={brief ? C.text : C.onPrimary}');
+    expect(src).toContain('{onCopyToHandover ? (');
+  });
+});
+
 describe('backend contract alignment (router.py field names)', () => {
   it('parses SSE meta/token/done frames from /ai/chat', () => {
     const raw = 'event: meta\ndata: {"refused":false,"model":"gemma3:12b","draft_only":true}\n\n'
@@ -195,6 +284,15 @@ describe('backend contract alignment (router.py field names)', () => {
     expect(d.answer).toContain('[SRC-1]');
     expect(d.interaction_id).toBe('i1');
     expect(d.citations).toHaveLength(1);
+  });
+  it('parses SSE with CRLF frame separators (Windows/proxy)', () => {
+    const raw = 'event: token\r\ndata: {"token":"Check "}\r\n\r\n'
+      + 'event: done\r\ndata: {"answer":"Check torque [SRC-1]",'
+      + '"citations":[{"tag":"SRC-1","title":"SOP"}],"refused":false,'
+      + '"interaction_id":"i2"}\r\n\r\n';
+    const d = parseChatSse(raw);
+    expect(d.answer).toContain('[SRC-1]');
+    expect(d.interaction_id).toBe('i2');
   });
   it('feedback/shift-brief/health use backend field names', () => {
     const src = read('src/ai/aiApi.ts');

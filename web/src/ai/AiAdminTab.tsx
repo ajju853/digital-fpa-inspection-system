@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Icon, SkeletonRows, errText, useToast } from '../ui';
+import { ApiError } from '../api';
 import {
   fetchAiAdminStatus, fetchAiHealth, reindexAi,
   type AiAdminStatus,
@@ -25,16 +26,19 @@ const DEFAULT_CORPORA = [
   'SOP PDFs & Gauge Certs',
 ];
 
-export function AiAdminTabView({ status, busy, onResync, onProbe }: {
+export function AiAdminTabView({ status, busy, onResync, onProbe, unavailable = false }: {
   status: AiAdminStatus;
   busy: boolean;
+  /** Status endpoint unreachable (non-503): flag state is UNKNOWN,
+   * never claim AI_ENABLED is OFF when we simply could not read it. */
+  unavailable?: boolean;
   onResync: () => void;
   onProbe: () => void;
 }) {
   const corpora = status.corpora.length
     ? status.corpora.filter((c) => !/tv|audit|secret|token/i.test(c.name))
     : DEFAULT_CORPORA.map((name) => ({
-      name, status: status.enabled ? 'ON' : 'OFF', docs: null,
+      name, status: status.enabled ? 'ON' : unavailable ? 'UNKNOWN' : 'OFF', docs: null,
     }));
   return (
     <div className="ai-admin" data-ai-admin>
@@ -45,7 +49,7 @@ export function AiAdminTabView({ status, busy, onResync, onProbe }: {
             <div className="sub">Ollama local · On-prem only · 127.0.0.1:11434</div>
           </div>
           <span className={`ai-health-pill ${status.healthy ? '' : 'off'}`} role="status">
-            ● {status.healthy ? 'HEALTHY' : status.enabled ? 'UNREACHABLE' : 'DISABLED'}
+            ● {status.healthy ? 'HEALTHY' : status.enabled || unavailable ? 'UNREACHABLE' : 'DISABLED'}
           </span>
         </div>
         <div className="ai-corpus-row">
@@ -56,7 +60,7 @@ export function AiAdminTabView({ status, busy, onResync, onProbe }: {
             </span>
           </span>
           <span className={`ai-corpus-status ${status.enabled ? 'on' : 'locked'}`}>
-            {status.enabled ? '● ON' : '● OFF'}
+            {status.enabled ? '● ON' : unavailable ? '● UNKNOWN' : '● OFF'}
           </span>
         </div>
       </div>
@@ -116,8 +120,9 @@ export function AiAdminTabView({ status, busy, onResync, onProbe }: {
         </div>
         {!status.enabled && (
           <p className="small muted" style={{ marginTop: 10 }}>
-            AI_ENABLED is off — Copilot triggers are hidden everywhere and
-            core FPA runs normally. Set AI_ENABLED=1 on the server to enable.
+            {unavailable
+              ? 'AI status could not be read — the flag state above is unknown, not OFF. Core FPA runs normally; run a health probe to retry.'
+              : 'AI_ENABLED is off — Copilot triggers are hidden everywhere and core FPA runs normally. Set AI_ENABLED=1 on the server to enable.'}
           </p>
         )}
       </div>
@@ -174,9 +179,11 @@ export default function AiAdminTab() {
     pending: null, failed: null, refusalRate: null, queries: null,
     corpora: [], recent: [],
   };
+  const unavailable = !statusQ.data && statusQ.isError
+    && !(statusQ.error instanceof ApiError && statusQ.error.status === 503);
   return (
     <AiAdminTabView
-      status={status}
+      status={status} unavailable={unavailable}
       busy={reindex.isPending || probing || statusQ.isFetching}
       onResync={() => reindex.mutate()}
       onProbe={() => {

@@ -54,7 +54,40 @@ _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 
 def _is_truthy(value: Optional[str]) -> bool:
-    return (value or "").strip().lower() in _TRUTHY
+    return str(value or "").strip().lower() in _TRUTHY
+
+
+def _ai_float(env, name, default, low, high, fallback_name=None):
+    """Parse an AI numeric setting fail-safe.
+
+    A malformed AI_* value must never crash core FPA at import/startup
+    (AI is isolated and off by default), and NaN/inf/out-of-range
+    values must never reach the refusal gate (best < NaN is False, so
+    AI_MIN_SCORE=nan silently disabled the gate), the rate limiter
+    (<=0 disables a bucket) or socket timeouts. Unparseable or
+    non-finite -> documented default; finite -> clamped to [low, high].
+    """
+    import math
+    raw = env.get(name)
+    if raw is None and fallback_name:
+        raw = env.get(fallback_name)
+    if raw is None:
+        return float(default)
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        logger.warning("Ignoring malformed %s; using default %s",
+                       name, default)
+        return float(default)
+    if not math.isfinite(value):
+        logger.warning("Ignoring non-finite %s; using default %s",
+                       name, default)
+        return float(default)
+    return min(high, max(low, value))
+
+
+def _ai_int(env, name, default, low, high):
+    return int(_ai_float(env, name, default, low, high))
 
 
 def jwt_secret_problems(secret: Optional[str], *, explicitly_set: bool) -> list:
@@ -160,17 +193,23 @@ class Settings:
         # answers 503 AI_DISABLED and outbox hooks are no-ops; core FPA
         # never depends on Ollama. Ollama must stay loopback-only.
         self.ai_enabled = _is_truthy(env.get("AI_ENABLED", "0"))
-        self.ollama_base_url = env.get(
-            "OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
-        self.ai_chat_model = env.get("AI_CHAT_MODEL", "gemma3:4b")
-        self.ai_embed_model = env.get("AI_EMBED_MODEL", "bge-m3")
-        self.ai_min_score = float(env.get("AI_MIN_SCORE", "0.35"))
-        self.ai_timeout_seconds = float(env.get(
-            "AI_TIMEOUT_SECONDS",
-            env.get("OLLAMA_TIMEOUT_SECONDS", "30")))
+        self.ollama_base_url = str(env.get(
+            "OLLAMA_BASE_URL", "http://127.0.0.1:11434")).strip().rstrip("/")
+        self.ai_chat_model = str(
+            env.get("AI_CHAT_MODEL", "gemma3:4b")).strip()[:128] \
+            or "gemma3:4b"
+        self.ai_embed_model = str(
+            env.get("AI_EMBED_MODEL", "bge-m3")).strip()[:128] or "bge-m3"
+        self.ai_min_score = _ai_float(
+            env, "AI_MIN_SCORE", 0.35, 0.0, 1.0)
+        self.ai_timeout_seconds = _ai_float(
+            env, "AI_TIMEOUT_SECONDS", 30, 1.0, 300.0,
+            fallback_name="OLLAMA_TIMEOUT_SECONDS")
         self.ai_index_dir = env.get("AI_INDEX_DIR", "./ai_index")
-        self.ai_rate_limit_per_minute = int(
-            env.get("AI_RATE_LIMIT_PER_MINUTE", "20"))
+        # >=1 always: 0/negative would disable the limiter bucket and
+        # remove the only per-user brake on LLM generation.
+        self.ai_rate_limit_per_minute = _ai_int(
+            env, "AI_RATE_LIMIT_PER_MINUTE", 20, 1, 10000)
         # Deterministic in-process mock (CI/tests/demo without Ollama).
         # Never enable in production: validator refuses it there.
         self.ai_mock = _is_truthy(env.get("AI_MOCK", "0"))
@@ -179,10 +218,10 @@ class Settings:
         # enabled, so the API process runs a daemon worker thread.
         # Grace = worker ignores rows younger than this, so an explicit
         # admin reindex?process_now=true / manual drain is never raced.
-        self.ai_outbox_poll_seconds = float(
-            env.get("AI_OUTBOX_POLL_SECONDS", "5"))
-        self.ai_outbox_grace_seconds = float(
-            env.get("AI_OUTBOX_GRACE_SECONDS", "3"))
+        self.ai_outbox_poll_seconds = _ai_float(
+            env, "AI_OUTBOX_POLL_SECONDS", 5, 0.2, 3600.0)
+        self.ai_outbox_grace_seconds = _ai_float(
+            env, "AI_OUTBOX_GRACE_SECONDS", 3, 0.0, 3600.0)
 
     @property
     def environment(self) -> str:
@@ -201,9 +240,20 @@ def ollama_url_is_loopback(url: str) -> bool:
     """True only for http(s) URLs whose host is loopback (blueprint:
     Ollama on 127.0.0.1:11434, never exposed on LAN/Internet)."""
     from urllib.parse import urlparse
+    raw = str(url or "")
+    if raw != raw.strip() or any(ord(c) < 32 for c in raw):
+        return False
     try:
-        parsed = urlparse(str(url or ""))
+        parsed = urlparse(raw)
+        port = parsed.port  # raises on :abc / out-of-range ports
     except Exception:
+        return False
+    # No userinfo (credentials must never ride to Ollama), no query or
+    # fragment (the client appends /api/... paths verbatim).
+    if parsed.username or parsed.password or parsed.query \
+            or parsed.fragment:
+        return False
+    if port is not None and not (1 <= port <= 65535):
         return False
     return (parsed.scheme in ("http", "https")
             and (parsed.hostname or "").lower() in LOOPBACK_HOSTS)

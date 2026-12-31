@@ -161,7 +161,9 @@ export default function CommandSearch({ user, aiEnabled = false, onAskAi }: {
   // Focus trap: Tab cycles input <-> result buttons inside the
   // dialog instead of escaping to the page behind the backdrop.
   const onDialogKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    // stopPropagation: the Copilot drawer (opened over/under Ctrl+K)
+    // has its own document Esc handler — one Esc must close one layer.
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
     if (e.key !== 'Tab') return;
     const items = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
       'input:not([disabled]), button:not([disabled])') ?? []);
@@ -172,8 +174,10 @@ export default function CommandSearch({ user, aiEnabled = false, onAskAi }: {
   };
 
   const onInputKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') { e.preventDefault(); close(); }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, items.length - 1)); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    // Clamp at 0 on an empty list: Math.min(a+1, -1) drove active to
+    // -1, after which ArrowDown could never recover it.
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => (items.length ? Math.min(a + 1, items.length - 1) : 0)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
     else if (e.key === 'Enter') { e.preventDefault(); go(items[active]); }
   };

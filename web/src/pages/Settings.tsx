@@ -169,18 +169,30 @@ export default function Settings() {
       {canAiAdmin && (
         <div className="tabs" role="tablist" aria-label="Settings sections" style={{ marginBottom: 20 }}
           onKeyDown={(e) => {
-            if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+            if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
             e.preventDefault();
-            setSearchParams(tab === 'ai' ? {} : { tab: 'ai' });
+            const next = e.key === 'Home' ? 'general'
+              : e.key === 'End' ? 'ai'
+              : tab === 'ai' ? 'general' : 'ai';
+            setSearchParams(next === 'ai' ? { tab: 'ai' } : {});
+            // Roving tabindex: focus follows the newly selected tab.
+            requestAnimationFrame(() =>
+              document.getElementById(`settings-tab-${next}`)?.focus());
           }}>
-          <button type="button" role="tab" aria-selected={tab === 'general'}
+          <button type="button" role="tab" id="settings-tab-general"
+            aria-selected={tab === 'general'} aria-controls="settings-panel"
+            tabIndex={tab === 'general' ? 0 : -1}
             className={`tab ${tab === 'general' ? 'active' : ''}`}
             onClick={() => setSearchParams({})}>General</button>
-          <button type="button" role="tab" aria-selected={tab === 'ai'}
+          <button type="button" role="tab" id="settings-tab-ai"
+            aria-selected={tab === 'ai'} aria-controls="settings-panel"
+            tabIndex={tab === 'ai' ? 0 : -1}
             className={`tab ${tab === 'ai' ? 'active' : ''}`}
             onClick={() => setSearchParams({ tab: 'ai' })}>✦ AI Copilot</button>
         </div>
       )}
+      <div role={canAiAdmin ? 'tabpanel' : undefined} id="settings-panel"
+        aria-labelledby={canAiAdmin ? `settings-tab-${tab}` : undefined}>
       {tab === 'ai' ? <AiAdminTab /> : (<>
       <AppearanceCard />
       {!editable && (
@@ -194,6 +206,7 @@ export default function Settings() {
           ? <EmptyState icon="settings" title="No settings" hint="Application settings are seeded by the backend." />
           : (q.data ?? []).map((s) => <SettingRow key={s.key} setting={s} editable={editable} />)}
       </>)}
+      </div>
     </>
   );
 }

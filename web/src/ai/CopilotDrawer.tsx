@@ -47,6 +47,12 @@ export function renderAnswerWithSrcChips(
 /** Input to restore after a failed send: the sent question comes back
  * for edit/retry — unless the user already typed a new question while
  * streaming, which is never clobbered. */
+/** Composer auto-grow bounds (px): one line at rest, capped so the
+ * drawer body keeps room; beyond the cap the textarea scrolls. */
+export function composerHeight(scrollHeight: number): number {
+  return Math.min(120, Math.max(48, scrollHeight));
+}
+
 export function restoreInputAfterError(
   currentInput: string, sentQuery: string,
 ): string {
@@ -78,6 +84,16 @@ export interface CopilotViewProps {
 
 /** Presentational drawer (SSR-testable for all 6 states). */
 export function CopilotDrawerView(p: CopilotViewProps) {
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  // Auto-grow with wrapped/multiline text and shrink back on clear
+  // (send empties the input) instead of hiding long questions behind
+  // a 1-row inner scrollbar or leaving a manually-dragged tall box.
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${composerHeight(el.scrollHeight)}px`;
+  }, [p.input]);
   const live = p.state === 'grounded' ? 'Answer ready. Draft only — verify against approved SOP.'
     : p.state === 'refusal' ? 'No evidence in approved docs. Safe refusal.'
     : p.state === 'disabled' ? 'Copilot offline. Inspections work normally.'
@@ -86,7 +102,8 @@ export function CopilotDrawerView(p: CopilotViewProps) {
     : '';
   return (
     <div className="ai-drawer" data-ai-copilot data-state={p.state}
-      role="dialog" aria-modal="true" aria-labelledby="ai-copilot-title">
+      role="dialog" aria-modal="true" aria-labelledby="ai-copilot-title"
+      aria-describedby="ai-copilot-ribbon">
       <div className="ai-head">
         <span className="ai-head-icon" aria-hidden="true">✦</span>
         <div>
@@ -98,7 +115,7 @@ export function CopilotDrawerView(p: CopilotViewProps) {
         <button type="button" className="ai-close" aria-label="Close AI Copilot"
           onClick={p.onClose}><Icon name="x" size={18} /></button>
       </div>
-      <div className="ai-ribbon" role="note">
+      <div className="ai-ribbon" id="ai-copilot-ribbon" role="note">
         <Icon name="alertTriangle" size={15} />
         Copilot only — verify against approved SOP before action.
       </div>
@@ -242,12 +259,15 @@ export function CopilotDrawerView(p: CopilotViewProps) {
           e.preventDefault();
           if (p.input.trim() && p.state !== 'streaming') p.onAsk(p.input.trim());
         }}>
-          <textarea value={p.input} rows={1} maxLength={2000}
+          <textarea ref={composerRef} value={p.input} rows={1} maxLength={2000}
             aria-label="Ask about current SOP or history"
             placeholder="Ask about current SOP or history…"
             onChange={(e) => p.onInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              // Never submit mid-IME-composition (Hindi/Marathi input):
+              // Enter there confirms the candidate, not the question.
+              if (e.key === 'Enter' && !e.shiftKey
+                  && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault();
                 if (p.input.trim() && p.state !== 'streaming') p.onAsk(p.input.trim());
               }
@@ -299,6 +319,11 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const lastInitialKey = useRef<number | undefined>(undefined);
+  // Shell passes an inline onClose (new identity every render); the
+  // focus-trap effect must key on `open` only, or its cleanup would
+  // yank focus back to the trigger on every Shell re-render.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const ask = useCallback(async (q: string) => {
     const query = q.trim().slice(0, 2000);
@@ -374,14 +399,20 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
   // Focus trap + Esc + return focus; abort stream on unmount/close.
   useEffect(() => {
     if (!open) return;
-    returnFocusRef.current = document.activeElement as HTMLElement | null;
+    const prev = document.activeElement as HTMLElement | null;
+    // Opened from Ctrl+K: the cmdk input unmounts in the same commit,
+    // leaving focus on <body> — fall back to the search trigger so
+    // closing the drawer returns focus somewhere real.
+    returnFocusRef.current = prev && prev !== document.body && prev.isConnected
+      ? prev
+      : document.querySelector<HTMLElement>('.cmdk-trigger');
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     requestAnimationFrame(() => {
       wrapRef.current?.querySelector<HTMLElement>('textarea')?.focus();
     });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); onCloseRef.current(); return; }
       if (e.key !== 'Tab') return;
       const items = Array.from(wrapRef.current?.querySelectorAll<HTMLElement>(
         'a[href], button:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? [])
@@ -393,12 +424,20 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
       else if (!wrapRef.current?.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
     };
     document.addEventListener('keydown', onKey);
+    const wrap = wrapRef.current;
     return () => {
       document.body.style.overflow = prevOverflow;
       document.removeEventListener('keydown', onKey);
-      returnFocusRef.current?.focus?.();
+      // Return focus only when it would otherwise be lost (still
+      // inside the drawer, or on <body>). Insert-as-Draft focuses the
+      // remarks field and evidence links move focus to the new page —
+      // never steal it back to the trigger in those flows.
+      const active = document.activeElement;
+      if (!active || active === document.body || wrap?.contains(active)) {
+        returnFocusRef.current?.focus?.();
+      }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   useEffect(() => () => {
     abortRef.current?.abort();
@@ -414,6 +453,17 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
     }
   }, [answer, state]);
   useEffect(() => { if (!open) abortRef.current?.abort(); }, [open]);
+  // State changes unmount the clicked control (starter chip, Retry):
+  // if focus fell to <body>/outside the modal, rescue it to the
+  // composer instead of dropping keyboard users out of the dialog.
+  useEffect(() => {
+    if (!open) return;
+    const active = document.activeElement;
+    if (!active || active === document.body
+        || !wrapRef.current?.contains(active)) {
+      wrapRef.current?.querySelector<HTMLElement>('textarea')?.focus();
+    }
+  }, [open, state]);
 
   if (!open) return null;
 

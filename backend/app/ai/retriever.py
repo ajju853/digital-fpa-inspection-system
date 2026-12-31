@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import and_, or_
 
-from .models import AiChunk, AiDocument
+from .models import ALL_ROLES, AiChunk, AiDocument
 from .ollama_client import tokenize
 
 RRF_K = 60
@@ -45,15 +45,30 @@ def primary_role(user) -> str:
                       "ADMINISTRATOR", "INSPECTOR", "STORE_RECEIVER"):
         if preferred in roles:
             return preferred
-    return roles[0] if roles else "INSPECTOR"
+    # Fail closed and honest in the audit log: a role-less or
+    # unknown-role caller is not silently relabelled INSPECTOR.
+    return roles[0][:32] if roles else "NONE"
 
 
 def prefilter_query(db, user, machine_id=None, part_id=None,
                     source_types=None):
     """SQL-only candidate set for this user. No scoring happens here."""
-    roles = user_role_codes(user) or ["INSPECTOR"]
+    # Only the five blueprint roles exist in role_scope. Unknown /
+    # custom / missing roles fail closed (empty candidate set) rather
+    # than defaulting to INSPECTOR, and LIKE wildcards in a role code
+    # (%, _) can never widen the match: codes are allowlisted first,
+    # then escaped anyway.
+    roles = [r for r in user_role_codes(user) if r in ALL_ROLES]
+    if not roles:
+        return (db.query(AiChunk, AiDocument)
+                .join(AiDocument, AiChunk.document_id == AiDocument.id)
+                .filter(False))
     role_clause = or_(*[
-        AiDocument.role_scope.like(f"%,{role},%") for role in roles])
+        AiDocument.role_scope.like(
+            "%,"
+            + role.replace("\\", "\\\\").replace("%", "\\%")
+                  .replace("_", "\\_")
+            + ",%", escape="\\") for role in roles])
     # Inspector: own inspections only. QE/QM/Admin see all inspections
     # (their role_scope already excludes store). Enforced in SQL.
     if "INSPECTOR" in roles and not (
@@ -108,10 +123,18 @@ def _bm25_scores(query_tokens, docs_tokens):
 def _cosine(a, b):
     if not a or not b or len(a) != len(b):
         return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a)) or 1.0
-    nb = math.sqrt(sum(y * y for y in b)) or 1.0
-    return dot / (na * nb)
+    try:
+        if not all(isinstance(x, (int, float))
+                   and not isinstance(x, bool) and math.isfinite(x)
+                   for x in list(a) + list(b)):
+            return 0.0  # NaN/inf stored vector: no relevance, ever
+        dot = sum(x * y for x, y in zip(a, b))
+        na = math.sqrt(sum(x * x for x in a)) or 1.0
+        nb = math.sqrt(sum(y * y for y in b)) or 1.0
+        value = dot / (na * nb)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return value if math.isfinite(value) else 0.0
 
 
 def retrieve(db, user, query_text, client, machine_id=None,
@@ -129,10 +152,22 @@ def retrieve(db, user, query_text, client, machine_id=None,
         rows = [(c, d) for c, d in rows if d.source_id not in excluded]
     if not rows:
         return [], 0.0
+    # Embed before the embed-model filter below so an Ollama outage
+    # still surfaces as AiUnavailable (503), not a silent refusal.
+    query_vec = client.embed([query_text])[0]
+    # Vectors from a different embed model live in a different space:
+    # comparing them to this model's query vector fabricates
+    # relevance. Only chunks embedded by the active model score;
+    # after a model change an admin reindex repopulates them.
+    embed_model = getattr(client, "embed_model", None)
+    if embed_model:
+        rows = [(c, d) for c, d in rows
+                if c.embed_model == embed_model]
+    if not rows:
+        return [], 0.0
     query_tokens = tokenize(query_text)
     docs_tokens = [tokenize(c.text) for c, _ in rows]
     bm25 = _bm25_scores(query_tokens, docs_tokens)
-    query_vec = client.embed([query_text])[0]
     cosines = [_cosine(query_vec, c.embedding or []) for c, _ in rows]
 
     def ranks(values):
@@ -149,6 +184,9 @@ def retrieve(db, user, query_text, client, machine_id=None,
         # while a single incidental word does not.
         relevance = max(cosines[i], bm25[i] / (bm25[i] + 8.0)
                         if bm25[i] > 0 else 0.0)
+        if not math.isfinite(relevance):
+            relevance = 0.0
+        relevance = min(1.0, max(0.0, relevance))
         fused.append(Retrieved(doc, chunk, relevance, rrf,
                                bm25[i], cosines[i]))
     fused.sort(key=lambda r: -r.rrf)
@@ -163,5 +201,8 @@ def retrieve(db, user, query_text, client, machine_id=None,
         kept.append(item)
         if len(kept) >= keep:
             break
-    best = max((r.score for r in fused), default=0.0)
+    # Gate on the context actually sent to the LLM, not on a chunk
+    # that fusion/diversity dropped: otherwise a strong but excluded
+    # chunk could wave through an answer citing only weak evidence.
+    best = max((r.score for r in kept), default=0.0)
     return kept, best

@@ -134,7 +134,7 @@ export function PrimaryButton({ title, onPress, loading, disabled, danger, icon,
       style={({ pressed }) => (off ? styles.primaryPressableOff : pressed ? styles.primaryPressablePressed : styles.primaryPressable)}>
       {/* Disabled = solid neutral charcoal with AA muted text (never
           washed-out lime at 45% opacity, which failed contrast). */}
-      <LinearGradient colors={off ? offColors : danger ? GRAD_DANGER : GRAD} start={GRAD_START} end={GRAD_END} style={[styles.primary, small ? styles.primarySmall : null, off ? styles.primaryOff : null]}>
+      <LinearGradient colors={off ? offColors : danger ? GRAD_DANGER : GRAD} start={GRAD_START} end={GRAD_END} style={[styles.primary, small ? styles.primarySmall : null, off ? styles.primaryOff : null, loading ? { justifyContent: 'center' } : null]}>
         {loading ? <ActivityIndicator color={C.onPrimary} /> : small ? (
           <>
             {icon ? <Icon name={icon} size={17} color={off ? C.muted : C.onPrimary} /> : null}

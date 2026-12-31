@@ -7,9 +7,10 @@
  * auto-acknowledged. Hidden entirely when AI_ENABLED=0; offline/503
  * is a calm retry, handover work is never blocked. All labels i18n.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { useApp } from '../lib/store';
+import { hasAnyRole } from '../lib/roles';
 import { C, FONT, R, S } from '../theme';
 import { Icon } from '../components/icons';
 import {
@@ -22,12 +23,13 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
   /** Receives the draft prose for the editable handover notes. */
   onCopyToHandover?: (draftText: string) => void;
 }) {
-  const { t, lang } = useApp();
+  const { t, lang, user } = useApp();
   const [health, setHealth] = useState<AiHealthState>({ kind: 'loading' });
   const [brief, setBrief] = useState<AiShiftBrief | null>(null);
   const [busy, setBusy] = useState(false);
-  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [error, setError] = useState<{ kind: string; code: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const genRef = useRef(0);
 
   useEffect(() => {
     let alive = true;
@@ -35,26 +37,42 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
     return () => { alive = false; };
   }, []);
 
+  // A brief drafted for one handover/language must never be copied
+  // into another: reset on switch, and drop in-flight results that
+  // land after the switch (genRef).
+  useEffect(() => {
+    genRef.current += 1;
+    setBrief(null); setCopied(false); setError(null); setBusy(false);
+  }, [handoverId, lang]);
+
   const generate = useCallback(async () => {
     if (busy) return;
-    setBusy(true); setErrorCode(null); setCopied(false);
+    const gen = ++genRef.current;
+    setBusy(true); setError(null); setCopied(false);
     try {
       const h = await fetchAiHealth(true);
+      if (gen !== genRef.current) return;
       setHealth(h);
       if (h.kind === 'disabled') return;
       if (h.kind === 'offline' || h.kind === 'unavailable') {
-        setErrorCode(h.code);
+        setError({ kind: h.kind, code: h.code });
         return;
       }
-      setBrief(await draftShiftBrief({ handoverId, language: lang }));
+      const next = await draftShiftBrief({ handoverId, language: lang });
+      if (gen !== genRef.current) return;
+      setBrief(next);
     } catch (e) {
+      if (gen !== genRef.current) return;
       const { kind, code } = classifyAiError(e);
       if (kind === 'disabled') setHealth({ kind: 'disabled' });
-      else setErrorCode(code);
-    } finally { setBusy(false); }
+      else setError({ kind, code });
+    } finally { if (gen === genRef.current) setBusy(false); }
   }, [busy, handoverId, lang]);
 
-  // Shop-floor rule: no AI, no card — zero dead buttons.
+  // Shop-floor rule: no AI, no card — zero dead buttons. Backend
+  // shift-brief is QE/QM-only (_require_roles), so Admin (who can
+  // view handover read-only) never gets a card that only 403s.
+  if (!hasAnyRole(user, ['QUALITY_ENGINEER', 'QUALITY_MANAGER'])) return null;
   if (!shouldShowCopilotEntry(health)) return null;
 
   const tiles = brief ? lockedStatTiles(brief.stats) : [];
@@ -73,7 +91,7 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
         </View>
         <Text accessibilityRole="header" style={{
           color: C.text, fontSize: 16, fontFamily: FONT.heading,
-          fontWeight: '700', flex: 1, lineHeight: 20,
+          fontWeight: '700', flex: 1, minWidth: 0, lineHeight: 20,
         }}>{t('ai.shiftBriefTitle')}</Text>
         <View style={{
           backgroundColor: C.amberBg, borderWidth: 1, borderStyle: 'dashed',
@@ -153,8 +171,9 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
           <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 17, marginTop: S.sm }}>
             {t('ai.shiftLockedNote')}
           </Text>
+          {onCopyToHandover ? (
           <Pressable accessibilityRole="button" accessibilityLabel={t('ai.shiftCopy')}
-            onPress={() => { onCopyToHandover?.(brief.draftText); setCopied(true); }}
+            onPress={() => { onCopyToHandover(brief.draftText); setCopied(true); }}
             style={({ pressed }) => ({
               minHeight: 56, borderRadius: R.pill, backgroundColor: C.primary,
               alignItems: 'center', justifyContent: 'center', marginTop: S.md,
@@ -165,6 +184,7 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
               fontWeight: '700', textAlign: 'center',
             }}>{t('ai.shiftCopy')}</Text>
           </Pressable>
+          ) : null}
           {copied ? (
             <Text accessibilityLiveRegion="polite" style={{
               color: C.okDark, fontSize: 13, lineHeight: 18, marginTop: S.sm,
@@ -174,22 +194,30 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
         </>
       ) : null}
 
-      {errorCode ? (
+      {error ? (
         <View style={{ marginTop: S.md }}>
           <Text accessibilityLiveRegion="polite" style={{
             color: C.text, fontSize: 14, fontFamily: FONT.heading, fontWeight: '700',
-          }}>{t('ai.unavailableTitle')}</Text>
-          <Text style={{ color: C.muted, fontSize: 13.5, lineHeight: 19, marginTop: 4 }}>
-            {t('ai.unavailableBody')}
-          </Text>
+          }}>{error.kind === 'offline' ? t('ai.offlineTitle')
+            : error.kind === 'unavailable' ? t('ai.unavailableTitle')
+              : t('ai.genericError')}</Text>
+          {error.kind === 'offline' || error.kind === 'unavailable' ? (
+            <Text style={{ color: C.muted, fontSize: 13.5, lineHeight: 19, marginTop: 4 }}>
+              {error.kind === 'offline' ? t('ai.offlineBody') : t('ai.unavailableBody')}
+            </Text>
+          ) : error.kind === 'rate_limited' ? (
+            <Text style={{ color: C.muted, fontSize: 13.5, lineHeight: 19, marginTop: 4 }}>
+              {t('ai.rateLimited')}
+            </Text>
+          ) : null}
           <Text style={{
             color: C.faint, fontSize: 11.5, fontFamily: FONT.mono, marginTop: 6,
-          }}>{t('ai.statusLine', { code: errorCode })}</Text>
+          }}>{t('ai.statusLine', { code: error.code })}</Text>
         </View>
       ) : null}
 
       <Pressable accessibilityRole="button"
-        accessibilityLabel={errorCode ? t('ai.retry') : t('ai.shiftGenerate')}
+        accessibilityLabel={error ? t('ai.retry') : t('ai.shiftGenerate')}
         accessibilityState={{ disabled: busy, busy }} disabled={busy}
         onPress={generate}
         style={({ pressed }) => ({
@@ -200,11 +228,11 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
           flexDirection: 'row', gap: S.sm, paddingHorizontal: S.md,
           opacity: busy ? 0.6 : pressed ? 0.85 : 1,
         })}>
-        {busy ? <ActivityIndicator color={C.onPrimary} /> : null}
+        {busy ? <ActivityIndicator color={brief ? C.text : C.onPrimary} /> : null}
         <Text style={{
           color: brief ? C.text : C.onPrimary, fontSize: 15,
           fontFamily: FONT.heading, fontWeight: '700', textAlign: 'center',
-        }}>{busy ? t('ai.shiftGenerating') : errorCode ? t('ai.retry') : t('ai.shiftGenerate')}</Text>
+        }}>{busy ? t('ai.shiftGenerating') : error ? t('ai.retry') : t('ai.shiftGenerate')}</Text>
       </Pressable>
     </View>
   );

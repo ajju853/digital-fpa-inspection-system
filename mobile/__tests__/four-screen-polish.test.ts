@@ -164,3 +164,24 @@ describe('i18n: every new key resolves in en/hi/mr (no raw keys)', () => {
     }
   });
 });
+
+describe('overflow guards (narrow / HI-MR long labels)', () => {
+  it('GRN step-strip label shrinks inside its flex pill', () => {
+    expect(grn).toContain('flexShrink: 1, minWidth: 0,');
+  });
+  it('IQC chips cap at card width; part number truncates, pill stays', () => {
+    expect(iqc).toContain("maxWidth: '100%',");
+    expect(iqc).toContain(
+      'color: C.text, flexShrink: 1,\n            minWidth: 0,');
+  });
+  it('changeover KPI label wraps inside its column', () => {
+    expect(changeover).toContain('color: C.muted, flex: 1, minWidth: 0,');
+  });
+  it('scorecard tiles/title shrink, tier pill pinned', () => {
+    expect(scorecard).toContain('flex: 1, minWidth: 0, borderRadius: 10');
+    expect(scorecard).toContain('flexShrink: 0,\n                        borderRadius: 999');
+  });
+  it('PrimaryButton loading spinner is centred, not left-pinned', () => {
+    expect(ui).toContain("loading ? { justifyContent: 'center' } : null");
+  });
+});

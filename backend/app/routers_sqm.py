@@ -341,6 +341,9 @@ def create_grn(body: GrnIn, response: Response,
              entity_type="grn_receipt")
     grn, batches, replayed = svc.create_grn(db, user,
                                             body.model_dump())
+    if not replayed:
+        from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+        _ai_enqueue(db, "GRN_CREATED", "grn", grn.id)
     db.commit()
     if replayed:
         response.status_code = 200

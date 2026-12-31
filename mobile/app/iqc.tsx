@@ -272,6 +272,7 @@ export default function Iqc() {
   const chip = (label: string, tone: 'neutral' | 'amber' | 'ok' | 'ng',
                 icon?: 'checkCircle' | 'alertTriangle') => (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4,
+      maxWidth: '100%',
       borderRadius: 999, borderWidth: 1, paddingHorizontal: 8,
       paddingVertical: 3,
       backgroundColor: tone === 'amber' ? C.amberBg
@@ -282,7 +283,8 @@ export default function Iqc() {
       {icon ? <Icon name={icon} size={12}
         color={tone === 'ok' ? C.okDark
           : tone === 'ng' ? C.ngDark : C.amberDark} /> : null}
-      <Text style={{
+      <Text numberOfLines={1} style={{
+        flexShrink: 1, minWidth: 0,
         color: tone === 'amber' ? C.amberDark
           : tone === 'ok' ? C.okDark : tone === 'ng' ? C.ngDark
           : C.muted,
@@ -310,7 +312,8 @@ export default function Iqc() {
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center',
           gap: 7, marginTop: 5 }}>
-          <Text numberOfLines={1} style={{ color: C.text, flexShrink: 0,
+          <Text numberOfLines={1} style={{ color: C.text, flexShrink: 1,
+            minWidth: 0,
             fontFamily: FONT.heading, fontWeight: '700',
             fontVariant: ['tabular-nums'], ...text(14.5, 19) }}>
             {b.part_number ?? '—'}

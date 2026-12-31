@@ -17,13 +17,15 @@ No endpoint here mutates inspections/NCR/SCAR/holds — ever.
 """
 import hashlib
 import json
+import math
+import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -45,7 +47,18 @@ class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     machine_id: uuid.UUID | None = None
     part_id: uuid.UUID | None = None
-    language: str | None = Field(default=None, max_length=8)
+    # Whitelisted EN/HI/MR only; the value selects a fixed prompt
+    # phrase and never enters the prompt verbatim.
+    language: str | None = Field(
+        default=None, pattern="^(?i:en|hi|mr)$")
+
+    @field_validator("message")
+    @classmethod
+    def _message_not_blank(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("message must not be blank")
+        return value
 
 
 class NcrDraftIn(BaseModel):
@@ -55,6 +68,17 @@ class NcrDraftIn(BaseModel):
 class ShiftBriefIn(BaseModel):
     hours: int = Field(default=12, ge=1, le=72)
     shift_label: str | None = Field(default=None, max_length=64)
+    language: str | None = Field(
+        default=None, pattern="^(?i:en|hi|mr)$")
+
+    @field_validator("shift_label")
+    @classmethod
+    def _label_single_line(cls, value):
+        if value is None:
+            return value
+        # The label lands in the prompt question; keep it one line so
+        # it cannot forge prompt blocks (sql_stats/retrieved_context).
+        return " ".join(value.split())[:64] or None
 
 
 class ScarTriageIn(BaseModel):
@@ -101,6 +125,8 @@ def _require_roles(user, roles, what):
 
 def _log_interaction(db, user, mode, query, cited_doc_ids, model,
                      refused, latency_ms, score=None):
+    if score is not None and not math.isfinite(score):
+        score = None  # NaN/inf must never reach the audit row/JSON
     row = AiInteraction(
         user_id=user.id, role=primary_role(user), mode=mode,
         query_hash=hashlib.sha256((query or "").encode()).hexdigest(),
@@ -130,8 +156,12 @@ def _citations(retrieved, cited_indexes):
 
 
 def _generate(db, user, mode, question, retrieved, best_score,
-              settings, stats=None):
+              settings, stats=None, language=None):
     """Score gate -> LLM -> citation verification. Returns dict."""
+    # Draft source text (NCR problem statement, SCAR reply) is not
+    # length-capped by a request schema like chat is; bound what
+    # enters the prompt so one huge record cannot blow the context.
+    question = (question or "")[:4000]
     started = time.perf_counter()
     client = get_client(settings)
     if mode != "DRAFT_SHIFT_BRIEF" and (
@@ -145,20 +175,21 @@ def _generate(db, user, mode, question, retrieved, best_score,
                 "model": client.chat_model, "draft_only": True}
     try:
         raw = client.chat(prompts.build_messages(
-            mode, question, retrieved, stats=stats))
+            mode, question, retrieved, stats=stats, language=language))
     except AiUnavailable as exc:
         raise ApiError(503, "AI_UNAVAILABLE",
                        "Local AI service is unreachable; core FPA "
                        "screens stay fully operational") from exc
     if mode == "DRAFT_SHIFT_BRIEF":
-        # Numbers come from SQL only: strip any prose integer SQL
-        # did not supply rather than presenting invented counts.
-        raw = safety.replace_numbers_outside_stats(raw, stats or {})
-        text, cited, refused = raw, list(range(1, len(retrieved) + 1)), False
-        # Shift brief cites stats, not documents; keep citations
-        # only if the model actually emitted valid tags.
-        _, tagged = safety.strip_invalid_citations(raw, len(retrieved))
-        cited = tagged
+        # Same output safety as every other mode: fake citations,
+        # external URLs, raw HTML and PII are stripped from the text
+        # actually returned (previously only the citation list was
+        # filtered and the raw prose went out untouched). Then
+        # numbers: SQL only, invented counts become [verify].
+        text, cited = safety.strip_invalid_citations(
+            raw, len(retrieved))
+        text = safety.replace_numbers_outside_stats(text, stats or {})
+        refused = False
     else:
         text, cited, refused = safety.verify_answer(raw, len(retrieved))
     latency = (time.perf_counter() - started) * 1000
@@ -174,7 +205,7 @@ def _generate(db, user, mode, question, retrieved, best_score,
 def _retrieve_or_503(db, user, query, settings, **kw):
     client = get_client(settings)
     try:
-        return retrieve(db, user, query, client, **kw)
+        return retrieve(db, user, (query or "")[:4000], client, **kw)
     except AiUnavailable as exc:
         raise ApiError(503, "AI_UNAVAILABLE",
                        "Local AI service is unreachable; core FPA "
@@ -209,7 +240,7 @@ def ai_chat(body: ChatIn, request: Request,
         db, user, body.message, settings,
         machine_id=body.machine_id, part_id=body.part_id)
     result = _generate(db, user, "CHAT", body.message, retrieved,
-                       best, settings)
+                       best, settings, language=body.language)
 
     def _sse():
         yield ("event: meta\ndata: " + json.dumps({
@@ -250,16 +281,24 @@ def draft_ncr_5why(body: NcrDraftIn,
         exclude_source_ids=[rec.id])
     result = _generate(db, user, "DRAFT_NCR_5WHY",
                        rec.problem_statement, retrieved, best, settings)
-    whys = []
+    # Exactly levels 1..5, first occurrence wins: model output like
+    # W0/W9/W10, duplicates or a lone W1 must not produce a malformed
+    # "five" whys list. Missing levels are honest verify-prompts.
+    found = {}
     if not result["refused"]:
         for line in result["answer"].splitlines():
             line = line.strip()
-            if len(line) > 3 and line[0] == "W" and line[1].isdigit():
-                whys.append({"level": int(line[1]),
-                             "text": line[2:].strip()})
-    if not whys:  # honest verify-prompts, never invented root cause
-        whys = [{"level": i, "text": "[Verify — insufficient "
-                 "evidence in approved records]"} for i in range(1, 6)]
+            if len(line) > 3 and line[0] == "W" \
+                    and line[1] in "12345" \
+                    and not line[2].isdigit():
+                level = int(line[1])
+                text = line[2:].strip(" .:-")
+                if text and level not in found:
+                    found[level] = text[:1000]
+    whys = [{"level": i,
+             "text": found.get(
+                 i, "[Verify — insufficient evidence in approved "
+                    "records]")} for i in range(1, 6)]
     assert rec.version == before_version  # draft never mutates the NCR
     return {"ncr_id": str(rec.id), "ncr_number": rec.ncr_number,
             "draft_only": True, "saved": False,
@@ -316,19 +355,23 @@ def draft_shift_brief(body: ShiftBriefIn,
     label = body.shift_label or "current shift"
     result = _generate(db, user, "DRAFT_SHIFT_BRIEF",
                        f"Shift handover brief for {label}",
-                       [], 1.0, settings, stats=stats)
+                       [], 1.0, settings, stats=stats,
+                       language=body.language)
     return {"draft_only": True, "saved": False, "stats": stats,
             "brief": result["answer"],
             "interaction_id": result["interaction_id"],
             "model": result["model"]}
 
 
+# Word-start stems, not bare substrings: "threshold" is not
+# containment (hold), "because" is not a root cause, "transaction"
+# is not a corrective action.
 _SCAR_CHECKS = (
-    ("containment", ("contain", "quarantine", "segregat", "hold")),
-    ("root_cause", ("root cause", "why", "cause")),
-    ("corrective_action", ("corrective", "action", "fix")),
-    ("preventive_action", ("preventive", "prevent", "systemic")),
-    ("evidence", ("evidence", "photo", "report", "attach", "data")),
+    ("containment", r"contain\w*|quarantin\w*|segregat\w*|hold\w*"),
+    ("root_cause", r"root\s+cause|why|cause\w*"),
+    ("corrective_action", r"corrective\w*|action\w*|fix\w*"),
+    ("preventive_action", r"prevent\w*|systemic\w*"),
+    ("evidence", r"evidence|photo\w*|report\w*|attach\w*|data"),
 )
 
 
@@ -346,9 +389,8 @@ def draft_scar_triage(body: ScarTriageIn,
     if rec is None or rec.ncr_kind != "SUPPLIER_SCAR":
         raise ApiError(404, "NOT_FOUND", "SCAR not found")
     reply = rec.supplier_response_summary or ""
-    lowered = reply.lower()
-    missing = [name for name, keywords in _SCAR_CHECKS
-               if not any(k in lowered for k in keywords)]
+    missing = [name for name, pattern in _SCAR_CHECKS
+               if not re.search(rf"\b(?:{pattern})\b", reply, re.I)]
     retrieved, best = _retrieve_or_503(
         db, user, f"{rec.problem_statement} {reply}", settings,
         source_types=["SCAR", "NCR", "TEMPLATE"])
@@ -369,19 +411,16 @@ def ai_feedback(body: FeedbackIn,
                     require_permission("ai:use")),
                 db: Session = Depends(get_db)):
     _require_enabled()
+    _rate_limit(user)
     row = db.query(AiInteraction).filter_by(
         id=body.interaction_id).first()
-    if row is None or (row.user_id != user.id and "ai:admin" not in
-                       _perms(user)):
+    # Own interaction only — ai:admin manages the index, it does not
+    # rewrite another user's feedback signal.
+    if row is None or row.user_id != user.id:
         raise ApiError(404, "NOT_FOUND", "Interaction not found")
     row.feedback = body.feedback
     db.commit()
     return {"interaction_id": str(row.id), "feedback": row.feedback}
-
-
-def _perms(user):
-    from ..deps import user_permissions
-    return user_permissions(user)
 
 
 @router.get("/admin/status", response_model=dict)
@@ -421,6 +460,9 @@ def ai_admin_reindex(process_now: bool = False,
                          require_permission("ai:admin")),
                      db: Session = Depends(get_db)):
     _require_enabled()
+    # Reindex+process_now is the most expensive AI operation; it
+    # shares the per-user AI bucket so it cannot be spammed.
+    _rate_limit(user)
     queued = reindex_all(db)
     db.commit()
     result = {"queued": queued, "draft_only": True}

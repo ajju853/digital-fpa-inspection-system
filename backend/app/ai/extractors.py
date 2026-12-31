@@ -35,9 +35,17 @@ def _doc(source_type, source_id, title, rev_code, lines, **kw):
         str(ln) for ln in lines if ln is not None and str(ln).strip()))
     if not text.strip():
         return None
+    # Title/rev reach citations verbatim, so they get the same PII
+    # redaction as chunk text (a template/gauge name carrying an
+    # email or phone must not leak through the citation), and are
+    # truncated to the ai_documents column widths (title 512,
+    # rev_code 64) so Postgres never rejects the index row.
+    safe_title = safety.redact(str(title or source_type))[:512]
+    safe_rev = (safety.redact(str(rev_code))[:64]
+                if rev_code is not None else None)
     return ExtractedDoc(
-        source_type=source_type, source_id=str(source_id), title=title,
-        rev_code=rev_code, text=text,
+        source_type=source_type, source_id=str(source_id),
+        title=safe_title, rev_code=safe_rev, text=text,
         role_scope=role_scope_str(ROLE_SCOPE_BY_SOURCE[source_type]),
         **kw)
 
@@ -70,9 +78,15 @@ def extract_template(db, entity_id):
         if not cv.is_enabled:
             continue
         limits = ""
-        if cv.numeric_min is not None or cv.numeric_max is not None:
+        if cv.numeric_min is not None and cv.numeric_max is not None:
             limits = (f" Limits: {cv.numeric_min} to {cv.numeric_max} "
                       f"{cv.unit or ''} (as configured by Quality).")
+        elif cv.numeric_min is not None:
+            limits = (f" Minimum: {cv.numeric_min} {cv.unit or ''} "
+                      f"(as configured by Quality).")
+        elif cv.numeric_max is not None:
+            limits = (f" Maximum: {cv.numeric_max} {cv.unit or ''} "
+                      f"(as configured by Quality).")
         lines.append(
             f"## {cv.checkpoint.code if cv.checkpoint else ''} {cv.label}\n"
             f"Instruction: {cv.instruction or '-'}\n"
@@ -141,8 +155,14 @@ def extract_gauge(db, entity_id):
              f"Certificate: {gauge.certificate_number or 'none recorded'}. "
              f"Last calibration: {gauge.last_calibration_date or '-'}. "
              f"Calibration due: {gauge.calibration_due_date or '-'}."]
-    if gauge.range_min is not None or gauge.range_max is not None:
+    if gauge.range_min is not None and gauge.range_max is not None:
         lines.append(f"Range: {gauge.range_min} to {gauge.range_max} "
+                     f"{gauge.range_unit or ''}.")
+    elif gauge.range_min is not None:
+        lines.append(f"Range minimum: {gauge.range_min} "
+                     f"{gauge.range_unit or ''}.")
+    elif gauge.range_max is not None:
+        lines.append(f"Range maximum: {gauge.range_max} "
                      f"{gauge.range_unit or ''}.")
     return _doc("GAUGE", gauge.id, f"Gauge {gauge.code}",
                 gauge.certificate_number, lines,
@@ -184,7 +204,10 @@ def extract_inspection(db, entity_id):
              f"Grade note: {insp.grade_note or '-'}"]
     for res in insp.checkpoint_results:
         if res.verdict == "NG" or res.remark:
-            snap = res.snapshot or {}
+            # Snapshot is JSON from older/mobile writers; a non-dict
+            # shape must not crash indexing (or admin reindex).
+            snap = res.snapshot if isinstance(res.snapshot, dict) \
+                else {}
             lines.append(
                 f"Checkpoint {snap.get('code', '')} "
                 f"{snap.get('label', '')}: verdict {res.verdict}, "
@@ -204,7 +227,9 @@ def extract_grn(db, entity_id):
     from ..sqm_models import GrnReceipt
     gid = _uuid_or_none(entity_id)
     grn = db.query(GrnReceipt).filter_by(id=gid).first() if gid else None
-    if grn is None:
+    if grn is None or getattr(grn, "status", None) == "CANCELLED":
+        # A cancelled GRN never received material; it must not stay
+        # citable as a receiving record (archive on reindex/event).
         return None
     lines = [f"# GRN {getattr(grn, 'grn_number', grn.id)}",
              f"Status: {getattr(grn, 'status', '-')}. "

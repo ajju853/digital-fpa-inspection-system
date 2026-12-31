@@ -38,6 +38,9 @@ export interface AiCitation {
 }
 
 export interface AiContext {
+  /** Backend ChatIn ids (UUID) — codes below are display/chip only. */
+  machine_id?: string;
+  part_id?: string;
   machine_code?: string;
   part_number?: string;
   revision_code?: string;
@@ -103,6 +106,13 @@ export function shouldShowCopilotEntry(health: AiHealthState): boolean {
 let healthCache: AiHealthState | null = null;
 let healthCachedAt = 0;
 let healthInFlight: Promise<AiHealthState> | null = null;
+/** Monotonic guards: only the latest health probe may populate the
+ * cache (a slow pre-retry probe must not overwrite a fresh result),
+ * and a probe/chat started before a wipe (logout / clear) must never
+ * resurrect cached health or history for the next operator. */
+let healthSeq = 0;
+let sessionEpoch = 0;
+export function aiSessionEpoch(): number { return sessionEpoch; }
 /** Health is cached with a TTL, not forever: AI flipped on/off
  * mid-shift (or Wi-Fi returning) must reflect without a re-login.
  * Enabled = 5 min (stable), anything else = 60s (re-probe soon). */
@@ -117,6 +127,8 @@ export function healthCacheFresh(now = Date.now()): boolean {
 export function fetchAiHealth(force = false): Promise<AiHealthState> {
   if (!force && healthCache && healthCacheFresh()) return Promise.resolve(healthCache);
   if (!force && healthInFlight) return healthInFlight;
+  const seq = ++healthSeq;
+  const epoch = sessionEpoch;
   const request = (async (): Promise<AiHealthState> => {
     try {
       const d = await api<any>('/ai/health', { timeoutMs: 6000, cacheTtlMs: 0 });
@@ -141,7 +153,9 @@ export function fetchAiHealth(force = false): Promise<AiHealthState> {
   })();
   healthInFlight = request;
   request.then((h) => {
-    healthCache = h; healthCachedAt = Date.now();
+    if (seq === healthSeq && epoch === sessionEpoch) {
+      healthCache = h; healthCachedAt = Date.now();
+    }
     if (healthInFlight === request) healthInFlight = null;
   });
   return request;
@@ -227,6 +241,10 @@ export async function askCopilot(args: {
     method: 'POST', timeoutMs: 60000, rawText: true,
     body: {
       message: args.message.slice(0, AI_MAX_QUESTION_CHARS), language: args.language,
+      // Backend ChatIn scopes retrieval by UUID ids; display codes
+      // (machine_code/part_number/...) are never sent as context.
+      ...(args.context?.machine_id ? { machine_id: args.context.machine_id } : {}),
+      ...(args.context?.part_id ? { part_id: args.context.part_id } : {}),
     },
   });
   const d = parseChatSse(raw);
@@ -319,6 +337,7 @@ export function subscribeAiSession(fn: () => void): () => void {
  * related is ever written to device storage.
  */
 export function wipeAiSession(): void {
+  sessionEpoch += 1;
   sessionMessages = [];
   healthCache = null; healthCachedAt = 0;
   healthInFlight = null;
@@ -327,6 +346,11 @@ export function wipeAiSession(): void {
 
 /** Known SQL stat keys -> i18n tile labels (aliases deduped, first wins). */
 const STAT_LABELS: [string, TranslationKey][] = [
+  // Backend _shift_stats keys (router.py) first, legacy aliases after.
+  ['inspections_submitted', 'ai.shiftStatTotal'],
+  ['ok_approved', 'ai.shiftStatApproved'],
+  ['ng_rejected', 'ai.shiftStatRejected'],
+  ['pending_review', 'ai.shiftStatPendingReviews'],
   ['ok_fpa', 'ai.shiftStatOkFpa'],
   ['approved', 'ai.shiftStatApproved'],
   ['ng_hold', 'ai.shiftStatNgHold'],

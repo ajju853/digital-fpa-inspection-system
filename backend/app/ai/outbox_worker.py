@@ -85,6 +85,18 @@ def enqueue_ai_event(db, event_type, entity_type, entity_id,
         return False
 
 
+def _template_has_published(db, template_id) -> bool:
+    from .. import models
+    import uuid as _uuid
+    try:
+        tid = _uuid.UUID(str(template_id))
+    except (ValueError, TypeError):
+        return False
+    return (db.query(models.InspectionTemplateVersion.id)
+            .filter_by(template_id=tid, status="PUBLISHED")
+            .first() is not None)
+
+
 def _archive(db, source_type, source_id):
     db.query(AiDocument).filter_by(
         source_type=source_type, source_id=str(source_id),
@@ -117,7 +129,12 @@ def _index_extracted(db, extracted, client):
         doc.part_id = extracted.part_id
         doc.internal_route = extracted.internal_route
     pieces = chunk_text(extracted.text)
-    vectors = client.embed([p["text"] for p in pieces]) if pieces else []
+    # Embed in bounded batches: one giant document must not become
+    # one giant Ollama payload (timeout/memory) that retries forever.
+    vectors = []
+    for start in range(0, len(pieces), 32):
+        vectors.extend(client.embed(
+            [p["text"] for p in pieces[start:start + 32]]))
     db.query(AiChunk).filter_by(document_id=doc.id).delete()
     for idx, (piece, vector) in enumerate(zip(pieces, vectors)):
         db.add(AiChunk(
@@ -193,7 +210,16 @@ def process_outbox(db, client=None, limit=20,
                 source_type = ENTITY_SOURCE_TYPE[row.entity_type]
                 source_id = (row.payload or {}).get(
                     "source_id", row.entity_id)
-                _archive(db, source_type, source_id)
+                if row.entity_type == "template_version" and \
+                        _template_has_published(db, source_id):
+                    # Stale event for a superseded version (e.g. its
+                    # publish event retried after Rev B indexed):
+                    # archiving by template id would kill the CURRENT
+                    # published revision. The newer version's own
+                    # event owns is_current; this row is a no-op.
+                    pass
+                else:
+                    _archive(db, source_type, source_id)
             else:
                 _index_extracted(db, extracted, client)
             row.status = "DONE"
@@ -236,34 +262,44 @@ def _archive_stale_current(db) -> int:
     event, and reindex only enqueues PUBLISHED versions — without
     this sweep its old revision would stay is_current and citable
     forever. Runs inside the caller's transaction."""
-    from .. import models
     archived = 0
-    current = (db.query(AiDocument)
-               .filter_by(is_current=True).all())
-    for doc in current:
+    current_ids = [row[0] for row in db.query(AiDocument.id)
+                   .filter_by(is_current=True).all()]
+    for doc_id in current_ids:
+        doc = db.query(AiDocument).filter_by(id=doc_id).first()
+        if doc is None or not doc.is_current:
+            continue
         if doc.source_type == "TEMPLATE":
             # source_id is the template id; indexable only while a
             # PUBLISHED version exists for it.
-            import uuid as _uuid
-            try:
-                template_id = _uuid.UUID(str(doc.source_id))
-            except (ValueError, TypeError):
-                template_id = None
-            published = (db.query(models.InspectionTemplateVersion.id)
-                         .filter_by(template_id=template_id,
-                                    status="PUBLISHED").first()
-                         if template_id else None)
-            indexable = published is not None
+            indexable = _template_has_published(db, doc.source_id)
         else:
             extractor = EXTRACTORS.get(
                 _SOURCE_ENTITY_TYPE.get(doc.source_type, ""))
-            indexable = (extractor is not None
-                         and extractor(db, doc.source_id) is not None)
+            try:
+                indexable = (extractor is not None
+                             and extractor(db, doc.source_id)
+                             is not None)
+            except Exception:
+                # One corrupt source row must not 500 the whole admin
+                # reindex. Fail closed: archive the doc (a reindex
+                # re-adds it once the source is readable again)
+                # rather than leaving a possibly-stale doc citable.
+                logger.exception(
+                    "AI archive sweep extractor failed for %s %s; "
+                    "archiving fail-closed",
+                    doc.source_type, doc.source_id)
+                db.rollback()
+                doc = db.query(AiDocument).filter_by(id=doc_id).first()
+                if doc is None or not doc.is_current:
+                    continue
+                indexable = False
         if not indexable:
             doc.is_current = False
+            # Flush per doc so a later extractor rollback cannot
+            # resurrect an already-archived stale document.
+            db.flush()
             archived += 1
-    if archived:
-        db.flush()
     return archived
 
 

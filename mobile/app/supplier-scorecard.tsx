@@ -241,7 +241,7 @@ export default function SupplierScorecard() {
                 flexDirection: 'row', alignItems: 'center', gap: 8,
               }}>
                 <Text style={{
-                  flex: 1, color: '#FFFFFF', fontFamily: FONT.heading,
+                  flex: 1, minWidth: 0, color: '#FFFFFF', fontFamily: FONT.heading,
                   ...text(15.5, 20),
                 }}>{t('scorecard.vendorTiers')}</Text>
                 {demo ? (
@@ -261,7 +261,7 @@ export default function SupplierScorecard() {
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
                 {counters.map((c) => (
                   <View key={c.label} style={{
-                    flex: 1, borderRadius: 10, borderWidth: 1,
+                    flex: 1, minWidth: 0, borderRadius: 10, borderWidth: 1,
                     borderColor: c.label === t('scorecard.critical') && c.value > 0
                       ? 'rgba(255,59,48,0.45)' : '#262B26',
                     backgroundColor: '#1A1E1A',
@@ -358,7 +358,7 @@ export default function SupplierScorecard() {
                     flexDirection: 'row', alignItems: 'center', gap: 8,
                   }}>
                     <Text numberOfLines={2} style={{
-                      flex: 1, color: C.text, fontFamily: FONT.heading,
+                      flex: 1, minWidth: 0, color: C.text, fontFamily: FONT.heading,
                       fontWeight: '700', ...text(16, 21),
                     }}>
                       {c.supplier_code} · {c.supplier_name}
@@ -370,6 +370,7 @@ export default function SupplierScorecard() {
                           ? t('scorecard.tierCritical')
                           : t('scorecard.tierLabel', { tier: c.tier })}
                       style={{
+                        flexShrink: 0,
                         borderRadius: 999, borderWidth: 1,
                         borderColor: pill.border,
                         backgroundColor: pill.bg,
@@ -401,7 +402,7 @@ export default function SupplierScorecard() {
                       <View key={m.label} accessible
                         accessibilityLabel={`${m.label} ${m.value === 'No Data' ? t('scorecard.noData') : m.value}`}
                         style={{
-                          flex: 1, borderRadius: 10, borderWidth: 1,
+                          flex: 1, minWidth: 0, borderRadius: 10, borderWidth: 1,
                           borderColor: C.border,
                           backgroundColor: C.surfaceMuted,
                           paddingHorizontal: 8, paddingVertical: 7,

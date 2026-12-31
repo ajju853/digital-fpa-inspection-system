@@ -1335,6 +1335,8 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
                         entity_type="inspection", entity_id=insp.id,
                         dedupe_prefix=f"submit:{insp.id}:{insp.version}",
                         exclude_user_id=user.id)
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "INSPECTION_SUBMITTED", "inspection", insp.id)
     notify(db, user.id, "INSPECTION_SUBMITTED", f"{insp.inspection_number} submitted",
            f"Status calculated by system: {insp.status}",
            entity_type="inspection", entity_id=insp.id,

@@ -276,6 +276,8 @@ export default function Checklist() {
           {/* AI Copilot quick-ask (blueprint p.06): hidden entirely when
               AI_ENABLED=0; context locked to this draft's machine/part/rev. */}
           <CopilotEntry context={{
+            machine_id: draft.machine?.id,
+            part_id: draft.part?.id,
             machine_code: draft.machine?.code,
             part_number: draft.part?.part_number,
             revision_code: draft.revision?.revision_code,

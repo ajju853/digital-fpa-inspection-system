@@ -9,7 +9,7 @@ import {
   type AiChatResult, type CopilotState,
 } from './aiApi';
 import {
-  CopilotDrawerView, STARTER_CHIPS, renderAnswerWithSrcChips,
+  CopilotDrawerView, STARTER_CHIPS, composerHeight, renderAnswerWithSrcChips,
   restoreInputAfterError,
 } from './CopilotDrawer';
 import { NcrDraftCardView } from './NcrDraftCard';
@@ -342,5 +342,63 @@ describe('textarea: clear on send, preserve on error', () => {
     expect(sent).toMatch(/<textarea[^>]*><\/textarea>/);
     const failed = renderDrawer('rate_limited', { answer: '' });
     expect(failed).toMatch(/<textarea[^>]*>Why sink marks\?<\/textarea>/);
+  });
+});
+
+describe('web AI UI audit fixes', () => {
+  it('composer auto-grows 48-120px, shrinks on clear, no manual resize', () => {
+    expect(composerHeight(20)).toBe(48);
+    expect(composerHeight(84)).toBe(84);
+    expect(composerHeight(400)).toBe(120);
+    expect(drawerSrc).toContain('composerHeight(el.scrollHeight)');
+    expect(drawerSrc).toContain("el.style.height = 'auto'");
+    expect(aiCss).toMatch(/\.ai-ask textarea\{[^}]*resize:none/);
+    expect(aiCss).toMatch(/\.ai-ask textarea\{[^}]*min-width:0/);
+  });
+  it('Enter never submits mid-IME-composition (HI/MR)', () => {
+    expect(drawerSrc).toContain('!e.nativeEvent.isComposing');
+  });
+  it('control links are not underlined by the global `a` rule', () => {
+    expect(aiCss).toMatch(/\.ai-src-chip\{[^}]*text-decoration:none/);
+    expect(aiCss).toMatch(/\.ai-btn\{text-decoration:none/);
+  });
+  it('long evidence/NCR/admin text cannot overflow its flex row', () => {
+    expect(aiCss).toContain('.ai-evidence-card>span:first-child{min-width:0}');
+    expect(aiCss).toContain('.ai-ncr-whys li>span{min-width:0;overflow-wrap:anywhere}');
+    expect(aiCss).toContain('.ai-corpus-row>span:first-child{min-width:0;overflow-wrap:anywhere}');
+    expect(aiCss).toMatch(/\.ai-body\{[^}]*overflow-x:hidden/);
+  });
+  it('focus trap keys on open only; return focus never steals insert/nav focus', () => {
+    // Inline onClose from Shell must not re-run the trap effect.
+    expect(drawerSrc).toContain('onCloseRef.current()');
+    expect(drawerSrc).toContain('}, [open]);');
+    expect(drawerSrc).not.toContain('}, [open, onClose]);');
+    expect(drawerSrc).toContain('wrap?.contains(active)');
+    // Ctrl+K open: cmdk input unmounts, fall back to its trigger.
+    expect(drawerSrc).toContain("querySelector<HTMLElement>('.cmdk-trigger')");
+    expect(drawerSrc).toContain('aria-describedby="ai-copilot-ribbon"');
+  });
+  it('cmdk Esc closes one layer; ArrowDown on empty list stays at 0', () => {
+    expect(cmdkSrc.match(/e\.stopPropagation\(\); close\(\)/g)).toHaveLength(2);
+    expect(cmdkSrc).toContain('items.length ? Math.min(a + 1, items.length - 1) : 0');
+  });
+  it('NCR card rescues focus after Generate/Discard unmounts the button', () => {
+    expect(ncrCardSrc).toContain('document.activeElement === document.body');
+    expect(ncrCardSrc).toContain("querySelector<HTMLElement>('button')?.focus()");
+  });
+  it('settings tabs: roving tabindex, panel wiring, focus follows selection', () => {
+    expect(settingsSrc).toContain("tabIndex={tab === 'ai' ? 0 : -1}");
+    expect(settingsSrc).toContain('aria-controls="settings-panel"');
+    expect(settingsSrc).toContain("role={canAiAdmin ? 'tabpanel' : undefined}");
+    expect(settingsSrc).toContain('settings-tab-${next}');
+  });
+  it('admin: unreadable status is UNKNOWN, never a false AI_ENABLED OFF', () => {
+    const status = normalizeAdminStatus({ enabled: false });
+    const html = renderToString(createElement(AiAdminTabView, {
+      status, busy: false, unavailable: true, onResync: noop, onProbe: noop,
+    }));
+    expect(html).toContain('UNKNOWN');
+    expect(html).toContain('UNREACHABLE');
+    expect(html).not.toContain('AI_ENABLED is off');
   });
 });

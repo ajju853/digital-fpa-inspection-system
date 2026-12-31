@@ -39,6 +39,18 @@ class OllamaClient:
                 "OLLAMA_BASE_URL is not loopback; refusing to send "
                 "plant data off-host")
 
+    # A loopback peer is trusted to be Ollama, not to be well-behaved:
+    # cap response size and never follow redirects (a redirect could
+    # carry the plant-data payload off-host despite the loopback URL).
+    _MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+
+    @staticmethod
+    def _opener():
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):
+                return None  # surfaces as HTTPError -> AiUnavailable
+        return urllib.request.build_opener(_NoRedirect)
+
     def _post(self, path, payload, timeout=None):
         self._require_loopback()
         req = urllib.request.Request(
@@ -46,17 +58,26 @@ class OllamaClient:
             data=json.dumps(payload).encode(),
             headers={"Content-Type": "application/json"}, method="POST")
         try:
-            with urllib.request.urlopen(
+            with self._opener().open(
                     req, timeout=timeout or self.timeout) as resp:
-                return json.loads(resp.read().decode() or "{}")
+                raw = resp.read(self._MAX_RESPONSE_BYTES + 1)
+            if len(raw) > self._MAX_RESPONSE_BYTES:
+                raise AiUnavailable("Ollama response too large")
+            out = json.loads(raw.decode() or "{}")
+        except AiUnavailable:
+            raise
         except Exception as exc:  # URLError/timeout/HTTP/JSON
             raise AiUnavailable(f"Ollama unavailable: {exc}") from exc
+        if not isinstance(out, dict):
+            raise AiUnavailable("Ollama returned a malformed response")
+        return out
 
     def health(self) -> bool:
         try:
             self._require_loopback()
             req = urllib.request.Request(self.base_url + "/api/tags")
-            with urllib.request.urlopen(req, timeout=2) as resp:
+            with self._opener().open(req, timeout=2) as resp:
+                resp.read(65536)
                 return resp.status == 200
         except Exception:
             return False
@@ -66,18 +87,46 @@ class OllamaClient:
             "model": self.chat_model, "messages": messages,
             "stream": False,
             "options": {"temperature": 0.1, "num_predict": 768}})
-        text = ((out.get("message") or {}).get("content") or "").strip()
-        if not text:
+        if not isinstance(out, dict):
+            raise AiUnavailable("Ollama returned a malformed response")
+        message = out.get("message")
+        content = message.get("content") if isinstance(
+            message, dict) else None
+        if not isinstance(content, str) or not content.strip():
             raise AiUnavailable("Ollama returned an empty response")
-        return text
+        return content.strip()[:20000]
 
     def embed(self, texts) -> list:
+        texts = list(texts)
         out = self._post("/api/embed", {
-            "model": self.embed_model, "input": list(texts)})
-        vectors = out.get("embeddings") or []
-        if len(vectors) != len(texts):
+            "model": self.embed_model, "input": texts})
+        if not isinstance(out, dict):
+            raise AiUnavailable("Ollama returned a malformed response")
+        vectors = out.get("embeddings")
+        if not isinstance(vectors, list) or len(vectors) != len(texts):
             raise AiUnavailable("Ollama embed returned wrong count")
-        return [[float(x) for x in v] for v in vectors]
+        cleaned, dim = [], None
+        for vector in vectors:
+            if not isinstance(vector, list) or not vector \
+                    or len(vector) > 8192:
+                raise AiUnavailable("Ollama embed returned bad vector")
+            if dim is None:
+                dim = len(vector)
+            elif len(vector) != dim:
+                raise AiUnavailable(
+                    "Ollama embed returned inconsistent dimensions")
+            row = []
+            for x in vector:
+                # bool is an int subclass; NaN/inf would poison the
+                # relevance gate (comparisons with NaN are False).
+                if isinstance(x, bool) \
+                        or not isinstance(x, (int, float)) \
+                        or not math.isfinite(x):
+                    raise AiUnavailable(
+                        "Ollama embed returned non-finite values")
+                row.append(float(x))
+            cleaned.append(row)
+        return cleaned
 
 
 _MOCK_DIM = 128
@@ -118,9 +167,17 @@ class MockOllamaClient:
 
     def chat(self, messages) -> str:
         prompt = "\n".join(m.get("content", "") for m in messages)
-        sources = re.findall(
-            r"\[SRC-(\d+)[^\]]*\]\s*(.*?)(?=\[SRC-\d+|</retrieved_context>)",
+        # Sources only from inside the retrieved_context fence: a
+        # [SRC-n] forged in the user question must never become a
+        # mock "source" (chunk text is escaped, so the first real
+        # closing fence ends the genuine context).
+        fence = re.search(
+            r"<retrieved_context>\n(.*?)\n</retrieved_context>",
             prompt, flags=re.S)
+        context = fence.group(1) if fence else ""
+        sources = re.findall(
+            r"\[SRC-(\d+)[^\]]*\]\s*(.*?)(?=\[SRC-\d+|$)",
+            context, flags=re.S)
         # Last block wins: the mode instruction itself mentions
         # "<sql_stats>" inline before the real block (a naive first
         # match would swallow the instruction + retrieved context
