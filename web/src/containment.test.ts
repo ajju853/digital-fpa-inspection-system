@@ -3,6 +3,8 @@ import {
   canDisposeRecord, dispositionLabel, statusLabel, statusPillClass,
   validateCreateHold, validateDispose,
 } from './containment';
+import containmentPageSrc from './pages/Containment.tsx?raw';
+import cssSrc from './styles.css?raw';
 
 describe('containment helpers', () => {
   it('status labels and safety pill classes', () => {
@@ -52,5 +54,25 @@ describe('containment helpers', () => {
     expect(canDisposeRecord('u2', record, false)).toBe(false);
     expect(canDisposeRecord('u2', { ...record, is_open: false }, true))
       .toBe(false);
+  });
+});
+
+describe('containment table action overlap (2026-12-31 screenshot)', () => {
+  const page = containmentPageSrc.replace(/\r\n/g, '\n');
+  const css = cssSrc.replace(/\r\n/g, '\n');
+
+  it('table carries the containment scope class + age pill class', () => {
+    expect(page).toContain('className="containment-table"');
+    expect(page).toContain('pill pill-warn age-pill');
+    expect(page).not.toContain("style={{ marginLeft: 6 }}");
+  });
+
+  it('5-button action row wraps inside its cell, never over Age', () => {
+    expect(css).toContain(
+      '.containment-table .row-actions{flex-wrap:wrap;justify-content:flex-end}');
+    expect(css).toContain('.containment-table td:last-child{max-width:372px}');
+    expect(css).toContain(
+      '.containment-table .age-pill{display:inline-flex;margin-top:6px}');
+    expect(css).toContain('.containment-table td:last-child{min-width:308px}');
   });
 });
