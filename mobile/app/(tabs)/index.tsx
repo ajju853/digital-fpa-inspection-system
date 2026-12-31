@@ -388,8 +388,8 @@ export default function Home() {
           {/* Direct AI Copilot entry (all roles incl. Store Receiver;
               server SQL pre-filter scopes answers). Self-hides when
               AI_ENABLED=0 — zero dead buttons. */}
-          <View style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center' }}>
-            <CopilotEntry />
+          <View style={{ marginTop: S.sm }}>
+            <CopilotEntry variant="banner" />
           </View>
           {queueView ? (
             <Card accessibilityLabel={reviewCount != null ? `${t('shared.reviewQueue')}, ${isReviewer ? t('home.reviewQueueAwaiting', { count: reviewCount }) : t('home.reviewQueueAwaitingReadOnly', { count: reviewCount })}` : t('shared.reviewQueue')}

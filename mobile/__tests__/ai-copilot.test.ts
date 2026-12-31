@@ -321,7 +321,7 @@ describe('mobile home entry + shift payload + server-url reset', () => {
     const home = read('app/(tabs)/index.tsx');
     expect(home).toContain(
       "import { CopilotEntry } from '../../src/ai/CopilotSheet'");
-    expect(home).toContain('<CopilotEntry />');
+    expect(home).toContain('<CopilotEntry variant="banner" />');
     // Entry itself hides when AI_ENABLED=0 (zero dead buttons).
     expect(shouldShowCopilotEntry({ kind: 'disabled' })).toBe(false);
     const sheet = read('src/ai/CopilotSheet.tsx');

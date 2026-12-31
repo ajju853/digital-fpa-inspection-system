@@ -1,0 +1,59 @@
+/** Mobile AI Copilot polish (8 fixes): source + i18n checks. */
+import * as fs from 'fs';
+import * as path from 'path';
+import { aiEn, aiHi, aiMr } from '../src/i18n/fragments/ai';
+
+const read = (rel: string) =>
+  fs.readFileSync(path.join(__dirname, '..', rel), 'utf8').replace(/\r\n?/g, '\n');
+const sheet = read('src/ai/CopilotSheet.tsx');
+const home = read('app/(tabs)/index.tsx');
+
+describe('mobile AI sheet polish', () => {
+  it('no stray tinted spaces around citation tags', () => {
+    expect(sheet).not.toContain('{` ${seg.text} `}');
+    expect(sheet).toContain("{' '}<Text style={{");
+  });
+  it('calm 1px top border + themed grab handle', () => {
+    expect(sheet).toContain('borderTopWidth: 1');
+    expect(sheet).toContain('borderTopColor: C.border');
+    expect(sheet).not.toContain('borderTopColor: C.primary');
+    expect(sheet).toContain("'#C5CBC3' : '#4A4F4A'");
+  });
+  it('DRAFT inline beside title, concise subtitle copy', () => {
+    expect(aiEn['ai.localAssistant']).toBe('On-prem');
+    expect(aiEn['ai.currentDocs']).toBe('{count} current docs');
+    // header DraftPill + banner + pill entry = 3, none inside answer card
+    expect(sheet.match(/<DraftPill \/>/g)).toHaveLength(3);
+  });
+  it('chips in one horizontal row, clear is header icon only', () => {
+    expect(sheet).toContain('horizontal showsHorizontalScrollIndicator={false}');
+    expect(sheet.match(/ai\.clearChat/g)).toHaveLength(1);
+    expect(sheet).toContain('<Icon name="sync" size={18}');
+  });
+  it('answer card shows source count, disclaimer strip + 50/50 feedback', () => {
+    expect(sheet).toContain("'ai.sourceCount'");
+    expect(sheet).toContain("'ai.sourceCountPlural'");
+    expect(sheet).toContain('backgroundColor: C.amberBg');
+    expect(sheet.match(/flex: 1, minHeight: 48/g)).toHaveLength(2);
+  });
+  it('composer placeholder 1-line, disabled send neutral', () => {
+    expect(aiEn['ai.askPlaceholder']).toBe('Ask SOP or defects...');
+    expect(sheet).toContain('? C.surfaceMuted : C.primary');
+    expect(sheet).toContain('? C.faint : C.onPrimary');
+  });
+  it('home banner variant, pill stays default for checklist', () => {
+    expect(home).toContain('<CopilotEntry variant="banner" />');
+    expect(sheet).toContain("variant = 'pill'");
+    expect(sheet).toContain("t('ai.entryBanner')");
+    expect(sheet).toContain("t('ai.entryBannerSub')");
+    expect(read('app/checklist.tsx')).not.toContain('variant="banner"');
+  });
+  it('new labels present EN/HI/MR', () => {
+    for (const k of ['ai.entryBanner', 'ai.entryBannerSub',
+      'ai.sourceCount', 'ai.sourceCountPlural'] as const) {
+      expect(aiEn[k]).toBeTruthy();
+      expect(aiHi[k]).toBeTruthy();
+      expect(aiMr[k]).toBeTruthy();
+    }
+  });
+});
