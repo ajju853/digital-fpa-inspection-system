@@ -29,7 +29,7 @@ const ON_WHITE_MUTED = '#4A4F4A';
 
 const MENU: { icon: IconName; labelKey: TranslationKey; href: string; hintKey?: TranslationKey }[] = [
   { icon: 'settings', labelKey: 'settings.title', href: '/settings', hintKey: 'profile.menuSettingsHint' },
-  { icon: 'wifiOff', labelKey: 'shared.offlineDraftsSync', href: '/offline-drafts' },
+  { icon: 'wifiOff', labelKey: 'offline.title', href: '/offline-drafts' },
   { icon: 'grade', labelKey: 'profile.menuGradeRefs', href: '/grades', hintKey: 'profile.menuGradeHint' },
 ];
 
