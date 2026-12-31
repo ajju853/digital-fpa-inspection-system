@@ -415,7 +415,9 @@ export function askCopilot(args: {
    * streaming/abort needs an api.ts change (outside this slice). */
   signal?: AbortSignal;
 }): Promise<AiChatReply> {
-  if (args.signal?.aborted) throw aiAbortError();
+  // Reject, never throw synchronously: this wrapper is not async
+  // (dedupe map), and .catch() callers must still get a promise.
+  if (args.signal?.aborted) return Promise.reject(aiAbortError());
   // Duplicate guard: double-tap / sheet+voice asking the identical
   // question with identical context shares ONE generation instead
   // of two CPU generations and two answer bubbles.
@@ -518,6 +520,9 @@ export interface AiMessage {
   refused?: boolean;
   interactionId?: string;
   model?: string;
+  /** Ephemeral in-memory creation time (bubble timestamp); lives only
+   * in the session array and is wiped on logout with the history. */
+  createdAt?: number;
 }
 
 let sessionMessages: AiMessage[] = [];
@@ -541,7 +546,7 @@ export function appendAiMessage(m: Omit<AiMessage, 'id'>): AiMessage {
     return last;
   }
   messageSeq += 1;
-  const msg: AiMessage = { ...m, id: `ai-${messageSeq}` };
+  const msg: AiMessage = { ...m, id: `ai-${messageSeq}`, createdAt: m.createdAt ?? Date.now() };
   // Bounded ephemeral history (shared tablet memory + privacy).
   sessionMessages = [...sessionMessages, msg].slice(-50);
   notifySession();

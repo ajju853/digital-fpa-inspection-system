@@ -86,6 +86,7 @@ export function CopilotSheet({ visible, onClose, context }: {
   const [feedback, setFeedback] = useState<Record<string, 'pending' | 'sent' | 'error'>>({});
   const [voiceOpen, setVoiceOpen] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
+  const inputRef = useRef<TextInput>(null);
   const busyRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const sheetId = useId();
@@ -197,9 +198,9 @@ export function CopilotSheet({ visible, onClose, context }: {
   // literal "—" placeholder as if it were a checkpoint/part code.
   const chipPrompts = copilotChipPrompts(context, t);
   const chips = [
-    { key: 'sop', label: t('ai.chipSop'), prompt: chipPrompts.sop },
-    { key: 'past', label: t('ai.chipPastDefect'), prompt: chipPrompts.past },
-    { key: 'gauge', label: t('ai.chipGauge'), prompt: chipPrompts.gauge },
+    { key: 'sop', icon: 'clipboard' as const, label: t('ai.chipSop'), prompt: chipPrompts.sop },
+    { key: 'past', icon: 'history' as const, label: t('ai.chipPastDefect'), prompt: chipPrompts.past },
+    { key: 'gauge', icon: 'gauge' as const, label: t('ai.chipGauge'), prompt: chipPrompts.gauge },
   ];
   const contextLine = context?.machine_code || context?.part_number
     ? t('ai.contextLine', {
@@ -212,6 +213,18 @@ export function CopilotSheet({ visible, onClose, context }: {
   // Chips stay disabled while health is still loading too — tapping
   // one before we know AI is up would fire a doomed request.
   const chipsDisabled = busy || calm || health.kind === 'loading';
+  // Refusal recovery: restore the question that produced this card
+  // into the composer (never auto-send — the operator edits first).
+  const editQuestion = (idx: number) => {
+    const prev = [...messages.slice(0, idx)].reverse()
+      .find((x) => x.role === 'user');
+    if (prev) setInput(prev.text);
+    inputRef.current?.focus();
+  };
+  const askShorter = () => {
+    setInput(t('ai.askShorterHint'));
+    inputRef.current?.focus();
+  };
 
   return (
     <>
@@ -229,7 +242,8 @@ export function CopilotSheet({ visible, onClose, context }: {
             backgroundColor: C.bg, borderTopLeftRadius: R.hero,
             borderTopRightRadius: R.hero, borderTopWidth: 1,
             borderTopColor: C.border, maxHeight: '92%',
-            paddingBottom: Math.max(insets.bottom, S.sm),
+            paddingBottom: !calm && health.kind !== 'loading'
+              ? 0 : Math.max(insets.bottom, S.sm),
           }}>
           <KeyboardAvoidingView behavior={keyboardBehavior(Platform.OS)}
             style={{ flexShrink: 1, maxHeight: '100%' }}>
@@ -254,11 +268,19 @@ export function CopilotSheet({ visible, onClose, context }: {
                     }} numberOfLines={1}>{t('ai.title')}</Text>
                     <DraftPill />
                   </View>
-                  <Text style={{ color: C.muted, fontSize: 12, lineHeight: 16 }} numberOfLines={1}>
-                    {contextLine ?? t('ai.localAssistant')}
-                    {health.kind === 'enabled' && health.indexedDocs !== undefined
-                      ? ` · ${t('ai.currentDocs', { count: health.indexedDocs })}` : ''}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                    {health.kind === 'enabled' ? (
+                      <View style={{
+                        width: 6, height: 6, borderRadius: R.pill,
+                        backgroundColor: C.ok, flexShrink: 0,
+                      }} />
+                    ) : null}
+                    <Text style={{ color: C.muted, fontSize: 12, lineHeight: 16, flexShrink: 1 }} numberOfLines={1}>
+                      {contextLine ?? t('ai.localAssistant')}
+                      {health.kind === 'enabled' && health.indexedDocs !== undefined
+                        ? ` · ${t('ai.currentDocs', { count: health.indexedDocs })}` : ''}
+                    </Text>
+                  </View>
                 </View>
                 {messages.length > 0 ? (
                   <Pressable accessibilityRole="button" accessibilityLabel={t('ai.clearChat')}
@@ -273,7 +295,7 @@ export function CopilotSheet({ visible, onClose, context }: {
                       backgroundColor: pressed ? C.surfaceMuted : C.card,
                       borderWidth: 1, borderColor: C.border,
                     })}>
-                    <Icon name="sync" size={18} color={C.muted} />
+                    <Icon name="trash" size={18} color={C.muted} />
                   </Pressable>
                 ) : null}
                 <Pressable accessibilityRole="button" accessibilityLabel={t('ai.close')}
@@ -290,8 +312,8 @@ export function CopilotSheet({ visible, onClose, context }: {
 
               <ScrollView horizontal showsHorizontalScrollIndicator={false}
                 style={{ marginTop: S.md }}
-                contentContainerStyle={{ flexDirection: 'row', gap: S.sm, paddingRight: S.sm }}>
-                {chips.map((chip, i) => (
+                contentContainerStyle={{ flexDirection: 'row', gap: S.sm, paddingRight: S.md }}>
+                {chips.map((chip) => (
                   <Pressable key={chip.key} accessibilityRole="button"
                     accessibilityLabel={chip.label}
                     accessibilityState={{ disabled: chipsDisabled }}
@@ -299,18 +321,26 @@ export function CopilotSheet({ visible, onClose, context }: {
                     style={({ pressed }) => ({
                       minHeight: 48, justifyContent: 'center', maxWidth: '100%',
                       paddingHorizontal: 14, borderRadius: R.pill,
-                      backgroundColor: i === 0 ? C.primary : C.card,
-                      borderWidth: 1, borderColor: i === 0 ? C.primary : C.border,
-                      opacity: chipsDisabled ? 0.5 : pressed ? 0.8 : 1,
+                      flexDirection: 'row', alignItems: 'center', gap: 6,
+                      backgroundColor: pressed ? C.surfaceMuted : C.card,
+                      borderWidth: 1, borderColor: C.border,
+                      opacity: chipsDisabled ? 0.5 : 1,
                     })}>
+                    <Icon name={chip.icon} size={15} color={C.neutralIcon} />
                     <Text style={{
                       flexShrink: 1,
-                      color: i === 0 ? C.onPrimary : C.text, fontSize: 13,
+                      color: C.text, fontSize: 13,
                       fontFamily: FONT.semibold, fontWeight: '600',
                     }}>{chip.label}</Text>
                   </Pressable>
                 ))}
               </ScrollView>
+              {/* Sticky separation: messages scroll under this hairline,
+                  never clipping hard against the quick chips. */}
+              <View style={{
+                height: 1, backgroundColor: C.border,
+                marginTop: S.md, marginHorizontal: -S.md,
+              }} />
             </View>
 
             <ScrollView ref={scrollRef} scrollEnabled
@@ -386,6 +416,20 @@ export function CopilotSheet({ visible, onClose, context }: {
                 </View>
               ) : (
                 <>
+                  {!contextLine ? (
+                    <View style={{
+                      alignSelf: 'center', flexDirection: 'row',
+                      alignItems: 'center', gap: 5,
+                      backgroundColor: C.surfaceMuted, borderWidth: 1,
+                      borderColor: C.border, borderRadius: R.pill,
+                      paddingHorizontal: 10, paddingVertical: 4,
+                    }}>
+                      <Icon name="info" size={12} color={C.faint} />
+                      <Text style={{ color: C.muted, fontSize: 11.5, lineHeight: 15 }}>
+                        {t('ai.scopeAll')}
+                      </Text>
+                    </View>
+                  ) : null}
                   {messages.length === 0 && !busy ? (
                     <View style={{
                       backgroundColor: C.card, borderRadius: R.card, borderWidth: 1,
@@ -400,45 +444,132 @@ export function CopilotSheet({ visible, onClose, context }: {
                       </Text>
                     </View>
                   ) : null}
-                  {messages.map((m) => (m.role === 'user' ? (
+                  {messages.map((m, mi) => (m.role === 'user' ? (
                     <View key={m.id} style={{
                       alignSelf: 'flex-end', maxWidth: '86%',
-                      backgroundColor: C.surfaceMuted, borderRadius: R.card,
-                      borderWidth: 1, borderColor: C.border,
-                      paddingHorizontal: 14, paddingVertical: 10, marginTop: S.sm,
+                      alignItems: 'flex-end', marginTop: S.sm,
                     }}>
-                      <Text style={{ color: C.text, fontSize: 14.5, lineHeight: 20 }}>{m.text}</Text>
+                      <View style={{
+                        backgroundColor: getActiveThemeMode() === 'daylight' ? '#121412' : C.card2,
+                        borderTopLeftRadius: 18, borderTopRightRadius: 18,
+                        borderBottomLeftRadius: 18, borderBottomRightRadius: 5,
+                        borderWidth: 1, borderColor: C.border,
+                        paddingHorizontal: 14, paddingVertical: 10,
+                      }}>
+                        <Text style={{ color: '#FFFFFF', fontSize: 14.5, lineHeight: 20 }}>{m.text}</Text>
+                      </View>
+                      {m.createdAt ? (
+                        <Text style={{
+                          color: C.faint, fontSize: 10.5, lineHeight: 14,
+                          marginTop: 3, fontFamily: FONT.mono,
+                        }}>{new Date(m.createdAt).toLocaleTimeString([], {
+                          hour: '2-digit', minute: '2-digit',
+                        })}</Text>
+                      ) : null}
                     </View>
                   ) : (
                     <View key={m.id} style={{
-                      backgroundColor: C.card, borderRadius: R.card, borderWidth: 1,
+                      backgroundColor: m.refused
+                        ? (getActiveThemeMode() === 'daylight' ? '#FFFBF2' : C.amberBg)
+                        : C.card,
+                      borderRadius: R.card, borderWidth: 1,
                       borderStyle: m.refused ? 'dashed' : 'solid',
                       borderColor: m.refused ? C.amber : C.border,
                       padding: S.md, marginTop: S.sm,
                     }}>
-                      <View style={{
-                        flexDirection: 'row', alignItems: 'center',
-                        gap: S.sm, marginBottom: 6, flexWrap: 'wrap',
-                      }}>
-                        <Text style={{
-                          color: C.primaryDeep, fontSize: 11, letterSpacing: 0.8,
-                          fontFamily: FONT.monoSemibold, flex: 1, minWidth: 0,
-                        }} numberOfLines={1}>{m.model ? t('ai.modelLine', { model: m.model }) : t('ai.title')}</Text>
-                        {m.citations && m.citations.length > 0 ? (
-                          <Text style={{
-                            color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold,
-                            fontWeight: '600', flexShrink: 0,
-                          }}>{t(m.citations.length === 1 ? 'ai.sourceCount' : 'ai.sourceCountPlural',
-                            { count: m.citations.length })}</Text>
-                        ) : null}
-                      </View>
                       {m.refused ? (
-                        <Text style={{
-                          color: C.amberDark, fontSize: 13,
-                          fontFamily: FONT.heading, fontWeight: '700', marginBottom: 4,
-                        }}>{t('ai.refusedTitle')}</Text>
-                      ) : null}
-                      <AnswerText message={m} />
+                        <>
+                          <View style={{
+                            flexDirection: 'row', alignItems: 'center',
+                            gap: S.sm, marginBottom: 6,
+                          }}>
+                            <View style={{
+                              width: 26, height: 26, borderRadius: 8,
+                              backgroundColor: C.amberBg, alignItems: 'center',
+                              justifyContent: 'center', flexShrink: 0,
+                            }}>
+                              <Icon name="alertTriangle" size={15} color={C.amberDark} />
+                            </View>
+                            <Text style={{
+                              color: C.amberDark, fontSize: 13.5, flex: 1, minWidth: 0,
+                              fontFamily: FONT.heading, fontWeight: '700',
+                            }} numberOfLines={1}>{t('ai.refusedTitle')}</Text>
+                            <View style={{
+                              borderWidth: 1, borderColor: C.border,
+                              borderRadius: R.pill, paddingHorizontal: 8,
+                              paddingVertical: 2, flexShrink: 0,
+                            }}>
+                              <Text style={{
+                                color: C.muted, fontSize: 10.5,
+                                fontFamily: FONT.mono,
+                              }} numberOfLines={1}>{m.model
+                                ?? (health.kind === 'enabled' ? health.model : undefined)
+                                ?? 'gemma4:e2b'}</Text>
+                            </View>
+                          </View>
+                          <Text style={{
+                            color: C.text, fontSize: 14, lineHeight: 20,
+                            fontFamily: FONT.body,
+                          }}>{t('ai.refusedBody')}</Text>
+                          <View style={{
+                            flexDirection: 'row', flexWrap: 'wrap',
+                            gap: S.sm, marginTop: S.sm,
+                          }}>
+                            <Pressable accessibilityRole="button"
+                              accessibilityLabel={t('ai.editQuestion')}
+                              disabled={busy} onPress={() => editQuestion(mi)}
+                              style={({ pressed }) => ({
+                                minHeight: 48, paddingHorizontal: 14,
+                                borderRadius: R.pill, borderWidth: 1,
+                                borderColor: C.border, backgroundColor: C.card,
+                                flexDirection: 'row', alignItems: 'center', gap: 6,
+                                opacity: busy ? 0.5 : pressed ? 0.8 : 1,
+                              })}>
+                              <Icon name="pencil" size={14} color={C.neutralIcon} />
+                              <Text style={{
+                                color: C.text, fontSize: 13,
+                                fontFamily: FONT.semibold, fontWeight: '600',
+                              }}>{t('ai.editQuestion')}</Text>
+                            </Pressable>
+                            <Pressable accessibilityRole="button"
+                              accessibilityLabel={t('ai.askShorter')}
+                              disabled={busy} onPress={askShorter}
+                              style={({ pressed }) => ({
+                                minHeight: 48, paddingHorizontal: 14,
+                                borderRadius: R.pill, borderWidth: 1,
+                                borderColor: C.border, backgroundColor: C.card,
+                                flexDirection: 'row', alignItems: 'center', gap: 6,
+                                opacity: busy ? 0.5 : pressed ? 0.8 : 1,
+                              })}>
+                              <Icon name="template" size={14} color={C.neutralIcon} />
+                              <Text style={{
+                                color: C.text, fontSize: 13,
+                                fontFamily: FONT.semibold, fontWeight: '600',
+                              }}>{t('ai.askShorter')}</Text>
+                            </Pressable>
+                          </View>
+                        </>
+                      ) : (
+                        <>
+                          <View style={{
+                            flexDirection: 'row', alignItems: 'center',
+                            gap: S.sm, marginBottom: 6, flexWrap: 'wrap',
+                          }}>
+                            <Text style={{
+                              color: C.primaryDeep, fontSize: 11, letterSpacing: 0.8,
+                              fontFamily: FONT.monoSemibold, flex: 1, minWidth: 0,
+                            }} numberOfLines={1}>{m.model ? t('ai.modelLine', { model: m.model }) : t('ai.title')}</Text>
+                            {m.citations && m.citations.length > 0 ? (
+                              <Text style={{
+                                color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold,
+                                fontWeight: '600', flexShrink: 0,
+                              }}>{t(m.citations.length === 1 ? 'ai.sourceCount' : 'ai.sourceCountPlural',
+                                { count: m.citations.length })}</Text>
+                            ) : null}
+                          </View>
+                          <AnswerText message={m} />
+                        </>
+                      )}
                       {m.citations && m.citations.length > 0 ? (
                         <View style={{ marginTop: S.sm, gap: 6 }}>
                           <Text style={{
@@ -469,12 +600,14 @@ export function CopilotSheet({ visible, onClose, context }: {
                         </View>
                       ) : null}
                       <View style={{
-                        backgroundColor: C.amberBg, borderRadius: R.ctrl,
-                        paddingHorizontal: 10, paddingVertical: 7, marginTop: S.sm,
+                        flexDirection: 'row', alignItems: 'center', gap: 6,
+                        marginTop: S.sm,
                       }}>
+                        <Icon name="firewall" size={14} color={C.amberDark} />
                         <Text style={{
                           color: C.amberDark, fontSize: 12.5, lineHeight: 17,
-                        }}>{t('ai.humanDecision')}</Text>
+                          flexShrink: 1,
+                        }}>{t('ai.safetyCaption')}</Text>
                       </View>
                       {m.interactionId ? (feedback[m.id] === 'sent' ? (
                         <Text accessibilityLiveRegion="polite"
@@ -489,36 +622,44 @@ export function CopilotSheet({ visible, onClose, context }: {
                             marginTop: S.sm,
                           }}>{t('ai.feedbackFailed')}</Text>
                         ) : null}
-                        <View style={{ flexDirection: 'row', gap: S.sm, marginTop: S.sm }}>
+                        <View style={{
+                          flexDirection: 'row', alignItems: 'center',
+                          gap: S.sm, marginTop: S.sm,
+                        }}>
+                          <Text style={{
+                            color: C.muted, fontSize: 12.5, flex: 1, minWidth: 0,
+                          }} numberOfLines={1}>{t('ai.helpfulQ')}</Text>
                           <Pressable accessibilityRole="button"
                             accessibilityLabel={t('ai.helpful')}
                             disabled={feedback[m.id] === 'pending'}
+                            hitSlop={4}
                             onPress={() => giveFeedback(m, 'up')}
                             style={({ pressed }) => ({
-                              flex: 1, minHeight: 48, paddingHorizontal: 12,
+                              minHeight: 48, paddingHorizontal: 14,
                               borderRadius: R.pill, borderWidth: 1,
-                              borderColor: C.border, backgroundColor: C.surfaceMuted,
+                              borderColor: C.border, backgroundColor: 'transparent',
                               flexDirection: 'row', alignItems: 'center',
                               justifyContent: 'center', gap: 5,
                               opacity: feedback[m.id] === 'pending' ? 0.55 : pressed ? 0.8 : 1,
                             })}>
-                            <Icon name="check" size={15} color={C.okDark} />
-                            <Text numberOfLines={1} style={{ color: C.text, fontSize: 13 }}>{t('ai.helpful')}</Text>
+                            <Icon name="check" size={14} color={C.okDark} />
+                            <Text numberOfLines={1} style={{ color: C.text, fontSize: 13 }}>{t('ai.yes')}</Text>
                           </Pressable>
                           <Pressable accessibilityRole="button"
                             accessibilityLabel={t('ai.notHelpful')}
                             disabled={feedback[m.id] === 'pending'}
+                            hitSlop={4}
                             onPress={() => giveFeedback(m, 'down')}
                             style={({ pressed }) => ({
-                              flex: 1, minHeight: 48, paddingHorizontal: 12,
+                              minHeight: 48, paddingHorizontal: 14,
                               borderRadius: R.pill, borderWidth: 1,
-                              borderColor: C.border, backgroundColor: C.surfaceMuted,
+                              borderColor: C.border, backgroundColor: 'transparent',
                               flexDirection: 'row', alignItems: 'center',
                               justifyContent: 'center', gap: 5,
                               opacity: feedback[m.id] === 'pending' ? 0.55 : pressed ? 0.8 : 1,
                             })}>
-                            <Icon name="x" size={15} color={C.ngDark} />
-                            <Text numberOfLines={1} style={{ color: C.text, fontSize: 13 }}>{t('ai.notHelpful')}</Text>
+                            <Icon name="x" size={14} color={C.ngDark} />
+                            <Text numberOfLines={1} style={{ color: C.text, fontSize: 13 }}>{t('ai.no')}</Text>
                           </Pressable>
                         </View>
                         </>
@@ -573,8 +714,13 @@ export function CopilotSheet({ visible, onClose, context }: {
 
             {!calm && health.kind !== 'loading' ? (
               <View style={{
-                flexDirection: 'row', alignItems: 'center', gap: S.sm,
+                backgroundColor: getActiveThemeMode() === 'daylight' ? '#FFFFFF' : C.card,
+                borderTopWidth: 1, borderTopColor: C.border,
                 paddingHorizontal: S.md, paddingTop: S.sm,
+                paddingBottom: Math.max(insets.bottom, S.sm),
+              }}>
+              <View style={{
+                flexDirection: 'row', alignItems: 'center', gap: S.sm,
               }}>
                 {shouldShowVoiceTrigger(health) ? (
                   <Pressable accessibilityRole="button"
@@ -584,15 +730,15 @@ export function CopilotSheet({ visible, onClose, context }: {
                     disabled={busy} onPress={() => setVoiceOpen(true)}
                     style={({ pressed }) => ({
                       width: 52, height: 52, borderRadius: R.pill,
-                      backgroundColor: C.card, borderWidth: 1.5,
-                      borderColor: C.primaryDeep, alignItems: 'center',
+                      backgroundColor: C.primaryTint, borderWidth: 1,
+                      borderColor: C.border, alignItems: 'center',
                       justifyContent: 'center',
                       opacity: busy ? 0.45 : pressed ? 0.8 : 1,
                     })}>
                     <Icon name="mic" size={22} color={C.primaryDeep} />
                   </Pressable>
                 ) : null}
-                <TextInput accessibilityLabel={t('ai.askPlaceholder')}
+                <TextInput ref={inputRef} accessibilityLabel={t('ai.askPlaceholder')}
                   value={input} onChangeText={setInput}
                   placeholder={t('ai.askPlaceholder')}
                   placeholderTextColor={C.faint} multiline
@@ -603,7 +749,9 @@ export function CopilotSheet({ visible, onClose, context }: {
                     textAlignVertical: 'top',
                     borderRadius: R.pill, paddingHorizontal: 16,
                     paddingVertical: 12, borderColor: C.border,
-                    backgroundColor: C.inputBg, color: C.text, fontSize: 15,
+                    backgroundColor: getActiveThemeMode() === 'daylight'
+                      ? C.surfaceMuted : C.inputBg,
+                    color: C.text, fontSize: 15,
                   }, WEB_NO_OUTLINE]} />
                 <Pressable accessibilityRole="button" accessibilityLabel={t('ai.send')}
                   accessibilityState={{ disabled: busy || !input.trim(), busy }}
@@ -617,6 +765,11 @@ export function CopilotSheet({ visible, onClose, context }: {
                   <Icon name="arrowRight" size={22}
                     color={busy || !input.trim() ? C.faint : C.onPrimary} />
                 </Pressable>
+              </View>
+              <Text style={{
+                color: C.faint, fontSize: 10.5, lineHeight: 14,
+                textAlign: 'center', marginTop: 6,
+              }}>{t('ai.composerNote')}</Text>
               </View>
             ) : null}
           </KeyboardAvoidingView>
