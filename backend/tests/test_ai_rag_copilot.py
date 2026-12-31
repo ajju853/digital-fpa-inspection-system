@@ -1021,3 +1021,60 @@ def test_two_outbox_workers_no_duplicate_chunks_or_errors(
         db.close()
     # One embedding batch per GRN, not one per racing worker/duplicate.
     assert len(embed_calls) == len(grn_ids), embed_calls
+
+
+def test_outbox_worker_standalone_subprocess(tmp_path):
+    """`python -m app.ai.outbox_worker` as a standalone process (no
+    app.main import registering every model) must drain rows for
+    every entity type without mapper/KeyError crashes. Regression:
+    extractors lazily import ncr_models, whose QuarantineRecord
+    relationship is unregistered standalone, so mapper configuration
+    blew up mid-drain and killed the worker."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from app.schema_guard import run_alembic_upgrade
+    db_path = tmp_path / "ai_standalone.db"
+    url = f"sqlite:///{db_path}"
+    run_alembic_upgrade(url)
+    entity_types = ("template_version", "ncr", "scar", "gauge",
+                    "golden_sample", "inspection", "grn")
+    conn = sqlite3.connect(str(db_path))
+    try:
+        for entity_type in entity_types:
+            conn.execute(
+                "INSERT INTO ai_index_outbox (id, event_type,"
+                " entity_type, entity_id, status, attempts, payload,"
+                " created_at, updated_at)"
+                " VALUES (?, 'REINDEX', ?, ?, 'PENDING', 0, '{}',"
+                " '2026-12-31 00:00:00', '2026-12-31 00:00:00')",
+                (uuid.uuid4().hex, entity_type, str(uuid.uuid4())))
+        conn.commit()
+    finally:
+        conn.close()
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    env = dict(os.environ)
+    env.update({
+        "PYTHONPATH": str(backend_dir),
+        "DATABASE_URL": url,
+        "AI_ENABLED": "1",
+        "AI_MOCK": "1",
+        "APP_ENV": "development",
+    })
+    result = subprocess.run(
+        [sys.executable, "-m", "app.ai.outbox_worker"],
+        cwd=str(backend_dir), env=env, capture_output=True,
+        text=True, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "KeyError" not in result.stderr
+    assert "Traceback" not in result.stderr
+    conn = sqlite3.connect(str(db_path))
+    try:
+        statuses = [row[0] for row in conn.execute(
+            "SELECT status FROM ai_index_outbox")]
+    finally:
+        conn.close()
+    assert statuses == ["DONE"] * len(entity_types), statuses

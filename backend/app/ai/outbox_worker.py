@@ -35,6 +35,20 @@ logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 5
 
 
+def _register_source_models():
+    """Import every model module the extractors touch.
+
+    In the API process app.main already registered them all, but the
+    standalone worker (`python -m app.ai.outbox_worker`) starts with
+    only core + AI models: the first NCR/SCAR row lazily imports
+    ncr_models, whose QuarantineRecord relationship then fails
+    mapper configuration (KeyError/InvalidRequestError) and kills
+    the drain. Importing the set up front makes standalone and
+    in-process behaviour identical."""
+    from .. import (containment_models, gauge_models,  # noqa: F401
+                    golden_sample_models, ncr_models, sqm_models)
+
+
 def enqueue_ai_event(db, event_type, entity_type, entity_id,
                      payload=None) -> bool:
     """Guarded hook. Returns True if queued. Never raises, never
@@ -135,6 +149,7 @@ def process_outbox(db, client=None, limit=20,
     if not settings.ai_enabled:
         return {"processed": 0, "done": 0, "failed": 0,
                 "skipped_disabled": True}
+    _register_source_models()
     client = client or get_client(settings)
     now = datetime.now(timezone.utc)
     query = (db.query(AiIndexOutbox.id)
@@ -261,6 +276,7 @@ def reindex_all(db) -> int:
     from ..golden_sample_models import GoldenSample
     from ..ncr_models import NcrRecord
     from ..sqm_models import GrnReceipt
+    _register_source_models()
     _archive_stale_current(db)
     queued = 0
     for tv in db.query(models.InspectionTemplateVersion).filter_by(
