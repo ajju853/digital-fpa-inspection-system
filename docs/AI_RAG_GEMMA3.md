@@ -36,6 +36,9 @@ Mobile (Expo) / Web ──HTTPS+JWT──> FastAPI /api/v1/ai/*
   never double-index. Admin reindex also reconciles: current docs
   whose source stopped being indexable while AI was disabled (e.g.
   a template retired with `AI_ENABLED=0`) are archived, never cited.
+  A standalone one-shot drain also works from `backend/`:
+  `AI_ENABLED=1 python -m app.ai.outbox_worker` (it registers every
+  source model itself; no app startup needed).
   Secrets, password hashes, tokens, audit logs and PII are
   never indexed.
 - Factory TV (`/tv`) has no AI. Ever.
