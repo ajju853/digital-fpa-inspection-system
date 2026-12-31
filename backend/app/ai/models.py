@@ -199,6 +199,18 @@ class AiInteraction(Base):
     score: Mapped[float | None] = mapped_column(Float, nullable=True)
     feedback: Mapped[str | None] = mapped_column(
         String(8), nullable=True)  # UP / DOWN
+    # LLMOps observability (no raw query/answer stored): latency
+    # decomposition + cache/prompt provenance for p50/p95 tuning.
+    ttft_ms: Mapped[int | None] = mapped_column(
+        Integer, nullable=True)
+    retrieval_ms: Mapped[int | None] = mapped_column(
+        Integer, nullable=True)
+    retrieved_count: Mapped[int] = mapped_column(
+        Integer, default=0, nullable=False)
+    cache_hit: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False)
+    prompt_version: Mapped[str | None] = mapped_column(
+        String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, nullable=False)
 

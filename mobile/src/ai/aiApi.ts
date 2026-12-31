@@ -404,13 +404,37 @@ export function isAiAbortError(e: unknown): boolean {
   return (e as any)?.code === 'AI_ABORTED' || (e as any)?.name === 'AbortError';
 }
 
-export async function askCopilot(args: {
+const askInFlight = new Map<string, Promise<AiChatReply>>();
+
+export function askCopilot(args: {
   message: string; language: Locale; context?: AiContext;
   /** Stop-stream: aborting rejects with aiAbortError() and the late
    * reply is discarded by the caller. NOTE: src/lib/api.ts buffers
    * the SSE body (res.text()) and takes no AbortSignal, so this
    * cancels UI consumption, not the underlying socket — token-level
    * streaming/abort needs an api.ts change (outside this slice). */
+  signal?: AbortSignal;
+}): Promise<AiChatReply> {
+  if (args.signal?.aborted) throw aiAbortError();
+  // Duplicate guard: double-tap / sheet+voice asking the identical
+  // question with identical context shares ONE generation instead
+  // of two CPU generations and two answer bubbles.
+  const dedupeKey = JSON.stringify([
+    args.message.trim().toLowerCase(), args.language,
+    args.context ?? null]);
+  const existing = askInFlight.get(dedupeKey);
+  if (existing) return existing;
+  const promise = askCopilotOnce(args).finally(() => {
+    if (askInFlight.get(dedupeKey) === promise) {
+      askInFlight.delete(dedupeKey);
+    }
+  });
+  askInFlight.set(dedupeKey, promise);
+  return promise;
+}
+
+async function askCopilotOnce(args: {
+  message: string; language: Locale; context?: AiContext;
   signal?: AbortSignal;
 }): Promise<AiChatReply> {
   if (args.signal?.aborted) throw aiAbortError();
@@ -503,6 +527,19 @@ const notifySession = () => sessionListeners.forEach((fn) => fn());
 
 export function getAiSessionMessages(): AiMessage[] { return sessionMessages; }
 export function appendAiMessage(m: Omit<AiMessage, 'id'>): AiMessage {
+  // Duplicate guard: same interaction (two sheets / late retry) or
+  // an identical consecutive bubble (double-tap) appends once.
+  if (m.interactionId) {
+    const existing = sessionMessages.find(
+      (x) => x.interactionId === m.interactionId);
+    if (existing) return existing;
+  }
+  const last = sessionMessages[sessionMessages.length - 1];
+  if (last && last.role === m.role
+      && last.text.trim().toLowerCase()
+        === m.text.trim().toLowerCase()) {
+    return last;
+  }
   messageSeq += 1;
   const msg: AiMessage = { ...m, id: `ai-${messageSeq}` };
   // Bounded ephemeral history (shared tablet memory + privacy).
@@ -524,6 +561,7 @@ export function subscribeAiSession(fn: () => void): () => void {
 export function wipeAiSession(): void {
   sessionEpoch += 1;
   sessionMessages = [];
+  askInFlight.clear();
   healthCache = null; healthCachedAt = 0;
   healthInFlight = null;
   notifySession();

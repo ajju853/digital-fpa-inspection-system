@@ -18,7 +18,9 @@ No endpoint here mutates inspections/NCR/SCAR/holds — ever.
 import hashlib
 import json
 import math
+import inspect
 import re
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -35,6 +37,7 @@ from ..config import get_settings, ollama_url_is_loopback
 from ..database import get_db
 from ..deps import ApiError, get_current_user, require_permission
 from ..rate_limit import limiter
+from . import cache as ai_cache
 from . import dossier as dossier_mod
 from . import prompts, radar as radar_mod, safety, sop_vault
 from .cross_lingual import detect_language
@@ -44,9 +47,57 @@ from .models import (AiChunk, AiDocument, AiFeedbackTicket,
 from .ollama_client import AiUnavailable, get_client
 from .outbox_worker import (process_outbox, reindex_all,
                             stale_current_count)
-from .retriever import primary_role, retrieve, user_role_codes
+from .retriever import (pack_context, primary_role, retrieve,
+                        user_role_codes)
 
 router = APIRouter(prefix="/ai", tags=["ai-copilot"])
+
+# Generation concurrency guard: one CPU generation at a time by
+# default (AI_MAX_CONCURRENT). Parallel generations on a laptop
+# do not add throughput, they multiply latency for everyone.
+_gen_semaphore = None
+_gen_semaphore_size = None
+_gen_lock = threading.Lock()
+
+
+def _acquire_generation(settings):
+    global _gen_semaphore, _gen_semaphore_size
+    size = max(1, int(getattr(settings, "ai_max_concurrent", 1)))
+    with _gen_lock:
+        if _gen_semaphore is None or _gen_semaphore_size != size:
+            _gen_semaphore = threading.BoundedSemaphore(size)
+            _gen_semaphore_size = size
+        sem = _gen_semaphore
+    wait = float(getattr(settings, "ai_queue_timeout_seconds", 5))
+    if not sem.acquire(timeout=wait):
+        raise ApiError(429, "AI_BUSY",
+                       "AI Copilot is answering another question; "
+                       "retry in a few seconds",
+                       {"retry_after_seconds": 5})
+    return sem
+
+
+def _corpus_fingerprint(db):
+    """Cheap index version for exact-cache invalidation."""
+    docs, latest = db.query(
+        func.count(AiDocument.id),
+        func.max(AiDocument.updated_at)).filter(
+            AiDocument.is_current.is_(True)).first() or (0, None)
+    chunks = db.query(func.count(AiChunk.id)).join(
+        AiDocument, AiChunk.document_id == AiDocument.id).filter(
+            AiDocument.is_current.is_(True)).scalar() or 0
+    pending = db.query(func.count(AiIndexOutbox.id)).filter(
+        AiIndexOutbox.status.in_(("PENDING", "PROCESSING"))).scalar() or 0
+    return f"{docs}:{chunks}:{latest}:{pending}"
+
+
+def _percentile(values, pct):
+    vals = sorted(v for v in values if v is not None)
+    if not vals:
+        return None
+    idx = min(len(vals) - 1, max(0, int(round(
+        pct / 100 * (len(vals) - 1)))))
+    return vals[idx]
 
 
 _CODE = r"^[A-Za-z0-9][A-Za-z0-9._\-/ ]{0,63}$"
@@ -174,7 +225,9 @@ def _require_roles(user, roles, what):
 
 
 def _log_interaction(db, user, mode, query, cited_doc_ids, model,
-                     refused, latency_ms, score=None):
+                     refused, latency_ms, score=None, ttft_ms=None,
+                     retrieval_ms=None, retrieved_count=0,
+                     cache_hit=False):
     if score is not None and not math.isfinite(score):
         score = None  # NaN/inf must never reach the audit row/JSON
     row = AiInteraction(
@@ -183,7 +236,13 @@ def _log_interaction(db, user, mode, query, cited_doc_ids, model,
         query_len=len(query or ""),
         cited_doc_ids=[str(d) for d in cited_doc_ids],
         model=model, refused=refused, latency_ms=int(latency_ms),
-        score=score)
+        score=score,
+        ttft_ms=int(ttft_ms) if ttft_ms is not None else None,
+        retrieval_ms=(int(retrieval_ms)
+                      if retrieval_ms is not None else None),
+        retrieved_count=int(retrieved_count or 0),
+        cache_hit=bool(cache_hit),
+        prompt_version=prompts.PROMPT_VERSION)
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -234,6 +293,9 @@ def _generate(db, user, mode, question, retrieved, best_score,
     question = (question or "")[:4000]
     started = time.perf_counter()
     client = get_client(settings)
+    retrieved = pack_context(
+        retrieved,
+        max_chars=int(getattr(settings, "ai_context_max_chars", 9000)))
     answer_lang = _answer_language(language, question)
     if mode != "DRAFT_SHIFT_BRIEF" and (
             not retrieved or best_score < settings.ai_min_score):
@@ -245,13 +307,22 @@ def _generate(db, user, mode, question, retrieved, best_score,
                 "citations": [],
                 "refused": True, "interaction_id": str(row.id),
                 "model": client.chat_model, "draft_only": True}
+    sem = _acquire_generation(settings)
     try:
-        raw = client.chat(prompts.build_messages(
-            mode, question, retrieved, stats=stats, language=language))
+        messages = prompts.build_messages(
+            mode, question, retrieved, stats=stats, language=language)
+        max_tokens = (256 if mode == "DRAFT_SHIFT_BRIEF" else
+                      512 if mode.startswith("DRAFT_") else None)
+        if "max_tokens" in inspect.signature(client.chat).parameters:
+            raw = client.chat(messages, max_tokens=max_tokens)
+        else:  # older/custom client doubles
+            raw = client.chat(messages)
     except AiUnavailable as exc:
         raise ApiError(503, "AI_UNAVAILABLE",
                        "Local AI service is unreachable; core FPA "
                        "screens stay fully operational") from exc
+    finally:
+        sem.release()
     if mode == "DRAFT_SHIFT_BRIEF":
         # Same output safety as every other mode: fake citations,
         # external URLs, raw HTML and PII are stripped from the text
@@ -276,7 +347,8 @@ def _generate(db, user, mode, question, retrieved, best_score,
     cited_docs = [retrieved[n - 1].document.id for n in cited]
     row = _log_interaction(db, user, mode, question, cited_docs,
                            client.chat_model, refused, latency,
-                           best_score)
+                           best_score,
+                           retrieved_count=len(retrieved))
     return {"answer": text, "citations": _citations(retrieved, cited),
             "refused": refused, "interaction_id": str(row.id),
             "model": client.chat_model, "draft_only": True}
@@ -339,7 +411,8 @@ def _make_tag_filter(max_citations):
     return None
 
 
-def _stream_chat(db, user, body, retrieved, best, settings):
+def _stream_chat(db, user, body, retrieved, best, settings,
+                 cache_key=None):
     """SSE generator using chat_stream + TagBufferFilter, or None
     when streaming is unavailable (caller falls back to the verified
     non-stream path). Tokens are yielded incrementally as Ollama
@@ -355,11 +428,27 @@ def _stream_chat(db, user, body, retrieved, best, settings):
     tag_filter = _make_tag_filter(len(retrieved))
     if chat_stream is None or tag_filter is None:
         return None
+    retrieved = pack_context(
+        retrieved,
+        max_chars=int(getattr(settings, "ai_context_max_chars", 9000)))
     messages = prompts.build_messages(
         "CHAT", body.message, retrieved, language=body.language)
+    _gen_sem_holder = {"sem": None}
 
     def _gen():
         started = time.perf_counter()
+        ttft_ms = None
+        sem = None
+        try:
+            sem = _acquire_generation(settings)
+            _gen_sem_holder["sem"] = sem
+        except ApiError:
+            yield _sse_event("error", {
+                "status": 429, "code": "AI_BUSY",
+                "message": "AI Copilot is answering another "
+                           "question; retry in a few seconds",
+                "refused": True, "draft_only": True})
+            return
         yield _sse_event("meta", {"refused": False,
                                   "model": client.chat_model,
                                   "draft_only": True,
@@ -371,6 +460,8 @@ def _stream_chat(db, user, body, retrieved, best, settings):
             for token in chat_stream(messages):
                 if token is None:
                     continue
+                if ttft_ms is None and str(token).strip():
+                    ttft_ms = (time.perf_counter() - started) * 1000
                 token = str(token)
                 raw_parts.append(token)
                 piece = tag_filter.feed(token)
@@ -437,7 +528,18 @@ def _stream_chat(db, user, body, retrieved, best, settings):
         row = _log_interaction(
             db, user, "CHAT", body.message,
             [retrieved[n - 1].document.id for n in cited],
-            client.chat_model, refused, latency, best)
+            client.chat_model, refused, latency, best,
+            ttft_ms=ttft_ms, retrieved_count=len(retrieved))
+        if cache_key and not refused:
+            ai_cache.put_answer(cache_key, {
+                "answer": text,
+                "citations": _citations(retrieved, cited),
+                "cited_doc_ids": [str(retrieved[n - 1].document.id)
+                                  for n in cited],
+                "refused": False, "model": client.chat_model,
+                "score": best},
+                ttl_seconds=getattr(settings,
+                                    "ai_cache_ttl_seconds", 300))
         if refused:
             yield _sse_event("replace_refusal",
                              {"answer": text, "refused": True})
@@ -446,8 +548,19 @@ def _stream_chat(db, user, body, retrieved, best, settings):
             "citations": _citations(retrieved, cited),
             "refused": refused, "interaction_id": str(row.id),
             "model": client.chat_model, "draft_only": True})
+    def _wrapped():
+        # Release on completion, error AND client disconnect
+        # (GeneratorExit at a yield): a leaked permit would wedge
+        # the copilot at AI_BUSY until restart.
+        try:
+            yield from _gen()
+        finally:
+            sem = _gen_sem_holder.get("sem")
+            if sem is not None:
+                _gen_sem_holder["sem"] = None
+                sem.release()
 
-    return _gen()
+    return _wrapped()
 
 
 @router.post("/chat", response_model=dict)
@@ -486,20 +599,70 @@ def ai_chat(body: ChatIn, request: Request,
                 rev = db.query(models.PartRevision).filter_by(
                     id=insp.part_revision_id).first()
                 part_id = rev.part_id if rev else None
+    # Exact-answer cache (user-scoped, corpus-fingerprinted):
+    # repeated chips/questions skip retrieval + generation.
+    cache_key = None
+    ttl = int(getattr(settings, "ai_cache_ttl_seconds", 300))
+    if getattr(settings, "ai_mock", False):
+        ttl = 0  # mock/demo answers must never be served as real
+    if ttl > 0:
+        fingerprint = _corpus_fingerprint(db)
+        cache_key = ai_cache.answer_key(
+            user_id=user.id, roles=user_role_codes(user),
+            context="|".join(str(x or "") for x in (
+                machine_id, part_id, body.machine_code,
+                body.part_number, body.revision_code,
+                body.checkpoint_code, body.inspection_id)),
+            language=body.language, question=body.message,
+            chat_model=settings.ai_chat_model,
+            embed_model=settings.ai_embed_model,
+            prompt_version=prompts.PROMPT_VERSION,
+            fingerprint=fingerprint)
+        hit = ai_cache.get_answer(cache_key, ttl_seconds=ttl)
+        if hit:
+            started = time.perf_counter()
+            row = _log_interaction(
+                db, user, "CHAT", body.message,
+                hit.get("cited_doc_ids") or [], hit.get("model"),
+                False, (time.perf_counter() - started) * 1000,
+                hit.get("score"), ttft_ms=0, retrieval_ms=0,
+                retrieved_count=len(hit.get("citations") or []),
+                cache_hit=True)
+
+            def _cached_sse():
+                yield _sse_event("meta", {
+                    "refused": False, "model": hit.get("model"),
+                    "draft_only": True, "cached": True})
+                yield _sse_event("token",
+                                 {"token": hit["answer"]})
+                yield _sse_event("done", {
+                    "answer": hit["answer"],
+                    "citations": hit.get("citations") or [],
+                    "refused": False,
+                    "interaction_id": str(row.id),
+                    "model": hit.get("model"),
+                    "draft_only": True, "cached": True})
+
+            return StreamingResponse(
+                _cached_sse(), media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache",
+                         "X-Accel-Buffering": "no"})
     query = body.message
     hints = [c for c in (body.machine_code, body.part_number,
                          body.revision_code, body.checkpoint_code) if c]
     if hints:
         query = f"{query} {' '.join(hints)}"
+    _ret_started = time.perf_counter()
     retrieved, best = _retrieve_or_503(
         db, user, query, settings,
         machine_id=machine_id, part_id=part_id)
+    retrieval_ms = (time.perf_counter() - _ret_started) * 1000
     # True streaming when the parallel stream_guard/chat_stream are
     # present and the evidence gate passes; otherwise the existing
     # verified generate-then-stream contract, unchanged.
     if retrieved and best >= settings.ai_min_score:
         stream = _stream_chat(db, user, body, retrieved, best,
-                              settings)
+                              settings, cache_key=cache_key)
         if stream is not None:
             return StreamingResponse(
                 stream, media_type="text/event-stream",
@@ -743,6 +906,19 @@ def ai_admin_status(user: models.User = Depends(
     total = db.query(func.count(AiInteraction.id)).scalar() or 0
     refused = (db.query(func.count(AiInteraction.id))
                .filter(AiInteraction.refused.is_(True)).scalar() or 0)
+    recent = (db.query(AiInteraction.latency_ms,
+                       AiInteraction.ttft_ms,
+                       AiInteraction.retrieval_ms,
+                       AiInteraction.cache_hit,
+                       AiInteraction.feedback)
+              .order_by(AiInteraction.created_at.desc())
+              .limit(1000).all())
+    lat = [r[0] for r in recent]
+    ttfts = [r[1] for r in recent]
+    rets = [r[2] for r in recent]
+    cache_hits = sum(1 for r in recent if r[3])
+    fb_up = sum(1 for r in recent if r[4] == "UP")
+    fb_down = sum(1 for r in recent if r[4] == "DOWN")
     return {
         "enabled": True,
         "ollama": "healthy" if client.health() else "unavailable",
@@ -766,6 +942,28 @@ def ai_admin_status(user: models.User = Depends(
         "interactions": total,
         # Honest No Data, matching the scorecard convention.
         "refusal_rate": (round(refused / total, 4) if total else None),
+        # LLMOps SLO view (last 1000 interactions, honest None
+        # when no data): latency decomposition + cache + feedback.
+        "latency_p50_ms": _percentile(lat, 50),
+        "latency_p95_ms": _percentile(lat, 95),
+        "ttft_p50_ms": _percentile(ttfts, 50),
+        "ttft_p95_ms": _percentile(ttfts, 95),
+        "retrieval_p95_ms": _percentile(rets, 95),
+        "cache_hit_rate": (round(cache_hits / len(recent), 4)
+                           if recent else None),
+        "feedback_up": fb_up, "feedback_down": fb_down,
+        "cache": ai_cache.cache_stats(),
+        "prompt_version": prompts.PROMPT_VERSION,
+        "serving": {
+            "num_ctx": int(getattr(settings, "ai_num_ctx", 4096)),
+            "max_output_tokens": int(getattr(
+                settings, "ai_max_output_tokens", 384)),
+            "context_max_chars": int(getattr(
+                settings, "ai_context_max_chars", 9000)),
+            "keep_alive": str(getattr(settings, "ai_keep_alive",
+                                      "30m")),
+            "max_concurrent": int(getattr(
+                settings, "ai_max_concurrent", 1))},
         "feedback_open": db.query(func.count(AiFeedbackTicket.id))
         .filter(AiFeedbackTicket.status == "OPEN").scalar() or 0,
         "sop_documents": db.query(func.count(SopDocument.id))
@@ -776,6 +974,20 @@ def ai_admin_status(user: models.User = Depends(
         "worker": _worker_health(),
         "draft_only": True,
     }
+
+
+@router.post("/admin/warmup", response_model=dict)
+def ai_admin_warmup(user: models.User = Depends(
+        require_permission("ai:admin"))):
+    """Preload chat+embed models (first-question cold start)."""
+    settings = _require_enabled()
+    _rate_limit(user)
+    client = get_client(settings)
+    warm = getattr(client, "warmup", None)
+    return {"warmed": bool(warm()) if warm else False,
+            "chat_model": settings.ai_chat_model,
+            "embed_model": settings.ai_embed_model,
+            "draft_only": True}
 
 
 @router.post("/admin/reindex", response_model=dict)

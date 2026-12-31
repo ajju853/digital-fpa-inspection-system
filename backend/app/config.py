@@ -264,6 +264,25 @@ class Settings:
                 "Ignoring unknown AI_VECTOR_BACKEND; using sqlite_numpy")
             _vector_backend = "sqlite_numpy"
         self.ai_vector_backend = _vector_backend
+        # Serving profile (industry local-LLM tuning): pin one
+        # context size (changing num_ctx reloads the Ollama runner),
+        # keep models resident across a shift, cap output/context
+        # for CPU latency, and bound concurrent generations so
+        # parallel users queue briefly instead of thrashing CPU/RAM.
+        # GPU plant servers can raise these via env.
+        self.ai_num_ctx = _ai_int(env, "AI_NUM_CTX", 4096, 2048, 32768)
+        self.ai_max_output_tokens = _ai_int(
+            env, "AI_MAX_OUTPUT_TOKENS", 384, 64, 2048)
+        self.ai_context_max_chars = _ai_int(
+            env, "AI_CONTEXT_MAX_CHARS", 9000, 2000, 60000)
+        self.ai_keep_alive = str(env.get(
+            "AI_KEEP_ALIVE", "30m")).strip()[:16] or "30m"
+        self.ai_cache_ttl_seconds = _ai_int(
+            env, "AI_CACHE_TTL_SECONDS", 300, 0, 3600)
+        self.ai_max_concurrent = _ai_int(
+            env, "AI_MAX_CONCURRENT", 1, 1, 16)
+        self.ai_queue_timeout_seconds = _ai_float(
+            env, "AI_QUEUE_TIMEOUT_SECONDS", 5, 0.0, 120.0)
 
     @property
     def environment(self) -> str:

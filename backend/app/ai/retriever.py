@@ -11,8 +11,10 @@ chunk's relevance; below AI_MIN_SCORE the router refuses without
 calling the LLM.
 """
 import math
-from collections import Counter
+import threading
+from collections import Counter, OrderedDict
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 from sqlalchemy import and_, or_
 
@@ -24,6 +26,78 @@ RRF_K = 60
 CANDIDATE_CAP = 2000
 KEEP_TOP = 6
 FUSE_TOP = 20
+
+# Derived per-chunk cache: token counter + L2-normalised vector.
+# Chunk rows are immutable in practice (reindex deletes/recreates
+# rows with new ids); key includes embed model + text length +
+# token_count so an in-place vector swap cannot silently reuse a
+# stale derivation. Bounded: 4096 chunks.
+_DERIVED_MAX = 4096
+_derived = OrderedDict()
+_derived_lock = threading.Lock()
+
+
+def _derived_for(chunk, doc):
+    key = (str(chunk.id), chunk.embed_model, len(chunk.text or ""),
+           chunk.token_count, doc.title, doc.rev_code,
+           chunk.section_ref)
+    with _derived_lock:
+        hit = _derived.get(key)
+        if hit is not None:
+            _derived.move_to_end(key)
+            return hit
+    # Contextual header (title/rev/section) repeated for BM25 field
+    # weighting: exact gauge/part/NCR codes live in titles, and a
+    # chunk whose body never repeats its own ID must still match it.
+    header = " ".join(str(x or "") for x in (
+        doc.title, doc.rev_code, chunk.section_ref, doc.source_type))
+    tokens = tokenize(chunk.text)
+    if len(tokens) >= 60:
+        tokens = tokenize(header) + tokens
+    vec = chunk.embedding or []
+    norm = math.sqrt(sum(float(x) * float(x) for x in vec
+                         if isinstance(x, (int, float))
+                         and not isinstance(x, bool)
+                         and math.isfinite(x))) or 1.0
+    unit = tuple((float(x) / norm) if isinstance(x, (int, float))
+                 and not isinstance(x, bool) and math.isfinite(x)
+                 else 0.0 for x in vec)
+    value = (Counter(tokens), len(tokens), unit)
+    with _derived_lock:
+        _derived[key] = value
+        _derived.move_to_end(key)
+        while len(_derived) > _DERIVED_MAX:
+            _derived.popitem(last=False)
+    return value
+
+
+def pack_context(retrieved, max_chars=9000, max_chunks=5):
+    """Fewer, better chunks for a small CPU model.
+
+    Drops weak tail chunks (score far below best), caps total
+    context chars, and orders best first / second-best last
+    (lost-in-the-middle mitigation). Citation numbering follows
+    this order, so callers must use the returned list everywhere.
+    At least the best chunk is always kept.
+    """
+    if not retrieved:
+        return []
+    best = retrieved[0].score
+    floor = max(0.0, best * 0.55)
+    kept, total = [], 0
+    for i, item in enumerate(retrieved):
+        if len(kept) >= max_chunks:
+            break
+        if i >= 2 and item.score < floor:
+            continue
+        size = len(item.chunk.text or "")
+        if kept and total + size > max_chars:
+            continue
+        kept.append(item)
+        total += size
+    if len(kept) > 2:
+        kept = [kept[0]] + kept[2:] + [kept[1]]
+    return kept
 
 
 @dataclass
@@ -97,18 +171,24 @@ def prefilter_query(db, user, machine_id=None, part_id=None,
 
 
 def _bm25_scores(query_tokens, docs_tokens):
-    """Okapi BM25 (k1=1.5, b=0.75) over the prefiltered candidates."""
+    """Okapi BM25 (k1=1.5, b=0.75) over the prefiltered candidates.
+    docs_tokens entries may be token lists or (Counter, length)."""
     n = len(docs_tokens)
     if n == 0 or not query_tokens:
         return [0.0] * n
-    avg_len = sum(len(d) for d in docs_tokens) / n or 1.0
+    norm_docs = []
+    for entry in docs_tokens:
+        if isinstance(entry, tuple):
+            norm_docs.append(entry)
+        else:
+            norm_docs.append((Counter(entry), len(entry)))
+    avg_len = sum(length for _, length in norm_docs) / n or 1.0
     df = Counter()
-    for tokens in docs_tokens:
-        df.update(set(tokens))
+    for tf, _ in norm_docs:
+        df.update(tf.keys())
     scores = []
-    for tokens in docs_tokens:
-        tf = Counter(tokens)
-        length = len(tokens) or 1
+    for tf, length0 in norm_docs:
+        length = length0 or 1
         score = 0.0
         for term in set(query_tokens):
             if term not in tf:
@@ -201,16 +281,50 @@ def retrieve(db, user, query_text, client, machine_id=None,
     # first, stable id/chunk tiebreaks): an unordered LIMIT 2000
     # returned an arbitrary, run-varying subset once the corpus
     # outgrew the cap.
-    rows = (query.order_by(AiDocument.updated_at.desc(),
-                           AiDocument.id, AiChunk.chunk_idx,
-                           AiChunk.id)
-            .limit(CANDIDATE_CAP).all())
+    # Column projection, not ORM entities: loading 2000 full
+    # AiChunk/AiDocument objects (identity map, relationships)
+    # per question dominated retrieval on CPU. Plain namespaces
+    # carry exactly the fields scoring/citations use.
+    projected = query.with_entities(
+        AiChunk.id, AiChunk.document_id, AiChunk.chunk_idx,
+        AiChunk.text, AiChunk.section_ref, AiChunk.token_count,
+        AiChunk.embed_model, AiChunk.embedding,
+        AiDocument.id, AiDocument.source_type, AiDocument.source_id,
+        AiDocument.title, AiDocument.rev_code,
+        AiDocument.internal_route, AiDocument.machine_id,
+        AiDocument.part_id, AiDocument.owner_id)
+    rows = []
+    for r in (projected.order_by(AiDocument.updated_at.desc(),
+                                 AiDocument.id, AiChunk.chunk_idx,
+                                 AiChunk.id)
+              .limit(CANDIDATE_CAP).all()):
+        chunk = SimpleNamespace(
+            id=r[0], document_id=r[1], chunk_idx=r[2], text=r[3],
+            section_ref=r[4], token_count=r[5], embed_model=r[6],
+            embedding=r[7])
+        doc = SimpleNamespace(
+            id=r[8], source_type=r[9], source_id=r[10], title=r[11],
+            rev_code=r[12], internal_route=r[13], machine_id=r[14],
+            part_id=r[15], owner_id=r[16])
+        rows.append((chunk, doc))
     if not rows:
         return [], 0.0
     query_tokens = tokenize(expanded_query)
-    docs_tokens = [tokenize(c.text) for c, _ in rows]
+    derived = [_derived_for(c, d) for c, d in rows]
+    docs_tokens = [(tf, length) for tf, length, _ in derived]
     bm25 = _bm25_scores(query_tokens, docs_tokens)
-    cosines = [_cosine(query_vec, c.embedding or []) for c, _ in rows]
+    qnorm = math.sqrt(sum(float(x) * float(x) for x in query_vec
+                          if isinstance(x, (int, float))
+                          and math.isfinite(x))) or 1.0
+    qunit = [float(x) / qnorm if isinstance(x, (int, float))
+             and math.isfinite(x) else 0.0 for x in query_vec]
+    cosines = []
+    for _, _, unit in derived:
+        if len(unit) != len(qunit):
+            cosines.append(0.0)
+        else:
+            value = sum(a * b for a, b in zip(qunit, unit))
+            cosines.append(value if math.isfinite(value) else 0.0)
 
     def ranks(values):
         # Index tiebreak: rows arrive in deterministic SQL order, so
@@ -238,7 +352,7 @@ def retrieve(db, user, query_text, client, machine_id=None,
         # while a single incidental word does not.
         bm25_rel = bm25[i] / (bm25[i] + 8.0) if bm25[i] > 0 else 0.0
         if len(content_terms) >= 3 and bm25_rel > 0:
-            matched = content_terms & set(docs_tokens[i])
+            matched = content_terms & set(docs_tokens[i][0])
             if len(matched) <= 1:
                 bm25_rel = min(bm25_rel, _SINGLE_TERM_BM25_CAP)
         relevance = max(cosines[i], bm25_rel)

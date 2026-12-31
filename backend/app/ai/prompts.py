@@ -9,6 +9,11 @@ import html
 
 from .cross_lingual import detect_language
 
+# Bump on any system/mode instruction change: interactions and the
+# exact-answer cache key carry it, so quality shifts are attributable
+# and stale cached answers never survive a prompt change.
+PROMPT_VERSION = "2026-12-31.1"
+
 SYSTEM_PROMPT = (
     "You are the Digital FPA Copilot. Answer ONLY using facts inside "
     "<retrieved_context>. Cite every factual claim with its [SRC-n] "

@@ -436,7 +436,7 @@ def test_m9_ollama_payloads_truncation_health(monkeypatch):
     assert list(client.chat_stream([])) == ["partial"]
     for payload in seen:
         assert payload["truncate"] is False
-        assert payload["options"]["num_ctx"] == NUM_CTX == 8192
+        assert payload["options"]["num_ctx"] == NUM_CTX == 4096
     state["done_reason"] = "length"
     with pytest.raises(AiUnavailable):
         client.chat([])
@@ -454,7 +454,7 @@ def test_m11_alembic_env_imports_ai_models():
         .read_text()
     assert "from app.ai import models" in env
     from app.schema_guard import script_heads
-    assert script_heads() == {"c5d6e7f8a9b0"}
+    assert script_heads() == {"d6e7f8a9b0c1"}
 
 
 # ---- Lows: feedback 422 / DOWN->UP / 429 Retry-After ----------------

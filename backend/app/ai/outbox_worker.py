@@ -26,7 +26,7 @@ from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from ..config import get_settings
-from .chunker import chunk_text, sha256_text
+from .chunker import chunk_text, contextual_header, sha256_text
 from .extractors import ENTITY_SOURCE_TYPE, EXTRACTORS
 from .models import AiChunk, AiDocument, AiIndexOutbox
 from .ollama_client import AiUnavailable, get_client
@@ -123,8 +123,17 @@ def _index_extracted(db, extracted, client, heartbeat=None):
     for start in range(0, len(pieces), 32):
         if heartbeat is not None:
             heartbeat()
-        vectors.extend(client.embed(
-            [p["text"] for p in pieces[start:start + 32]]))
+        # Embed contextualised text (title/rev/section header +
+        # chunk); stored chunk text stays verbatim for citations.
+        vectors.extend(client.embed([
+            # Short chunks are already self-contained; a header
+            # would dilute their embedding below the score gate.
+            ((contextual_header(extracted.title, extracted.rev_code,
+                                p["section_ref"],
+                                extracted.source_type)
+              + "\n" + p["text"])
+             if p["token_count"] >= 60 else p["text"])
+            for p in pieces[start:start + 32]]))
     if heartbeat is not None:
         heartbeat()
     digest = sha256_text(extracted.text)

@@ -73,3 +73,19 @@ describe('mobile AI sheet polish', () => {
     }
   });
 });
+
+describe('sheet v2 duplicate guard', () => {
+  const api = read('src/ai/aiApi.ts');
+  it('only one sheet owns the screen', () => {
+    expect(sheet).toContain('activeSheetId');
+    expect(sheet).toContain('visible && isActiveSheet');
+  });
+  it('identical in-flight question shares one generation', () => {
+    expect(api).toContain('askInFlight');
+    expect(api).toContain('if (existing) return existing');
+  });
+  it('duplicate interaction / consecutive bubble appends once', () => {
+    expect(api).toContain('x.interactionId === m.interactionId');
+    expect(api).toContain('last.role === m.role');
+  });
+});

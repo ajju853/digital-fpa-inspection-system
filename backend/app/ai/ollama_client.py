@@ -36,7 +36,7 @@ _DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789
 # retrieved evidence live. 8192 fits the capped prompt (<=6 chunks)
 # on the target models; truncate=False makes overflow an explicit
 # error instead of a silently ungrounded answer.
-NUM_CTX = 8192
+NUM_CTX = 4096  # default; AI_NUM_CTX overrides (pinned per process)
 
 
 def tokenize(text: str) -> list:
@@ -63,6 +63,11 @@ class OllamaClient:
         self.chat_model = self.settings.ai_chat_model
         self.embed_model = self.settings.ai_embed_model
         self.timeout = float(self.settings.ai_timeout_seconds)
+        self.num_ctx = int(getattr(self.settings, "ai_num_ctx", NUM_CTX))
+        self.max_output_tokens = int(getattr(
+            self.settings, "ai_max_output_tokens", 384))
+        self.keep_alive = str(getattr(
+            self.settings, "ai_keep_alive", "30m"))
 
     def _require_loopback(self):
         if not ollama_url_is_loopback(self.base_url):
@@ -132,18 +137,26 @@ class OllamaClient:
         except Exception:
             return False
 
-    def chat(self, messages) -> str:
-        out = self._post("/api/chat", {
+    def _chat_payload(self, messages, stream, max_tokens=None):
+        return {
             "model": self.chat_model, "messages": messages,
-            "stream": False, "truncate": False,
+            "stream": stream, "truncate": False,
+            "keep_alive": self.keep_alive,
             # Thinking-capable models (e.g. Gemma 4) think by
             # default when "think" is omitted: the trace burns the
             # num_predict budget + timeout before any content, and
             # it is never shown to the user. Grounded copilot
             # answers must not think.
             "think": False,
-            "options": {"temperature": 0.1, "num_predict": 768,
-                        "num_ctx": NUM_CTX}})
+            "options": {"temperature": 0.1, "top_p": 0.9,
+                        "repeat_penalty": 1.05, "seed": 42,
+                        "num_predict": int(max_tokens or
+                                           self.max_output_tokens),
+                        "num_ctx": self.num_ctx}}
+
+    def chat(self, messages, max_tokens=None) -> str:
+        out = self._post("/api/chat", self._chat_payload(
+            messages, False, max_tokens))
         if not isinstance(out, dict):
             raise AiUnavailable("Ollama returned a malformed response")
         if out.get("done_reason") == "length":
@@ -163,7 +176,7 @@ class OllamaClient:
             raise AiUnavailable("Ollama returned an empty response")
         return content.strip()[:20000]
 
-    def chat_stream(self, messages, timeout=None):
+    def chat_stream(self, messages, timeout=None, max_tokens=None):
         """Yield raw answer tokens from Ollama /api/chat (stream=True).
 
         Loopback is enforced eagerly (before any iteration) exactly
@@ -177,19 +190,15 @@ class OllamaClient:
         stream is AiUnavailable, mirroring chat().
         """
         self._require_loopback()
-        return self._chat_stream(messages, timeout)
+        return self._chat_stream(messages, timeout, max_tokens)
 
-    def _chat_stream(self, messages, timeout=None):
+    def _chat_stream(self, messages, timeout=None, max_tokens=None):
         budget = float(timeout or self.timeout)
         deadline = time.monotonic() + budget
         req = urllib.request.Request(
             self.base_url + "/api/chat",
-            data=json.dumps({
-                "model": self.chat_model, "messages": messages,
-                "stream": True, "think": False, "truncate": False,
-                "options": {"temperature": 0.1,
-                            "num_predict": 768,
-                            "num_ctx": NUM_CTX}}).encode(),
+            data=json.dumps(self._chat_payload(
+                messages, True, max_tokens)).encode(),
             headers={"Content-Type": "application/json"},
             method="POST")
         total = 0
@@ -261,14 +270,37 @@ class OllamaClient:
         if not yielded:
             raise AiUnavailable("Ollama returned an empty response")
 
+    def warmup(self) -> bool:
+        """Load chat+embed models before first operator question.
+        Best-effort: never raises, core FPA must not depend on it."""
+        try:
+            self.embed(["warmup"])
+            self._post("/api/chat", {
+                "model": self.chat_model, "messages": [
+                    {"role": "user", "content": "ok"}],
+                "stream": False, "think": False,
+                "keep_alive": self.keep_alive,
+                "options": {"num_predict": 1,
+                            "num_ctx": self.num_ctx}}, timeout=120)
+            return True
+        except Exception:
+            return False
+
     def embed(self, texts) -> list:
+        from . import cache as ai_cache
         texts = list(texts)
+        cached = [ai_cache.get_embedding(self.embed_model, t)
+                  for t in texts]
+        missing = [i for i, v in enumerate(cached) if v is None]
+        if not missing:
+            return cached
         out = self._post("/api/embed", {
-            "model": self.embed_model, "input": texts})
+            "model": self.embed_model, "keep_alive": self.keep_alive,
+            "input": [texts[i] for i in missing]})
         if not isinstance(out, dict):
             raise AiUnavailable("Ollama returned a malformed response")
         vectors = out.get("embeddings")
-        if not isinstance(vectors, list) or len(vectors) != len(texts):
+        if not isinstance(vectors, list) or len(vectors) != len(missing):
             raise AiUnavailable("Ollama embed returned wrong count")
         cleaned, dim = [], None
         for vector in vectors:
@@ -291,7 +323,10 @@ class OllamaClient:
                         "Ollama embed returned non-finite values")
                 row.append(float(x))
             cleaned.append(row)
-        return cleaned
+        for idx, row in zip(missing, cleaned):
+            cached[idx] = row
+            ai_cache.put_embedding(self.embed_model, texts[idx], row)
+        return cached
 
 
 _MOCK_DIM = 128
@@ -327,10 +362,13 @@ class MockOllamaClient:
     def health(self) -> bool:
         return True
 
+    def warmup(self) -> bool:
+        return True
+
     def embed(self, texts) -> list:
         return [_mock_vector(t) for t in texts]
 
-    def chat(self, messages) -> str:
+    def chat(self, messages, max_tokens=None) -> str:
         prompt = "\n".join(m.get("content", "") for m in messages)
         # Sources only from inside the retrieved_context fence: a
         # [SRC-n] forged in the user question must never become a
@@ -379,7 +417,7 @@ class MockOllamaClient:
                     "verification; do not close the SCAR from this draft.")
         return (f"Based on current approved records: {snippet} {cites}")
 
-    def chat_stream(self, messages, timeout=None):
+    def chat_stream(self, messages, timeout=None, max_tokens=None):
         """Deterministic streaming twin of OllamaClient.chat_stream:
         same interface, yields the mock chat() answer word by word
         (whitespace preserved, [SRC-n] tags stay whole tokens)."""

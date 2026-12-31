@@ -348,6 +348,12 @@ class TagBufferFilter:
             # a URL/tag hiding in it is still caught.
             return ("emit", "[", 1)
         inner = rest[1:end]
+        if "[SRC-" in inner:
+            # Truncated bracket before a real citation, e.g.
+            # "Contact [ [SRC-1]" (snippet cut inside
+            # [redacted-email]): emit '[' and rescan so the
+            # citation is recorded, not swallowed as link text.
+            return ("emit", "[", 1)
         if end + 1 >= len(rest):
             if not final:
                 return ("hold",)   # '(' may arrive next token

@@ -12,7 +12,7 @@
  * in the input row (VoiceAskModal, transcript-text-only) shows only
  * when AI is enabled (shouldShowVoiceTrigger).
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable,
   ScrollView, Text, TextInput, View,
@@ -33,6 +33,10 @@ import {
 } from './aiApi';
 import { getSpeechRecognizer } from '../voice/recognizer';
 import { VoiceAskModal } from './VoiceAskModal';
+
+// Duplicate-sheet guard: Home banner + checklist pill (or a
+// frozen navigation screen) must never stack two AI sheets.
+let activeSheetId: string | null = null;
 
 function DraftPill() {
   const { t } = useApp();
@@ -84,6 +88,21 @@ export function CopilotSheet({ visible, onClose, context }: {
   const scrollRef = useRef<ScrollView>(null);
   const busyRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+  const sheetId = useId();
+  const [isActiveSheet, setIsActiveSheet] = useState(false);
+  useEffect(() => {
+    if (!visible) { setIsActiveSheet(false); return undefined; }
+    if (activeSheetId && activeSheetId !== sheetId) {
+      onClose();  // another sheet already owns the screen
+      return undefined;
+    }
+    activeSheetId = sheetId;
+    setIsActiveSheet(true);
+    return () => {
+      if (activeSheetId === sheetId) activeSheetId = null;
+      setIsActiveSheet(false);
+    };
+  }, [visible, sheetId, onClose]);
 
   useEffect(() => subscribeAiSession(() => setMessages([...getAiSessionMessages()])), []);
   useEffect(() => {
@@ -196,7 +215,7 @@ export function CopilotSheet({ visible, onClose, context }: {
 
   return (
     <>
-    <Modal visible={visible} transparent animationType="slide"
+    <Modal visible={visible && isActiveSheet} transparent animationType="slide"
       onRequestClose={onClose} accessibilityViewIsModal>
       <View style={{ flex: 1, justifyContent: 'flex-end' }}>
         <Pressable accessible={false} accessibilityRole="button"
