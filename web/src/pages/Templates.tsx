@@ -8,6 +8,7 @@ import {
 } from '../ui';
 import type { CheckpointVersion, Template, TemplateVersion } from '../types';
 import { checkpointSaveErrors, isPlaceholderLabel } from '../validation';
+import DecisionRuleSetCard from '../components/DecisionRuleSetCard';
 
 const RESULT_TYPES = ['PASS_FAIL', 'NUMERIC', 'SELECT', 'TEXT'];
 // Placeholder is a property of the label only: a configured checkpoint that
@@ -280,17 +281,15 @@ export default function Templates() {
               </>
             )}
           </div>
-          <div className="card">
-            <div className="card-head"><div><h2>Decision Rule Set</h2><div className="sub">NG policy · grade policy · barcode policy (JSON)</div></div></div>
-            <textarea className="input mono" style={{ minHeight: 230, fontSize: 12.5 }} disabled={!editable}
-              value={ruleSetText} onChange={(e) => setRuleSetText(e.target.value)} aria-label="Rule set JSON" spellCheck={false} />
-            {editable && (
-              <button type="button" className="btn btn-primary" style={{ marginTop: 13 }} disabled={saveRules.isPending} onClick={saveRuleSet}>
-                {saveRules.isPending ? 'Saving…' : 'Save Rule Set'}
-              </button>
-            )}
-            <p className="small muted" style={{ marginBottom: 0 }}>Rules decide APPROVED vs UNDER_REVIEW vs REJECTED at submit. Changes apply only after this draft is published.</p>
-          </div>
+          <DecisionRuleSetCard
+            ruleSetText={ruleSetText}
+            onChange={setRuleSetText}
+            editable={editable}
+            readOnlyNote={version && version.status !== 'DRAFT'
+              ? 'Published version is locked'
+              : 'Quality Manager edits & publishes draft'}
+            saving={saveRules.isPending}
+            onSave={saveRuleSet} />
         </div>
       </div>
     </>
