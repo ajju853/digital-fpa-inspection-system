@@ -73,10 +73,10 @@ describe('dashboard KPI window deep-link', () => {
   it('carries the created_from window so the list matches the KPI', () => {
     const from = '2026-12-20T18:30:00.000Z';
     expect(inspectionsPath('APPROVED', from))
-      .toBe(`/inspections?status=APPROVED&created_from=${encodeURIComponent(from)}`);
+      .toBe(`/inspections?status=APPROVED&created_from=${encodeURIComponent(from)}&kind=FPA`);
     expect(inspectionsPath(undefined, from))
-      .toBe(`/inspections?created_from=${encodeURIComponent(from)}`);
-    expect(inspectionsPath('APPROVED')).toBe('/inspections?status=APPROVED');
-    expect(inspectionsPath()).toBe('/inspections');
+      .toBe(`/inspections?created_from=${encodeURIComponent(from)}&kind=FPA`);
+    expect(inspectionsPath('APPROVED')).toBe('/inspections?status=APPROVED&kind=FPA');
+    expect(inspectionsPath()).toBe('/inspections?kind=FPA');
   });
 });

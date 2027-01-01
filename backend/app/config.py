@@ -90,6 +90,22 @@ def _ai_int(env, name, default, low, high):
     return int(_ai_float(env, name, default, low, high))
 
 
+def _int_setting(env, name, default, malformed: list) -> int:
+    """Parse an int setting without crashing import on garbage;
+    the name is recorded so the production validator can refuse
+    to boot instead of silently running on a fallback."""
+    raw = env.get(name)
+    if raw is None:
+        return int(default)
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        malformed.append(name)
+        logger.warning("Ignoring malformed %s; using default %s",
+                       name, default)
+        return int(default)
+
+
 def jwt_secret_problems(secret: Optional[str], *, explicitly_set: bool) -> list:
     """Human-readable reasons ``secret`` is unsafe (never echoes the value)."""
     problems = []
@@ -118,12 +134,13 @@ class Settings:
         # APP_ENV wins over the ENVIRONMENT alias when both are set.
         raw_env = env.get("APP_ENV") or env.get("ENVIRONMENT") or "development"
         self.app_env = str(raw_env).strip().lower()
+        self._malformed_numerics: list = []
         self.database_url = env.get("DATABASE_URL", "sqlite:///./fpa.db")
         self.jwt_secret_explicitly_set = "JWT_SECRET" in env
         self.jwt_secret = env.get("JWT_SECRET", DEV_JWT_SECRET)
         self.jwt_algorithm = "HS256"
-        self.access_token_minutes = int(env.get("ACCESS_TOKEN_MINUTES", "15"))
-        self.refresh_token_days = int(env.get("REFRESH_TOKEN_DAYS", "7"))
+        self.access_token_minutes = _int_setting(env, "ACCESS_TOKEN_MINUTES", "15", self._malformed_numerics)
+        self.refresh_token_days = _int_setting(env, "REFRESH_TOKEN_DAYS", "7", self._malformed_numerics)
         self.storage_dir = env.get("STORAGE_DIR", "./storage")
         if "CORS_ORIGINS" in env:
             self.cors_origins = [origin.strip() for origin in
@@ -144,21 +161,26 @@ class Settings:
         # so a direct client cannot spoof its rate-limit bucket.
         self.trusted_proxies = [proxy.strip() for proxy in env.get(
             "TRUSTED_PROXIES", "").split(",") if proxy.strip()]
-        self.max_photo_bytes = int(
-            env.get("MAX_PHOTO_BYTES", str(10 * 1024 * 1024)))
+        self.max_photo_bytes = _int_setting(env, "MAX_PHOTO_BYTES", str(10 * 1024 * 1024), self._malformed_numerics)
         # SEC-FPA-025: hard request-body cap enforced by middleware in
         # app.main (413 before routing/parsing). Default leaves room
         # for a max-size photo upload plus multipart overhead.
-        self.max_request_body_bytes = int(env.get(
-            "MAX_REQUEST_BODY_BYTES", str(12 * 1024 * 1024)))
+        self.max_request_body_bytes = _int_setting(
+            env, "MAX_REQUEST_BODY_BYTES", 12 * 1024 * 1024,
+            self._malformed_numerics)
         # SOP Vault PDFs are capped at 15MB in app.ai.sop_vault, so
         # the global 12MB body cap would 413 a legal SOP upload.
         # The upload route alone gets 15MB + multipart overhead;
         # every other route keeps the tighter global cap (M7).
-        self.max_sop_upload_body_bytes = int(env.get(
-            "MAX_SOP_UPLOAD_BODY_BYTES", str(16 * 1024 * 1024)))
+        self.max_sop_upload_body_bytes = _int_setting(
+            env, "MAX_SOP_UPLOAD_BODY_BYTES", 16 * 1024 * 1024,
+            self._malformed_numerics)
         # per minute per IP+username
-        self.login_rate_limit = int(env.get("LOGIN_RATE_LIMIT", "20"))
+        self.login_rate_limit = _int_setting(env, "LOGIN_RATE_LIMIT", "20", self._malformed_numerics)
+        # Independent per-IP failure bucket (credential stuffing with
+        # rotating usernames never trips a per-username bucket).
+        # Generous vs the per-user bucket: plant NAT/tablets share IPs.
+        self.login_ip_rate_limit = _int_setting(env, "LOGIN_IP_RATE_LIMIT", "100", self._malformed_numerics)
         # API rate limiting (audit finding 4): in-memory sliding window,
         # per process (see app/rate_limit.py — multi-instance deploys
         # need a shared limiter such as Redis). Defaults are demo/UAT
@@ -166,27 +188,18 @@ class Settings:
         # and the test suite never trip them, stricter buckets on the
         # expensive report-export and bulk-import endpoints. A limit
         # <= 0 disables that bucket.
-        self.rate_limit_window_seconds = int(
-            env.get("RATE_LIMIT_WINDOW_SECONDS", "60"))
-        self.rate_limit_global_per_user = int(
-            env.get("RATE_LIMIT_GLOBAL_PER_USER", "2400"))
-        self.rate_limit_global_per_ip = int(
-            env.get("RATE_LIMIT_GLOBAL_PER_IP", "6000"))
-        self.rate_limit_report_exports_per_user = int(
-            env.get("RATE_LIMIT_REPORT_EXPORTS_PER_USER", "60"))
-        self.rate_limit_report_exports_per_ip = int(
-            env.get("RATE_LIMIT_REPORT_EXPORTS_PER_IP", "120"))
-        self.rate_limit_bulk_import_per_user = int(
-            env.get("RATE_LIMIT_BULK_IMPORT_PER_USER", "60"))
-        self.rate_limit_bulk_import_per_ip = int(
-            env.get("RATE_LIMIT_BULK_IMPORT_PER_IP", "120"))
+        self.rate_limit_window_seconds = _int_setting(env, "RATE_LIMIT_WINDOW_SECONDS", "60", self._malformed_numerics)
+        self.rate_limit_global_per_user = _int_setting(env, "RATE_LIMIT_GLOBAL_PER_USER", "2400", self._malformed_numerics)
+        self.rate_limit_global_per_ip = _int_setting(env, "RATE_LIMIT_GLOBAL_PER_IP", "6000", self._malformed_numerics)
+        self.rate_limit_report_exports_per_user = _int_setting(env, "RATE_LIMIT_REPORT_EXPORTS_PER_USER", "60", self._malformed_numerics)
+        self.rate_limit_report_exports_per_ip = _int_setting(env, "RATE_LIMIT_REPORT_EXPORTS_PER_IP", "120", self._malformed_numerics)
+        self.rate_limit_bulk_import_per_user = _int_setting(env, "RATE_LIMIT_BULK_IMPORT_PER_USER", "60", self._malformed_numerics)
+        self.rate_limit_bulk_import_per_ip = _int_setting(env, "RATE_LIMIT_BULK_IMPORT_PER_IP", "120", self._malformed_numerics)
         # Report generation caps (audit finding 4): exceeding any cap is
         # a clear 422, never silent truncation. <= 0 disables a cap.
-        self.report_max_rows = int(env.get("REPORT_MAX_ROWS", "5000"))
-        self.report_max_date_range_days = int(
-            env.get("REPORT_MAX_DATE_RANGE_DAYS", "366"))
-        self.report_max_size_bytes = int(
-            env.get("REPORT_MAX_SIZE_BYTES", str(25 * 1024 * 1024)))
+        self.report_max_rows = _int_setting(env, "REPORT_MAX_ROWS", "5000", self._malformed_numerics)
+        self.report_max_date_range_days = _int_setting(env, "REPORT_MAX_DATE_RANGE_DAYS", "366", self._malformed_numerics)
+        self.report_max_size_bytes = _int_setting(env, "REPORT_MAX_SIZE_BYTES", str(25 * 1024 * 1024), self._malformed_numerics)
         # Dev/test-only escape hatch: create tables via SQLAlchemy metadata
         # instead of Alembic. Forbidden in production (see validator and
         # app.schema_guard.ensure_schema).
@@ -388,6 +401,46 @@ def validate_production_settings(settings: Optional[Settings] = None) -> Setting
             problems.append(
                 "SEED_DEMO_USERS must not be enabled in production; "
                 "demo accounts have a known default password")
+        # Bound token/body/login/report numerics: ACCESS_TOKEN_
+        # MINUTES=999999, LOGIN_RATE_LIMIT=0 or a huge body cap
+        # must refuse boot, not silently weaken the plant.
+        for name in getattr(settings, "_malformed_numerics", []):
+            problems.append(f"{name} is not a valid integer")
+        _bounds = (
+            ("ACCESS_TOKEN_MINUTES", settings.access_token_minutes, 1, 120),
+            ("REFRESH_TOKEN_DAYS", settings.refresh_token_days, 1, 30),
+            ("MAX_PHOTO_BYTES", settings.max_photo_bytes,
+             1024, 50 * 1024 * 1024),
+            ("MAX_REQUEST_BODY_BYTES", settings.max_request_body_bytes,
+             64 * 1024, 64 * 1024 * 1024),
+            ("MAX_SOP_UPLOAD_BODY_BYTES",
+             settings.max_sop_upload_body_bytes,
+             64 * 1024, 64 * 1024 * 1024),
+            ("LOGIN_RATE_LIMIT", settings.login_rate_limit, 1, 1000),
+            ("LOGIN_IP_RATE_LIMIT",
+             getattr(settings, "login_ip_rate_limit", 100), 1, 10000),
+            ("RATE_LIMIT_WINDOW_SECONDS",
+             settings.rate_limit_window_seconds, 1, 3600),
+            ("RATE_LIMIT_GLOBAL_PER_USER",
+             settings.rate_limit_global_per_user, 1, 1_000_000),
+            ("RATE_LIMIT_GLOBAL_PER_IP",
+             settings.rate_limit_global_per_ip, 1, 1_000_000),
+            ("REPORT_MAX_ROWS", settings.report_max_rows, 1, 100_000),
+            ("REPORT_MAX_DATE_RANGE_DAYS",
+             settings.report_max_date_range_days, 1, 3660),
+            ("REPORT_MAX_SIZE_BYTES", settings.report_max_size_bytes,
+             1024, 200 * 1024 * 1024),
+        )
+        for name, value, low, high in _bounds:
+            if not isinstance(value, int) or isinstance(value, bool) \
+                    or not low <= value <= high:
+                problems.append(
+                    f"{name} must be between {low} and {high} "
+                    "in production")
+        if settings.max_request_body_bytes < settings.max_photo_bytes:
+            problems.append(
+                "MAX_REQUEST_BODY_BYTES must be at least "
+                "MAX_PHOTO_BYTES (photo uploads would always 413)")
         if getattr(settings, "ai_enabled", False):
             if not ollama_url_is_loopback(settings.ollama_base_url):
                 problems.append(

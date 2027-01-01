@@ -317,14 +317,16 @@ _MR_MARKERS = {"आहे", "आहेत", "काय", "आणि", "नाह
                "मध्ये", "तपासणी", "तपासायचे", "करायचे", "कोणत्या",
                "कोणता", "सध्याच्या", "आल्यावर", "पायऱ्या", "मंजुरी",
                "कसे", "कधी", "कुठे", "किती", "झाले", "करावे",
-               "तपासावे", "नमुना", "दस्तऐवज", "अहवाल"}
+               "तपासावे", "नमुना", "दस्तऐवज", "अहवाल", "कारण",
+               "किती"}
 _HI_MARKERS = {"है", "हैं", "क्या", "और", "नहीं", "चाहिए", "करना",
                "कैसे", "कहाँ", "कब", "कितना", "कितने", "स्वीकृति",
                "करनी", "करें", "बताओ", "होगा", "वाला", "वाली",
-               "पहले", "बाद", "आए", "मिले", "कौन"}
+               "पहले", "बाद", "आए", "मिले", "कौन", "कारण"}
 _HINGLISH_MARKERS = {"kya", "kaise", "chahiye", "karna", "karni",
                      "hai", "hain", "nahi", "kab", "kahan", "kitna",
-                     "kitne", "kaun", "aur", "pehle", "baad",
+                     "kitne", "kiti", "kitī", "karan", "kāraṇ",
+                     "kaaran", "kaun", "aur", "pehle", "baad",
                      "batao", "karo", "karein", "hoga", "wala",
                      "wali", "mein", "par", "se", "ka", "ki", "ke",
                      "ko", "bhi", "toh", "abhi", "wala"}
@@ -336,7 +338,13 @@ def detect_language(text: str):
     Devanagari script alone cannot separate Hindi from Marathi, so
     marker words decide; ties default to Hindi. Roman text needs
     >=2 Hinglish markers (one 'hai'/'par' proves nothing)."""
-    tokens = tokenize(text)
+    # Roman transliteration diacritics (kitī, kāraṇ) split tokens
+    # in tokenize(); fold them so markers match either spelling.
+    import unicodedata
+    folded = "".join(
+        ch for ch in unicodedata.normalize("NFKD", text or "")
+        if not unicodedata.combining(ch))
+    tokens = tokenize(folded)
     if not tokens:
         return None
     if any("ऀ" <= ch <= "ॿ" for tok in tokens for ch in tok):

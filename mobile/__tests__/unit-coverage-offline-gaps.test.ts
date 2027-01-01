@@ -67,11 +67,13 @@ describe('serverContentSnapshot', () => {
       status: 'DRAFT', machineId: 'm1', revisionId: 'r1',
       batchLot: 'LOT-9', gradeId: 'g1', materialBatchId: null,
       results: [
-        ['cp1', 'OK', null, null, null],
-        ['cp2', 'NG', 12.5, 'burr', 'gauge-1'],
+        ['cp1', 'OK', null, null, null, null, null],
+        ['cp2', 'NG', 12.5, 'burr', 'gauge-1', null, null],
       ],
-      barcodes: [['EXTERNAL', 'EXT-1'], ['INTERNAL', 'INT-1']],
-      photos: [['p1', 'PENDING'], ['p2', 'READY']],
+      barcodes: [['EXTERNAL', 'EXT-1', 'SCAN', null],
+        ['INTERNAL', 'INT-1', 'MANUAL', 'damaged']],
+      photos: [['p1', 'PENDING', 'SAMPLE', null],
+        ['p2', 'READY', 'DEFECT', null]],
     });
   });
 
@@ -127,7 +129,7 @@ describe('serverContentSnapshot', () => {
         },
       ],
     }));
-    expect(snap.results).toEqual([['cp1', 'OK', 7.25, 'ok', 'gauge-9']]);
+    expect(snap.results).toEqual([['cp1', 'OK', 7.25, 'ok', 'gauge-9', null, null]]);
   });
 
   it('results[] wins over checkpoint-embedded rows; malformed rows skipped', () => {
@@ -142,7 +144,7 @@ describe('serverContentSnapshot', () => {
         is_required: true, sort_order: 1, result_value: 'NG',
       }],
     }));
-    expect(snap.results).toEqual([['cp1', 'OK', null, null, null]]);
+    expect(snap.results).toEqual([['cp1', 'OK', null, null, null, null, null]]);
   });
 
   it('non-finite numeric strings normalise to null, machine fallback works', () => {
@@ -154,7 +156,7 @@ describe('serverContentSnapshot', () => {
       }],
     }));
     expect(snap.machineId).toBe('m-fallback');
-    expect(snap.results).toEqual([['cp1', 'OK', null, null, null]]);
+    expect(snap.results).toEqual([['cp1', 'OK', null, null, null, null, null]]);
   });
 
   it('empty inspection snapshot is stable', () => {
@@ -169,7 +171,7 @@ describe('serverContentSnapshot', () => {
 describe('pendingSyncMessage', () => {
   it('names every pending bucket with counts', () => {
     const msg = pendingSyncMessage({
-      drafts: 2, outbox: 3, voice: 1, total: 6, hasPending: true,
+      drafts: 2, outbox: 3, voice: 1, ncr: 0, iqc: 0, total: 6, hasPending: true,
     });
     expect(msg).toContain('2 unsynced draft(s)');
     expect(msg).toContain('3 queued sync item(s)');
@@ -179,7 +181,7 @@ describe('pendingSyncMessage', () => {
 
   it('omits zero buckets', () => {
     const msg = pendingSyncMessage({
-      drafts: 0, outbox: 1, voice: 0, total: 1, hasPending: true,
+      drafts: 0, outbox: 1, voice: 0, ncr: 0, iqc: 0, total: 1, hasPending: true,
     });
     expect(msg).toContain('1 queued sync item(s)');
     expect(msg).not.toContain('draft');

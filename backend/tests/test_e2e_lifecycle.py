@@ -723,12 +723,16 @@ def test_request_revision_full_cycle_original_preserved(client, tokens):
         headers=auth(tokens, "qm01")).json()["data"]
     assert len(audit) == 1
 
-    # Revision completes the normal review cycle...
-    assert _review(client, tokens, revision_id, "APPROVE",
-                   comment="correction verified").status_code == 200
-    # ...and a further correction of the original is possible afterwards
-    # (next revision number, no unique-constraint 500).
+    # The original is superseded by the completed correction: only
+    # COMMENT/CLOSE remain on it, a further correction must target
+    # the current revision, never resurrect the original.
     resp = _review(client, tokens, insp["id"], "REQUEST_REVISION",
+                   comment="second correction cycle on original")
+    assert resp.status_code == 409, resp.text
+    assert "superseded" in resp.json()["error"]["message"]
+    # A further correction of the current revision is possible
+    # (next revision number, no unique-constraint 500).
+    resp = _review(client, tokens, revision_id, "REQUEST_REVISION",
                    comment="second correction cycle")
     assert resp.status_code == 200, resp.text
     revision2 = _detail(client, tokens,
@@ -736,14 +740,22 @@ def test_request_revision_full_cycle_original_preserved(client, tokens):
                         user="inspector01")
     assert revision2["revision_number"] == revision["revision_number"] + 1
     # Deleting that correction draft cancels the open revision instead of
-    # leaving the original stuck behind a dangling IN_PROGRESS row.
+    # leaving the current record stuck behind a dangling IN_PROGRESS row.
     deleted = client.delete(
         f"/api/v1/inspections/{revision2['id']}",
         headers=auth(tokens, "inspector01"))
     assert deleted.status_code == 200, deleted.text
-    chain = client.get(f"/api/v1/inspections/{insp['id']}/revisions",
+    chain = client.get(f"/api/v1/inspections/{revision_id}/revisions",
                        headers=auth(tokens, "qe01")).json()
     assert not any(r["status"] == "IN_PROGRESS" for r in chain)
-    resp = _review(client, tokens, insp["id"], "REQUEST_REVISION",
+    resp = _review(client, tokens, revision_id, "REQUEST_REVISION",
                    comment="third correction cycle")
     assert resp.status_code == 200, resp.text
+    # Clean up the open correction, then the revision completes the
+    # normal review cycle.
+    deleted = client.delete(
+        f"/api/v1/inspections/{resp.json()['revision_inspection_id']}",
+        headers=auth(tokens, "inspector01"))
+    assert deleted.status_code == 200, deleted.text
+    assert _review(client, tokens, revision_id, "APPROVE",
+                   comment="correction verified").status_code == 200

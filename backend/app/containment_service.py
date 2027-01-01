@@ -581,6 +581,34 @@ def create_hold(db: Session, user, payload: dict):
                            f"{linked_ncr.ncr_number} is already "
                            "linked to another quarantine hold",
                            {"fields": {"ncr_id": ["already linked"]}})
+        # Scope match: the hold must describe the same machine /
+        # part / revision / batch as the NCR it claims containment
+        # under (SCARs have no machine; null fields don't mismatch).
+        scope_errors = []
+        if linked_ncr.machine_id and linked_ncr.machine_id != machine.id:
+            scope_errors.append("machine mismatch")
+        if linked_ncr.part_id != part.id:
+            scope_errors.append("part mismatch")
+        if linked_ncr.part_revision_id and revision is not None \
+                and linked_ncr.part_revision_id != revision.id:
+            scope_errors.append("revision mismatch")
+        hold_material_id = (inspection.material_batch_id
+                            if inspection else None)
+        if linked_ncr.material_batch_id and hold_material_id \
+                and linked_ncr.material_batch_id != hold_material_id:
+            scope_errors.append("material lot mismatch")
+        if linked_ncr.inspection_id:
+            ncr_insp = db.get(models.Inspection,
+                              linked_ncr.inspection_id)
+            if ncr_insp is not None and ncr_insp.batch_lot \
+                    and batch_lot.casefold() != \
+                    ncr_insp.batch_lot.strip().casefold():
+                scope_errors.append("batch/lot mismatch")
+        if scope_errors:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "ncr_id scope does not match this hold: "
+                           + ", ".join(scope_errors),
+                           {"fields": {"ncr_id": scope_errors}})
     record = None
     for _attempt in range(5):
         record = cm.QuarantineRecord(
@@ -811,6 +839,59 @@ def iqc_reject_release_blocked(db: Session,
     return True
 
 
+def _sync_material_batch(db, record, disposition, qty) -> None:
+    """Keep MaterialBatch qty buckets/status in step with a
+    quarantine disposition of its lot: RELEASE/PARTIAL_RELEASE
+    quarantined->available, SCRAP ->consumed, REWORK ->available
+    (reworked material returns to stock), RETURN ->returned.
+    Only quantity actually in the quarantined bucket moves out of
+    it; any remainder (manual hold of already-available stock)
+    moves out of available for scrap/rework/return, so the
+    received = available+quarantined+consumed+returned balance
+    always holds."""
+    if not record.material_batch_id:
+        return
+    from . import sqm_models as sm
+    batch = db.get(sm.MaterialBatch, record.material_batch_id)
+    if batch is None:
+        return
+    unit_map = {"NOS": "PCS", "PCS": "PCS", "KG": "KG", "BIN": "BIN"}
+    if unit_map.get((batch.unit or "").upper()) != record.qty_unit:
+        return  # incompatible units: never corrupt the buckets
+    qty = Decimal(str(qty))
+    quarantined = Decimal(str(batch.qty_quarantined))
+    available = Decimal(str(batch.qty_available))
+    from_quarantined = min(qty, quarantined)
+    remainder = qty - from_quarantined
+    if disposition in ("RELEASE", "PARTIAL_RELEASE"):
+        batch.qty_quarantined = quarantined - from_quarantined
+        batch.qty_available = available + from_quarantined
+    else:
+        from_available = min(remainder, available)
+        moved = from_quarantined + from_available
+        batch.qty_quarantined = quarantined - from_quarantined
+        batch.qty_available = available - from_available
+        if disposition == "SCRAP":
+            batch.qty_consumed = Decimal(str(batch.qty_consumed)) + moved
+        elif disposition == "RETURN":
+            batch.qty_returned = Decimal(str(batch.qty_returned)) + moved
+        else:  # REWORK returns to available stock
+            batch.qty_available = Decimal(str(batch.qty_available)) + moved
+    if Decimal(str(record.qty_remaining)) == 0 \
+            and Decimal(str(batch.qty_quarantined)) == 0:
+        if disposition in ("RELEASE", "PARTIAL_RELEASE") \
+                and batch.iqc_status in ("ACCEPTED", "ON_HOLD",
+                                         "REJECTED"):
+            batch.iqc_status = "RELEASED"
+        elif disposition == "SCRAP" \
+                and Decimal(str(batch.qty_available)) == 0:
+            batch.iqc_status = "CONSUMED"
+        elif disposition == "RETURN" \
+                and Decimal(str(batch.qty_available)) == 0:
+            batch.iqc_status = "RETURNED"
+    batch.version += 1
+
+
 def dispose_hold(db: Session, user, record_id, payload: dict,
                  ncr_block_checker=None):
     record = get_record(db, record_id)
@@ -921,6 +1002,7 @@ def dispose_hold(db: Session, user, record_id, payload: dict,
         # released). HOLD is the existing open enum, so no
         # migration is needed.
         record.status = "HOLD"
+    _sync_material_batch(db, record, disposition, qty)
     db.add(cm.QuarantineMovement(
         quarantine_id=record.id,
         movement_type=_MOVEMENT_FOR[disposition],

@@ -58,7 +58,7 @@ export function AuditDossierView(p: DossierViewProps) {
       <div className="card">
         <div className="card-head">
           <div>
-            <h2>✦ Audit Dossier</h2>
+            <h2>Audit Dossier</h2>
             <div className="sub">
               SQL-verified counts + AI summary draft for one machine.
               The draft is never an official record.
@@ -110,7 +110,7 @@ export function AuditDossierView(p: DossierViewProps) {
             onClick={p.onGenerate}>
             {p.state === 'loading'
               ? <><span className="spinner" aria-hidden="true" /> Building dossier…</>
-              : '✦ Generate dossier'}
+              : 'Generate dossier'}
           </button>
           <button type="button" className="ai-v2-btn"
             disabled={exportDisabled}

@@ -3,9 +3,9 @@
  * from any other origin (see lib/authImage.ts). Loading, refused and
  * failed loads render a labelled placeholder in the same box — never
  * a blank/black rectangle the inspector cannot interpret. */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, ImageProps, Text, View } from 'react-native';
-import { getBase } from '../lib/api';
+import { getBase, refreshAccessToken } from '../lib/api';
 import { tokens } from '../lib/storage';
 import { AuthImageSource, imagePropsEqual, serverImageSource } from '../lib/authImage';
 import { Icon } from './icons';
@@ -62,8 +62,10 @@ function AuthImageInner(
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [resolved, setResolved] = useState(false);
+  const retriedRef = useRef(false);
   useEffect(() => {
     let live = true;
+    retriedRef.current = false;
     setFailed(false); setLoaded(false); setSource(null); setResolved(false);
     resolveCreds()
       .then(({ base, token }) => {
@@ -90,7 +92,25 @@ function AuthImageInner(
       <Image resizeMethod="resize" fadeDuration={0} {...props} source={source}
         style={[props.style as any, { width: '100%', height: '100%' }]}
         onLoad={() => setLoaded(true)}
-        onError={() => setFailed(true)} />
+        onError={async () => {
+          // Expired access token (401): refresh once (single-flight
+          // in api.ts) and retry with the NEW token instead of
+          // leaving a permanent placeholder until remount.
+          if (retriedRef.current || !source.headers) {
+            setFailed(true); return;
+          }
+          retriedRef.current = true;
+          const ok = await refreshAccessToken().catch(() => false);
+          const token = ok
+            ? await tokens.getAccess().catch(() => null) : null;
+          if (!token
+            || source.headers.Authorization === `Bearer ${token}`) {
+            setFailed(true); return;
+          }
+          setLoaded(false);
+          setSource({ uri: source.uri,
+            headers: { Authorization: `Bearer ${token}` } });
+        }} />
       {!loaded ? (
         <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
           <ImagePlaceholder style={{ flex: 1 }} label={t('img.loadingPhoto')} loading />

@@ -272,7 +272,7 @@ export function CopilotSheet({ visible, onClose, context }: {
                     <Text accessibilityRole="header" style={{
                       color: C.text, fontSize: 17, fontFamily: FONT.heading,
                       fontWeight: '700', lineHeight: 21, flexShrink: 1,
-                    }} numberOfLines={1}>{t('ai.title')}</Text>
+                    }} numberOfLines={2}>{t('ai.title')}</Text>
                     <DraftPill />
                   </View>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
@@ -880,13 +880,13 @@ export function CopilotEntry({ context, variant = 'pill' }: {
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-              <Text numberOfLines={1} style={{
+              <Text numberOfLines={2} style={{
                 flexShrink: 1, color: '#FFFFFF', fontSize: 15.5,
                 fontFamily: FONT.heading, fontWeight: '700', lineHeight: 20,
               }}>{t('ai.entryBanner')}</Text>
               <DraftPill />
             </View>
-            <Text numberOfLines={1} style={{
+            <Text numberOfLines={2} style={{
               color: '#B0B5B0', fontSize: 12, lineHeight: 16, marginTop: 1, letterSpacing: -0.2,
             }}>{t('ai.entryBannerSub')}</Text>
           </View>

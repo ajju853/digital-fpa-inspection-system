@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { homePath } from '../permissions';
@@ -34,6 +34,7 @@ function PasswordRules({ current, next, confirm }: { current?: string; next: str
       {rules.map(([ok, label]) => (
         <li key={label} className={ok ? 'ok' : ''}>
           <Icon name={ok ? 'check' : 'clock'} size={13} /> {label}
+          <span className="sr-only">{ok ? ' — met' : ' — not yet met'}</span>
         </li>
       ))}
     </ul>
@@ -62,7 +63,15 @@ export default function Login() {
   const mustChange = !!user?.must_change_password;
   if (user && !mustChange && mode === 'login') return <Navigate to={homePath(user)} replace />;
 
-  const switchMode = (m: Mode, notice?: string) => { setMode(m); setError(null); setNotice(notice ?? null); };
+  const cardRef = useRef<HTMLDivElement>(null);
+  const switchMode = (m: Mode, notice?: string) => {
+    // Leaving reset must not leave the token in state or the URL.
+    if (m !== 'reset') { setToken(''); if (params.has('reset_token') || params.has('token')) setParams({}, { replace: true }); }
+    setMode(m); setError(null); setNotice(notice ?? null);
+  };
+  useEffect(() => {
+    cardRef.current?.querySelector<HTMLElement>('input:not([disabled])')?.focus();
+  }, [mode]);
 
   async function submitLogin(e: FormEvent) {
     e.preventDefault();
@@ -164,7 +173,7 @@ export default function Login() {
       </section>
 
       <section className="login-side">
-        <div className={`login-card ${effectiveMode === 'login' ? 'login-card-white' : 'login-card-dark'}`}>
+        <div ref={cardRef} className={`login-card ${effectiveMode === 'login' ? 'login-card-white' : 'login-card-dark'}`}>
           {effectiveMode !== 'login' && (
             <div className={`login-mode-eyebrow eyebrow-${effectiveMode}`}>
               {effectiveMode === 'change' ? 'Mode 1 · Required' : effectiveMode === 'forgot' ? 'Mode 2 · Forgot' : 'Mode 3 · Reset token'}

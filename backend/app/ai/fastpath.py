@@ -36,9 +36,11 @@ _GREETING = re.compile(
 _INSPECTION_WORD = re.compile(
     r"\b(inspections?|fpa)\b|निरीक्षण|इन्स्पेक्शन", re.I)
 _LIST_INTENT = re.compile(
-    r"\b(all|list|details?|show|give|kitn\w*|count|how many|latest|"
-    r"recent|summary|status|dikhao|batao|saari|sab|total)\b|"
-    r"सभी|सूची|विवरण|कितने|कितनी|दाखवा|सर्व|दिखाओ|दाखव", re.I)
+    r"\b(all|list|details?|show|give|kitn\w*|kiti|kitī|count|"
+    r"how many|latest|recent|summary|status|dikhao|batao|saari|"
+    r"sab|total)\b|"
+    r"सभी|सूची|विवरण|कितने|कितनी|किती|दाखवा|सर्व|दिखाओ|दाखव",
+    re.I)
 # A specific record code (FPA-2026-0001, NCR-2026-0003, UAT-G-002,
 # DEMO-PN-9999, GRN-...): lookup, not list.
 _RECORD_CODE = re.compile(
@@ -51,8 +53,8 @@ _LOOKUP_INTENT = re.compile(
 _SYNTHESIS = re.compile(
     r"\b(why|how\s+(to|do|should|can)|compare|difference|trend|"
     r"root cause|should|recommend|analyse|analyze|explain|steps?|"
-    r"procedure|kyun|"
-    r"kaise|क्यों|कैसे)\b",
+    r"procedure|kyun|kaise|karan|kāraṇ|kaaran|"
+    r"क्यों|कैसे|कारण)\b",
     re.I)
 
 
@@ -67,7 +69,8 @@ def classify(message):
     # Machine/checkpoint codes (MLD-06, CP-04) are filters, not
     # record identity; hyphenated prose (follow-up) is not a code.
     record = [c for c in codes if not re.match(
-        r"(?i)^(MLD|ASM|FWL|CP)-\d+$", c)]
+        r"(?i)^(MLD|ASM|FWL|CP)-\d+$", c)
+        and not re.search(r"(?i)-PN-", c)]
     if _INSPECTION_WORD.search(text) and _LIST_INTENT.search(text) \
             and not record and not _SYNTHESIS.search(text):
         return "inspection_list"
@@ -84,6 +87,9 @@ _GREETING_ANSWER = {
           "उदा. gauge calibration, NCR किंवा inspection details विचारा.",
     "en": "Hi! I answer from approved SOPs and records — try a "
           "gauge calibration, an NCR number, or inspection details.",
+    "hinglish": "Namaste! Main approved SOP aur records se jawab "
+                "deta hoon — jaise gauge calibration, NCR ya "
+                "inspection details poochhiye.",
 }
 
 
@@ -92,7 +98,13 @@ def greeting_answer(language):
                                 _GREETING_ANSWER["en"])
 
 
-def inspection_list_answer(db, user, language=None, limit=8):
+_MACHINE_CODE = re.compile(r"\b(MLD|ASM|FWL)-\d+\b", re.I)
+
+
+def inspection_list_answer(db, user, language=None, limit=8,
+                           message=None, machine_id=None,
+                           part_id=None, machine_code=None,
+                           part_number=None):
     """Role-scoped SQL summary; out-of-scope roles get an instant
     honest refusal dict (refused=True), never an LLM fall-through."""
     roles = set(user_role_codes(user))
@@ -106,12 +118,58 @@ def inspection_list_answer(db, user, language=None, limit=8):
                   "आप GRN / material records के बारे में पूछ सकते हैं।",
             "mr": "Inspection details तुमच्या role scope मध्ये नाहीत. "
                   "तुम्ही GRN / material records बद्दल विचारू शकता.",
+            "hinglish": "Inspection details aapke role scope mein "
+                        "nahi hain. Aap GRN / material records ke "
+                        "baare mein poochh sakte hain.",
         }.get(language or "en",
               "Inspection details are outside your role scope. "
               "You can ask about GRN / material records instead.")
         return {"answer": text, "citations": [], "refused": True}
     insp = models.Inspection
     query = db.query(insp).filter(insp.inspection_kind == "FPA")
+    # Machine/part filter from locked context or the message text
+    # ("MLD-06 inspections list", "DEMO-PN-0001 kitni inspections")
+    # must actually scope the SQL — previously the filter was
+    # silently ignored and plant-wide counts answered a
+    # machine-specific question. An unresolvable explicit filter
+    # returns None so the caller falls through to RAG/refusal
+    # instead of answering the wrong scope.
+    from sqlalchemy import func as _func
+    msg = str(message or "")
+    codes_in_msg = record_codes(msg)
+    machine_codes = [m.group(0).upper()
+                     for m in _MACHINE_CODE.finditer(msg)]
+    if machine_code:
+        machine_codes.append(str(machine_code).strip().upper())
+    if machine_id is not None:
+        query = query.filter(insp.machine_id == machine_id)
+    elif machine_codes:
+        machine = (db.query(models.Machine)
+                   .filter(_func.upper(models.Machine.code)
+                           == machine_codes[0],
+                           models.Machine.deleted_at.is_(None))
+                   .first())
+        if machine is None:
+            return None
+        query = query.filter(insp.machine_id == machine.id)
+    part_numbers = [c for c in codes_in_msg
+                    if re.search(r"(?i)-PN-", c)]
+    if part_number:
+        part_numbers.append(str(part_number).strip())
+    if part_id is not None:
+        query = query.filter(insp.part_revision_id.in_(
+            db.query(models.PartRevision.id).filter(
+                models.PartRevision.part_id == part_id)))
+    elif part_numbers:
+        part = (db.query(models.Part)
+                .filter(_func.upper(models.Part.part_number)
+                        == part_numbers[0].upper(),
+                        models.Part.deleted_at.is_(None)).first())
+        if part is None:
+            return None
+        query = query.filter(insp.part_revision_id.in_(
+            db.query(models.PartRevision.id).filter(
+                models.PartRevision.part_id == part.id)))
     own_only = "INSPECTOR" in roles and not roles & {
         "QUALITY_ENGINEER", "QUALITY_MANAGER", "ADMINISTRATOR"}
     if own_only:
@@ -134,17 +192,21 @@ def inspection_list_answer(db, user, language=None, limit=8):
             .limit(limit).all())
     if total == 0:
         empty = {"hi": "अभी कोई inspection record नहीं है।",
-                 "mr": "अजून कोणताही inspection record नाही."}.get(
+                 "mr": "अजून कोणताही inspection record नाही.",
+                 "hinglish": "Abhi koi inspection record nahi "
+                             "hai."}.get(
                      language or "en", "No inspection records yet.")
         return {"answer": empty, "citations": [], "refused": False}
     scope = ("your" if own_only else "all")
     head = {"hi": f"कुल {total} inspections",
-            "mr": f"एकूण {total} inspections"}.get(
+            "mr": f"एकूण {total} inspections",
+            "hinglish": f"Kul {total} inspections"}.get(
                 language or "en", f"{total} {scope} inspection(s)")
     by_status = ", ".join(f"{k} {v}" for k, v in
                           sorted(counts.items(), key=lambda x: -x[1]))
     lines = [f"{head}: {by_status}.",
-             {"hi": "नवीनतम:", "mr": "नवीनतम:"}.get(
+             {"hi": "नवीनतम:", "mr": "नवीनतम:",
+              "hinglish": "Latest:"}.get(
                  language or "en", "Latest:")]
     citations = []
     for n, (number, status, machine, part, rev, batch,
@@ -178,8 +240,17 @@ def inspection_list_answer(db, user, language=None, limit=8):
             "internal_route": f"/inspections/{iid}",
             "score": 1.0})
     if total > len(rows):
-        lines.append(f"(+{total - len(rows)} more — open History/"
-                     f"Inspections for the full register)")
+        more = {
+            "hi": f"(+{total - len(rows)} और — पूरी सूची के लिए "
+                  "History/Inspections खोलें)",
+            "mr": f"(+{total - len(rows)} आणखी — संपूर्ण यादीसाठी "
+                  "History/Inspections उघडा)",
+            "hinglish": f"(+{total - len(rows)} aur — poori list "
+                        "ke liye History/Inspections kholein)",
+        }.get(language or "en",
+              f"(+{total - len(rows)} more — open History/"
+              f"Inspections for the full register)")
+        lines.append(more)
     return {"answer": "\n".join(lines), "citations": citations,
             "refused": False}
 
@@ -289,6 +360,20 @@ def _localize_field_label(line, language):
     return f"{translated}:{rest}" if translated else line
 
 
+
+def missing_record_text(codes, language=None):
+    """Localized honest missing-record line (HI/MR/Hinglish/EN)."""
+    joined = ", ".join(codes)
+    return {
+        "hi": f"{joined} के लिए कोई वर्तमान स्वीकृत record नहीं मिला।",
+        "mr": f"{joined} साठी कोणताही सध्याचा मंजूर record "
+              "सापडला नाही.",
+        "hinglish": f"{joined} ke liye koi current approved "
+                    "record nahi mila.",
+    }.get(language or "en",
+          f"No current approved record found for {joined}.")
+
+
 def extractive_answer(retrieved, max_chars=900, codes=None,
                       language=None):
     """Verbatim evidence answer for a record lookup.
@@ -328,6 +413,5 @@ def extractive_answer(retrieved, max_chars=900, codes=None,
         missing = [c for c in codes if not any(
             _item_matches_code(i, c) for i in retrieved)]
         if missing:
-            lines.append("No current approved record found for "
-                         + ", ".join(missing) + ".")
+            lines.append(missing_record_text(missing, language))
     return "\n".join(([header] if header else []) + lines)

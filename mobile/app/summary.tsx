@@ -175,7 +175,7 @@ export default function Summary() {
               </Text>
               <Pressable accessibilityRole="button" accessibilityLabel={missingOpen ? t('summary.hideMissing') : t('summary.showMissing')}
                 accessibilityState={{ expanded: missingOpen }} hitSlop={6} onPress={() => setMissingOpen((open) => !open)}
-                style={({ pressed }) => ({ backgroundColor: C.card, borderWidth: 1, borderColor: C.amber, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, opacity: pressed ? 0.75 : 1 })}>
+                style={({ pressed }) => ({ backgroundColor: C.card, borderWidth: 1, borderColor: C.amber, borderRadius: R.pill, paddingHorizontal: 11, minHeight: 48, justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}>
                 <Text style={{ color: C.amberDark, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>{missingOpen ? t('summary.detailsOpen') : t('summary.detailsClosed')}</Text>
               </Pressable>
             </View>
@@ -195,7 +195,7 @@ export default function Summary() {
                 </View>
                 {pill(item)}
               </>);
-            const rowStyle = { flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: S.md, paddingVertical: 7, borderBottomWidth: i === checklist.length - 1 ? 0 : 1, borderBottomColor: C.border };
+            const rowStyle = { flexDirection: 'row' as const, alignItems: 'center' as const, gap: S.md, paddingVertical: 7, minHeight: 48, borderBottomWidth: i === checklist.length - 1 ? 0 : 1, borderBottomColor: C.border };
             return tappable ? (
               <Pressable key={item.id} accessibilityRole="button"
                 accessibilityLabel={t('summary.rowFixA11y', { label: item.label, value: item.value })}

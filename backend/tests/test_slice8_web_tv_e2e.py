@@ -45,7 +45,12 @@ QM_ADMIN = {"admin": 200, "inspector01": 403, "qe01": 403,
 ROUTE_APIS = {
     "/login": [("/auth/me", OK)],
     "/tv": [("/dashboard/shop-floor/public", OK),
-            ("/dashboard/shop-floor", OK)],
+            # Authenticated feed needs dashboard:read (Store has none);
+            # the no-login public wallboard above stays PII-free.
+            ("/dashboard/shop-floor", NO_STORE)],
+    # SOP Vault list: ai:use for every role (AI enabled in the
+    # route-matrix test below; defaults OFF in production).
+    "/sop-vault": [("/ai/sop-vault", OK)],
     "/dashboard": [("/dashboard/summary", NO_STORE),
                    ("/dashboard/ng-pareto", NO_STORE),
                    ("/dashboard/aging", NO_STORE)],
@@ -218,6 +223,20 @@ def test_every_web_route_is_mapped_and_at_least_24():
 
 
 def test_web_route_apis_per_role_and_unauth(client, all_tokens, seeded):
+    # /sop-vault reads /ai/sop-vault, which 503s while AI defaults
+    # OFF; enable mock AI for this matrix so role access is measured.
+    from app.config import get_settings
+    settings = get_settings()
+    saved = (settings.ai_enabled, settings.ai_mock)
+    settings.ai_enabled = True
+    settings.ai_mock = True
+    try:
+        _web_route_apis_per_role_and_unauth(client, all_tokens, seeded)
+    finally:
+        settings.ai_enabled, settings.ai_mock = saved
+
+
+def _web_route_apis_per_role_and_unauth(client, all_tokens, seeded):
     failures = []
     for route, apis in ROUTE_APIS.items():
         for api, expected in apis:
@@ -343,8 +362,13 @@ def test_factory_tv_public_unauth_pii_free_and_reconciles(
 
 def test_factory_tv_authenticated_feed_also_pii_free(
         client, all_tokens, seeded):
+    # dashboard:read gate: Store Receiver (no dashboard:read) is 403
+    # on the authenticated feed; QM reads it and it stays PII-free.
     r = client.get("/api/v1/dashboard/shop-floor",
                    headers=auth(all_tokens, "store01"))
+    assert r.status_code == 403, r.text
+    r = client.get("/api/v1/dashboard/shop-floor",
+                   headers=auth(all_tokens, "qm01"))
     assert r.status_code == 200, r.text
     blob = json.dumps(r.json())
     for needle in ("ZzPii", "zzpii", "ZZPII", "inspector01",

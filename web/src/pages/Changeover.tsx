@@ -9,7 +9,7 @@ import {
   canClearChangeover, canCreateChangeover,
 } from '../permissions';
 import {
-  EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows,
+  EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, TruncationBanner,
   errText, fmtDate, useToast,
 } from '../ui';
 import {
@@ -162,7 +162,7 @@ export default function Changeover() {
         sub="Old part to new part line verification: barcode guard, 5 checks, proof photos, four-eyes sign-off."
         actions={canCreateChangeover(user) ? (
           <button type="button" className="btn btn-primary"
-            onClick={() => setCreating(true)}>
+            onClick={() => { setForm({ machine_id: '', from_part_id: '', from_part_rev_id: '', to_part_id: '', to_part_rev_id: '' }); setCreating(true); }}>
             <Icon name="plus" size={15} /> Start changeover
           </button>
         ) : undefined}
@@ -171,7 +171,7 @@ export default function Changeover() {
         display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14,
       }}>
         {STATUS_FILTERS.map((s) => (
-          <button key={s} type="button"
+          <button key={s} type="button" aria-pressed={status === s}
             className={`btn btn-sm${status === s ? ' btn-primary' : ''}`}
             onClick={() => setStatus(s)}>
             {s.replace(/_/g, ' ')}
@@ -189,9 +189,16 @@ export default function Changeover() {
         <ErrorState error={list.error}
           onRetry={() => list.refetch()} />
       )}
+      <TruncationBanner shown={list.data?.data.length}
+        total={list.data?.total} label="changeovers"
+        hint="Filter by status to narrow the register." />
       {list.data && list.data.data.length === 0 && (
-        <EmptyState icon="shield" title="No changeovers"
-          hint="Start a clearance when a machine switches part." />
+        <EmptyState icon="shield"
+          title={status === 'ALL' ? 'No changeovers'
+            : `No ${status.replace(/_/g, ' ').toLowerCase()} changeovers`}
+          hint={status === 'ALL'
+            ? 'Start a clearance when a machine switches part.'
+            : 'No clearance matches this status filter.'} />
       )}
       {list.data && list.data.data.length > 0 && (
         <div className="table-wrap">
@@ -223,7 +230,8 @@ export default function Changeover() {
                   <td>{fmtDate(r.created_at)}</td>
                   <td>
                     <button type="button" className="btn btn-sm"
-                      onClick={() => setDetail(r)}>
+                      aria-label={`Open changeover ${r.clearance_number}`}
+                      onClick={() => { setDetail(r); setBarcode(''); setBlockReason(''); }}>
                       Open
                     </button>
                   </td>
@@ -237,6 +245,9 @@ export default function Changeover() {
       {creating && (
         <Modal title="Start changeover clearance"
           onClose={() => setCreating(false)}>
+          {(machines.isLoading || parts.isLoading) && <SkeletonRows rows={2} />}
+          {machines.isError && <ErrorState error={machines.error} onRetry={() => machines.refetch()} />}
+          {parts.isError && <ErrorState error={parts.error} onRetry={() => parts.refetch()} />}
           <div className="field">
             <label htmlFor="co-machine">Machine</label>
             <select id="co-machine" className="input"
@@ -253,7 +264,7 @@ export default function Changeover() {
           </div>
           {(['from', 'to'] as const).map((side) => (
             <div key={side} style={{ display: 'grid',
-                                     gridTemplateColumns: '1fr 1fr',
+                                     gridTemplateColumns: 'repeat(2,minmax(0,1fr))',
                                      gap: 10 }}>
               <div className="field">
                 <label htmlFor={`co-${side}-part`}>
@@ -297,7 +308,8 @@ export default function Changeover() {
                                                 gap: 8 }}>
             <button type="button" className="btn btn-primary"
               disabled={!form.machine_id || !form.to_part_id
-                || !form.to_part_rev_id || createMut.isPending}
+                || !form.to_part_rev_id || createMut.isPending
+                || machines.isLoading || parts.isLoading}
               onClick={() => createMut.mutate()}>
               Start clearance
             </button>
@@ -312,7 +324,7 @@ export default function Changeover() {
           title={`${detail.clearance_number} — ${detail.machine_code ?? ''}`}
           onClose={() => setDetail(null)}>
           <div style={{ display: 'grid',
-                        gridTemplateColumns: '1fr 1fr', gap: 12,
+                        gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 12,
                         marginBottom: 14 }}>
             <div className="card">
               <b>Old part</b>
@@ -343,7 +355,7 @@ export default function Changeover() {
             )}
           </p>
 
-          {detail.is_open && canCreateChangeover(user) && (
+          {detail.is_open && detail.status !== 'BLOCKED' && canCreateChangeover(user) && (
             <>
               <h3>1. Scan new-part barcode</h3>
               <p style={{ color: 'var(--muted)', fontSize: 12.5 }}>
@@ -401,6 +413,10 @@ export default function Changeover() {
             </>
           )}
 
+          {detail.status === 'BLOCKED' && (
+            <p className="banner banner-warn" role="alert">
+              Blocked — barcode, checks and photos are locked until a
+              QE/QM unblocks this clearance.</p>)}
           {detail.is_open && (
             <>
               <h3 style={{ marginTop: 18 }}>4. Four-eyes sign-off</h3>

@@ -157,6 +157,8 @@ def calculate_status(checkpoints: list[dict], barcodes: list[dict],
 
     if not required_photos_ready and rule_set.get("required_photo_policy", "BLOCK") == "BLOCK":
         missing.append("photo:required")
+    # REVIEW policy: submit is allowed but the record can never
+    # auto-approve without its required photos (handled below).
 
     if missing:
         return {"status": None, "reasons": reasons, "verdicts": verdicts, "missing": missing}
@@ -198,6 +200,12 @@ def calculate_status(checkpoints: list[dict], barcodes: list[dict],
             decision = _max_severity(decision, dup_policy)
         reasons.append({"code": "BARCODE_DUPLICATE_WARNING",
                         "message": "A barcode value already exists on another inspection"})
+
+    if not required_photos_ready and rule_set.get(
+            "required_photo_policy", "BLOCK") == "REVIEW":
+        decision = _max_severity(decision, "REVIEW")
+        reasons.append({"code": "REQUIRED_PHOTO_PENDING",
+                        "message": "Required photo evidence is not READY; routed to Quality Engineer"})
 
     if invalid and barcode_policy.get("invalid_format") == "REVIEW":
         decision = _max_severity(decision, "REVIEW")

@@ -33,6 +33,7 @@ from . import models
 from .config import get_settings
 from .database import get_db
 from .deps import ApiError, require_permission, user_permissions
+from .gauge_service import today_ist
 from .golden_sample_models import GoldenComparisonEvidence, GoldenSample
 from .routers_master import storage_path
 from .schemas import RequestModel, utc_iso
@@ -174,7 +175,7 @@ def _same_view(view_label: str):
 def _is_effective(sample: GoldenSample, today: date | None = None) -> bool:
     return (sample.status == "APPROVED"
             and (sample.effective_date is None
-                 or sample.effective_date <= (today or date.today())))
+                 or sample.effective_date <= (today or today_ist())))
 
 
 def _out(db: Session, s: GoldenSample, labels: dict | None = None) -> dict:
@@ -524,8 +525,8 @@ def approve_golden_sample(
                        "own golden sample; a different Quality Manager "
                        "must approve it")
     effective = (body.effective_date if body and body.effective_date
-                 else s.effective_date) or date.today()
-    if effective > date.today():
+                 else s.effective_date) or today_ist()
+    if effective > today_ist():
         # Approval takes effect on approval so the previous revision is
         # superseded atomically; a future-dated switch-over is not scheduled
         # (documented limitation — approve on the effective date).

@@ -193,6 +193,15 @@ def upload_sop(db, user, data: bytes, *, doc_code, title, rev_code,
     if len(data) > MAX_PDF_BYTES:
         raise SopError(413, "PAYLOAD_TOO_LARGE",
                        "SOP PDF exceeds the 15MB limit")
+    # Structural + active-content validation (same gate as gauge
+    # certificates): magic bytes alone let script/action/embedded
+    # -file PDFs into the vault for later download.
+    from ..upload_validation import (InvalidUploadError,
+                                     validate_pdf_bytes)
+    try:
+        validate_pdf_bytes(data)
+    except InvalidUploadError as exc:
+        raise SopError(422, "VALIDATION_ERROR", str(exc)) from exc
     doc_code = str(doc_code or "").strip()
     title = str(title or "").strip()
     rev_code = str(rev_code or "").strip()
@@ -287,6 +296,72 @@ def upload_sop(db, user, data: bytes, *, doc_code, title, rev_code,
         page_count=int(page_count or 0), parser=parser,
         extracted_text=text or None, uploaded_by=user.id, **staged)
     db.add(version)
+    try:
+        db.flush()
+    except Exception:
+        # Concurrent duplicate rev race: no orphan PDF on disk.
+        db.rollback()
+        try:
+            dest.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise SopError(409, "CONFLICT",
+                       f"Revision {rev_code} already exists for "
+                       f"{doc_code} (concurrent upload)")
+    return doc, version
+
+
+
+def unlink_version_file(version) -> None:
+    """Best-effort removal of a version's stored PDF (orphan
+    cleanup after a failed commit). Path must stay under root."""
+    try:
+        root = _storage_root().resolve()
+        path = (root / version.file_path).resolve()
+        if root in path.parents:
+            path.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def resolve_ocr_sop(db, user, version_id, extracted_text=None,
+                    override=False):
+    """QM resolves OCR_CHECK -> PENDING.
+
+    Either QM supplies the manually verified text, or explicitly
+    overrides the low-density park (scanned SOP whose content QM
+    reviewed visually). Neither => 422, stays OCR_CHECK. Approve
+    (four-eyes) still gates indexing afterwards. Caller commits.
+    """
+    version = db.query(SopVersion).filter_by(id=version_id).first()
+    if version is None:
+        raise SopError(404, "NOT_FOUND", "SOP version not found")
+    if version.status != "OCR_CHECK":
+        raise SopError(409, "CONFLICT",
+                       f"Version is {version.status}, not OCR_CHECK")
+    text = (extracted_text or "").strip()
+    if text:
+        if len(text) < MIN_CHARS_PER_PAGE:
+            raise SopError(
+                422, "VALIDATION_ERROR",
+                "extracted_text is too short to resolve OCR_CHECK")
+        if len(text) > MAX_EXTRACTED_CHARS:
+            raise SopError(422, "VALIDATION_ERROR",
+                           "extracted_text exceeds the size limit")
+        version.extracted_text = text
+        # ck_sop_version_parser allows PYPDF/OCR/FALLBACK only;
+        # QM-verified text is human OCR for provenance purposes.
+        version.parser = "OCR"
+    elif override:
+        pass  # keep original parser; status move is the override
+    else:
+        raise SopError(
+            422, "VALIDATION_ERROR",
+            "Supply extracted_text or override=true to resolve "
+            "OCR_CHECK")
+    version.status = "PENDING"
+    doc = db.query(SopDocument).filter_by(
+        id=version.sop_document_id).first()
     db.flush()
     return doc, version
 

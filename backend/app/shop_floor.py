@@ -15,8 +15,9 @@ No figures are invented.
 
 Privacy: the payload contains machine/area/checkpoint codes, statuses,
 counts and timestamps only — no user names, employee ids, emails,
-remarks, barcodes or inspection photos. Any authenticated active user
-may read it (all roles); unauthenticated requests get 401.
+remarks, barcodes or inspection photos. The rich authenticated
+payload requires dashboard:read (Store Receiver, who holds neither
+dashboard nor inspections read, gets 403); unauthenticated 401.
 
 Factory TV (Ajju, explicit): the wallboard runs WITHOUT login via
 GET /dashboard/shop-floor/public. That variant is rebuilt field-by-field
@@ -41,7 +42,7 @@ from sqlalchemy.orm import Session, load_only
 
 from . import models
 from .database import Base, get_db
-from .deps import get_current_user
+from .deps import require_permission
 from .gauge_service import today_ist
 from .schemas import utc_iso
 
@@ -272,8 +273,13 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
     # Phase 4: PII-free patrol missed count (count only — never slot
     # assignees, skip reasons or inspection ids on the TV feed).
     try:
-        from .patrol_service import patrol_missed_snapshot
-        patrol_missed_total, patrol_missed_by = patrol_missed_snapshot(db)
+        # Pure read: patrol_missed_snapshot() lazily syncs (writes +
+        # commits) patrol slots, so the public TV GET mutated state
+        # on every poll. The grouped missed query is read-only; slot
+        # materialisation belongs to patrol routes/background sweep.
+        from .patrol_service import patrol_missed_by_machine
+        patrol_missed_by = patrol_missed_by_machine(db)
+        patrol_missed_total = sum(patrol_missed_by.values())
     except Exception:
         patrol_missed_total = 0
         patrol_missed_by = {}
@@ -411,9 +417,10 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
 
 @router.get("/dashboard/shop-floor", response_model=dict)
 def shop_floor(recent_ng_limit: int = Query(10, ge=1, le=50),
-               user: models.User = Depends(get_current_user),
+               user: models.User = Depends(
+                   require_permission("dashboard:read")),
                db: Session = Depends(get_db)):
-    """Read-only TV feed. Authenticated roles only; no personal data.
+    """Read-only TV feed. dashboard:read only; no personal data.
     Unchanged for mobile/home; the no-login wallboard uses /public."""
     return shop_floor_payload(db, recent_ng_limit=recent_ng_limit)
 

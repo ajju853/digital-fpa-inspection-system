@@ -61,8 +61,9 @@ export default function Notifications() {
                 const [icon, cls] = notificationIcon(n.type);
                 const target = notificationTarget(n, user);
                 const openable = !!target;
+                const RowTag = (!openable && n.is_read) ? 'div' : 'button';
                 return (
-                  <button type="button" key={n.id} className={`feed-item feed-btn ${n.is_read ? '' : 'notif-unread'}`}
+                  <RowTag {...(RowTag === 'button' ? { type: 'button' as const } : {})} key={n.id} className={`feed-item ${RowTag === 'button' ? 'feed-btn' : ''} ${n.is_read ? '' : 'notif-unread'}`}
                     style={{ margin: '0 -22px', padding: '14px 22px', width: 'calc(100% + 44px)' }}
                     aria-label={`${n.title}${openable ? ' — open' : n.is_read ? '' : ' — mark read'}`}
                     onClick={() => {
@@ -78,7 +79,7 @@ export default function Notifications() {
                       <span className="small muted" style={{ display: 'block' }}>{fmtDate(n.created_at)} · {timeAgo(n.created_at)}</span>
                     </span>
                     {openable && <span style={{ marginLeft: 'auto' }}><Icon name="chevronRight" size={16} className="muted" /></span>}
-                  </button>
+                  </RowTag>
                 );
               })}
             </div>
@@ -90,10 +91,10 @@ export default function Notifications() {
       <div className="pager">
         <span>Page {cursors.length}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
+          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1 || q.isFetching} onClick={() => setCursors((c) => c.slice(0, -1))}>
             <Icon name="chevronLeft" size={14} /> Previous
           </button>
-          <button type="button" className="btn btn-sm" disabled={!q.data?.has_more}
+          <button type="button" className="btn btn-sm" disabled={!q.data?.has_more || q.isFetching}
             onClick={() => q.data?.next_cursor && setCursors((c) => [...c, q.data!.next_cursor])}>
             Next <Icon name="chevronRight" size={14} />
           </button>

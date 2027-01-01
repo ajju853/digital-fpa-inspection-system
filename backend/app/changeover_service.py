@@ -408,6 +408,20 @@ def create_changeover(db: Session, user, payload: dict):
                  "Change event belongs to a different part revision",
                  {"fields": {"change_event_id": [
                      "revision mismatch"]}})
+    open_existing = (db.query(cm.ChangeoverClearance)
+                     .filter(cm.ChangeoverClearance.machine_id
+                             == machine.id,
+                             cm.ChangeoverClearance.status.in_(
+                                 cm.OPEN_CHANGEOVER_STATUSES))
+                     .order_by(cm.ChangeoverClearance.created_at)
+                     .first())
+    if open_existing is not None:
+        deny(db, user, "CREATE", open_existing.id,
+             "changeover_already_open", 409, "CONFLICT",
+             f"{open_existing.clearance_number} is already open on "
+             f"{machine.code}; one open changeover per machine — "
+             "clear or cancel it first",
+             {"active_changeover_id": str(open_existing.id)})
     record = cm.ChangeoverClearance(
         clearance_number=_next_number(db),
         client_event_id=client_event_id,
@@ -1038,13 +1052,10 @@ def cancel_changeover(db: Session, user, record_id, reason=None,
 
 
 def open_changeovers_for_gate(db: Session, machine_id, part_id=None):
-    """Open clearances blocking the release gate for this machine
-    (and to-part, when the gate key names a part)."""
+    """Open clearances blocking the release gate: ANY open changeover
+    on the machine blocks, regardless of to-part (part_id unused)."""
     query = (db.query(cm.ChangeoverClearance)
              .filter(cm.ChangeoverClearance.machine_id == machine_id,
                      cm.ChangeoverClearance.status.in_(
                          cm.OPEN_CHANGEOVER_STATUSES)))
-    if part_id:
-        query = query.filter(
-            cm.ChangeoverClearance.to_part_id == part_id)
     return query.order_by(cm.ChangeoverClearance.created_at).all()

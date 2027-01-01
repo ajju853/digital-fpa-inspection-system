@@ -111,7 +111,10 @@ def _raise_or_update_alert(db, *, pattern, scope, machine_id, area_id, checkpoin
             existing.repeat_count = count
             existing.window_start, existing.window_end = window_start, window_end
             changed = True
-        if SEVERITY_RANK[severity] > SEVERITY_RANK[existing.severity]:
+        severity_escalated = (
+            SEVERITY_RANK[severity]
+            > SEVERITY_RANK[existing.severity])
+        if severity_escalated:
             existing.severity = severity
             changed = True
         existing.evidence = {**(existing.evidence or {}), **evidence}
@@ -120,6 +123,30 @@ def _raise_or_update_alert(db, *, pattern, scope, machine_id, area_id, checkpoin
             audit(db, actor, "REPEAT_DEFECT_ALERT_UPDATED", "repeat_defect_alert",
                   existing.id, after={"repeat_count": existing.repeat_count,
                                      "severity": existing.severity})
+        if severity_escalated:
+            # A severity rise on an existing alert previously
+            # notified nobody. Dedupe prefix carries the new
+            # severity (not the role), so a dual-role QM+responsible
+            # user still gets exactly one notification per rise.
+            machine = (db.get(models.Machine, machine_id)
+                       if machine_id else None)
+            checkpoint = db.get(models.Checkpoint, checkpoint_id)
+            where = machine.code if machine else "production area"
+            for role in {cfg.responsible_role, "QUALITY_MANAGER"}:
+                notify_role(
+                    db, role, "REPEAT_DEFECT_SEVERITY_ESCALATED",
+                    f"Repeat defect escalated to {severity}: "
+                    f"{where} "
+                    f"{checkpoint.code if checkpoint else ''} "
+                    f"NG x{existing.repeat_count}",
+                    f"Severity rose to {severity} "
+                    f"({existing.repeat_count} NG within "
+                    f"{cfg.window_hours}h, {scope.lower()} scope).",
+                    entity_type="repeat_defect_alert",
+                    entity_id=existing.id,
+                    dedupe_prefix=(
+                        f"repeat-defect-severity:{existing.id}:"
+                        f"{severity}"))
         return existing, False
 
     alert = im.RepeatDefectAlert(

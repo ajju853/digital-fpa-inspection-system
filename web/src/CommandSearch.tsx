@@ -119,7 +119,7 @@ export default function CommandSearch({ user, aiEnabled = false, onAskAi }: {
     const askAi: CmdItem[] = aiEnabled && onAskAi && query.trim()
       ? [{
         key: 'ai:ask', section: 'AI' as const, icon: 'intelligence',
-        title: `✦ Ask AI about “${query.trim()}”`,
+        title: `Ask AI about “${query.trim()}”`,
         sub: 'Copilot · draft only · cited from current approved docs',
         to: '', aiQuery: query.trim(),
       }] : [];
@@ -143,7 +143,7 @@ export default function CommandSearch({ user, aiEnabled = false, onAskAi }: {
           key: `mach:${m.id}`, section: 'Machines' as const, icon: 'machine',
           title: m.code,
           sub: [d.name, d.needsConfirm ? 'Name to confirm' : null, m.area?.name, m.is_active ? 'Active' : 'Inactive'].filter(Boolean).join(' · '),
-          to: '/machines',
+          to: `/machines?search=${encodeURIComponent(m.code)}`,
         };
       });
     return [...inspections, ...machines, ...pages.slice(0, 5), ...askAi];

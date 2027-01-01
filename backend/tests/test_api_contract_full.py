@@ -4742,7 +4742,7 @@ def test_ai_health_chat_feedback_contract(client, tokens, _ai_mock_on):
         json={"interaction_id": done["interaction_id"],
               "feedback": "UP"})).json()
     assert fb == {"interaction_id": done["interaction_id"],
-                  "feedback": "UP"}
+                  "feedback": "UP", "feedback_ticket_id": None}
 
 
 @contract_case("POST", "/api/v1/ai/draft/ncr-5why")
@@ -4793,3 +4793,167 @@ def test_ai_admin_contract(client, tokens, _ai_mock_on):
         "/api/v1/ai/admin/reindex", headers=auth(tokens, "qm01"))).json()
     assert isinstance(queued["queued"], int)
     assert queued["draft_only"] is True
+
+
+def _contract_pdf(text=""):
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    buf = io.BytesIO()
+    pdf = canvas.Canvas(buf, pagesize=A4)
+    if text:
+        pdf.drawString(40, 800, text)
+    pdf.showPage()
+    pdf.save()
+    return buf.getvalue()
+
+
+@contract_case("POST", "/api/v1/ai/sop-vault/upload")
+@contract_case("POST", "/api/v1/ai/sop-vault/{version_id}/resolve-ocr")
+@contract_case("POST", "/api/v1/ai/sop-vault/{version_id}/approve")
+@contract_case("GET", "/api/v1/ai/sop-vault")
+@contract_case("GET", "/api/v1/ai/sop-vault/{version_id}/download")
+@contract_case("POST", "/api/v1/ai/sop-vault/{version_id}/retire")
+def test_ai_sop_vault_contract(client, tokens, _ai_mock_on):
+    qe, qm = auth(tokens, "qe01"), auth(tokens, "qm01")
+    code = f"SOP-CT-{uuid.uuid4().hex[:8]}"
+    # Valid blank (scanned) PDF -> OCR_CHECK, never auto-indexed.
+    up = assert_ok(client.post(
+        "/api/v1/ai/sop-vault/upload", headers=qe,
+        files={"file": ("sop.pdf", io.BytesIO(_contract_pdf()),
+                        "application/pdf")},
+        data={"doc_code": code, "title": "Contract SOP",
+              "rev_code": "A"})).json()
+    assert_keys(up, {"document_id", "doc_code", "version_id",
+                     "rev_code", "status", "sha256", "page_count",
+                     "parser", "draft_only"}, "sop upload")
+    assert up["doc_code"] == code and up["status"] == "OCR_CHECK"
+    assert up["draft_only"] is True
+    version_id = up["version_id"]
+    uuid.UUID(version_id)
+
+    resolved = assert_ok(client.post(
+        f"/api/v1/ai/sop-vault/{version_id}/resolve-ocr", headers=qm,
+        json={"extracted_text": "Torque check procedure for "
+                                "moulding machine setup approval."})
+    ).json()
+    assert resolved["status"] == "PENDING"
+    assert resolved["version_id"] == version_id
+    assert resolved["draft_only"] is True
+
+    approved = assert_ok(client.post(
+        f"/api/v1/ai/sop-vault/{version_id}/approve",
+        headers=qm)).json()
+    assert approved["status"] == "APPROVED"
+    assert approved["indexing"] == "QUEUED"
+    uuid.UUID(approved["approved_by"])
+
+    listing = assert_ok(client.get(
+        "/api/v1/ai/sop-vault", headers=qe)).json()
+    assert isinstance(listing["documents"], list)
+    assert code in {d["doc_code"] for d in listing["documents"]}
+    assert listing["draft_only"] is True
+
+    download = assert_ok(client.get(
+        f"/api/v1/ai/sop-vault/{version_id}/download", headers=qe))
+    assert download.headers["content-type"].startswith(
+        "application/pdf")
+    assert download.content.startswith(b"%PDF-")
+
+    retired = assert_ok(client.post(
+        f"/api/v1/ai/sop-vault/{version_id}/retire",
+        headers=qm)).json()
+    assert retired == {"document_id": up["document_id"],
+                       "version_id": version_id,
+                       "status": "ARCHIVED", "draft_only": True}
+
+
+@contract_case("POST", "/api/v1/ai/similar-defects")
+@contract_case("POST", "/api/v1/ai/dossier")
+def test_ai_radar_dossier_contract(client, tokens, _ai_mock_on):
+    qe = auth(tokens, "qe01")
+    _ai_seed_doc_and_ncr()
+    radar = assert_ok(client.post(
+        "/api/v1/ai/similar-defects", headers=qe,
+        json={"query": "sink mark rib boss cooling pressure lot",
+              "window_days": 90})).json()
+    assert_keys(radar, {"hints", "hint_only", "draft_only"}, "radar")
+    assert isinstance(radar["hints"], list)
+    assert radar["hint_only"] is True and radar["draft_only"] is True
+
+    machine = client.get("/api/v1/machines?page_size=1",
+                         headers=qe).json()["data"][0]
+    dossier = assert_ok(client.post(
+        "/api/v1/ai/dossier", headers=qe,
+        json={"machine_id": machine["id"], "window_days": 90})).json()
+    assert_keys(dossier, {"machine_id", "machine_code", "stats",
+                          "summary", "summary_source", "data_status",
+                          "source_links", "interaction_id",
+                          "draft_only"}, "dossier")
+    assert dossier["machine_id"] == machine["id"]
+    assert isinstance(dossier["stats"], dict)
+    assert dossier["data_status"] in ("OK", "NO_DATA")
+    assert dossier["draft_only"] is True
+    uuid.UUID(dossier["interaction_id"])
+    # CSV variant of the same route is a file download, not JSON.
+    csv_resp = assert_ok(client.post(
+        "/api/v1/ai/dossier", headers=qe,
+        json={"machine_id": machine["id"], "format": "csv"}))
+    assert csv_resp.headers["content-type"].startswith("text/csv")
+
+
+@contract_case("POST", "/api/v1/ai/admin/warmup")
+@contract_case("GET", "/api/v1/ai/admin/feedback-queue")
+@contract_case("POST", "/api/v1/ai/admin/feedback/{ticket_id}/resolve")
+@contract_case("POST", "/api/v1/ai/admin/dlq/retry")
+def test_ai_admin_v2_contract(client, tokens, _ai_mock_on):
+    import json as _json
+    qe, qm = auth(tokens, "qe01"), auth(tokens, "qm01")
+
+    warm = assert_ok(client.post(
+        "/api/v1/ai/admin/warmup", headers=qm)).json()
+    assert_keys(warm, {"warmed", "chat_model", "embed_model",
+                       "draft_only"}, "warmup")
+    assert isinstance(warm["warmed"], bool)
+    assert isinstance(warm["chat_model"], str)
+    assert isinstance(warm["embed_model"], str)
+    assert warm["draft_only"] is True
+
+    # DOWN feedback with a reason code opens a triage ticket.
+    chat = client.post("/api/v1/ai/chat", headers=qe, json={
+        "message": "unanswerable zzqqxx question about nothing indexed"})
+    assert chat.status_code == 200, chat.text
+    done = None
+    for block in chat.text.split("\n\n"):
+        if block.startswith("event: done"):
+            done = _json.loads(block.split("data: ", 1)[1])
+    assert done is not None
+    fb = assert_ok(client.post(
+        "/api/v1/ai/feedback", headers=qe, json={
+            "interaction_id": done["interaction_id"],
+            "feedback": "DOWN", "reason_code": "MISSING_SOP"})).json()
+    ticket_id = fb["feedback_ticket_id"]
+    assert ticket_id
+    uuid.UUID(ticket_id)
+
+    queue = assert_ok(client.get(
+        "/api/v1/ai/admin/feedback-queue", headers=qm)).json()
+    assert_keys(queue, {"tickets", "total", "limit", "offset",
+                        "has_more", "draft_only"}, "feedback queue")
+    assert ticket_id in {t["id"] for t in queue["tickets"]}
+    assert isinstance(queue["total"], int)
+    assert queue["draft_only"] is True
+
+    resolved = assert_ok(client.post(
+        f"/api/v1/ai/admin/feedback/{ticket_id}/resolve",
+        headers=qm)).json()
+    assert resolved["id"] == ticket_id
+    assert resolved["status"] == "RESOLVED"
+    uuid.UUID(resolved["resolved_by"])
+    assert resolved["draft_only"] is True
+
+    retry = assert_ok(client.post(
+        "/api/v1/ai/admin/dlq/retry", headers=qm,
+        json={"limit": 50})).json()
+    assert_keys(retry, {"requeued", "draft_only"}, "dlq retry")
+    assert isinstance(retry["requeued"], int)
+    assert retry["draft_only"] is True

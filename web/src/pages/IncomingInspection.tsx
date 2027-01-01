@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../auth';
-import { canInspectIqc, canManageScar, canReleaseBatch } from '../permissions';
+import { canInspectIqc, canManageScar, canReleaseBatch, canViewContainment, canViewSqmReports } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows,
   TruncationBanner, errText, fmtDate, useDebouncedValue, useToast,
@@ -23,6 +23,17 @@ import {
 // ACCEPTED lots can be released to production.
 
 type Tab = 'pending' | 'active' | 'register';
+// Raw-string numeric state: typing "1." / "0.5" / "-" must not be
+// re-parsed through Number() on every keystroke (that ate the dot).
+type IqcRow = Omit<IqcResult,'spec_min'|'spec_max'|'measured_value'> & {
+  spec_min: string; spec_max: string; measured_value: string; };
+const toRow=(r:IqcResult):IqcRow=>({...r,
+  spec_min:r.spec_min==null?'':String(r.spec_min),
+  spec_max:r.spec_max==null?'':String(r.spec_max),
+  measured_value:r.measured_value==null?'':String(r.measured_value)});
+const fromRow=(r:IqcRow):IqcResult=>({...r,
+  spec_min:num(r.spec_min),spec_max:num(r.spec_max),
+  measured_value:num(r.measured_value)});
 
 const DEFAULT_CHECKS: IqcResult[] = [
   { check_label: 'Packaging intact / no damage', is_mandatory: true,
@@ -41,7 +52,7 @@ const DEFAULT_CHECKS: IqcResult[] = [
 
 function num(v: string): number | null {
   const n = Number(v);
-  return v.trim() === '' || Number.isNaN(n) ? null : n;
+  return v.trim() === '' || !Number.isFinite(n) ? null : n;
 }
 
 export default function IncomingInspection() {
@@ -52,7 +63,7 @@ export default function IncomingInspection() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedIqc, setSelectedIqc] = useState<string | null>(null);
-  const [rows, setRows] = useState<IqcResult[]>(DEFAULT_CHECKS);
+  const [rows, setRows] = useState<IqcRow[]>(DEFAULT_CHECKS.map(toRow));
   const [qtys, setQtys] = useState({ sample: '10', inspected: '10',
                                      rejected: '0' });
   const [photoKind, setPhotoKind] =
@@ -90,8 +101,8 @@ export default function IncomingInspection() {
   useEffect(() => {
     const d = detail.data;
     if (!d) return;
-    setRows(d.results && d.results.length > 0
-      ? d.results : DEFAULT_CHECKS);
+    setRows((d.results && d.results.length > 0
+      ? d.results : DEFAULT_CHECKS).map(toRow));
     setQtys({
       sample: String(d.sample_qty || 10),
       inspected: String(d.inspected_qty || d.sample_qty || 10),
@@ -122,7 +133,7 @@ export default function IncomingInspection() {
   });
   const save = useMutation({
     mutationFn: () => putIqcResults(selectedIqc!, {
-      results: rows,
+      results: rows.map(fromRow),
       sample_qty: num(qtys.sample) ?? 0,
       inspected_qty: num(qtys.inspected) ?? 0,
       rejected_qty: num(qtys.rejected) ?? 0,
@@ -133,7 +144,7 @@ export default function IncomingInspection() {
   const submit = useMutation({
     mutationFn: async () => {
       await putIqcResults(selectedIqc!, {
-        results: rows,
+        results: rows.map(fromRow),
         sample_qty: num(qtys.sample) ?? 0,
         inspected_qty: num(qtys.inspected) ?? 0,
         rejected_qty: num(qtys.rejected) ?? 0,
@@ -195,7 +206,8 @@ export default function IncomingInspection() {
     batches.length === 0 ? (
       <EmptyState icon="clipboardList"
         title={mode === 'pending' ? 'No lots pending IQC'
-          : 'No material lots'}
+          : (search.trim() || statusFilter)
+            ? 'No lots match these filters' : 'No material lots'}
         hint={mode === 'pending'
           ? 'Received GRN lots appear here, quarantined until IQC decides.'
           : 'Lots appear here after GRN receiving.'} />
@@ -245,7 +257,8 @@ export default function IncomingInspection() {
                     onClick={() => release.mutate(b)}>
                     Release to production</button>)}
                 {(b.iqc_status === 'ON_HOLD'
-                  || b.iqc_status === 'REJECTED') && (
+                  || b.iqc_status === 'REJECTED')
+                  && canViewContainment(user) && (
                   <Link className="btn" to="/containment">
                     Quarantine hold</Link>)}
               </td>
@@ -345,6 +358,10 @@ export default function IncomingInspection() {
                 </table></div>
               )}
 
+          {selectedIqc && detail.isLoading && <SkeletonRows rows={4} />}
+          {selectedIqc && detail.isError && (
+            <ErrorState error={detail.error}
+              onRetry={() => detail.refetch()} />)}
           {d && (
             <section aria-label="IQC detail" style={{ marginTop: 20 }}>
               <h2>{d.iqc_number} · {d.internal_lot_code} ·{' '}
@@ -371,7 +388,7 @@ export default function IncomingInspection() {
                     onClick={() => openPreview(`COA — ${d.grn_number}`,
                       () => fetchGrnCoaBlob(d.grn_id!))}>
                     COA preview</button>)}
-                {d.quarantine_id && (
+                {d.quarantine_id && canViewContainment(user) && (
                   <Link className="btn" to="/containment">
                     <Icon name="shield" size={14} /> Quarantine hold
                   </Link>)}
@@ -380,11 +397,11 @@ export default function IncomingInspection() {
                     disabled={raiseScar.isPending}
                     onClick={() => raiseScar.mutate(d.id)}>
                     Issue SCAR to supplier</button>)}
-                {d.scar_id && (
+                {d.scar_id && canViewSqmReports(user) && (
                   <Link className="btn" to="/suppliers/reports">
                     SCAR issued — view in Supplier Reports</Link>)}
                 {d.batch && d.batch.iqc_status === 'ACCEPTED'
-                  && canReleaseBatch(user) && (
+                  && !d.batch.expired && canReleaseBatch(user) && (
                   <button type="button" className="btn btn-primary"
                     disabled={release.isPending}
                     onClick={() => release.mutate(d.batch!)}>
@@ -412,7 +429,7 @@ export default function IncomingInspection() {
                 </tr></thead>
                 <tbody>
                   {rows.map((r, idx) => {
-                    const set = (patch: Partial<IqcResult>) =>
+                    const set = (patch: Partial<IqcRow>) =>
                       setRows(rows.map((x, i) =>
                         i === idx ? { ...x, ...patch } : x));
                     return (
@@ -428,23 +445,23 @@ export default function IncomingInspection() {
                             { is_mandatory: e.target.checked })} /></td>
                         <td><input aria-label="Spec min"
                           inputMode="decimal" disabled={!editable}
-                          value={r.spec_min ?? ''}
+                          value={r.spec_min}
                           onChange={(e) => set(
-                            { spec_min: num(e.target.value) })} /></td>
+                            { spec_min: e.target.value })} /></td>
                         <td><input aria-label="Spec max"
                           inputMode="decimal" disabled={!editable}
-                          value={r.spec_max ?? ''}
+                          value={r.spec_max}
                           onChange={(e) => set(
-                            { spec_max: num(e.target.value) })} /></td>
+                            { spec_max: e.target.value })} /></td>
                         <td><input aria-label="Unit" disabled={!editable}
                           value={r.unit ?? ''}
                           onChange={(e) => set(
                             { unit: e.target.value || null })} /></td>
                         <td><input aria-label="Measured value"
                           inputMode="decimal" disabled={!editable}
-                          value={r.measured_value ?? ''}
+                          value={r.measured_value}
                           onChange={(e) => set(
-                            { measured_value: num(e.target.value) })} /></td>
+                            { measured_value: e.target.value })} /></td>
                         <td><select aria-label="Verdict"
                           value={r.verdict} disabled={!editable}
                           onChange={(e) => set({ verdict:
@@ -476,8 +493,8 @@ export default function IncomingInspection() {
                   <button type="button" className="btn"
                     onClick={() => setRows([...rows, {
                       check_label: '', is_mandatory: true,
-                      spec_min: null, spec_max: null, unit: null,
-                      measured_value: null, verdict: 'NA',
+                      spec_min: '', spec_max: '', unit: null,
+                      measured_value: '', verdict: 'NA',
                       remark: null,
                     }])}>
                     <Icon name="plus" size={14} /> Add check</button>

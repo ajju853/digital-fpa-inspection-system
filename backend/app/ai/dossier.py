@@ -38,6 +38,15 @@ def dossier_stats(db, machine_id, window_days=90):
     def _fpa(*statuses):
         return fpa.filter(insp.status.in_(statuses)).scalar() or 0
 
+    from sqlalchemy import exists as _exists
+    _closed_from_approved = _exists().where(
+        models.QualityReview.inspection_id == insp.id,
+        models.QualityReview.action == "CLOSE",
+        models.QualityReview.from_status == "APPROVED")
+    _closed_approved = fpa.filter(
+        insp.status == "CLOSED",
+        _closed_from_approved).scalar() or 0
+
     closed_ncr = (db.query(func.count(NcrRecord.id)).filter(
         NcrRecord.machine_id == machine_id,
         NcrRecord.ncr_kind == "INTERNAL_NCR",
@@ -80,7 +89,8 @@ def dossier_stats(db, machine_id, window_days=90):
     return {
         "window_days": window_days,
         "fpas_submitted": fpa.scalar() or 0,
-        "fpas_approved": _fpa("APPROVED", "CLOSED"),
+        # Was-approved only (closed-from-rejected is not approved).
+        "fpas_approved": _fpa("APPROVED") + _closed_approved,
         "fpas_rejected": _fpa("REJECTED"),
         "fpas_pending_review": _fpa("SUBMITTED", "UNDER_REVIEW"),
         "closed_ncrs": closed_ncr,
@@ -162,30 +172,42 @@ def dossier_pdf(machine_code, stats, summary):
         from reportlab.lib.utils import simpleSplit
     except ImportError:
         return None
+    from ..reports import _pdf_text
     buf = io.BytesIO()
     pdf = canvas.Canvas(buf, pagesize=A4)
     width, height = A4
     y = height - 20 * mm
-    pdf.setFont("Helvetica-Bold", 16)
-    pdf.drawString(15 * mm, y, f"Machine Dossier — {machine_code}")
-    y -= 10 * mm
-    pdf.setFont("Helvetica", 10)
-    for line in simpleSplit(summary, "Helvetica", 10,
-                            width - 30 * mm):
-        pdf.drawString(15 * mm, y, line)
-        y -= 5 * mm
+    replaced = False
+
+    def draw(text, font="Helvetica", size=10, gap=5 * mm):
+        nonlocal y, replaced
+        # WinAnsi-safe text (Devanagari -> "?" footnoted), wrapped,
+        # with a page break — a long summary previously ran off
+        # the bottom of page 1 and was silently lost.
+        safe, was = _pdf_text(text)
+        replaced = replaced or was
+        for wrapped in simpleSplit(safe, font, size,
+                                   width - 30 * mm) or [""]:
+            if y < 15 * mm:
+                pdf.showPage()
+                y = height - 20 * mm
+            pdf.setFont(font, size)
+            pdf.drawString(15 * mm, y, wrapped)
+            y -= gap
+
+    draw(f"Machine Dossier — {machine_code}",
+         "Helvetica-Bold", 16, 10 * mm)
+    draw(summary)
     y -= 4 * mm
-    pdf.setFont("Helvetica-Bold", 11)
-    pdf.drawString(15 * mm, y, "SQL counts (deterministic)")
-    y -= 7 * mm
-    pdf.setFont("Helvetica", 10)
+    draw("SQL counts (deterministic)", "Helvetica-Bold", 11,
+         7 * mm)
     for key in sorted(stats):
-        if y < 15 * mm:
-            pdf.showPage()
-            y = height - 20 * mm
-            pdf.setFont("Helvetica", 10)
-        pdf.drawString(15 * mm, y, f"{key}: {stats[key]}")
-        y -= 5 * mm
+        draw(f"{key}: {stats[key]}")
+    if replaced:
+        y -= 3 * mm
+        draw("Note: '?' marks characters the PDF font cannot "
+             "render; see the JSON/CSV dossier for exact text.",
+             "Helvetica-Oblique", 8)
     pdf.showPage()
     pdf.save()
     return buf.getvalue()

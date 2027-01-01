@@ -25,7 +25,7 @@ import threading
 import uuid
 from datetime import datetime, time, timedelta, timezone
 
-from sqlalchemy import func
+from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -654,20 +654,34 @@ def sync_patrol_slots(db: Session, now_utc: datetime | None = None,
     enabled_areas = {str(x) for x in (config.enabled_area_ids or [])}
     excluded = {str(x) for x in (config.excluded_machine_ids or [])}
 
-    # Bounded candidate scan (reconcile + transition), oldest first.
+    # Bounded candidate scan (reconcile + transition). Non-terminal
+    # slots first (recent/current before old backlog), then only
+    # RECENT completed slots fill the remaining cap: 1000 old
+    # COMPLETED rows must never starve current DUE/UPCOMING slots.
     lower = now - timedelta(days=SYNC_LOOKBACK_DAYS)
     upper = now + timedelta(days=SYNC_LOOKAHEAD_DAYS)
-    candidates = (db.query(pm.PatrolSchedule)
-                  .options(joinedload(pm.PatrolSchedule.machine),
-                           joinedload(pm.PatrolSchedule.inspection))
-                  .filter(pm.PatrolSchedule.status.in_(
-                      ("UPCOMING", "DUE", "IN_PROGRESS", "MISSED",
-                       "COMPLETED_OK", "COMPLETED_NG")),
-                      pm.PatrolSchedule.window_start >= lower,
-                      pm.PatrolSchedule.window_start <= upper)
-                  .order_by(pm.PatrolSchedule.window_start,
-                            pm.PatrolSchedule.id)
+    recent = now - timedelta(days=1)
+    base = (db.query(pm.PatrolSchedule)
+            .options(joinedload(pm.PatrolSchedule.machine),
+                     joinedload(pm.PatrolSchedule.inspection))
+            .filter(pm.PatrolSchedule.window_start >= lower,
+                    pm.PatrolSchedule.window_start <= upper))
+    candidates = (base.filter(pm.PatrolSchedule.status.in_(
+                      ("UPCOMING", "DUE", "IN_PROGRESS", "MISSED")))
+                  .order_by(case(
+                      (pm.PatrolSchedule.window_start >= recent, 0),
+                      else_=1),
+                      pm.PatrolSchedule.window_start,
+                      pm.PatrolSchedule.id)
                   .limit(SYNC_SLOT_LIMIT).all())
+    if len(candidates) < SYNC_SLOT_LIMIT:
+        candidates += (base.filter(
+            pm.PatrolSchedule.status.in_(
+                ("COMPLETED_OK", "COMPLETED_NG")),
+            pm.PatrolSchedule.window_start >= recent)
+            .order_by(pm.PatrolSchedule.window_start.desc(),
+                      pm.PatrolSchedule.id)
+            .limit(SYNC_SLOT_LIMIT - len(candidates)).all())
 
     run_states = {row.machine_id: row for row in
                   db.query(pm.MachineRunningState)

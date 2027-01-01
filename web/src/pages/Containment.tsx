@@ -5,7 +5,7 @@ import { api, downloadBlob } from '../api';
 import { useAuth } from '../auth';
 import { canCreateHold, canManageNcr, canMoveHold, canReleaseHold } from '../permissions';
 import {
-  EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows,
+  EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, TruncationBanner,
   errText, fmtDate, useDebouncedValue, useToast,
 } from '../ui';
 import {
@@ -160,7 +160,7 @@ export default function Containment() {
         sub="NG lots on hold — custody ledger, four-eyes release, no auto-release"
         actions={canCreateHold(user) ? (
           <button type="button" className="btn btn-primary"
-            onClick={() => setCreating(true)}>
+            onClick={() => { setForm({ machine_id: '', part_id: '', batch_lot: '', qty_initial: '', qty_unit: 'PCS', current_location: '', reason: '' }); setCreating(true); }}>
             <Icon name="plus" size={15} /> Create hold
           </button>) : undefined} />
 
@@ -180,10 +180,9 @@ export default function Containment() {
       </div>
 
       <div className="toolbar">
-        <div className="chip-row" role="tablist" aria-label="Hold status">
+        <div className="chip-row" role="group" aria-label="Hold status">
           {STATUS_FILTERS.map((s) => (
-            <button type="button" key={s} role="tab"
-              aria-selected={status === s}
+            <button type="button" key={s} aria-pressed={status === s}
               className={`chip ${status === s ? 'active' : ''}`}
               onClick={() => setStatus(s)}>
               {s === 'ALL' ? 'All' : statusLabel(s)}
@@ -202,11 +201,13 @@ export default function Containment() {
         </div>
       </div>
 
+      <TruncationBanner shown={list.data?.data.length} total={list.data?.total}
+        label="holds" hint="Search or filter by status to narrow the register." />
       {list.isLoading ? <SkeletonRows rows={6} />
         : list.isError ? <ErrorState error={list.error}
             onRetry={() => list.refetch()} />
         : rows.length === 0 ? (
-          <EmptyState icon="shield" title="No quarantine holds"
+          <EmptyState icon="shield" title={(status !== 'ALL' || search.trim() || agingOnly) ? 'No holds match these filters' : 'No quarantine holds'}
             hint="Rejected lots placed on hold appear here with their custody ledger." />)
         : (
           <div className="table-wrap"><table style={{ minWidth: 1080 }}>
@@ -282,6 +283,9 @@ export default function Containment() {
         <Modal title="Create quarantine hold" onClose={() => setCreating(false)}>
           <form onSubmit={submitCreate}>
             <div className="form-grid">
+              {(machines.isLoading || parts.isLoading) && <SkeletonRows rows={2} />}
+              {machines.isError && <ErrorState error={machines.error} onRetry={() => machines.refetch()} />}
+              {parts.isError && <ErrorState error={parts.error} onRetry={() => parts.refetch()} />}
               <div className="field"><label htmlFor="hold-machine">Machine</label>
                 <select id="hold-machine" className="input" value={form.machine_id}
                   onChange={(e) => setForm({ ...form, machine_id: e.target.value })}>

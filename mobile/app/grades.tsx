@@ -39,9 +39,12 @@ const keyExtractor = (p: ReferencePhoto) => p.id;
 
 /** Memoised gallery cell: tab/grade-selection changes don't re-render
  * every reference photo (AuthImage) already on screen. */
-const ReferencePhotoCell = memo(function ReferencePhotoCell({ item, base, tab, onOpen, t }: {
+const ReferencePhotoCell = memo(function ReferencePhotoCell({ item, base, tab, onOpen, t, isDaylight }: {
   item: ReferencePhoto; base: string; tab: string;
   onOpen: (uri: string, title: string) => void; t: Translator;
+  // Theme generation: cell reads global C tokens, so a theme flip
+  // must change a prop or memo keeps stale card/border colours.
+  isDaylight: boolean;
 }) {
   const uri = item.url ? (item.url.startsWith('http') ? item.url : `${base}${item.url}`) : '';
   return (
@@ -86,8 +89,8 @@ export default function Grades() {
     router.push({ pathname: '/image-preview', params: { uri, title } });
   }, [router]);
   const renderItem = useCallback(({ item }: { item: ReferencePhoto }) => (
-    <ReferencePhotoCell item={item} base={base} tab={tab} onOpen={openPhoto} t={t} />
-  ), [base, tab, openPhoto, t]);
+    <ReferencePhotoCell item={item} base={base} tab={tab} onOpen={openPhoto} t={t} isDaylight={isDaylight} />
+  ), [base, tab, openPhoto, t, isDaylight]);
   const proceed = async () => {
     if (!draft) return router.push('/camera');
     if (!draft.gradeId) return showAlert(t('grades.selectGradeTitle'), t('grades.selectGradeHint'));

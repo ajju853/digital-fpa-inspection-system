@@ -149,10 +149,11 @@ const bool = (...vs: unknown[]): boolean | null => {
 
 export function normalizeCitation(v: unknown, index: number): AiCitation {
   const r = rec(v);
-  const id = str(r.id, r.tag, r.src, r.citation_id) ?? `SRC-${index + 1}`;
+  void index; // never fabricate a SRC-n tag the server did not send
+  const id = str(r.id, r.tag, r.src, r.citation_id) ?? '';
   return {
     id: id.replace(/^\[|\]$/g, ''),
-    title: str(r.title, r.label, r.doc_title, r.name, r.document, r.source_id) ?? id,
+    title: str(r.title, r.label, r.doc_title, r.name, r.document, r.source_id) ?? 'Source',
     subtitle: str(r.subtitle, r.section, r.section_ref, r.detail, r.snippet),
     badge: str(r.badge, r.status, r.rev_status),
     route: str(r.internal_route, r.route, r.url, r.link, r.href),
@@ -165,10 +166,11 @@ export const normalizeCitations = (v: unknown): AiCitation[] =>
 
 export function normalizeHealth(v: unknown): AiHealth {
   const r = rec(v);
-  const enabled = bool(r.enabled, r.ai_enabled, r.flag, r.aiEnabled) ?? true;
+  // Fail-closed: missing/unknown flag is OFF, never assumed ON.
+  const enabled = bool(r.enabled, r.ai_enabled, r.flag, r.aiEnabled) ?? false;
   const status = str(r.status, r.state, r.ollama)?.toLowerCase();
   const healthy = bool(r.healthy, r.ollama_reachable, r.ollama_ok, r.reachable)
-    ?? (status ? ['ok', 'healthy', 'ready', 'up'].includes(status) : enabled);
+    ?? (status ? ['ok', 'healthy', 'ready', 'up'].includes(status) : false);
   return {
     enabled,
     healthy: enabled && healthy,

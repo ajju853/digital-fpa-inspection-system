@@ -281,6 +281,11 @@ def _select_machines(db, machine_ids, include_inactive):
             raise ApiError(422, "VALIDATION_ERROR", "Unknown machine ids",
                            {"fields": {"machine_ids": missing}})
         machines = [found[mid] for mid in wanted]
+        if len(machines) > 500:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "Too many machines for one label PDF "
+                           "(max 500); select a subset",
+                           {"fields": {"machine_ids": ["max 500"]}})
         inactive = [m.code for m in machines if not m.is_active]
         if inactive and not include_inactive:
             raise ApiError(
@@ -291,10 +296,15 @@ def _select_machines(db, machine_ids, include_inactive):
         return machines
     if not include_inactive:
         query = query.filter(models.Machine.is_active.is_(True))
-    machines = query.order_by(models.Machine.code).all()
+    machines = query.order_by(models.Machine.code).limit(501).all()
     if not machines:
         raise ApiError(422, "VALIDATION_ERROR", "No machines to label",
                        {"fields": {"machine_ids": ["empty"]}})
+    if len(machines) > 500:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Too many machines for one label PDF "
+                       "(max 500); select a subset",
+                       {"fields": {"machine_ids": ["max 500"]}})
     return machines
 
 

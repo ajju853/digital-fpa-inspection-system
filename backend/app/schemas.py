@@ -2,7 +2,7 @@
 (contract tests enforce this, docs/API-CONTRACT-AND-PERFORMANCE.md)."""
 import uuid
 from datetime import date, datetime, timezone
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
 from pydantic import (BaseModel, ConfigDict, Field, PlainSerializer,
                       StringConstraints, WithJsonSchema, field_validator,
@@ -63,6 +63,23 @@ class RequestModel(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
+
+    # PATCH-style fields typed ``X | None = None`` mean "omitted =
+    # unchanged"; an explicit JSON null for a non-nullable column
+    # must be a 422, never a stored NULL / 500 / silent no-op.
+    # Subclasses list those fields here.
+    _non_nullable_fields: ClassVar[frozenset] = frozenset()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_explicit_nulls(cls, data):
+        if isinstance(data, dict):
+            bad = sorted(f for f in cls._non_nullable_fields
+                         if f in data and data[f] is None)
+            if bad:
+                raise ValueError(
+                    f"{', '.join(bad)} must not be null")
+        return data
 
 # Optimistic-lock token: a real JSON integer only. Pydantic lax mode
 # coerced "3" and 3.0 to 3 (and True to 1), so a client bug that
@@ -186,12 +203,12 @@ class UserCreate(RequestModel):
     username: Annotated[str, StringConstraints(
         strip_whitespace=True, min_length=3, max_length=64)]
     full_name: Annotated[str, StringConstraints(
-        strip_whitespace=True, min_length=1, max_length=255)]
+        strip_whitespace=True, min_length=1, max_length=128)]
     # Admin-set temporary password: min 12 (SEC-FPA-005); denylist is
     # enforced when the user replaces it (must_change_password=True).
     password: str = Field(min_length=12, max_length=128)
     email: str | None = Field(default=None, max_length=255)
-    employee_id: str | None = Field(default=None, max_length=64)
+    employee_id: str | None = Field(default=None, max_length=32)
     roles: list[str] = Field(default=["INSPECTOR"], max_length=10)
 
     @field_validator("email")
@@ -206,10 +223,11 @@ class UserCreate(RequestModel):
 
 
 class UserPatch(RequestModel):
+    _non_nullable_fields = frozenset({"full_name", "is_active"})
     full_name: Annotated[str, StringConstraints(
-        strip_whitespace=True, min_length=1, max_length=255)] | None = None
+        strip_whitespace=True, min_length=1, max_length=128)] | None = None
     email: str | None = Field(default=None, max_length=255)
-    employee_id: str | None = Field(default=None, max_length=64)
+    employee_id: str | None = Field(default=None, max_length=32)
     is_active: bool | None = None
 
     @field_validator("email")
@@ -311,6 +329,7 @@ class MachineCreate(RequestModel):
 
 
 class MachinePatch(RequestModel):
+    _non_nullable_fields = frozenset({"name", "is_active", "area_id"})
     name: _Str128 | None = None
     description: str | None = None
     is_active: bool | None = None
@@ -345,6 +364,7 @@ class PartCreate(RequestModel):
 
 
 class PartPatch(RequestModel):
+    _non_nullable_fields = frozenset({"name", "is_active"})
     name: _Str255 | None = None
     description: str | None = None
     is_active: bool | None = None
@@ -411,26 +431,51 @@ class TemplateCreate(RequestModel):
 
 
 class TemplateVersionPatch(RequestModel):
+    _non_nullable_fields = frozenset({"rule_set"})
     rule_set: dict | None = None
-    change_note: str | None = None
+    change_note: str | None = Field(default=None, max_length=1000)
 
 
 class CheckpointBulkItem(RequestModel):
+    _non_nullable_fields = frozenset({
+        "checkpoint_id", "label", "result_type", "is_required",
+        "is_enabled", "sort_order", "photo_required", "config"})
     checkpoint_id: uuid.UUID
-    label: str
-    instruction: str | None = None
-    acceptance_criteria: str | None = None
-    result_type: str = "PASS_FAIL"
+    # DB widths: label String(255), unit String(32); numeric bounds
+    # are Numeric(14,4) — inf/nan/overflow are 422, never a 500.
+    label: _Str255
+    instruction: str | None = Field(default=None, max_length=4000)
+    acceptance_criteria: str | None = Field(
+        default=None, max_length=4000)
+    result_type: str = Field(
+        default="PASS_FAIL",
+        pattern="^(PASS_FAIL|NUMERIC|TEXT|SELECT|GRADE)$")
     is_required: bool = True
     is_enabled: bool = False
-    sort_order: int
-    numeric_min: float | None = None
-    numeric_max: float | None = None
-    unit: str | None = None
-    select_options: list | None = None
-    ng_values: list | None = None
+    sort_order: int = Field(ge=0, le=100_000)
+    numeric_min: float | None = Field(
+        default=None, allow_inf_nan=False)
+    numeric_max: float | None = Field(
+        default=None, allow_inf_nan=False)
+    unit: str | None = Field(default=None, max_length=32)
+    select_options: list | None = Field(default=None, max_length=100)
+    ng_values: list | None = Field(default=None, max_length=100)
     photo_required: bool = False
     config: dict = {}
+
+    @model_validator(mode="after")
+    def _numeric_bounds(self):
+        for name in ("numeric_min", "numeric_max"):
+            value = getattr(self, name)
+            if value is not None and abs(value) >= 10_000_000_000:
+                raise ValueError(
+                    f"{name} exceeds the measurable range "
+                    "(max 9999999999.9999)")
+        if (self.numeric_min is not None
+                and self.numeric_max is not None
+                and self.numeric_min > self.numeric_max):
+            raise ValueError("numeric_min must not exceed numeric_max")
+        return self
 
 
 class CheckpointBulkRequest(RequestModel):
@@ -448,8 +493,10 @@ class GradeOut(BaseModel):
 
 
 class GradePatch(RequestModel):
-    label: str | None = None
-    description: str | None = None
+    _non_nullable_fields = frozenset({"label", "is_active"})
+    # surface_grades.label is String(64).
+    label: _Str64 | None = None
+    description: str | None = Field(default=None, max_length=4000)
     is_active: bool | None = None
 
 
@@ -495,6 +542,7 @@ class InspectionCreate(RequestModel):
 
 
 class InspectionPatch(RequestModel):
+    _non_nullable_fields = frozenset({"expected_version"})
     # Presence is significant (model_fields_set, FPA-QA-006): an explicit
     # null clears the field on a DRAFT; omitting it leaves it unchanged.
     batch_lot: str | None = Field(default=None, max_length=128)
@@ -550,12 +598,14 @@ class CheckpointResultItem(RequestModel):
 
 
 class CheckpointResultsRequest(RequestModel):
+    _non_nullable_fields = frozenset({"expected_version", "results"})
     results: list[CheckpointResultItem] = Field(max_length=100)
     expected_version: StrictVersion | None = None  # SEC-FPA-003: handler-required
 
 
 class BarcodeItem(RequestModel):
-    barcode_type: str
+    _non_nullable_fields = frozenset({"barcode_type", "scan_source"})
+    barcode_type: str = Field(min_length=1, max_length=32)
     # Explicit null = delete this barcode type from the DRAFT
     # (FPA-QA-006 clear propagation). Omitting the type entirely from
     # the PUT leaves any existing row unchanged (partial clients).
@@ -590,11 +640,13 @@ class BarcodeItem(RequestModel):
 
 
 class BarcodesRequest(RequestModel):
+    _non_nullable_fields = frozenset({"expected_version", "barcodes"})
     barcodes: list[BarcodeItem] = Field(max_length=20)
     expected_version: StrictVersion | None = None  # SEC-FPA-003: handler-required
 
 
 class SubmitRequest(RequestModel):
+    _non_nullable_fields = frozenset({"expected_version"})
     expected_version: StrictVersion | None = None  # SEC-FPA-003: handler-required
 
 

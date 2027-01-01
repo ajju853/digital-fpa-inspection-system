@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { downloadBlob } from '../api';
 import { useAuth } from '../auth';
 import {
-  canCloseScar, canConfigScorecard, canManageScar,
+  canCloseScar, canConfigScorecard, canManageScar, canViewNcr,
 } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, PageHead, SkeletonRows,
@@ -134,6 +134,9 @@ export default function SupplierReports() {
         title="Supplier Reports"
         sub="Scorecard, trend, pareto, SCAR aging and lot genealogy — computed from decided IQC lots only. No Data means zero or below-minimum lots, never a fake score."
       />
+      {config.isError && (
+        <ErrorState error={config.error} onRetry={() => config.refetch()} />)}
+      {config.isLoading && <SkeletonRows rows={2} />}
       {active && (
         <div className="card" style={{ marginBottom: 16 }}>
           <b>Scorecard config v{active.version_no}</b>
@@ -232,7 +235,10 @@ export default function SupplierReports() {
           ? <ErrorState error={summary.error}
               onRetry={() => summary.refetch()} />
           : (
-            <>
+            (summary.data?.data ?? []).length === 0 ? (
+              <EmptyState icon="analytics" title="No scorecard data yet"
+                hint="Decided IQC lots feed the S1 scorecard — suppliers stay Unrated (No Data) until then." />
+            ) : <>
               <p className="hint">
                 Tier distribution:{' '}
                 {Object.entries(
@@ -393,7 +399,7 @@ export default function SupplierReports() {
                             onClick={() => act.mutate(() =>
                               startScarMonitoring(s.id))}>
                             Start monitoring</button>)}
-                        {s.status === 'OPEN' && (
+                        {s.status === 'OPEN' && canViewNcr(user) && (
                           <Link className="btn"
                             to={`/ncr?id=${s.id}`}>
                             CAPA / 8D</Link>)}
@@ -433,7 +439,7 @@ export default function SupplierReports() {
             </button>
           </div>
           {trace && (
-            <div>
+            <div className="trace">
               <p className="hint">
                 {trace.matches} of {trace.total} lot(s)
                 {trace.truncated

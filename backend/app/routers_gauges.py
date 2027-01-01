@@ -129,20 +129,32 @@ def _validate_gauge_fields(db: Session, values: dict,
     if values.get("resolution") is not None and values["resolution"] <= 0:
         raise ApiError(422, "VALIDATION_ERROR", "resolution must be positive",
                        {"fields": {"resolution": ["must be > 0"]}})
+    code_value = (values.get("code") or "").strip() \
+        if values.get("code") else None
+    serial_value = (values.get("serial_number") or "").strip() \
+        if values.get("serial_number") else None
+    if code_value and serial_value \
+            and code_value.lower() == serial_value.lower():
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Gauge code and serial_number must differ",
+                       {"fields": {"serial_number": [
+                           "same as code"]}})
     for field in ("code", "serial_number"):
         value = (values.get(field) or "").strip() if values.get(field) else None
         if not value:
             continue
-        # Case-insensitive: scan lookup matches code/serial
-        # case-insensitively, so case-variant duplicates would make
-        # lookup ambiguous.
-        query = db.query(Gauge).filter(
-            func.lower(getattr(Gauge, field)) == value.lower())
+        # Union uniqueness, case-insensitive: scan lookup matches
+        # code OR serial, so a code equal to another gauge's serial
+        # (or vice versa) would make lookup ambiguous.
+        query = db.query(Gauge).filter(or_(
+            func.lower(Gauge.code) == value.lower(),
+            func.lower(Gauge.serial_number) == value.lower()))
         if exclude_id:
             query = query.filter(Gauge.id != exclude_id)
         if query.first():
             raise ApiError(422, "VALIDATION_ERROR",
-                           f"Gauge {field} already exists",
+                           f"Gauge {field} already exists as a "
+                           "code or serial_number",
                            {"fields": {field: ["duplicate"]}})
 
 
@@ -427,7 +439,8 @@ def patch_gauge(gauge_id: uuid.UUID, body: GaugePatch,
         raise ApiError(409, "CONFLICT", "Version conflict; reload latest",
                        {"current": gauge_out(gauge)})
     updates = body.model_dump(exclude_unset=True, exclude={"expected_version"})
-    merged = {"range_min": updates.get("range_min", gauge.range_min),
+    merged = {"code": gauge.code,
+              "range_min": updates.get("range_min", gauge.range_min),
               "range_max": updates.get("range_max", gauge.range_max),
               "resolution": updates.get("resolution", gauge.resolution),
               "serial_number": updates.get("serial_number",

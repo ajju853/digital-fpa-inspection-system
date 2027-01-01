@@ -9,7 +9,23 @@ export interface CheckpointDraft {
   result_type: string;
   numeric_min: number | null;
   numeric_max: number | null;
+  select_options?: unknown[] | null;
+  ng_values?: unknown[] | null;
 }
+export const CHECKPOINT_RESULT_TYPES =
+  ['PASS_FAIL', 'NUMERIC', 'SELECT', 'TEXT', 'GRADE'] as const;
+/** Rule-set JSON must be a plain object — arrays/scalars corrupt rules. */
+export function parseRuleSetJson(text: string):
+  { value: Record<string, unknown> | null; error: string | null } {
+  try {
+    const v: unknown = JSON.parse(text);
+    if (!v || typeof v !== 'object' || Array.isArray(v))
+      return { value: null, error: 'Rule set must be a JSON object.' };
+    return { value: v as Record<string, unknown>, error: null };
+  } catch { return { value: null, error: 'Rule set is not valid JSON.' }; }
+}
+export const parseCsvList = (s: string): string[] =>
+  [...new Set(s.split(',').map((x) => x.trim()).filter(Boolean))];
 
 /**
  * A checkpoint is an unconfigured placeholder purely by its label — matching
@@ -32,8 +48,15 @@ export function checkpointSaveErrors(cps: CheckpointDraft[]): string[] {
     if (c.result_type === 'NUMERIC' && c.numeric_min !== null && c.numeric_max !== null && c.numeric_min > c.numeric_max) {
       errors.push(`${c.code}: numeric minimum must not exceed maximum.`);
     }
-    if ((c.numeric_min !== null && Number.isNaN(c.numeric_min)) || (c.numeric_max !== null && Number.isNaN(c.numeric_max))) {
-      errors.push(`${c.code}: numeric limits must be numbers.`);
+    if ((c.numeric_min !== null && !Number.isFinite(c.numeric_min)) || (c.numeric_max !== null && !Number.isFinite(c.numeric_max))) {
+      errors.push(`${c.code}: numeric limits must be finite numbers.`);
+    }
+    if (c.result_type === 'SELECT') {
+      const opts = (c.select_options ?? []).map(String);
+      if (opts.length < 2) errors.push(`${c.code}: SELECT needs at least two options.`);
+      if (new Set(opts).size !== opts.length) errors.push(`${c.code}: SELECT options must be unique.`);
+      const bad = (c.ng_values ?? []).map(String).filter((v) => !opts.includes(v));
+      if (bad.length) errors.push(`${c.code}: NG values must be among the options (${bad.join(', ')}).`);
     }
   }
   return errors;
@@ -98,7 +121,7 @@ export function parseSettingValue(
   if (valueType === 'INT' || valueType === 'FLOAT') {
     if (!text.trim()) return { value: null, error: 'must not be empty' };
     const n = Number(text);
-    if (Number.isNaN(n)) return { value: null, error: 'must be a number' };
+    if (!Number.isFinite(n)) return { value: null, error: 'must be a finite number' };
     if (valueType === 'INT' && !Number.isInteger(n)) return { value: null, error: 'must be a whole number' };
     return { value: n, error: null };
   }
@@ -111,8 +134,11 @@ export function parseSettingValue(
 }
 
 export const REFERENCE_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+export const REFERENCE_PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 export function referencePhotoError(file: { type: string; size: number }): string | null {
   if (!REFERENCE_PHOTO_TYPES.includes(file.type)) return 'Only JPEG, PNG or WebP reference photos are allowed.';
   if (file.size === 0) return 'That file is empty.';
+  if (file.size > REFERENCE_PHOTO_MAX_BYTES)
+    return 'Reference photo too large (max 10 MB).';
   return null;
 }

@@ -43,6 +43,10 @@ export function notificationTarget(
       return canViewReports(user) ? '/reports' : null;
     case 'fpa_requirement':
       return canViewIntelligence(user) ? '/intelligence' : null;
+    case 'repeat_defect_alert':
+      return canViewIntelligence(user) ? '/intelligence' : null;
+    case 'shift_handover_record':
+      return can(user, 'dashboard:read') ? '/dashboard' : null;
     case 'user':
       return can(user, 'users:read') && !isInspectorOnly(user) ? '/users' : null;
     case 'grn_receipt':
@@ -94,6 +98,8 @@ const TYPE_ICON: Record<string, [string, string]> = {
   SCAR_REOPENED: ['sync', 'warn'],
   SCAR_EFFECTIVENESS_MONITORING: ['eye', 'info'],
   SCAR_EFFECTIVENESS_VERIFIED: ['checkCircle', 'ok'],
+  REPEAT_DEFECT_ALERT: ['alertTriangle', 'warn'],
+  SHIFT_HANDOVER: ['handover', 'info'],
 };
 
 export function notificationIcon(type: string): [string, string] {

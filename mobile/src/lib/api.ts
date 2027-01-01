@@ -108,6 +108,12 @@ export class ApiError extends Error {
   }
 }
 let refreshing: Promise<boolean> | null = null;
+/** Single-flight access-token refresh, exported for AuthImage's
+ * 401-retry (image loads bypass api()). Concurrent callers share
+ * one in-flight refresh; resolves true when a new token was saved. */
+export function refreshAccessToken(): Promise<boolean> {
+  return tryRefresh();
+}
 async function tryRefresh(): Promise<boolean> {
   if (refreshing) return refreshing;
   const request = (async (): Promise<boolean> => {

@@ -33,7 +33,7 @@ export function RepeatDefectRadarView(p: RadarViewProps) {
   return (
     <div className="ai-radar" data-ai-radar data-state={p.state}
       role="region" aria-label="Repeat defect radar">
-      <h4>✦ Repeat-defect radar
+      <h4>Repeat-defect radar
         <span className="ai-draft-badge">HINT ONLY</span>
       </h4>
       <div className="ai-sr-only" aria-live="polite">

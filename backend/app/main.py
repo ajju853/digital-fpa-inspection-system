@@ -222,22 +222,52 @@ async def validation_handler(request: Request, exc: RequestValidationError):
                           {"fields": fields})
 
 
+def _with_security_headers(request: Request, resp):
+    """Security headers for exception-handler responses.
+
+    Unhandled 500s render in ServerErrorMiddleware, OUTSIDE
+    request_context, so they carried none of the security
+    headers or X-Request-Id."""
+    rid = getattr(request.state, "request_id", None) \
+        or request.headers.get("X-Request-Id", "")
+    if not (0 < len(rid) <= 128 and rid.isprintable()
+            and " " not in rid):
+        rid = str(uuid.uuid4())
+    resp.headers.setdefault("X-Request-Id", rid)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'none'; frame-ancestors 'none'")
+    resp.headers.setdefault(
+        "Permissions-Policy",
+        "camera=(), microphone=(), geolocation=()")
+    resp.headers.setdefault(
+        "Strict-Transport-Security",
+        "max-age=31536000; includeSubDomains")
+    return resp
+
+
 @app.exception_handler(Exception)
 async def unhandled_handler(request: Request, exc: Exception):
     # Out-of-range integers (e.g. ?page=99999999999999999999 reaching the
     # DB offset) are a client error, never a 500.
     if isinstance(exc, OverflowError):
-        return error_response(request, 422, "VALIDATION_ERROR",
-                              "Numeric value out of range",
-                              {"fields": {"query": ["out of range"]}})
+        return _with_security_headers(request, error_response(
+            request, 422, "VALIDATION_ERROR",
+            "Numeric value out of range",
+            {"fields": {"query": ["out of range"]}}))
     # Concurrent duplicate writes (e.g. parallel idempotent creates racing
     # the unique key) conflict; the client retries and gets the replay.
     from sqlalchemy.exc import IntegrityError
     if isinstance(exc, IntegrityError):
-        return error_response(request, 409, "CONFLICT",
-                              "Concurrent duplicate write; retry the request")
-    return error_response(request, 500, "INTERNAL_ERROR",
-                          "Internal server error; quote request_id for support")
+        return _with_security_headers(request, error_response(
+            request, 409, "CONFLICT",
+            "Concurrent duplicate write; retry the request"))
+    return _with_security_headers(request, error_response(
+        request, 500, "INTERNAL_ERROR",
+        "Internal server error; quote request_id for support"))
 
 
 from starlette.exceptions import HTTPException as StarletteHTTPException

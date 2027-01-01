@@ -332,7 +332,12 @@ def _generate(db, user, mode, question, retrieved, best_score,
                        "screens stay fully operational") from exc
     finally:
         sem.release()
-    if mode == "DRAFT_SHIFT_BRIEF":
+    if mode == "DRAFT_SHIFT_BRIEF" and safety.INSUFFICIENT in raw:
+        # The refusal token is not a brief: deterministic stats
+        # prose instead of leaking INSUFFICIENT_EVIDENCE to the UI.
+        text = "; ".join(f"{k}: {v}" for k, v in (stats or {}).items())
+        cited, refused = [], False
+    elif mode == "DRAFT_SHIFT_BRIEF":
         # Same output safety as every other mode: fake citations,
         # external URLs, raw HTML and PII are stripped from the text
         # actually returned (previously only the citation list was
@@ -669,10 +674,19 @@ def ai_chat(body: ChatIn, request: Request,
             fastpath.greeting_answer(
                 _answer_language(body.language, body.message)),
             [], "instant", _fast_started)
-    if _fast_kind == "inspection_list":
+    if _fast_kind == "inspection_list" and not (
+            body.inspection_id is not None
+            and body.machine_id is None and body.part_id is None
+            and not body.machine_code and not body.part_number):
+        # Locked machine/part context scopes the SQL answer; an
+        # inspection-only context falls through (plant-wide counts
+        # would answer the wrong scope).
         result = fastpath.inspection_list_answer(
             db, user,
-            language=_answer_language(body.language, body.message))
+            language=_answer_language(body.language, body.message),
+            message=body.message, machine_id=body.machine_id,
+            part_id=body.part_id, machine_code=body.machine_code,
+            part_number=body.part_number)
         if result is not None:
             return _instant_response(
                 db, user, body, result["answer"],
@@ -787,13 +801,11 @@ def ai_chat(body: ChatIn, request: Request,
         exact = fastpath.filter_exact_record_matches(
             retrieved, _codes)
         if not exact:
+            _lang = _answer_language(body.language, body.message)
             return _instant_response(
                 db, user, body,
-                "No current approved record found for "
-                + ", ".join(_codes)
-                + " in the documents your role can access. "
-                + safety.refusal_text(
-                    _answer_language(body.language, body.message)),
+                fastpath.missing_record_text(_codes, _lang)
+                + " " + safety.refusal_text(_lang),
                 [], "instant-refusal", _fast_started,
                 score=best, refused=True)
         retrieved = exact
@@ -827,6 +839,19 @@ def ai_chat(body: ChatIn, request: Request,
                          "X-Accel-Buffering": "no"})
     result = _generate(db, user, "CHAT", body.message, retrieved,
                        best, settings, language=body.language)
+    if cache_key and not result["refused"]:
+        # Non-stream path must populate the exact-answer cache too
+        # (previously only streaming did, so repeat questions on
+        # the fallback path regenerated every time).
+        ai_cache.put_answer(cache_key, {
+            "answer": result["answer"],
+            "citations": result["citations"],
+            "cited_doc_ids": [c["document_id"]
+                              for c in result["citations"]],
+            "refused": False, "model": result["model"],
+            "score": best},
+            ttl_seconds=getattr(settings,
+                                "ai_cache_ttl_seconds", 300))
 
     def _sse():
         yield _sse_event("meta", {"refused": result["refused"],
@@ -920,14 +945,26 @@ def _shift_stats(db, hours):
     patrol_due = (db.query(func.count(PatrolSchedule.id))
                   .filter(PatrolSchedule.status.in_(
                       ("DUE", "IN_PROGRESS"))).scalar() or 0)
+    from sqlalchemy import exists as _exists
+    closed_from_approved = _exists().where(
+        models.QualityReview.inspection_id == insp.id,
+        models.QualityReview.action == "CLOSE",
+        models.QualityReview.from_status == "APPROVED")
+    closed_approved = base.filter(
+        insp.status == "CLOSED", closed_from_approved).scalar() or 0
     return {
         "window_hours": hours,
         "inspections_submitted": base.scalar() or 0,
-        "ok_approved": _count("APPROVED", "CLOSED"),
+        # Was-approved only: CLOSED-from-REJECTED is not OK.
+        "ok_approved": _count("APPROVED") + closed_approved,
         "ng_rejected": _count("REJECTED"),
         "pending_review": _count("SUBMITTED", "UNDER_REVIEW"),
+        # Holds/patrol are current-state counts, NOT window counts;
+        # the _now labels say so (legacy keys kept for clients).
         "open_holds": holds,
+        "open_holds_now": holds,
         "patrol_due": patrol_due,
+        "patrol_due_now": patrol_due,
     }
 
 
@@ -1030,9 +1067,18 @@ def ai_feedback(body: FeedbackIn,
     if body.feedback == "DOWN" and body.reason_code:
         # Triage ticket: reason + role + machine/part ONLY. The raw
         # prompt was never stored (hash only) and is not copied here.
-        ticket = (db.query(AiFeedbackTicket).filter_by(
-            interaction_id=row.id, reason_code=body.reason_code,
-            status="OPEN").first())
+        # A changed reason supersedes the old OPEN ticket instead
+        # of leaving two open tickets for one interaction.
+        ticket = None
+        for open_ticket in db.query(AiFeedbackTicket).filter_by(
+                interaction_id=row.id, status="OPEN").all():
+            if open_ticket.reason_code == body.reason_code:
+                ticket = open_ticket
+                ticket.machine_id = body.machine_id
+                ticket.part_id = body.part_id
+            else:
+                open_ticket.status = "RESOLVED"
+                open_ticket.resolved_by = user.id
         if ticket is None:
             ticket = AiFeedbackTicket(
                 interaction_id=row.id, reason_code=body.reason_code,
@@ -1064,10 +1110,32 @@ def _in_process_worker_state():
         return "stopped"
 
 
+_stale_count_cache = {"at": 0.0, "fingerprint": None, "value": 0}
+_stale_count_lock = threading.Lock()
+
+
+def _stale_current_count_cached(db):
+    """stale_current_count re-extracts every current doc; cache it
+    60s keyed by the corpus fingerprint so admin-status polling
+    cannot turn into a full re-extraction loop."""
+    fingerprint = _corpus_fingerprint(db)
+    now = time.monotonic()
+    with _stale_count_lock:
+        if (_stale_count_cache["fingerprint"] == fingerprint
+                and now - _stale_count_cache["at"] < 60):
+            return _stale_count_cache["value"]
+    value = stale_current_count(db)
+    with _stale_count_lock:
+        _stale_count_cache.update(
+            at=now, fingerprint=fingerprint, value=value)
+    return value
+
+
 @router.get("/admin/status", response_model=dict)
 def ai_admin_status(user: models.User = Depends(
         require_permission("ai:admin")), db: Session = Depends(get_db)):
     settings = _require_enabled()
+    _rate_limit(user)
     client = get_client(settings)
     total = db.query(func.count(AiInteraction.id)).scalar() or 0
     refused = (db.query(func.count(AiInteraction.id))
@@ -1099,7 +1167,7 @@ def ai_admin_status(user: models.User = Depends(
         # Current docs whose source changed under them (sha/scope/
         # owner mismatch or no longer indexable): >0 means run
         # reindex; the sweep archives/re-scopes them immediately.
-        "indexed_documents_stale": stale_current_count(db),
+        "indexed_documents_stale": _stale_current_count_cached(db),
         "chunks": db.query(func.count(AiChunk.id)).scalar() or 0,
         "outbox_pending": db.query(func.count(AiIndexOutbox.id)).filter(
             AiIndexOutbox.status == "PENDING").scalar() or 0,
@@ -1208,7 +1276,16 @@ async def sop_vault_upload(
     except sop_vault.SopError as exc:
         db.rollback()
         raise _sop_http(exc) from exc
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        # Concurrent duplicate rev/doc_code race: 409, and the
+        # already-written PDF must not orphan on disk.
+        db.rollback()
+        sop_vault.unlink_version_file(version)
+        raise ApiError(409, "CONFLICT",
+                       "SOP revision already exists (concurrent "
+                       "upload); retry with a new rev_code")
     return {"document_id": str(doc.id), "doc_code": doc.doc_code,
             "version_id": str(version.id),
             "rev_code": version.rev_code, "status": version.status,
@@ -1257,6 +1334,45 @@ def sop_vault_retire(version_id: uuid.UUID,
             "status": version.status, "draft_only": True}
 
 
+
+class SopOcrResolveIn(BaseModel):
+    # QM override: manually verified text (optional) and/or an
+    # explicit accept-low-density override. Four-eyes approve
+    # still applies afterwards; resolve only moves OCR_CHECK ->
+    # PENDING.
+    extracted_text: str | None = Field(default=None,
+                                       max_length=2_000_000)
+    override: bool = False
+
+
+@router.post("/sop-vault/{version_id}/resolve-ocr",
+             response_model=dict)
+def sop_vault_resolve_ocr(
+        version_id: uuid.UUID, body: SopOcrResolveIn,
+        user: models.User = Depends(require_permission("ai:use")),
+        db: Session = Depends(get_db)):
+    """QM resolves an OCR_CHECK version (scanned SOP): supply the
+    verified text, or explicitly override low density. Without
+    either, the version stays OCR_CHECK (never auto-indexed)."""
+    _require_enabled()
+    _require_roles(user, ("QUALITY_MANAGER",),
+                   "SOP Vault OCR resolve")
+    _rate_limit(user)
+    try:
+        doc, version = sop_vault.resolve_ocr_sop(
+            db, user, version_id,
+            extracted_text=body.extracted_text,
+            override=body.override)
+    except sop_vault.SopError as exc:
+        db.rollback()
+        raise _sop_http(exc) from exc
+    db.commit()
+    return {"document_id": str(doc.id), "doc_code": doc.doc_code,
+            "version_id": str(version.id),
+            "rev_code": version.rev_code, "status": version.status,
+            "parser": version.parser, "draft_only": True}
+
+
 @router.get("/sop-vault", response_model=dict)
 def sop_vault_list(
         user: models.User = Depends(require_permission("ai:use")),
@@ -1266,7 +1382,11 @@ def sop_vault_list(
             "draft_only": True}
 
 
-@router.get("/sop-vault/{version_id}/download")
+@router.get("/sop-vault/{version_id}/download",
+            responses={200: {"description": "SOP PDF file",
+                             "content": {"application/pdf": {
+                                 "schema": {"type": "string",
+                                            "format": "binary"}}}}})
 def sop_vault_download(
         version_id: uuid.UUID,
         user: models.User = Depends(require_permission("ai:use")),
@@ -1309,7 +1429,19 @@ def similar_defects(
     return {"hints": hints, "hint_only": True, "draft_only": True}
 
 
-@router.post("/dossier")
+@router.post("/dossier",
+             responses={200: {
+                 "description": "Machine dossier (JSON by default; "
+                                "CSV/PDF when format asks for it)",
+                 "content": {
+                     "application/json": {
+                         "schema": {"type": "object"}},
+                     "text/csv": {
+                         "schema": {"type": "string",
+                                    "format": "binary"}},
+                     "application/pdf": {
+                         "schema": {"type": "string",
+                                    "format": "binary"}}}}})
 def machine_dossier(
         body: DossierIn,
         user: models.User = Depends(require_permission("ai:use")),
@@ -1364,7 +1496,7 @@ def machine_dossier(
 
 @router.get("/admin/feedback-queue", response_model=dict)
 def admin_feedback_queue(
-        status: str = "OPEN",
+        status: str = "OPEN", limit: int = 50, offset: int = 0,
         user: models.User = Depends(
             require_permission("ai:admin")),
         db: Session = Depends(get_db)):
@@ -1374,11 +1506,16 @@ def admin_feedback_queue(
     if status not in ("OPEN", "RESOLVED", "ALL"):
         raise ApiError(422, "VALIDATION_ERROR",
                        "status must be OPEN, RESOLVED or ALL")
+    if not 1 <= limit <= 200 or offset < 0:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "limit must be 1-200 and offset >= 0")
     query = db.query(AiFeedbackTicket)
     if status != "ALL":
         query = query.filter_by(status=status)
-    rows = query.order_by(AiFeedbackTicket.created_at.desc()) \
-        .limit(200).all()
+    total = query.count()
+    rows = (query.order_by(AiFeedbackTicket.created_at.desc(),
+                           AiFeedbackTicket.id.desc())
+            .offset(offset).limit(limit).all())
     return {"tickets": [{
         "id": str(t.id), "interaction_id": str(t.interaction_id),
         "reason_code": t.reason_code, "role": t.role,
@@ -1389,6 +1526,8 @@ def admin_feedback_queue(
         else None,
         "created_at": t.created_at.isoformat()
         if t.created_at else None} for t in rows],
+        "total": total, "limit": limit, "offset": offset,
+        "has_more": offset + len(rows) < total,
         "draft_only": True}
 
 

@@ -34,7 +34,7 @@ export function NcrDraftCardView(p: NcrDraftViewProps) {
   if (p.state === 'idle') {
     return (
       <div className="ai-ncr-card" data-ai-ncr-draft data-state="idle">
-        <h3>✦ AI 5-Why draft
+        <h3>AI 5-Why draft
           <span className="ai-draft-badge">DRAFT ONLY</span>
         </h3>
         <p className="ai-ncr-note">
@@ -43,7 +43,7 @@ export function NcrDraftCardView(p: NcrDraftViewProps) {
         </p>
         <div className="ai-ncr-actions" style={{ marginTop: 12 }}>
           <button type="button" className="ai-ncr-copy" onClick={p.onGenerate}>
-            ✦ Draft 5-Why
+            Draft 5-Why
           </button>
         </div>
       </div>
@@ -53,7 +53,7 @@ export function NcrDraftCardView(p: NcrDraftViewProps) {
     <div className="ai-ncr-card" data-ai-ncr-draft data-state={p.state}
       role="region" aria-label={`AI 5-Why draft for ${p.ncrNumber}`}>
       <div className="ai-ncr-eyebrow">
-        ⚠ AI draft · Not saved · QE review required
+        AI draft · Not saved · QE review required
         {p.similarCount !== null && ` · ${p.similarCount} similar NCR${p.similarCount === 1 ? '' : 's'}`}
       </div>
       <h3 style={{ marginTop: 6 }}>Draft 5-Why — {p.ncrNumber} · D4 Root Cause</h3>

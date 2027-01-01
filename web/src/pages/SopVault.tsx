@@ -369,7 +369,7 @@ export function SopVaultView(p: SopVaultViewProps) {
                   {p.approving ? 'Approving…' : 'Approve & Swap Rev'}
                 </button>
                 <button type="button" className="ai-v2-btn"
-                  disabled={p.downloading}
+                  disabled={p.aiPaused || p.downloading}
                   onClick={() => p.onDownload(sel)}>
                   <Icon name="download" size={14} />
                   {p.downloading ? 'Downloading…' : 'Download Original PDF'}
@@ -467,7 +467,7 @@ export default function SopVault() {
         canUpload={hasRole(user, 'QUALITY_ENGINEER', 'QUALITY_MANAGER')}
         userId={user?.id ?? null}
         roles={user?.roles ?? []}
-        aiPaused={!healthLoading && !flagEnabled && state === 'ready'}
+        aiPaused={!healthLoading && !flagEnabled}
         file={file}
         fileError={fileError}
         meta={meta}
@@ -499,7 +499,7 @@ export default function SopVault() {
           }
         }}
         onDownload={async (d) => {
-          if (downloading) return;
+          if (downloading || !flagEnabled) return;
           setDownloading(true);
           try {
             const { blob, filename } = await downloadSopOriginal(d);

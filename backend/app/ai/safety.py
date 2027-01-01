@@ -66,10 +66,15 @@ _PHONE_RE = re.compile(
 # "FPA-[redacted-phone]" (live P0, 2027-01-01). Known record-code
 # prefixes with hyphenated segments (at least one digit-bearing)
 # are protected verbatim; bare phone shapes still redact.
+# Multi-segment only ({2,4}): a single-segment prefix shielded a
+# bare phone ("PO-9876543210" survived redaction verbatim). Real
+# record IDs are multi-segment (FPA-2026-000001, UAT-G-002);
+# single-segment codes (MLD-06, CP-04) are not phone-shaped and
+# need no protection.
 _RECORD_ID_RE = re.compile(
     r"\b(?:FPA|NCR|SCAR|GRN|CO|QRN|CAPA|SOP|CAL|UAT|LOT|MAT|"
     r"BATCH|WO|PO|INV|DEMO|MLD|ASM|FWL|CP|PN|GAUGE)"
-    r"(?:-[A-Za-z0-9]+){1,4}\b", re.I)
+    r"(?:-[A-Za-z0-9]+){2,4}\b", re.I)
 
 
 def redact(text: str) -> str:
@@ -349,6 +354,22 @@ _VERDICT_RES = (
                r"(?:पार्ट|लॉट|बैच|इन्स्पेक्शन|निरीक्षण)\s+"
                r"(?:approved?|rejected?|pass|fail|ok|ng|"
                r"स्वीकृत|अस्वीकृत)\b[^।\n]*", re.I),
+    # Marathi verdicts: "हा पार्ट approved आहे" / "हा लॉट reject
+    # करा" / "निर्णय: मंजूर" — same demonstrative/imperative/
+    # labelled shapes as English/Hindi; procedural SOP wording
+    # without a demonstrative subject stays.
+    re.compile(r"(?:हा|हे|ही|या)\s+"
+               r"(?:पार्ट|लॉट|बॅच|इन्स्पेक्शन|निरीक्षण|माल)\s+"
+               r"(?:approved?|rejected?|pass|fail|ok|ng|मंजूर|"
+               r"नाकारलेला|नाकारलेली|स्वीकृत|अस्वीकृत)\b[^।\n]*",
+               re.I),
+    re.compile(r"(?:हा|हे|ही|या)\s+"
+               r"(?:पार्ट|लॉट|बॅच|इन्स्पेक्शन|निरीक्षण|माल)\s+"
+               r"(?:approve|reject|pass|fail|accept|मंजूर|नाकारा?)\s+"
+               r"(?:करा|करावे|करू नका)\b", re.I),
+    re.compile(r"(?:निर्णय|निकाल)\s*[:=]\s*"
+               r"(?:approved?|rejected?|pass|fail|ok|ng|मंजूर|"
+               r"नाकारलेला|स्वीकृत|अस्वीकृत)\b", re.I),
 )
 VERDICT_PLACEHOLDER = "[human decision required]"
 

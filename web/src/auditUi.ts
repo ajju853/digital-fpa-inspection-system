@@ -31,6 +31,20 @@ export const AUDIT_ENTITY_OPTIONS: AuditEntityOption[] = [
   // PERMISSION_DENIED rows (routers deps) — security events must be
   // filterable, not only findable by free-text search.
   { value: 'permission', label: 'Permission denied' },
+  { value: 'ncr_record', label: 'NCR / CAPA' },
+  { value: 'quarantine_record', label: 'Quarantine / containment' },
+  { value: 'changeover_clearance', label: 'Changeover clearance' },
+  { value: 'patrol_schedule', label: 'Patrol schedule' },
+  { value: 'patrol_config', label: 'Patrol policy' },
+  { value: 'fpa_validity_policy', label: 'FPA validity policy' },
+  { value: 'supplier', label: 'Supplier' },
+  { value: 'supplier_material', label: 'Supplier material' },
+  { value: 'grn_receipt', label: 'GRN receipt' },
+  { value: 'material_batch', label: 'Material batch / lot' },
+  { value: 'iqc_inspection', label: 'IQC inspection' },
+  { value: 'supplier_scorecard', label: 'Supplier scorecard' },
+  { value: 'supplier_scorecard_config', label: 'Scorecard config' },
+  { value: 'sqm_report', label: 'SQM report' },
 ];
 
 const ENTITY_LABELS = new Map(AUDIT_ENTITY_OPTIONS.map((o) => [o.value, o.label]));

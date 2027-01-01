@@ -34,6 +34,7 @@ def _complete(client, tokens, insp, grade, who="inspector01", ng_first=False):
     iid, ver = insp["id"], insp["version"]
     r = client.patch(f"/api/v1/inspections/{iid}", headers=h,
                      json={"surface_grade_id": grade["id"],
+                           "batch_lot": "LOT-SLICEA",
                            "expected_version": ver})
     assert r.status_code == 200, r.text
     ver = r.json()["version"]

@@ -19,6 +19,10 @@ export interface PendingSyncSummary {
   outbox: number;
   /** Queued voice remarks not yet on the server. */
   voice: number;
+  /** Queued NCR CAPA completions (KEYS.ncrQueue) — wiped on logout. */
+  ncr: number;
+  /** Queued IQC submissions (KEYS.iqcQueue) — wiped on logout. */
+  iqc: number;
   total: number;
   hasPending: boolean;
 }
@@ -42,12 +46,16 @@ export function draftNeedsSync(d: Draft): boolean {
 
 export function pendingSyncSummary(input: {
   drafts: Draft[]; outbox: OutboxOp[]; voiceQueue: QueuedVoiceRemark[];
+  ncrQueue?: unknown[]; iqcQueue?: unknown[];
 }): PendingSyncSummary {
   const drafts = input.drafts.filter(draftNeedsSync).length;
   const outbox = pendingCount(input.outbox);
   const voice = input.voiceQueue.length;
-  const total = drafts + outbox + voice;
-  return { drafts, outbox, voice, total, hasPending: total > 0 };
+  const ncr = input.ncrQueue?.length ?? 0;
+  const iqc = input.iqcQueue?.length ?? 0;
+  const total = drafts + outbox + voice + ncr + iqc;
+  return { drafts, outbox, voice, ncr, iqc, total,
+    hasPending: total > 0 };
 }
 
 /** Auto-sync trigger predicate: only work the user explicitly queued
@@ -68,6 +76,8 @@ export function pendingSyncMessage(s: PendingSyncSummary): string {
   if (s.drafts) parts.push(`${s.drafts} unsynced draft(s)`);
   if (s.outbox) parts.push(`${s.outbox} queued sync item(s)`);
   if (s.voice) parts.push(`${s.voice} queued voice remark(s)`);
+  if (s.ncr) parts.push(`${s.ncr} queued NCR completion(s)`);
+  if (s.iqc) parts.push(`${s.iqc} queued IQC submission(s)`);
   return `${parts.join(', ')} on this device have not reached the server. `
     + 'Continuing permanently deletes them from this device. '
     + 'Sync first (previous user), or explicitly discard them.';

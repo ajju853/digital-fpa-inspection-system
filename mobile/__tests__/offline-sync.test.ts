@@ -472,7 +472,7 @@ describe('Finding 2: logout cannot silently destroy unsynced work', () => {
     const summary = pendingSyncSummary({
       drafts: [draft], outbox: queue, voiceQueue: [voiceItem],
     });
-    expect(summary).toEqual({ drafts: 1, outbox: 1, voice: 1, total: 3, hasPending: true });
+    expect(summary).toEqual({ drafts: 1, outbox: 1, voice: 1, ncr: 0, iqc: 0, total: 3, hasPending: true });
   });
 
   it('logout is blocked with counts and the wipe never runs', async () => {

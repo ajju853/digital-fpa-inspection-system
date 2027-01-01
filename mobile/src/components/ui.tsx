@@ -157,11 +157,12 @@ export function PrimaryButton({ title, onPress, loading, disabled, danger, icon,
     </Pressable>
   );
 }
-export function GhostButton({ title, onPress, icon, danger, size = 'default' }: { title: string; onPress: () => void; icon?: IconName; danger?: boolean; size?: ButtonSize }) {
+export function GhostButton({ title, onPress, icon, danger, size = 'default', disabled }: { title: string; onPress: () => void; icon?: IconName; danger?: boolean; size?: ButtonSize; disabled?: boolean }) {
   const small = size === 'small';
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
-      style={({ pressed }) => [styles.ghost, small ? styles.ghostSmall : null, danger ? styles.ghostDanger : null, pressed ? styles.ghostPressed : styles.ghostUnpressed]}>
+      disabled={disabled} accessibilityState={{ disabled: !!disabled }}
+      style={({ pressed }) => [styles.ghost, small ? styles.ghostSmall : null, danger ? styles.ghostDanger : null, pressed ? styles.ghostPressed : styles.ghostUnpressed, disabled ? { opacity: 0.45 } : null]}>
       {icon ? <Icon name={icon} size={small ? 16 : 19} color={danger ? C.ng : C.neutralIcon} /> : null}
       <Text style={[styles.ghostText, small ? styles.ghostTextSmall : null, danger ? styles.ghostTextDanger : null]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
     </Pressable>

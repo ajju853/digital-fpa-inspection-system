@@ -74,7 +74,7 @@ export default function Users() {
       : roles.isError
         ? <span className="err">Roles could not be loaded — close and retry.</span>
         : (
-          <div className="chip-row">
+          <div className="chip-row" role="group" aria-label="Roles">
             {(roles.data ?? []).map((r) => (
               <button key={r.code} type="button" aria-pressed={value.includes(r.code)} className={`chip ${value.includes(r.code) ? 'active' : ''}`}
                 onClick={() => onChange(toggleRole(value, r.code))}>{r.name}</button>
@@ -189,7 +189,7 @@ export default function Users() {
             <PasswordField id="user-password" label="Temporary password" value={form.password}
               autoComplete="new-password" hint="Min 12 characters; user changes it on first sign-in."
               onChange={(v) => setForm({ ...form, password: v })} />
-            <div className="field full"><label>Roles</label>{rolePicker(form.roles, (v) => setForm({ ...form, roles: v }))}</div>
+            <div className="field full"><span id="user-roles-label" style={{fontSize:12.5,fontWeight:600}}>Roles</span>{rolePicker(form.roles, (v) => setForm({ ...form, roles: v }))}</div>
           </div>
           <div className="modal-foot">
             <button type="button" className="btn" onClick={() => setCreating(false)}>Cancel</button>

@@ -358,9 +358,14 @@ def test_reports_dashboard_audit_sync(client, tokens):
 
     catalog = client.get("/api/v1/reports/catalog", headers=auth(tokens, "qm01")).json()
     assert len(catalog) == 10
-    for code, fmt in (("R7", "EXCEL"), ("R8", "PDF"), ("R10", "EXCEL")):
+    # R10 (monthly summary) requires month=YYYY-MM.
+    from datetime import datetime, timezone
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    for code, fmt, params in (("R7", "EXCEL", {}), ("R8", "PDF", {}),
+                              ("R10", "EXCEL", {"month": month})):
         r = client.post("/api/v1/reports/exports", headers=auth(tokens, "qm01"),
-                        json={"report_code": code, "format": fmt, "parameters": {}})
+                        json={"report_code": code, "format": fmt,
+                              "parameters": params})
         assert r.status_code == 201, r.text
         assert r.json()["status"] == "COMPLETED", r.text
         download = client.get(f"/api/v1/reports/exports/{r.json()['id']}/download",

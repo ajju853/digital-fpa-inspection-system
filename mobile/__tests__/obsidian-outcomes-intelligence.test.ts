@@ -28,7 +28,9 @@ describe('outcomes screens', () => {
   });
   it('success: lime squircle, server status only, never defaults approved', () => {
     const s = read('app/success.tsx');
-    expect(s).toContain('backgroundColor: C.primary');
+    expect(s).toContain(
+      'backgroundColor: approved ? C.primary : C.amber');
+    expect(s).toContain("name={approved ? 'check' : 'clock'}");
     expect(s).toContain("st === 'APPROVED'");
     expect(s).not.toContain("status || 'APPROVED'");
     expect(s).toContain("<StatusBar style={isDaylight ? 'dark' : 'light'} />");

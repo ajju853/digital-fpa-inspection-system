@@ -279,3 +279,13 @@ export interface Assignee {
 }
 export const fetchAssignees = () =>
   api<{ data: Assignee[]; total: number }>('/ncr/assignees');
+
+/** Root = last non-empty why; gaps compacted; min 3 enforced by caller. */
+export function fiveWhyPayload(whys:string[]){
+  const filled=whys.map((w)=>w.trim()).filter(Boolean);
+  return filled.map((answer,i)=>({level:i+1,answer,
+    is_root_cause:i===filled.length-1}));
+}
+export const fiveWhyError=(whys:string[]):string|null=>
+  whys.filter((w)=>w.trim()).length<3
+    ? '5-Why needs at least 3 answers (root cause = last one).' : null;

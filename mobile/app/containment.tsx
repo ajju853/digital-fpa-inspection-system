@@ -25,8 +25,8 @@ import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
-  QuarantineRecord, createHold, fetchOpenHolds, moveHold,
-  validateCreateHold,
+  QuarantineRecord, containmentQtyLabel, createHold, fetchOpenHolds,
+  moveHold, validateCreateHold,
 } from '../src/lib/containment';
 import type { TranslationKey, Translator } from '../src/i18n';
 
@@ -166,21 +166,16 @@ export default function Containment() {
 
   const scrollRef = useRef<ScrollView>(null);
   // KPI strip derives from the loaded holds only — '—' while loading,
-  // never a fake zero. Qty sums qty_remaining; unit shown only when
-  // every open hold shares it (mixed units stay unitless, not summed
-  // into a wrong label).
+  // never a fake zero. Mixed-unit quantities are NEVER summed into
+  // one number (PCS + KG is meaningless): the label breaks down per
+  // unit, or shows '—' when too many units to fit.
   const openCount = holds?.length ?? null;
   const agingCount = holds
     ? holds.filter((h) => h.aging_over_24h).length : null;
   const qtyHeld = holds
     ? holds.reduce((sum, h) => sum + (Number(h.qty_remaining) || 0), 0)
     : null;
-  const heldUnits = holds
-    ? [...new Set(holds.map((h) => h.qty_unit).filter(Boolean))] : [];
-  const qtyLabel = qtyHeld === null ? '—'
-    : `${Number.isInteger(qtyHeld) ? qtyHeld
-        : qtyHeld.toFixed(2).replace(/\.?0+$/, '')}`
-      + (heldUnits.length === 1 ? ` ${heldUnits[0]}` : '');
+  const qtyLabel = containmentQtyLabel(holds);
   const kpis = [
     { label: t('containment.kpiOpen'),
       value: openCount === null ? '—' : String(openCount),

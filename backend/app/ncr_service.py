@@ -739,13 +739,28 @@ def create_ncr(db: Session, user, payload: dict):
             raise ApiError(422, "VALIDATION_ERROR",
                            "Quarantine hold not found",
                            {"fields": {"quarantine_id": ["not found"]}})
+        if quarantine.status not in cm.OPEN_QUARANTINE_STATUSES:
+            deny(db, user, "CREATE", quarantine.id,
+                 "quarantine_closed", 409, "CONFLICT",
+                 f"Hold {quarantine.hold_tag_no} is "
+                 f"{quarantine.status}; a new NCR needs an open hold")
         if quarantine.ncr_id:
+            # Never overwrite an existing link, even a closed NCR's:
+            # the hold's containment history belongs to that record.
             linked = db.get(nm.NcrRecord, quarantine.ncr_id)
-            if linked is not None and linked.status == "OPEN":
-                deny(db, user, "CREATE", linked.id,
-                     "quarantine_already_linked", 409, "CONFLICT",
-                     f"Hold {quarantine.hold_tag_no} already has "
-                     f"open {linked.ncr_number}")
+            deny(db, user, "CREATE",
+                 linked.id if linked else quarantine.id,
+                 "quarantine_already_linked", 409, "CONFLICT",
+                 f"Hold {quarantine.hold_tag_no} already has "
+                 f"{linked.ncr_number if linked else 'an NCR'} linked")
+        reverse = (db.query(nm.NcrRecord)
+                   .filter(nm.NcrRecord.quarantine_id
+                           == quarantine.id).first())
+        if reverse is not None:
+            deny(db, user, "CREATE", reverse.id,
+                 "quarantine_already_linked", 409, "CONFLICT",
+                 f"Hold {quarantine.hold_tag_no} already has "
+                 f"{reverse.ncr_number} linked")
     if payload.get("alert_id"):
         from .intelligence import models as im
         alert = (db.query(im.RepeatDefectAlert)
@@ -838,6 +853,32 @@ def create_ncr(db: Session, user, payload: dict):
         raise ApiError(422, "VALIDATION_ERROR",
                        "quarantine_id belongs to a different part",
                        {"fields": {"quarantine_id": ["part mismatch"]}})
+    if quarantine is not None and quarantine.part_revision_id \
+            and revision is not None \
+            and quarantine.part_revision_id != revision.id:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "quarantine_id belongs to a different part "
+                       "revision",
+                       {"fields": {"quarantine_id": [
+                           "revision mismatch"]}})
+    if quarantine is not None and inspection is not None:
+        if inspection.batch_lot and quarantine.batch_lot \
+                and inspection.batch_lot.strip().casefold() \
+                != quarantine.batch_lot.strip().casefold():
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "quarantine_id batch/lot does not match "
+                           "the inspection batch/lot",
+                           {"fields": {"quarantine_id": [
+                               "batch/lot mismatch"]}})
+        if inspection.material_batch_id \
+                and quarantine.material_batch_id \
+                and inspection.material_batch_id \
+                != quarantine.material_batch_id:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "quarantine_id material lot does not "
+                           "match the inspection material lot",
+                           {"fields": {"quarantine_id": [
+                               "material lot mismatch"]}})
     if alert is not None and alert.machine_id is not None \
             and alert.machine_id != machine.id:
         raise ApiError(422, "VALIDATION_ERROR",

@@ -449,13 +449,19 @@ def test_full_slice(client, tokens, store):
         assert tree["machines"] and \
             tree["machines"][0]["id"] == machine["id"], tree["machines"]
         assert any(f["id"] == insp["id"] for f in tree["fpa_inspections"])
-    # rejected lot tree: quarantine + scar
+    # rejected lot tree: quarantine + scar. SCAR fields follow SCAR
+    # read scope: Store (sqm:read only) gets them redacted, QE sees.
     r = client.get("/api/v1/sqm/traceability", headers=sh(store),
                    params={"batch_no": "PRB-REJ0"})
     tree = r.json()["trees"][0]
     assert tree["quarantine"] and tree["quarantine"][0]["status"] == "HOLD"
-    assert tree["scars"] and tree["impact"]["open_scars"] == 1
+    assert tree["scars"] == [] and tree["impact"]["open_scars"] is None
     assert tree["impact"]["open_holds"] == 1
+    r = client.get("/api/v1/sqm/traceability",
+                   headers=auth(tokens, "qe01"),
+                   params={"batch_no": "PRB-REJ0"})
+    tree = r.json()["trees"][0]
+    assert tree["scars"] and tree["impact"]["open_scars"] == 1
     # wildcard literal + missing + no param
     assert client.get("/api/v1/sqm/traceability",
                       headers=auth(tokens, "qe01"),

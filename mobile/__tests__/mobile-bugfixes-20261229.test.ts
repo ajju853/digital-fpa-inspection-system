@@ -26,6 +26,7 @@ jest.mock('../src/lib/storage', () => {
     setJSON: jest.fn(async (key: string, value: unknown) => {
       store.set(key, value);
     }),
+    currentWipeEpoch: jest.fn(() => 0),
     tokens: { getAccess: jest.fn(async () => 'token') },
   };
 });

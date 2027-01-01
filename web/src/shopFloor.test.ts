@@ -91,7 +91,7 @@ describe('TV view is read-only', () => {
   it('no edit/navigation controls, no mutating API calls', () => {
     expect(tvSrc).not.toMatch(/method:\s*'(POST|PUT|PATCH|DELETE)'/);
     expect(tvSrc).not.toContain('<NavLink');
-    expect(tvSrc).not.toContain('<Link');
+    expect(tvSrc).toContain('Exit TV view');
     expect(tvSrc).not.toContain('<input');
     expect(tvSrc).not.toContain('<form');
     expect(tvSrc).not.toContain('navigate(');

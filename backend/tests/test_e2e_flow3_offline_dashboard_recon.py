@@ -231,12 +231,13 @@ def test_offline_draft_create_sync_idempotent_and_conflicts(client, tokens,
     conflict = client.post("/api/v1/inspections", headers=headers,
                            json={**body, "machine_id": other["id"]})
     assert conflict.status_code == 409, conflict.text
-    # Same UUID + machine/part, edited batch, no key: returns original
-    # (mobile's PATCH step then applies the batch edit — pinned).
+    # Same UUID + machine/part, edited batch, no key: hard conflict
+    # (silently returning the original dropped batch traceability);
+    # mobile's PATCH step below is how the batch edit is applied.
     again = client.post("/api/v1/inspections", headers=headers,
                         json={**body, "batch_lot": "LOT-OFFLINE-2"})
-    assert again.status_code == 201, again.text
-    assert again.json()["batch_lot"] == "LOT-OFFLINE-1"
+    assert again.status_code == 409, again.text
+    assert "different batch_lot" in again.json()["error"]["message"]
 
     # Stale-version PATCH is a 409 carrying current state; fresh PATCH works.
     stale = client.patch(f"/api/v1/inspections/{client_id}", headers=headers,
@@ -362,7 +363,8 @@ def _assert_summary_vs_sql(d, where="1=1", **params):
     verdicts = {r["verdict"]: r["n"] for r in sql(
         "SELECT c.verdict, COUNT(*) n FROM inspection_checkpoints c "
         "JOIN inspections i ON i.id=c.inspection_id "
-        f"WHERE c.verdict IN ('PASS','NG') AND {where} GROUP BY c.verdict",
+        "WHERE c.verdict IN ('PASS','NG') AND i.inspection_kind='FPA' "
+        f"AND i.status != 'DRAFT' AND {where} GROUP BY c.verdict",
         **params)}
     assert d["ok_vs_ng"] == {"OK": verdicts.get("PASS", 0),
                              "NG": verdicts.get("NG", 0)}
@@ -449,7 +451,9 @@ def test_dashboard_summary_pareto_aging_vs_sql_at_scale(client, tokens,
                 "SELECT cp.code, COUNT(*) n FROM inspection_checkpoints c "
                 "JOIN checkpoints cp ON cp.id=c.checkpoint_id "
                 "JOIN inspections i ON i.id=c.inspection_id "
-                f"WHERE c.verdict='NG' AND {where} GROUP BY cp.code", **kw)),
+                "WHERE c.verdict='NG' AND i.inspection_kind='FPA' "
+                f"AND i.status != 'DRAFT' AND {where} GROUP BY cp.code",
+                **kw)),
             key=lambda r: (-r[1], r[0]))
         total_ng = sum(n for _, n in truth)
         assert total_ng > 0
@@ -576,7 +580,9 @@ def test_reports_export_reconciliation_at_scale(client, tokens, synthetic):
         "SELECT cp.code, COUNT(*) n FROM inspection_checkpoints c "
         "JOIN checkpoints cp ON cp.id=c.checkpoint_id "
         "JOIN inspections i ON i.id=c.inspection_id "
-        "WHERE c.verdict='NG' AND i.created_at >= :s AND i.created_at < :e "
+        "WHERE c.verdict='NG' AND i.inspection_kind='FPA' "
+        "AND i.status != 'DRAFT' "
+        "AND i.created_at >= :s AND i.created_at < :e "
         "GROUP BY cp.code", s=db_ts(start_utc), e=db_ts(end_utc))}
     assert sheet == ng_truth
     # NG checkpoint codes on the sheet rows match SQL per inspection.

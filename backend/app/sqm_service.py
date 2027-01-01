@@ -1900,6 +1900,31 @@ def _asl_release_block(batch):
     return _asl_problem(material)
 
 
+def _asl_waived(batch, problem) -> bool:
+    """Scoped QM-waiver exception for an ASL problem at IQC verdict:
+    the GRN waiver covers only a problem that already existed when
+    QM waived it (suspension recorded before the waiver, or expiry
+    date already passed at waiver). A suspension/expiry AFTER the
+    waiver is a new quality decision and is never waived."""
+    grn = getattr(batch, "grn", None) if batch is not None else None
+    if not grn or not grn.waiver_by or not grn.waiver_reason \
+            or not grn.waiver_at:
+        return False
+    material = getattr(batch, "supplier_material", None)
+    waiver_at = grn.waiver_at
+    if waiver_at.tzinfo is None:
+        waiver_at = waiver_at.replace(tzinfo=timezone.utc)
+    if problem == "asl_expired" and material is not None \
+            and material.valid_until:
+        return material.valid_until < waiver_at.date()
+    if material is not None and material.updated_at:
+        updated = material.updated_at
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        return updated <= waiver_at
+    return False
+
+
 def compute_iqc_verdict(iqc):
     """Returns (verdict, reasons[]). Rules (documented, no invented
     AQL acceptance numbers — any rejected sample qty rejects):
@@ -1935,6 +1960,20 @@ def compute_iqc_verdict(iqc):
             f"{float(iqc.rejected_qty):g} of "
             f"{float(iqc.inspected_qty):g} inspected rejected",
             "REJECT")
+    asl_problem = _asl_release_block(batch) if batch is not None else None
+    if asl_problem and not _asl_waived(batch, asl_problem):
+        add("ASL_NOT_APPROVED",
+            f"ASL mapping is {asl_problem}; lot cannot be accepted "
+            "until the mapping is restored (or QM waives this lot)",
+            "HOLD")
+    if mode == "NORMAL" and Decimal(str(iqc.sample_qty)) > 0 \
+            and Decimal(str(iqc.inspected_qty)) \
+            < Decimal(str(iqc.sample_qty)):
+        add("INSPECTED_BELOW_SAMPLE",
+            f"NORMAL mode: inspected_qty "
+            f"{float(iqc.inspected_qty):g} is below sample_qty "
+            f"{float(iqc.sample_qty):g}; the full sample must be "
+            "inspected before acceptance", "HOLD")
     blocked_status = _supplier_accept_block(
         batch, getattr(iqc, "supplier", None)
         or (batch.supplier if batch is not None else None))
@@ -2315,9 +2354,10 @@ def release_batch(db, user, batch_id, payload=None):
             first = prior[0]
             qty = (_dec(payload["qty"], "qty")
                    if payload.get("qty") is not None else None)
-            if (first.actor_id != user.id or qty is None
-                    or Decimal(str((first.after or {}).get(
-                        "qty_released"))) != qty):
+            if (first.actor_id != user.id
+                    or (qty is not None and Decimal(str(
+                        (first.after or {}).get(
+                            "qty_released"))) != qty)):
                 deny(db, user, "BATCH_RELEASE", "material_batch",
                      batch.id, "release_replay_mismatch", 409,
                      "CONFLICT",
@@ -2662,6 +2702,14 @@ def create_scorecard_config(db, user, payload):
             payload, "repeat_penalty_weight",
             current.repeat_penalty_weight, lo=0, hi=100),
     }
+    if weights["acceptance_weight"] <= 0 \
+            or weights["repeat_penalty_weight"] <= 0:
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            "acceptance_weight and repeat_penalty_weight must be "
+            "greater than zero",
+            {"fields": {"acceptance_weight": ["must be > 0"],
+                        "repeat_penalty_weight": ["must be > 0"]}})
     if abs(sum(weights.values()) - 100.0) > 0.01:
         raise ApiError(
             422, "VALIDATION_ERROR",
@@ -3350,7 +3398,12 @@ def issue_scar(db, user, payload):
                    + f": {defect_category}"
                    + (f" — {reasons}" if reasons else "")))
     owner_id = payload.get("owner_id") or user.id
-    _assignee_user(db, owner_id, "owner_id")
+    owner = _assignee_user(db, owner_id, "owner_id")
+    if "sqm:scar_manage" not in user_permissions(owner):
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            "SCAR owner must hold sqm:scar_manage",
+            {"fields": {"owner_id": ["missing sqm:scar_manage"]}})
     due_at = None
     if payload.get("supplier_response_due_at"):
         _start, due_at = _period_bounds(
@@ -3364,6 +3417,13 @@ def issue_scar(db, user, payload):
                 "supplier_response_due_at must be in the future",
                 {"fields": {"supplier_response_due_at":
                             ["in the past"]}})
+        if due_at > _now() + timedelta(days=365):
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "supplier_response_due_at cannot be more than "
+                "365 days out",
+                {"fields": {"supplier_response_due_at":
+                            ["max 365 days"]}})
     else:
         days = _num(payload, "response_days",
                     config.scar_response_days, lo=1, hi=365,
@@ -3477,10 +3537,20 @@ def log_supplier_response(db, user, scar_id, payload):
         "supplier_response_summary", required=True, max_length=8000)
     received_at = _now()
     if (payload or {}).get("received_at"):
-        _s, received_at = _period_bounds(
-            None, payload["received_at"])
+        raw_received = payload["received_at"]
+        _s, received_at = _period_bounds(None, raw_received)
         received_at = received_at - timedelta(seconds=1)
-        if received_at > _now() + timedelta(days=1):
+        # Date-only = that calendar day (today is fine, capped at
+        # now); a datetime must not be in the future at all.
+        is_date_only = isinstance(raw_received, str) and \
+            "T" not in raw_received and " " not in raw_received.strip()
+        if is_date_only:
+            if received_at.date() > _now().astimezone(IST).date():
+                raise ApiError(422, "VALIDATION_ERROR",
+                               "received_at cannot be in the future",
+                               {"fields": {"received_at": ["future"]}})
+            received_at = min(received_at, _now())
+        elif received_at > _now():
             raise ApiError(422, "VALIDATION_ERROR",
                            "received_at cannot be in the future",
                            {"fields": {"received_at": ["future"]}})
@@ -4730,7 +4800,7 @@ def supplier_report_pdf(db, supplier_id) -> bytes:
 TRACEABILITY_LIMIT = 50
 
 
-def traceability(db, batch_no):
+def traceability(db, batch_no, include_scars=True):
     """Recall / genealogy tree: Supplier -> GRN -> Batch -> IQC ->
     quarantine/SCAR -> machines -> FPA. Matches supplier batch
     no, internal lot code, or GRN number (exact, case-insensitive;
@@ -4817,23 +4887,40 @@ def traceability(db, batch_no):
         if insp_ids:
             hold_link = hold_link | (
                 cm.QuarantineRecord.inspection_id.in_(insp_ids))
-        holds = (db.query(cm.QuarantineRecord)
+        holds = list({h.id: h for h in (db.query(cm.QuarantineRecord)
                  .filter(hold_link)
                  .order_by(cm.QuarantineRecord.created_at).all())
+                 }.values())
         scars = (db.query(nm.NcrRecord)
                  .filter(nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
                          nm.NcrRecord.material_batch_id == batch.id)
-                 .order_by(nm.NcrRecord.created_at).all())
-        inspections = (db.query(models.Inspection)
+                 .order_by(nm.NcrRecord.created_at).all()) \
+            if include_scars else []
+        # Inspections link by material_batch_id OR by lot code
+        # (batch_lot naming this lot, same part) — code-linked
+        # consumption is recall impact too. Deduped by id.
+        insp_query = (db.query(models.Inspection)
                        .options(
                            joinedload(models.Inspection.machine),
                            joinedload(models.Inspection.area),
                            joinedload(models.Inspection
                                       .part_revision),
-                           joinedload(models.Inspection.inspector))
-                       .filter_by(material_batch_id=batch.id)
-                       .order_by(models.Inspection.created_at)
-                       .all())
+                           joinedload(models.Inspection.inspector)))
+        insp_rows = insp_query.filter_by(
+            material_batch_id=batch.id).all()
+        if codes:
+            insp_rows += (insp_query
+                          .join(models.PartRevision,
+                                models.PartRevision.id
+                                == models.Inspection.part_revision_id)
+                          .filter(models.PartRevision.part_id
+                                  == batch.part_id,
+                                  func.lower(func.trim(
+                                      models.Inspection.batch_lot))
+                                  .in_(codes)).all())
+        inspections = sorted(
+            {i.id: i for i in insp_rows}.values(),
+            key=lambda i: (i.created_at is None, i.created_at))
         machines = {}
         for insp in inspections:
             if insp.machine:
@@ -4886,8 +4973,9 @@ def traceability(db, batch_no):
                 "open_holds": sum(
                     1 for h in holds
                     if h.status in cm.OPEN_QUARANTINE_STATUSES),
-                "open_scars": sum(1 for s in scars
-                                  if s.status == "OPEN"),
+                "open_scars": (sum(1 for s in scars
+                                   if s.status == "OPEN")
+                               if include_scars else None),
                 "qty_received": float(batch.qty_received),
                 "qty_quarantined": float(batch.qty_quarantined),
                 "qty_available": float(batch.qty_available),
@@ -4908,8 +4996,9 @@ def traceability(db, batch_no):
                     t["impact"]["fpa_inspections"] for t in trees),
                 "open_holds": sum(t["impact"]["open_holds"]
                                   for t in trees),
-                "open_scars": sum(t["impact"]["open_scars"]
-                                  for t in trees)}}
+                "open_scars": (sum(t["impact"]["open_scars"]
+                               for t in trees)
+                           if include_scars else None)}}
 
 
 def incoming_dashboard(db):

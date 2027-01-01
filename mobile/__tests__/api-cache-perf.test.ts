@@ -236,6 +236,9 @@ describe('outbox drain single-pass (outbox.ts)', () => {
     expect(queue.find((o) => o.id === 'a')?.state).toBe('conflict');
     expect(queue.find((o) => o.id === 'b')?.state).toBe('queued');
     expect(queue.find((o) => o.id === 'd')?.state).toBe('queued'); // backoff retry
-    expect(queue.find((o) => o.id === 'd')?.attempts).toBe(1);
+    // Status 0 (network): attempts never burn toward MAX_ATTEMPTS,
+    // but exponential backoff still parks the retry.
+    expect(queue.find((o) => o.id === 'd')?.attempts).toBe(0);
+    expect(queue.find((o) => o.id === 'd')?.nextAttemptAt).toBeGreaterThan(10);
   });
 });

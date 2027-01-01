@@ -382,12 +382,27 @@ def upload_coa(grn_id: uuid.UUID, file: UploadFile = File(...),
     """COA upload: PDF/JPEG/PNG, magic/structure validated via
     upload_validation (never trust declared type), UUID object key,
     sha256 recorded; download is auth-gated + integrity-checked."""
-    _require(db, user, "iqc:receive", "UPLOAD_COA",
-             entity_type="grn_receipt", entity_id=grn_id)
     from . import sqm_models as sm
     grn = db.query(sm.GrnReceipt).filter_by(id=grn_id).first()
     if grn is None:
         raise ApiError(404, "NOT_FOUND", "GRN not found")
+    # COA provenance: only the original receiver, an IQC inspector
+    # of a lot on this GRN, or QM (sqm:approve_vendor) may attach
+    # the supplier COA — another receiver/inspector cannot swap in
+    # a certificate for someone else's receipt.
+    is_iqc_inspector = db.query(sm.IqcInspection.id).join(
+        sm.MaterialBatch,
+        sm.MaterialBatch.id == sm.IqcInspection.batch_id).filter(
+        sm.MaterialBatch.grn_id == grn.id,
+        sm.IqcInspection.inspector_id == user.id).first() is not None
+    if not (grn.received_by == user.id or is_iqc_inspector
+            or "sqm:approve_vendor" in user_permissions(user)):
+        svc.deny(db, user, "UPLOAD_COA", "grn_receipt", grn.id,
+                 "coa_uploader_not_receiver_inspector_or_qm", 403,
+                 "FORBIDDEN",
+                 "COA can only be uploaded by the original "
+                 "receiver, the IQC inspector, or the Quality "
+                 "Manager")
     content = file.file.read(settings.max_photo_bytes + 1)
     if len(content) > settings.max_photo_bytes:
         raise ApiError(422, "VALIDATION_ERROR",
@@ -1196,7 +1211,12 @@ def sqm_traceability(batch_no: str | None = Query(
     IQC -> quarantine/SCAR -> machines -> FPA tree."""
     _require(db, user, "sqm:read", "SQM_TRACEABILITY",
              entity_type="material_batch")
-    return svc.traceability(db, batch_no or q)
+    # SCAR fields follow SCAR read scope (sqm:reports /
+    # sqm:scar_manage); sqm:read alone gets them redacted.
+    include_scars = bool({"sqm:reports", "sqm:scar_manage"}
+                         & user_permissions(user))
+    return svc.traceability(db, batch_no or q,
+                            include_scars=include_scars)
 
 
 @router.get("/dashboard-summary", response_model=dict)

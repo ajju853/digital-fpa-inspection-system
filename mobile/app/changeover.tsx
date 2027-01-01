@@ -4,8 +4,8 @@
  * scans show a bold red warning), 3 setup checks + proof photos
  * (camera), 4 four-eyes QE/QM sign-off. Clearing raises an FPA
  * requirement — it never approves the first piece. */
-import React, { useCallback, useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
@@ -21,8 +21,8 @@ import {
   Card, EmptyState, ErrorBox, GhostButton, PrimaryButton,
   Screen, ScreenHeader, Skeleton, StatusPill,
 } from '../src/components/ui';
-import { cleanPartDisplayName } from '../src/lib/parts';
-import { WEB_NO_OUTLINE } from '../src/lib/layout';
+import { cleanPartDisplayName, currentRevision } from '../src/lib/parts';
+import { WEB_NO_OUTLINE, keyboardBehavior } from '../src/lib/layout';
 import { goBackOrHome } from '../src/lib/navigation';
 import { useTheme } from '../src/lib/themeContext';
 import { Icon } from '../src/components/icons';
@@ -88,7 +88,8 @@ const inBucket = (r: ChangeoverRecord, f: RegisterFilter) =>
 interface MachineRow { id: string; code: string; name: string }
 interface PartRow {
   id: string; part_number: string; name?: string;
-  revisions?: { id: string; revision_code: string }[];
+  revisions?: { id: string; revision_code: string;
+    is_current?: boolean }[];
 }
 
 
@@ -207,12 +208,19 @@ export default function Changeover() {
       setLoadError(null);
     } catch (e: any) {
       setLoadError(safeErrorMessage(e));
-      if (records === null) setRecords([]);
+      // Keep records null on a failed first load: KPI zeros + the
+      // empty state would claim 'no changeovers' for a network error.
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  // Switching records must never carry the previous record's block
+  // reason / manual barcode / barcode error into the next one.
+  const openDetail = (rec: ChangeoverRecord | null) => {
+    setBlockReason(''); setManualBarcode(''); setBarcodeError(null);
+    setDetail(rec);
+  };
   const openCreate = async () => {
     setCreating(true);
     try {
@@ -232,10 +240,16 @@ export default function Changeover() {
     }
   };
 
+  // Stable per create-form payload: a retry after a lost response
+  // replays server-side instead of opening a duplicate changeover;
+  // a changed selection is a new intent and gets a fresh id.
+  const createEventRef = useRef<{ key: string; id: string } | null>(null);
   const create = async () => {
+    if (busy) return;
     const toPart = parts.find((p) => p.id === form.to_part_id);
     const fromPart = parts.find((p) => p.id === form.from_part_id);
-    const toRev = toPart?.revisions?.[0];
+    // Current revision, never revisions[0] (oldest-first list).
+    const toRev = currentRevision(toPart);
     if (!form.machine_id || !toPart || !toRev) {
       showAlert(t('changeover.selectMachinePart'),
         t('changeover.selectMachinePartBody'));
@@ -243,16 +257,25 @@ export default function Changeover() {
     }
     setBusy(true);
     try {
+      const payloadKey = [form.machine_id, form.from_part_id,
+        form.to_part_id].join('|');
+      if (createEventRef.current?.key !== payloadKey) {
+        createEventRef.current = {
+          key: payloadKey,
+          id: `co-${Date.now().toString(36)}-`
+            + Math.random().toString(36).slice(2, 10),
+        };
+      }
       const record = await createChangeover({
-        client_event_id: `co-${Date.now().toString(36)}-`
-          + Math.random().toString(36).slice(2, 10),
+        client_event_id: createEventRef.current.id,
         machine_id: form.machine_id,
         from_part_id: fromPart?.id ?? null,
-        from_part_rev_id: fromPart?.revisions?.[0]?.id ?? null,
+        from_part_rev_id: currentRevision(fromPart)?.id ?? null,
         to_part_id: toPart.id, to_part_rev_id: toRev.id,
       });
+      createEventRef.current = null;
       setCreating(false);
-      setDetail(record);
+      openDetail(record);
       load();
     } catch (e: any) {
       showAlert(t('changeover.couldNotStart'), safeErrorMessage(e));
@@ -395,7 +418,7 @@ export default function Changeover() {
         <Pressable accessibilityRole="button"
           accessibilityLabel={t('qms.goBack')} hitSlop={6}
           onPress={() => detail
-              ? (setDetail(null), load()) : goBackOrHome(router)}
+              ? (openDetail(null), load()) : goBackOrHome(router)}
           style={({ pressed }) => ({ width: 38, height: 38,
             borderRadius: 12, backgroundColor: C.card, borderWidth: 1,
             borderColor: C.border, alignItems: 'center',
@@ -419,7 +442,7 @@ export default function Changeover() {
           <Pressable accessibilityRole="button"
             accessibilityLabel={t('changeover.backToRegister')}
             hitSlop={6}
-            onPress={() => { setDetail(null); load(); }}
+            onPress={() => { openDetail(null); load(); }}
             style={({ pressed }) => ({ minHeight: 38,
               borderRadius: 999, paddingHorizontal: 14,
               flexShrink: 0, alignItems: 'center',
@@ -447,9 +470,13 @@ export default function Changeover() {
           </Pressable>
         ) : null}
       </View>
-      <ScrollView contentContainerStyle={{
-        padding: S.md, paddingBottom: insets.bottom + 24, gap: S.sm,
-      }}>
+      <KeyboardAvoidingView style={{ flex: 1 }}
+        behavior={keyboardBehavior(Platform.OS)}>
+      <ScrollView keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={{
+          padding: S.md, paddingBottom: insets.bottom + 24, gap: S.sm,
+        }}>
         {loadError ? (
           <ErrorBox message={loadError} onRetry={load} />
         ) : null}
@@ -592,8 +619,7 @@ export default function Changeover() {
                     number: r.clearance_number,
                     status: r.status.replace(/_/g, ' ')
                       .toLowerCase() })}
-                  onPress={() => { setDetail(r);
-                    setBarcodeError(null); }}
+                  onPress={() => openDetail(r)}
                   style={({ pressed }) => ({
                     opacity: pressed ? 0.92 : 1,
                     transform: [{ scale: pressed ? 0.988 : 1 }] })}>
@@ -842,7 +868,7 @@ export default function Changeover() {
                         sub={clean.name || undefined}
                         badge={clean.isUnapproved
                           ? t('partInfo.unapproved') : undefined}
-                        rev={pt.revisions?.[0]?.revision_code}
+                        rev={currentRevision(pt)?.revision_code}
                         onPress={() => setForm(side === 'from'
                           ? { ...form, from_part_id: pt.id }
                           : { ...form, to_part_id: pt.id })} />
@@ -1320,6 +1346,7 @@ export default function Changeover() {
           </>
         ) : null}
       </ScrollView>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }

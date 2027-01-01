@@ -37,28 +37,43 @@ def similar_defects(db, user, query_text, client, machine_id=None,
     # Deterministic order before the cap (newest first), same rule
     # as retriever.retrieve: unordered LIMIT = arbitrary subset.
     # Embed-model filter also in SQL before the cap.
+    # Window filter JOINED before the 2000 cap: previously the cap
+    # took the newest 2000 chunks plant-wide and the window filter
+    # ran after, so out-of-window NCRs crowded recent closed NCRs
+    # out of the candidate set entirely.
+    from ..ncr_models import NcrRecord
+    from sqlalchemy import String, cast, func as _func
+    since = datetime.now(timezone.utc) - timedelta(days=window_days)
     query = prefilter_query(db, user, machine_id, part_id,
                             source_types=["NCR"])
     embed_model = getattr(client, "embed_model", None)
     if embed_model:
         query = query.filter(AiChunk.embed_model == embed_model)
+    # Dash-insensitive id match: SQLite stores Uuid as 32-char hex,
+    # source_id is the dashed str(uuid); Postgres casts dashed.
+    query = (query.join(
+        NcrRecord,
+        _func.replace(cast(NcrRecord.id, String), "-", "")
+        == _func.replace(AiDocument.source_id, "-", ""))
+        .filter(NcrRecord.ncr_kind == "INTERNAL_NCR",
+                NcrRecord.status == "CLOSED",
+                NcrRecord.closed_at.isnot(None),
+                NcrRecord.closed_at >= since))
     rows = (query.order_by(AiDocument.updated_at.desc(),
                            AiDocument.id, AiChunk.chunk_idx,
                            AiChunk.id)
             .limit(2000).all())
     if not rows:
         return []
-    # Window on the NCR's closed_at (extractor only indexes CLOSED
-    # internal NCRs; re-check status here as defence in depth).
-    from ..ncr_models import NcrRecord
-    since = datetime.now(timezone.utc) - timedelta(days=window_days)
-    closed = {}
-    for rec in db.query(NcrRecord).filter(
-            NcrRecord.ncr_kind == "INTERNAL_NCR",
-            NcrRecord.status == "CLOSED",
-            NcrRecord.closed_at.isnot(None),
-            NcrRecord.closed_at >= since).all():
-        closed[str(rec.id)] = rec
+    import uuid as _uuid
+    _ids = set()
+    for _c, d in rows:
+        try:
+            _ids.add(_uuid.UUID(str(d.source_id)))
+        except (ValueError, AttributeError):
+            continue
+    closed = {str(rec.id): rec for rec in db.query(NcrRecord).filter(
+        NcrRecord.id.in_(_ids)).all()}
     rows = [(c, d) for c, d in rows if d.source_id in closed]
     if not rows:
         return []

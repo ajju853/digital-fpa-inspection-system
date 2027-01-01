@@ -65,6 +65,14 @@ export function markDone(queue: OutboxOp[], id: string): OutboxOp[] {
 export function markFailed(queue: OutboxOp[], id: string, error: string, httpStatus?: number, now = Date.now()): OutboxOp[] {
   return queue.map((q) => {
     if (q.id !== id) return q;
+    // Network failure (status 0): the server never saw the op, so it
+    // must not burn MAX_ATTEMPTS — 8 auto-sync ticks offline used to
+    // park a perfectly good queued submit as 'failed' forever.
+    // Backoff still applies so a dead connection is not hammered.
+    if (httpStatus === 0) {
+      return { ...q, state: 'queued' as OpState, lastError: error,
+        nextAttemptAt: now + backoffMs(q.attempts + 1) };
+    }
     const attempts = q.attempts + 1;
     if (httpStatus === 409
       || (httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500
@@ -74,6 +82,20 @@ export function markFailed(queue: OutboxOp[], id: string, error: string, httpSta
     if (attempts >= MAX_ATTEMPTS) return { ...q, state: 'failed' as OpState, attempts, lastError: error };
     return { ...q, state: 'queued' as OpState, attempts, lastError: error, nextAttemptAt: now + backoffMs(attempts) };
   });
+}
+/** Connectivity is back: revive ops parked as 'failed' by network
+ * errors (pre-fix queues, or a failure recorded without a status)
+ * so they drain without a manual retry tap. Conflict ops and
+ * server-refused failures stay parked for a human. */
+export function resetNetworkFailedOps(
+  queue: OutboxOp[], now = Date.now(),
+): OutboxOp[] {
+  return queue.map((q) => (q.state === 'failed'
+    && /cannot reach server|no connection|network/i
+      .test(q.lastError ?? '')
+    ? { ...q, state: 'queued' as OpState, attempts: 0,
+        nextAttemptAt: now, lastError: undefined }
+    : q));
 }
 /** Manual retry resets failed/conflict ops. */
 export function retryOp(queue: OutboxOp[], id: string, now = Date.now()): OutboxOp[] {

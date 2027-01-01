@@ -250,6 +250,20 @@ def seed(db: Session, demo_users: bool | None = None,
         if not db.query(models.ApplicationSetting).filter_by(key=key).first():
             db.add(models.ApplicationSetting(key=key, value=value, value_type=vtype, description=desc))
 
+    if demo_users and settings.app_env not in (
+            "development", "dev", "test", "testing", "local"):
+        # Outside dev/test (staging/UAT), demo accounts require an
+        # explicitly strong DEMO_USER_PASSWORD — the known default
+        # must never seed a reachable environment.
+        from .security import password_policy_error
+        demo_password = os.getenv("DEMO_USER_PASSWORD", "")
+        if not demo_password or demo_password == "ChangeMe@123" \
+                or password_policy_error(demo_password):
+            raise RuntimeError(
+                "Refusing to seed demo users outside dev/test "
+                f"(APP_ENV={settings.app_env}) without a strong "
+                "DEMO_USER_PASSWORD (min 12 chars, not the known "
+                "default, not denylisted).")
     if demo_users:
         # Review finding: basic seed had no parts, so a fresh demo DB
         # could not create an inspection (part_revision_id required).

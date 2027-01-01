@@ -30,6 +30,7 @@ pluggy==1.7.0
 psycopg==3.3.11
 psycopg-binary==3.3.11
 pycparser==3.12
+pypdf==7.4.2
 pydantic==2.14.4
 pydantic-settings==2.16.4
 pydantic_core==2.50.5

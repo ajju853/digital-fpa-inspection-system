@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
 import { api } from './api';
 import { can, canAny, canBulkImport, canQrLabels, canViewContainment, canViewGauges, canViewNcr, canViewPatrol, canViewChangeover, canViewSuppliers, canViewIqc, canViewSqmReports, canViewGoldenSamples, canViewGrades, canViewIntelligence, canViewReports, canViewReviewQueue, canViewSopVault, homePath, isInspectorOnly, isStoreReceiverOnly, navGroupsFor, primaryRoleLabel } from './permissions';
-import { Icon, Logo, initials } from './ui';
+import { Icon, Logo, Modal, initials } from './ui';
 import CommandSearch from './CommandSearch';
 import CopilotDrawer, { AiCopilotTrigger } from './ai/CopilotDrawer';
 import { useAiHealth } from './ai/aiApi';
@@ -333,26 +333,20 @@ function Shell({ children }: { children: ReactNode }) {
         initialQuery={aiQuery} initialQueryKey={aiQueryKey} />
 
       {confirmSignOut && (
-        <div className="modal-backdrop" role="presentation"
-          onClick={() => setConfirmSignOut(false)}
-          onKeyDown={(e) => { if (e.key === 'Escape') setConfirmSignOut(false); }}>
-          <div className="modal signout-modal" role="dialog" aria-modal="true"
-            aria-labelledby="signout-title" onClick={(e) => e.stopPropagation()}>
-            <div className="signout-eyebrow">Session</div>
-            <h2 id="signout-title">Sign out of Digital FPA?</h2>
-            <p>Your session on this device will end. Unsaved work in open forms may be lost.</p>
-            <div className="signout-actions">
-              <button type="button" className="btn btn-signout-confirm"
-                onClick={async () => { await logout(); navigate('/login', { replace: true }); }}>
-                Sign out
-              </button>
-              <button type="button" className="btn btn-stay" autoFocus
-                onClick={() => setConfirmSignOut(false)}>
-                Stay signed in
-              </button>
-            </div>
+        <Modal title="Sign out of Digital FPA?" onClose={() => setConfirmSignOut(false)}>
+          <div className="signout-eyebrow">Session</div>
+          <p>Your session on this device will end. Unsaved work in open forms may be lost.</p>
+          <div className="signout-actions">
+            <button type="button" className="btn btn-stay"
+              onClick={() => setConfirmSignOut(false)}>
+              Stay signed in
+            </button>
+            <button type="button" className="btn btn-signout-confirm"
+              onClick={async () => { await logout(); navigate('/login', { replace: true }); }}>
+              Sign out
+            </button>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

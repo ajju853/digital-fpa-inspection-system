@@ -724,6 +724,27 @@ def link_inspection(db: Session, user, requirement: tm.FpaRequirement,
                        "Only a submitted FPA inspection can fulfil a "
                        "requirement (drafts never fulfil)",
                        {"fields": {"inspection_id": ["not submitted"]}})
+    # Only APPROVED / UNDER_REVIEW / CLOSED-was-approved fulfil.
+    # CLOSED-from-REJECTED (or from UNDER_REVIEW without approval)
+    # is a closed non-approval and must not satisfy the requirement.
+    if inspection.status == "CLOSED":
+        was_approved = inspection.valid_until is not None or \
+            db.query(models.QualityReview.id).filter(
+                models.QualityReview.inspection_id == inspection.id,
+                ((models.QualityReview.action == "CLOSE")
+                 & (models.QualityReview.from_status == "APPROVED"))
+                | (models.QualityReview.action == "APPROVE")).first()
+        if not was_approved:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "A CLOSED inspection that was never approved cannot "
+                "fulfil an FPA requirement",
+                {"fields": {"inspection_id": ["closed not approved"]}})
+    elif inspection.status not in ("APPROVED", "UNDER_REVIEW"):
+        raise ApiError(422, "VALIDATION_ERROR",
+                       f"An inspection in {inspection.status} state "
+                       "cannot fulfil an FPA requirement",
+                       {"fields": {"inspection_id": ["status"]}})
     requirement.linked_inspection_id = inspection.id
     requirement.linked_inspection = inspection
     requirement.status = "FULFILLED"

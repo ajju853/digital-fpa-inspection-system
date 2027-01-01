@@ -268,7 +268,15 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
     const node = ref.current;
     const focusables = () => Array.from(node?.querySelectorAll<HTMLElement>(
       'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])') ?? []);
-    (focusables()[0] ?? node)?.focus();
+    // First real field/action, never the header Close (X) button.
+    const firstField = focusables().find((el) =>
+      el.getAttribute('aria-label') !== 'Close'
+      && !el.classList.contains('icon-btn'));
+    (firstField ?? focusables()[0] ?? node)?.focus();
+    const recapture = (e: FocusEvent) => {
+      if (node && !node.contains(e.target as Node)) (firstField ?? node).focus();
+    };
+    document.addEventListener('focusin', recapture);
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') { e.preventDefault(); closeRef.current(); return; }
       if (e.key !== 'Tab') return;
@@ -279,7 +287,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     }
     document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prevOverflow; previouslyFocused?.focus?.(); };
+    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('focusin', recapture); document.body.style.overflow = prevOverflow; previouslyFocused?.focus?.(); };
   }, []);
   return (
     <div className="modal-backdrop" onClick={onClose} role="presentation">

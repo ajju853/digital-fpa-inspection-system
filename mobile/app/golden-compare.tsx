@@ -148,15 +148,25 @@ export default function GoldenCompare() {
   };
 
   const shoot = async () => {
-    const pic = await cam.current?.takePictureAsync({ quality: 0.85 });
-    if (pic?.uri) replaceCaptured(pic.uri);
+    if (busy) return;
+    try {
+      const pic = await cam.current?.takePictureAsync({ quality: 0.85 });
+      if (pic?.uri) replaceCaptured(pic.uri);
+    } catch (e: any) {
+      showAlert(t('golden.uploadPending'), safeErrorMessage(e));
+    }
   };
   const pick = async () => {
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.9 });
-    if (!r.canceled && r.assets[0]) replaceCaptured(r.assets[0].uri);
+    if (busy) return;
+    try {
+      const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.9 });
+      if (!r.canceled && r.assets[0]) replaceCaptured(r.assets[0].uri);
+    } catch (e: any) {
+      showAlert(t('golden.uploadPending'), safeErrorMessage(e));
+    }
   };
   const accept = async () => {
-    if (!capturedUri || !sample) return;
+    if (!capturedUri || !sample || busy) return;
     setBusy(true);
     try {
       const result = await acceptGoldenCapture(capturedUri, sample, overlay, uploadEvidence);
@@ -215,7 +225,7 @@ export default function GoldenCompare() {
                   <Pressable key={s.id} accessibilityRole="button"
                     accessibilityLabel={t('golden.viewSampleA11y', { view: s.view_label, revision: s.revision_number })}
                     accessibilityState={{ selected: s.id === sample.id }}
-                    onPress={() => { setSelectedId(s.id); replaceCaptured(null); }}
+                    onPress={() => { if (busy) return; setSelectedId(s.id); replaceCaptured(null); }}
                     style={{
                       minHeight: 48, justifyContent: 'center', paddingHorizontal: S.md, maxWidth: '100%',
                       borderRadius: 999, borderWidth: 1,
@@ -263,7 +273,7 @@ export default function GoldenCompare() {
                   </View>
                   <PrimaryButton title={busy ? t('golden.saving') : t('golden.useAsEvidence')} icon="check"
                     onPress={accept} loading={busy} />
-                  <GhostButton title={t('golden.retake')} icon="camera" onPress={() => replaceCaptured(null)} />
+                  <GhostButton title={t('golden.retake')} icon="camera" disabled={busy} onPress={() => replaceCaptured(null)} />
                 </View>
               ) : native && perm?.granted ? (
                 <View style={{ gap: S.sm }}>

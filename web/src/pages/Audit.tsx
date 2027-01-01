@@ -158,9 +158,9 @@ export default function Audit() {
       <div className="pager">
         <span>Page {cursors.length}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
+          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1 || q.isFetching} onClick={() => setCursors((c) => c.slice(0, -1))}>
             <Icon name="chevronLeft" size={14} /> Previous</button>
-          <button type="button" className="btn btn-sm" disabled={invalidRange || !q.data?.has_more}
+          <button type="button" className="btn btn-sm" disabled={invalidRange || !q.data?.has_more || q.isFetching}
             onClick={() => q.data?.next_cursor && setCursors((c) => [...c, q.data!.next_cursor])}>
             Next <Icon name="chevronRight" size={14} /></button>
         </span>

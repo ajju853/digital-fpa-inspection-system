@@ -131,14 +131,14 @@ export const aiEn = {
   "ai.voiceReplyTitle": "Copilot reply",
   "ai.voiceStreaming": "Copilot is answering from current approved docs…",
   "ai.voiceStopStream": "Stop stream",
-  "ai.voiceStopped": "Stopped. Your transcript is kept below — ask again when ready.",
+  "ai.voiceStopped": "Stopped. Your transcript is kept above — ask again when ready.",
   "ai.voiceBackToTranscript": "Back to transcript",
   "ai.voiceAskAnother": "Ask another question",
   "ai.voiceDone": "Done",
 };
 
 export const aiHi: Partial<Record<keyof typeof aiEn, string>> = {
-  "ai.title": "AI सहायक (Copilot)",
+  "ai.title": "AI सहायक",
   "ai.entry": "AI से पूछें",
   "ai.entryA11y": "AI सहायक खोलें, स्थानीय सहायक। केवल मसौदा उत्तर।",
   "ai.entryBanner": "AI सहायक से पूछें",
@@ -262,14 +262,14 @@ export const aiHi: Partial<Record<keyof typeof aiEn, string>> = {
   "ai.voiceReplyTitle": "सहायक का उत्तर",
   "ai.voiceStreaming": "सहायक वर्तमान अनुमोदित दस्तावेज़ों से उत्तर दे रहा है…",
   "ai.voiceStopStream": "स्ट्रीम रोकें",
-  "ai.voiceStopped": "रोक दिया गया। आपका पाठ नीचे सुरक्षित है — तैयार हों तो फिर पूछें।",
+  "ai.voiceStopped": "रोक दिया गया। आपका पाठ ऊपर सुरक्षित है — तैयार हों तो फिर पूछें।",
   "ai.voiceBackToTranscript": "पाठ पर वापस",
   "ai.voiceAskAnother": "एक और सवाल पूछें",
   "ai.voiceDone": "हो गया",
 };
 
 export const aiMr: Partial<Record<keyof typeof aiEn, string>> = {
-  "ai.title": "AI सहायक (Copilot)",
+  "ai.title": "AI सहायक",
   "ai.entry": "AI ला विचारा",
   "ai.entryA11y": "AI सहायक उघडा, स्थानिक सहायक. फक्त मसुदा उत्तरे.",
   "ai.entryBanner": "AI सहायकाला विचारा",
@@ -393,7 +393,7 @@ export const aiMr: Partial<Record<keyof typeof aiEn, string>> = {
   "ai.voiceReplyTitle": "सहायकाचे उत्तर",
   "ai.voiceStreaming": "सहायक सध्याच्या मंजूर दस्तऐवजांतून उत्तर देत आहे…",
   "ai.voiceStopStream": "स्ट्रीम थांबवा",
-  "ai.voiceStopped": "थांबवले. तुमचा मजकूर खाली जपला आहे — तयार असाल तेव्हा पुन्हा विचारा.",
+  "ai.voiceStopped": "थांबवले. तुमचा मजकूर वर जपला आहे — तयार असाल तेव्हा पुन्हा विचारा.",
   "ai.voiceBackToTranscript": "मजकुराकडे परत",
   "ai.voiceAskAnother": "आणखी एक प्रश्न विचारा",
   "ai.voiceDone": "झाले",

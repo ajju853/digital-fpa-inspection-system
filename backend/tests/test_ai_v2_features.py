@@ -187,7 +187,9 @@ def test_sop_upload_validation(client, tokens, ai_settings):
     r = _upload(client, _store(client), _pdf(SOP_TEXT_A), "SOP-BAD-4")
     assert r.status_code == 403
     # Scanned/empty PDF -> OCR_CHECK, approve blocked with 409.
-    r = _upload(client, qe, b"%PDF-1.4\n%%EOF\n", "SOP-SCAN-1")
+    # Structurally valid blank PDF (magic-only bytes are now 422
+    # via validate_pdf_bytes, same as gauge certificates).
+    r = _upload(client, qe, _pdf(""), "SOP-SCAN-1")
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "OCR_CHECK"
     r = client.post(

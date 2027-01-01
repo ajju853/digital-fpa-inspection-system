@@ -208,6 +208,7 @@ export default function Machines() {
         style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, flexShrink: 0 }}>
         <Text maxFontSizeMultiplier={1.2} style={{ color: C.text, fontSize: 12.5, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{t('machines.stations', { count: filtered.length })}</Text>
       </View>} /><FlatList data={filtered} keyExtractor={keyExtractor}
+      keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       initialNumToRender={12} maxToRenderPerBatch={10} windowSize={7} updateCellsBatchingPeriod={50} removeClippedSubviews
       contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.xl }}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={C.muted} />}
@@ -233,8 +234,8 @@ export default function Machines() {
           </View>
         </Pressable>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.md, marginBottom: S.sm, paddingHorizontal: 2 }}>
-          <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', flex: 1, minWidth: 0 }} numberOfLines={1}>{areaName || t('machines.allAreas')}</Text>
-          {summary ? <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], flexShrink: 0 }} numberOfLines={1}>{summary}</Text> : null}
+          <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', flex: 1, minWidth: 0 }} numberOfLines={2}>{areaName || t('machines.allAreas')}</Text>
+          {summary ? <Text style={{ color: C.muted, fontSize: 11.5, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], flex: 1, minWidth: 0, textAlign: 'right' }} numberOfLines={2}>{summary}</Text> : null}
         </View>
         {error ? <ErrorBox message={error} onRetry={load} /> : null}
       </>}

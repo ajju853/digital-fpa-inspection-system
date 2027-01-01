@@ -3,7 +3,7 @@
  * Calibration status is derived by the backend (VALID through the due
  * date inclusive); the UI never invents intervals or statuses.
  */
-import { fmtDateIST } from './dates';
+import { fmtDateIST, istToday } from './dates';
 export type CalibrationStatus = 'VALID' | 'EXPIRED' | 'INACTIVE' | 'NO_CALIBRATION';
 
 export interface Gauge {
@@ -79,10 +79,12 @@ export function statusPillClass(status: CalibrationStatus): string {
     : status === 'NO_CALIBRATION' ? 'pill-warn' : 'pill-muted';
 }
 
-/** Backend derives expiry from the UTC calendar date (today_utc). */
+/** Plant calendar date is IST — UTC "today" lags 5.5h and wrongly
+ * allowed tomorrow-IST calibration dates / flagged due dates. */
 export function utcToday(now: Date = new Date()): string {
-  return now.toISOString().slice(0, 10);
+  return istToday(now);
 }
+export const istTodayGauge = istToday;
 
 /** VALID but due within the caller's reminder window — warn, don't block. */
 export function isDueSoon(
@@ -135,7 +137,9 @@ export function rangeLabel(g: Gauge): string {
 /** Parse an optional numeric form field; '' -> null, garbage -> NaN. */
 export function optNumber(raw: string): number | null {
   const v = raw.trim();
-  return v === '' ? null : Number(v);
+  if (v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : NaN;
 }
 
 export function validateGaugeForm(f: {

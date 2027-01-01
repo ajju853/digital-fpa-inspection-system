@@ -3,7 +3,7 @@
  * DEMO shifts are labelled as such; timings are plant-configured.
  * Obsidian & Acid-Lime: lime shift hero (real period), white Open Items
  * card, black acknowledge CTA. */
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
 import {
@@ -60,21 +60,37 @@ export default function ShiftHandoverScreen() {
   const [acking, setAcking] = useState<AckRole | null>(null);
   const [ackError, setAckError] = useState('');
 
+  const loadSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
   const load = useCallback(async (refresh = false) => {
     if (!qiView) { setLoading(false); return; }
+    const seq = ++loadSeqRef.current;
     if (refresh) setRefreshing(true); else setLoading(true);
     setError('');
-    try { setHandovers(await fetchHandovers()); }
-    catch (e: any) { setError(safeErrorMessage(e)); }
-    finally { setLoading(false); setRefreshing(false); }
+    try {
+      const rows = await fetchHandovers();
+      if (seq === loadSeqRef.current) setHandovers(rows);
+    } catch (e: any) {
+      if (seq === loadSeqRef.current) setError(safeErrorMessage(e));
+    } finally {
+      if (seq === loadSeqRef.current) {
+        setLoading(false); setRefreshing(false);
+      }
+    }
   }, [qiView]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const openDetail = async (h: ShiftHandover) => {
+    const seq = ++detailSeqRef.current;
     setSelected(h); setDetailError(''); setAckError(''); setRemarks(''); setDetailLoading(true);
-    try { setSelected(await fetchHandover(h.id)); }
-    catch (e: any) { setDetailError(safeErrorMessage(e)); }
-    finally { setDetailLoading(false); }
+    try {
+      const detail = await fetchHandover(h.id);
+      if (seq === detailSeqRef.current) setSelected(detail);
+    } catch (e: any) {
+      if (seq === detailSeqRef.current) setDetailError(safeErrorMessage(e));
+    } finally {
+      if (seq === detailSeqRef.current) setDetailLoading(false);
+    }
   };
 
   const doAck = async (role: AckRole) => {
@@ -82,6 +98,7 @@ export default function ShiftHandoverScreen() {
     setAcking(role); setAckError('');
     try {
       const updated = await acknowledgeHandover(selected.id, role, remarks);
+      detailSeqRef.current += 1; loadSeqRef.current += 1;
       setSelected(updated); setRemarks('');
       setHandovers((prev) => prev.map((h) => (h.id === updated.id ? { ...h, ...updated } : h)));
     } catch (e: any) {

@@ -305,3 +305,6 @@ a.ai-evidence-card:hover,button.ai-evidence-card:hover{border-color:rgba(255,255
 
 .ai-row-btn{background:none;border:none;padding:0;min-height:44px;text-align:left;
   font:inherit;font-weight:700;color:var(--ink);cursor:pointer;overflow-wrap:anywhere}
+
+/* FIX-C citation hit area */
+.ai-src-chip{min-height:44px;min-width:44px;justify-content:center;padding:6px 10px;vertical-align:middle}

@@ -728,7 +728,8 @@ def _apply_parts(db, rows, mode, user, summary):
                 # it is never left without a current revision.
                 code = revision_code or "A"
                 revision = next((r for r in revisions
-                                 if r.revision_code == code), None)
+                                 if r.revision_code.strip().casefold()
+                                 == code.strip().casefold()), None)
                 for other in revisions:
                     other.is_current = False
                 if revision is None:

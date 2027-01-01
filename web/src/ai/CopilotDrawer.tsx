@@ -208,7 +208,7 @@ export function CopilotDrawerView(p: CopilotViewProps) {
       role="dialog" aria-modal="true" aria-labelledby="ai-copilot-title"
       aria-describedby="ai-copilot-ribbon">
       <div className="ai-head">
-        <span className="ai-head-icon" aria-hidden="true">✦</span>
+        <span className="ai-head-icon" aria-hidden="true"><Icon name="intelligence" size={16} /></span>
         <div>
           <h2 id="ai-copilot-title">AI Copilot
             <span className="ai-draft-badge">DRAFT ONLY</span>
@@ -273,7 +273,7 @@ export function CopilotDrawerView(p: CopilotViewProps) {
           <>
             <div className="ai-answer">
               <div className="ai-answer-meta">
-                {(p.model ?? 'Gemma 3').toUpperCase()}
+                {(p.model ?? 'Model not reported').toUpperCase()}
                 {p.latencyMs !== null && ` · ${(p.latencyMs / 1000).toFixed(1)}s`}
                 {` · ${p.citations.length} source${p.citations.length === 1 ? '' : 's'}`}
               </div>
@@ -602,7 +602,9 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
             if (ctrl.signal.aborted || !isCurrent()) return;
             cancelAnimationFrame(rafRef.current); rafRef.current = 0;
             pendingAnswerRef.current = text;
-            setAnswer(text); setCitations([]); setState('refusal');
+            // Keep 'streaming' (Stop stays available) until the
+            // stream actually closes; final classify sets refusal.
+            setAnswer(text); setCitations([]);
           },
         },
         ctrl.signal,
@@ -885,7 +887,7 @@ export function AiCopilotTrigger({ onOpen, compact = false }: {
   return (
     <button type="button" className="ai-trigger" onClick={onOpen}
       aria-haspopup="dialog" aria-label="Open AI Copilot">
-      ✦ Ask AI
+      Ask AI
       {!compact && <small>Local{health?.model ? ` · ${health.model}` : ''}</small>}
     </button>
   );

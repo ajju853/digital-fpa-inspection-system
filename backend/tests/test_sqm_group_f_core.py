@@ -470,10 +470,17 @@ def test_supplier_blocked_after_grn_hold_reiqc_release(
               "client_event_id": f"gf-{uuid.uuid4()}",
               "expected_version": hold.json()["version"]})
     assert r.status_code == 200, r.text
-    r = client.post(f"/api/v1/sqm/batches/{batch['id']}/release",
-                    headers=auth(tokens, "qe01"), json={})
+    # Disposition bucket sync: RELEASE disposition already moved the
+    # lot quarantined -> available and set it RELEASED, so a second
+    # batch release is a double-release 409, not another 200.
+    r = client.get(f"/api/v1/sqm/batches/{batch['id']}",
+                   headers=auth(tokens, "qe01"))
     assert r.status_code == 200, r.text
     assert r.json()["iqc_status"] == "RELEASED"
+    assert r.json()["qty_quarantined"] == 0
+    r = client.post(f"/api/v1/sqm/batches/{batch['id']}/release",
+                    headers=auth(tokens, "qe01"), json={})
+    assert r.status_code == 409, r.text
 
 
 def test_supplier_blocked_after_accept_blocks_release(

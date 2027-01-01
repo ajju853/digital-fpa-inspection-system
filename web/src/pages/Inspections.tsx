@@ -91,7 +91,9 @@ export default function Inspections() {
       created_from: createdFrom || undefined,
     })}`),
   });
-  const rows = q.data?.data ?? [];
+  const kind = searchParams.get('kind');
+  const allRows = q.data?.data ?? [];
+  const rows = kind ? allRows.filter((r) => (r.inspection_kind ?? 'FPA') === kind) : allRows;
   const hasSearchOrDates = !!debouncedSearch || !!dateFrom || !!dateTo;
   const filtering = hasSearchOrDates || !!createdFrom;
 
@@ -137,6 +139,7 @@ export default function Inspections() {
             onChange={(e) => { setDateTo(e.target.value); setCursors([null]); }} aria-label="Submitted to date, format DD/MM/YYYY" />
         </label>
         <span className="date-hint" id="insp-date-format">Format: DD/MM/YYYY{dateFrom || dateTo ? ` · ${dateFrom ? fmtDay(dateFrom) : '…'} to ${dateTo ? fmtDay(dateTo) : '…'}` : ''}</span>
+        {kind && <span className="chip active" title="Backend has no kind filter yet — filtered on this page">{kind} only (this page)</span>}
         {createdFrom && (
           <button type="button" className="chip active" onClick={clearCreatedFrom}
             title="Clear the dashboard window filter">

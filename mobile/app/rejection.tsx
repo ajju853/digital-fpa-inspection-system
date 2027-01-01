@@ -11,6 +11,7 @@ import { Card, GhostButton, PrimaryButton, Screen, StatusPill } from '../src/com
 import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { checkpointLabel } from '../src/i18n';
 
 export default function Rejection() {
   // Draft is NOT cleared here: submitDraft already removed the submitted
@@ -25,7 +26,7 @@ export default function Rejection() {
   const number = safeParamText(params.number, 64);
   const status = validResultStatus(params.status);
   const reasonLines = safeParamLines(params.reasons);
-  const router = useRouter(); const { draft, user, t } = useApp(); const insets = useSafeAreaInsets();
+  const router = useRouter(); const { draft, user, t, lang, checkpointTranslations } = useApp(); const insets = useSafeAreaInsets();
   const holdPrefill = {
     inspectionId: safeParamText(params.inspectionId, 64),
     machineId: safeParamText(params.machineId, 64),
@@ -42,7 +43,7 @@ export default function Rejection() {
   // no fetch is needed to explain the rejection.
   const draftNg = (draft?.checkpoints ?? [])
     .filter((c) => draft?.results[c.checkpoint_id]?.result_value === 'NG')
-    .map((c) => `${c.code} — ${c.label}${draft?.results[c.checkpoint_id]?.remark ? `: “${draft.results[c.checkpoint_id]?.remark}”` : ''}`);
+    .map((c) => `${c.code} — ${checkpointLabel(lang, c, checkpointTranslations)}${draft?.results[c.checkpoint_id]?.remark ? `: “${draft.results[c.checkpoint_id]?.remark}”` : ''}`);
   const ngLines = safeParamLines(params.ng, 20).length
     ? safeParamLines(params.ng, 20) : draftNg;
   const rejected = (status || '').toUpperCase() === 'REJECTED';

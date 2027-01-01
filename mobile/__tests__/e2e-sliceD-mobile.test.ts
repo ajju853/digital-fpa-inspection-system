@@ -132,7 +132,8 @@ describe('GRN / IQC / containment form validation', () => {
       { sample: 'Infinity', inspected: '10', rejected: '0' }, 100))
       .toBe(false);
     expect(read('app/iqc.tsx')).toContain(
-      'disabled={!iqcQtysValid(qtys, batch.qty_received)}');
+      'disabled={!iqcQtysValid(qtys, batch.qty_received,');
+    expect(read('app/iqc.tsx')).toContain('batch.inspection_mode)}');
   });
   it('containment hold qty must be finite', () => {
     const valid: any = {

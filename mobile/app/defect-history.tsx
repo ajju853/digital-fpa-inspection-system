@@ -2,7 +2,7 @@
  * checkpoint code (codes come from the API / navigation params only).
  * Obsidian & Acid-Lime: dark Pareto card (red bars, aggregated from the
  * real rows) + dark rows with NG pills. */
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
@@ -29,21 +29,42 @@ export default function DefectHistory() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
 
+  const loadSeqRef = useRef(0);
   const load = useCallback(async (
     opts: { machineId?: string; checkpointCode?: string } = {}, refresh = false,
   ) => {
     if (!qiView) { setLoading(false); return; }
+    const seq = ++loadSeqRef.current;
     if (refresh) setRefreshing(true); else setLoading(true);
     setError('');
     try {
-      setRows(await fetchDefectHistory({
+      const next = await fetchDefectHistory({
         machineId: opts.machineId ?? machineId,
         checkpointCode: opts.checkpointCode ?? appliedCheckpoint,
-      }));
-    } catch (e: any) { setError(safeErrorMessage(e)); }
-    finally { setLoading(false); setRefreshing(false); }
+      });
+      if (seq === loadSeqRef.current) setRows(next);
+    } catch (e: any) {
+      if (seq === loadSeqRef.current) setError(safeErrorMessage(e));
+    } finally {
+      if (seq === loadSeqRef.current) {
+        setLoading(false); setRefreshing(false);
+      }
+    }
   }, [machineId, appliedCheckpoint, qiView]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  const paramsKey = `${params.machine_id ?? ''}|${params.checkpoint_code ?? ''}`;
+  const appliedParamsRef = useRef(paramsKey);
+  useEffect(() => {
+    if (appliedParamsRef.current === paramsKey) return;
+    appliedParamsRef.current = paramsKey;
+    const nextMachine = validUuidParam(params.machine_id) ?? '';
+    const nextCheckpoint = validCodeParam(params.checkpoint_code);
+    setMachineId(nextMachine);
+    setCheckpoint(nextCheckpoint);
+    setAppliedCheckpoint(nextCheckpoint);
+    load({ machineId: nextMachine, checkpointCode: nextCheckpoint });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paramsKey]);
 
   const applyFilter = () => { setAppliedCheckpoint(checkpoint.trim()); load({ checkpointCode: checkpoint.trim() }); };
   const clearFilters = () => {
@@ -86,11 +107,11 @@ export default function DefectHistory() {
               {pareto.map(([code, n]) => (
                 <View key={code} accessible accessibilityLabel={t('defectHistory.ngResultsA11y', { code, count: n })}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: S.sm, marginTop: 10 }}>
-                  <Text style={{ color: C.neutralIcon, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12, width: 64, flexShrink: 0, fontVariant: ['tabular-nums'] }} numberOfLines={1}>{code}</Text>
+                  <Text style={{ color: C.neutralIcon, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12, flexBasis: 76, flexShrink: 1, minWidth: 44, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{code}</Text>
                   <View style={{ flex: 1, height: 9, borderRadius: 5, backgroundColor: C.surfaceMuted, overflow: 'hidden' }}>
                     <View style={{ height: 9, borderRadius: 5, width: `${Math.max(6, (n / paretoMax) * 100)}%`, backgroundColor: C.ng }} />
                   </View>
-                  <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12, width: 28, flexShrink: 0, textAlign: 'right', fontVariant: ['tabular-nums'] }}>{n}</Text>
+                  <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12, minWidth: 52, flexShrink: 0, textAlign: 'right', fontVariant: ['tabular-nums'] }}>{n} · {rows.length ? Math.round((n / rows.length) * 100) : 0}%</Text>
                 </View>))}
             </Card>
           ) : null}

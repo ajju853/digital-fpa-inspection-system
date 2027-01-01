@@ -5,7 +5,7 @@
  * submit — only a QM waiver on the web/QM account can override.
  * Industrial 3-card layout (Supplier → Material → Batch) matching
  * part-info.tsx; API payload, RBAC and idempotency unchanged. */
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView, Platform, Pressable, RefreshControl,
   ScrollView, Text, TextInput, View,
@@ -22,7 +22,7 @@ import { Icon } from '../src/components/icons';
 import { C, FONT, R, S } from '../src/theme';
 import { useTheme } from '../src/lib/themeContext';
 import { WEB_NO_OUTLINE, keyboardBehavior } from '../src/lib/layout';
-import { cleanPartDisplayName, formatRevisionLabel } from '../src/lib/parts';
+import { cleanPartDisplayName, currentRevision, formatRevisionLabel } from '../src/lib/parts';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
   MATERIAL_CATEGORIES,
@@ -153,13 +153,14 @@ export default function GrnReceive() {
   });
 
   const load = useCallback(async () => {
+    if (!canReceiveGrn(user)) return; // role gate before any fetch
     try {
       const [s, p] = await Promise.all([fetchSuppliers(), fetchParts()]);
       setSuppliers(s); setParts(p); setLoadError(null);
     } catch (e: any) {
       setLoadError(safeErrorMessage(e));
     }
-  }, []);
+  }, [user]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -187,17 +188,31 @@ export default function GrnReceive() {
   const steps = [t('grn.stepSupplier'), t('grn.stepMaterial'),
     t('grn.stepBatch')];
 
+  // Stable per form payload: retry after a lost response replays
+  // server-side instead of registering the delivery twice; editing
+  // the form is a new intent and gets a fresh id.
+  const grnEventRef = useRef<{ key: string; id: string } | null>(null);
   const submit = async () => {
+    if (busy || blocked || !grnFormValid(form)) return;
     setBusy(true);
     try {
+      const payloadKey = JSON.stringify(form);
+      if (grnEventRef.current?.key !== payloadKey) {
+        grnEventRef.current = {
+          key: payloadKey,
+          id: `mobile-${Date.now()}-${Math.random()
+            .toString(36).slice(2, 10)}`,
+        };
+      }
       const grn = await createGrn({
-        client_event_id: `mobile-${Date.now()}-${Math.random()
-          .toString(36).slice(2, 10)}`,
+        client_event_id: grnEventRef.current.id,
         supplier_id: form.supplier_id,
         invoice_no: form.invoice_no.trim() || undefined,
         po_no: form.po_no.trim() || undefined,
         lines: [{
           part_id: form.part_id,
+          // Current revision of the selected part (never oldest).
+          part_revision_id: currentRevision(part)?.id,
           material_category: form.material_category,
           supplier_batch_no: form.supplier_batch_no.trim(),
           qty_received: Number(form.qty_received),
@@ -206,6 +221,7 @@ export default function GrnReceive() {
           expiry_date: form.expiry_date.trim() || undefined,
         }],
       });
+      grnEventRef.current = null;
       const lot = grn.batches?.[0];
       setDone(t('grn.doneReceived', { grn: grn.grn_number })
         + (lot ? t('grn.doneLot', { lot: lot.internal_lot_code }) : ''));
@@ -508,8 +524,7 @@ export default function GrnReceive() {
                         const selected = form.part_id === p.id;
                         const clean = cleanPartDisplayName(p.name);
                         const rev = formatRevisionLabel(
-                          (p as any).revision_code
-                          ?? (p as any).current_revision_code);
+                          currentRevision(p)?.revision_code);
                         return (
                           <Pressable key={p.id} accessibilityRole="button"
                             accessibilityLabel={`${t('grn.part')} ${p.part_number} — ${clean.name}`}
@@ -686,7 +701,7 @@ export default function GrnReceive() {
             }}>{t('grn.pendingIqc')}</Text>
           </View>
           <PrimaryButton title={t('grn.title')} loading={busy}
-            disabled={!grnFormValid(form)} onPress={submit} />
+            disabled={!grnFormValid(form) || blocked} onPress={submit} />
         </StickyFooter>
       ) : null}
     </Screen>

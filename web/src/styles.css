@@ -1961,3 +1961,25 @@ textarea[id^="cp-instruction-"],textarea[id^="cp-criteria-"]{
 .modal-foot{flex-wrap:wrap}
 .row-actions{flex-wrap:wrap}
 td .row-actions{flex-wrap:nowrap}
+
+/* FIX-C: SQM/field controls were unstyled when markup omitted .input */
+.field input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.field select,.field textarea{width:100%;min-width:0;box-sizing:border-box;
+  padding:10px 12px;border:1px solid var(--border);border-radius:10px;
+  background:var(--surface,var(--card));color:var(--ink,var(--text));font:inherit}
+.field input:focus,.field select:focus,.field textarea:focus{
+  outline:2px solid var(--focus,var(--lime));outline-offset:1px}
+.trace,.trace-tree,.genealogy{max-width:100%;overflow-x:auto;overflow-wrap:anywhere}
+.grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:900px){.grid-3{grid-template-columns:minmax(0,1fr)}}
+.grid-3>* ,.grid-main>* ,.form-grid>*{min-width:0;overflow-wrap:anywhere}
+td:last-child .row-actions,td .row-actions{flex-wrap:wrap}
+.table-wrap td:last-child{overflow-wrap:anywhere}
+:root:not([data-theme="daylight"]) .muted,:root:not([data-theme="daylight"]) .td-sub{color:#B0B5B0}
+
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+.coa-upload:focus-within{outline:2px solid var(--focus,var(--lime));outline-offset:2px}
+.field-label{font-size:12.5px;font-weight:600}
+.trace{overflow-x:auto}

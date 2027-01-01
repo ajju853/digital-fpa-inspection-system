@@ -210,12 +210,14 @@ def _dashboard_fingerprint(db: Session):
 
 
 def _fpa_checkpoint_grouped(db: Session, group_column, verdicts):
-    """{group_value: count} for checkpoint rows on FPA-kind
-    inspections, no date range. Total (index-only on the verdict
-    indexes) minus PATROL/CHANGEOVER rows (ix_insp_kind_id drives
-    that scan): joining every checkpoint row to inspections just to
-    test inspection_kind='FPA' was the dashboard/pareto hot spot at
-    200k checkpoint rows. Exact same figures as the join."""
+    """{group_value: count} for checkpoint rows on submitted
+    FPA-kind inspections, no date range. Total (index-only on the
+    verdict indexes) minus PATROL/CHANGEOVER and DRAFT rows
+    (ix_insp_kind_id drives that scan): joining every checkpoint
+    row to inspections just to test kind/status was the
+    dashboard/pareto hot spot at 200k checkpoint rows. A draft NG
+    is not a floor result and must not pollute OK/NG/Pareto/R9.
+    Exact same figures as the join."""
     total = dict(db.query(group_column, func.count())
                  .filter(models.InspectionCheckpoint.verdict.in_(verdicts))
                  .group_by(group_column).all())
@@ -229,17 +231,19 @@ def _fpa_checkpoint_grouped(db: Session, group_column, verdicts):
     # probes inspection_checkpoints by inspection_id otherwise.
     # A plant where non-FPA inspections are the majority falls back
     # to the join, where that plan is the right one.
-    non_fpa_ids = [r[0] for r in db.query(models.Inspection.id)
-                   .filter(models.Inspection.inspection_kind != "FPA")
-                   .limit(5001).all()]
-    if not non_fpa_ids:
+    excluded_ids = [r[0] for r in db.query(models.Inspection.id)
+                    .filter(or_(models.Inspection.inspection_kind
+                                != "FPA",
+                                models.Inspection.status == "DRAFT"))
+                    .limit(5001).all()]
+    if not excluded_ids:
         return {key: count for key, count in total.items() if count > 0}
-    if len(non_fpa_ids) <= 5000:
+    if len(excluded_ids) <= 5000:
         non_fpa = dict(db.query(group_column, func.count())
                        .filter(models.InspectionCheckpoint.verdict
                                .in_(verdicts),
                                models.InspectionCheckpoint.inspection_id
-                               .in_(non_fpa_ids))
+                               .in_(excluded_ids))
                        .group_by(group_column).all())
     else:
         non_fpa = dict(db.query(group_column, func.count())
@@ -248,7 +252,10 @@ def _fpa_checkpoint_grouped(db: Session, group_column, verdicts):
                              models.InspectionCheckpoint.inspection_id)
                        .filter(models.InspectionCheckpoint.verdict
                                .in_(verdicts),
-                               models.Inspection.inspection_kind != "FPA")
+                               or_(models.Inspection.inspection_kind
+                                   != "FPA",
+                                   models.Inspection.status
+                                   == "DRAFT"))
                        .group_by(group_column).all())
     return {key: count - non_fpa.get(key, 0)
             for key, count in total.items()
@@ -440,7 +447,8 @@ def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
                 .join(models.Inspection,
                       models.Inspection.id ==
                       models.InspectionCheckpoint.inspection_id)
-                .filter(models.InspectionCheckpoint.verdict.in_(("PASS", "NG"))))
+                .filter(models.InspectionCheckpoint.verdict.in_(("PASS", "NG")),
+                        models.Inspection.status != "DRAFT"))
             verdict_counts = dict(verdict_query
                                   .group_by(models.InspectionCheckpoint.verdict)
                                   .all())
@@ -483,8 +491,13 @@ def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
         else:  # SQLite stores naive UTC; IST is UTC+05:30 year-round
             ist_day = func.date(models.Inspection.created_at,
                                 "+5 hours", "+30 minutes")
+        # Clamp the trend window to the last 371 days of the
+        # selected range: an explicit multi-year range otherwise
+        # returned thousands of day buckets (unbounded payload).
+        trend_floor = window_end - timedelta(days=371)
         trend_query = (db.query(ist_day, models.Inspection.status, func.count())
-                       .filter(models.Inspection.inspection_kind == "FPA"))
+                       .filter(models.Inspection.inspection_kind == "FPA",
+                               models.Inspection.created_at >= trend_floor))
         if date_from or date_to:
             trend_query = in_range(trend_query)
         else:
@@ -503,6 +516,10 @@ def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
         # the last day that happened to have inspections.
         start_day = as_utc(window_start).astimezone(IST).date()
         end_day = as_utc(window_end).astimezone(IST).date()
+        if (end_day - start_day).days > 370:
+            start_day = end_day - timedelta(days=370)
+            trend_map = {k: v for k, v in trend_map.items()
+                         if k >= start_day.isoformat()}
         span_days = (end_day - start_day).days
         if 0 <= span_days <= 370:
             for offset in range(span_days + 1):
@@ -560,7 +577,8 @@ def ng_pareto(date_from: str | None = None, date_to: str | None = None,
                        models.Inspection.id ==
                        models.InspectionCheckpoint.inspection_id)
                  .filter(models.InspectionCheckpoint.verdict == "NG",
-                         models.Inspection.inspection_kind == "FPA"))
+                         models.Inspection.inspection_kind == "FPA",
+                         models.Inspection.status != "DRAFT"))
         if date_from:
             query = query.filter(models.Inspection.created_at >= date_from)
         if date_to:
@@ -745,11 +763,25 @@ def _report_query(db, code, params, user, query):
             raise ApiError(422, "VALIDATION_ERROR", "R1 requires inspection_id",
                            {"fields": {"inspection_id": ["required"]}})
         query = query.filter(models.Inspection.id == uuid.UUID(str(insp_id)))
-    elif code == "R2" and params.get("machine_id"):
+    elif code == "R2":
+        if not params.get("machine_id"):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "R2 requires machine_id",
+                           {"fields": {"machine_id": ["required"]}})
         query = query.filter(models.Inspection.machine_id == uuid.UUID(str(params["machine_id"])))
-    elif code == "R3" and params.get("area_id"):
+    elif code == "R3":
+        if not params.get("area_id"):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "R3 requires area_id",
+                           {"fields": {"area_id": ["required"]}})
         query = query.filter(models.Inspection.area_id == uuid.UUID(str(params["area_id"])))
-    elif code == "R4" and params.get("part_number"):
+    elif code == "R4":
+        if not params.get("part_number") or (
+                isinstance(params.get("part_number"), str)
+                and not params["part_number"].strip()):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "R4 requires part_number",
+                           {"fields": {"part_number": ["required"]}})
         # parameters is a free-form dict: a non-string part_number
         # silently matched nothing on SQLite and would 500 on
         # Postgres (varchar = int/list). Reject as 422 instead.
@@ -781,7 +813,11 @@ def _report_query(db, code, params, user, query):
         query = query.filter(models.Inspection.inspector_id == uuid.UUID(str(inspector_id)))
     elif code == "R8":
         query = query.filter(models.Inspection.status == "REJECTED")
-    elif code == "R10" and params.get("month"):
+    elif code == "R10":
+        if not params.get("month"):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "R10 requires month (YYYY-MM)",
+                           {"fields": {"month": ["required"]}})
         # Monthly summary is the IST calendar month, not the UTC month.
         year, month = str(params["month"]).split("-")[:2]
         start = _ist_midnight_utc(date(int(year), int(month), 1))
@@ -985,7 +1021,8 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
                                   models.Inspection.id ==
                                   models.InspectionCheckpoint.inspection_id)
                             .filter(models.InspectionCheckpoint.verdict == "NG",
-                                    models.Inspection.inspection_kind == "FPA"))
+                                    models.Inspection.inspection_kind == "FPA",
+                                    models.Inspection.status != "DRAFT"))
                 for _k in ("date_from", "date_to"):
                     if body.parameters.get(_k):
                         _dt, _exclusive = _report_date_bound(
@@ -1060,9 +1097,12 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
         export.status = "COMPLETED"
         export.expires_at = utcnow() + timedelta(
             days=get_setting(db, "reports.retention_days", 90) or 90)
-        notify(db, user.id, "REPORT_READY", f"Report {body.report_code} ready",
-               title, entity_type="report_export", entity_id=export.id,
-               dedupe_key=f"report:{export.id}")
+        if user.is_active:
+            notify(db, user.id, "REPORT_READY",
+                   f"Report {body.report_code} ready",
+                   title, entity_type="report_export",
+                   entity_id=export.id,
+                   dedupe_key=f"report:{export.id}")
     except ApiError:
         db.rollback()
         raise

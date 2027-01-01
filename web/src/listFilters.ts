@@ -119,6 +119,9 @@ export function inspectionsPath(status?: string, createdFrom?: string): string {
   // that window into the list so it reconciles with the KPI figure
   // instead of silently widening to all time.
   if (createdFrom) params.push(`created_from=${encodeURIComponent(createdFrom)}`);
+  // Dashboard KPIs are FPA-only; backend /inspections has no kind
+  // param yet, so the register client-filters on inspection_kind.
+  params.push('kind=FPA');
   const qs = params.join('&');
   return qs ? `/inspections?${qs}` : '/inspections';
 }

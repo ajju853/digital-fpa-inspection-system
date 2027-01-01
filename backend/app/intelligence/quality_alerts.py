@@ -6,7 +6,7 @@ key so a genuinely new recurrence can raise a fresh alert, while the
 pattern history is preserved."""
 from datetime import datetime, timezone
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from .. import models
 from ..deps import ApiError
@@ -31,10 +31,26 @@ def transition_alert(db: Session, alert: im.RepeatDefectAlert, action: str,
             raise ApiError(409, "INVALID_STATE_TRANSITION",
                            "Cannot assign a resolved/closed alert")
         if responsible_user_id:
-            target = db.query(models.User).filter_by(id=responsible_user_id).first()
+            target = (db.query(models.User)
+                      .options(joinedload(models.User.roles)
+                               .joinedload(models.Role.permissions))
+                      .filter_by(id=responsible_user_id).first())
             if not target or not target.is_active:
                 raise ApiError(422, "VALIDATION_ERROR", "Responsible user not found/active",
                                {"fields": {"responsible_user_id": ["invalid"]}})
+            # Assignee must actually hold QI access; assigning to an
+            # Inspector/Store Receiver created a notification for an
+            # alert they can never open (and leaked its existence).
+            perms = {p.code for r in target.roles
+                     for p in r.permissions}
+            if not perms & {"quality_alerts:read",
+                            "quality_alerts:manage"}:
+                raise ApiError(
+                    422, "VALIDATION_ERROR",
+                    "Responsible user has no Quality Intelligence "
+                    "access (quality_alerts:read/manage)",
+                    {"fields": {"responsible_user_id":
+                                ["no_qi_permission"]}})
         before_responsible = alert.responsible_user_id
         alert.responsible_user_id = responsible_user_id
         audit(db, user, "REPEAT_DEFECT_ALERT_ASSIGN", "repeat_defect_alert",

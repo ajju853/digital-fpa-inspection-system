@@ -74,7 +74,7 @@ export default function Ncr() {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<'actions' | 'ncrs'>('actions');
   const [actions, setActions] = useState<CapaAction[] | null>(null);
-  const [ncrs, setNcrs] = useState<NcrRecord[]>([]);
+  const [ncrs, setNcrs] = useState<NcrRecord[] | null>(null);
   const [queued, setQueued] = useState<QueuedCompletion[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [target, setTarget] = useState<CapaAction | null>(null);
@@ -101,7 +101,8 @@ export default function Ncr() {
       setLoadError(null);
     } catch (e: any) {
       setLoadError(safeErrorMessage(e));
-      if (actions === null) setActions([]);
+      // Keep actions/ncrs null on failed first load: KPI zeros and
+      // empty states would claim 'nothing assigned' for an error.
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
@@ -160,7 +161,7 @@ export default function Ncr() {
   const kpis = [
     { label: t('ncr.kpiMyActions'), value: actions === null ? '—' : String(myCount),
       amber: false },
-    { label: t('ncr.kpiOpenNcrs'), value: String(ncrs.length), amber: false },
+    { label: t('ncr.kpiOpenNcrs'), value: ncrs === null ? '—' : String(ncrs.length), amber: false },
     { label: t('ncr.kpiQueued'), value: String(queued.length),
       amber: queued.length > 0 },
   ];
@@ -329,7 +330,7 @@ export default function Ncr() {
             { key: 'actions', label: t('ncr.tabMyActions'),
               count: actions === null ? '—' : String(myCount) },
             { key: 'ncrs', label: t('ncr.tabOpenNcrs'),
-              count: String(ncrs.length) },
+              count: ncrs === null ? '—' : String(ncrs.length) },
           ] as const).map((tabItem) => {
             const active = tab === tabItem.key;
             return (
@@ -370,7 +371,7 @@ export default function Ncr() {
         </View>
 
         {tab === 'actions' ? (<>
-        {loadError && actions !== null && actions.length === 0 ? (
+        {loadError && actions === null ? (
           <ErrorBox message={loadError} onRetry={load} />
         ) : actions === null ? <Skeleton height={96} />
         : actions.length === 0
@@ -468,9 +469,10 @@ export default function Ncr() {
           </Card>
         ) : null}
         </>) : (<>
-        {loadError && ncrs.length === 0 ? (
+        {loadError && ncrs === null ? (
           <ErrorBox message={loadError} onRetry={load} />
-        ) : ncrs.length === 0
+        ) : ncrs === null ? <Skeleton height={96} />
+        : ncrs.length === 0
           ? framedEmpty(t('ncr.emptyNcrsTitle'),
               t('ncr.emptyNcrsHint'))
         : ncrs.map((n) => (

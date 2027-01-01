@@ -264,8 +264,8 @@ export default function Checklist() {
         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: S.sm }}>
           {ngCount ? (
             <View accessible accessibilityLabel={t('flow.checklist.ngMarkedA11y', { count: ngCount })} style={{ backgroundColor: C.ng, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Icon name="x" size={13} color={C.onPrimary} />
-              <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12, fontVariant: ['tabular-nums'] }}>{ngCount} NG</Text>
+              <Icon name="x" size={13} color={C.onNg} />
+              <Text maxFontSizeMultiplier={1.3} style={{ color: C.onNg, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12, fontVariant: ['tabular-nums'] }}>{ngCount} NG</Text>
             </View>
           ) : null}
           <View style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 5, flexShrink: 0 }}><Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 14, fontVariant: ['tabular-nums'] }}>{t('checklist.done', { done, total: cps.length })}</Text></View>

@@ -130,10 +130,23 @@ class TagBufferFilter:
             self._pii_hold = ""
             return _redact_pii(buf)
         if len(buf) > 4096:
-            # Bound rescan cost on pathological digit/word runs:
-            # redact all but a generous tail window now.
+            # Bound rescan cost on pathological digit/word runs,
+            # but never cut through a possible PII run: if the
+            # head ends inside an email/phone/record-id tail, move
+            # the cut back to that run's start so the whole run is
+            # held in the tail window (overlap), not split across
+            # two separately-redacted halves that each look safe.
             cut = len(buf) - 512
-            return _redact_pii(buf[:cut]) + self._pii_filter(buf[cut:], final=False)
+            tail = _PII_TAIL_RE.search(buf[:cut])
+            if tail and tail.end() == cut and tail.start() < cut:
+                cut = tail.start()
+            if cut <= 0:
+                # One giant possible-PII run: hold it all (the
+                # tail regex / finish() decides); never flush raw.
+                self._pii_hold = buf
+                return ""
+            return _redact_pii(buf[:cut]) + self._pii_filter(
+                buf[cut:], final=False)
         match = _PII_TAIL_RE.search(buf)
         if match and match.start() < len(buf):
             self._pii_hold = buf[match.start():]

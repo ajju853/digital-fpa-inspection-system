@@ -24,7 +24,9 @@ describe('offline drafts polish (Screen 27)', () => {
   });
   it('empty state is honest check, never wifi-off mixed signal', () => {
     expect(s).toContain("t('offline.emptyTitle')"); // 'Device queue is clear'
-    expect(s).toContain('name="checkCircle"');
+    // All-clear check only when nothing pending; pending shows clock.
+    expect(s).toContain("pending ? 'clock' : 'checkCircle'");
+    expect(s).toContain('offline.emptyPendingTitle');
     expect(s).not.toContain('wifiOff');
     expect(s).not.toContain('No local drafts');
     expect(s).toContain("t('offline.readOnly')"); // 'READ-ONLY ROLE · VIEW MODE'

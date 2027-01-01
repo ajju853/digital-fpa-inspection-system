@@ -7,9 +7,9 @@ import {
   EmptyState, ErrorState, Icon, PageHead, SkeletonRows, StatusPill, errText, titleCase, useToast,
 } from '../ui';
 import type { CheckpointVersion, Template, TemplateVersion } from '../types';
-import { checkpointSaveErrors, isPlaceholderLabel } from '../validation';
+import { CHECKPOINT_RESULT_TYPES, checkpointSaveErrors, isPlaceholderLabel, parseCsvList, parseRuleSetJson } from '../validation';
 
-const RESULT_TYPES = ['PASS_FAIL', 'NUMERIC', 'SELECT', 'TEXT'];
+const RESULT_TYPES = [...CHECKPOINT_RESULT_TYPES];
 // Placeholder is a property of the label only: a configured checkpoint that
 // Quality deliberately disabled is not "[QE TO CONFIGURE]".
 const isPlaceholder = (c: CheckpointVersion) => isPlaceholderLabel(c.label);
@@ -113,11 +113,12 @@ export default function Templates() {
     setDirty(true);
   }
   function saveRuleSet() {
-    try {
-      const parsed = JSON.parse(ruleSetText) as Record<string, unknown>;
-      saveRules.mutate(parsed);
-    } catch { toast('error', 'Rule set is not valid JSON — fix it before saving.'); }
+    const { value, error } = parseRuleSetJson(ruleSetText);
+    if (error || !value) { toast('error', `${error} Fix it before saving.`); return; }
+    saveRules.mutate(value);
   }
+  const guardDirty = () => !(dirty || rulesDirty)
+    || window.confirm('Unsaved checkpoint / rule-set changes will be lost. Switch anyway?');
 
   if (templates.isLoading) return <><PageHead title="Templates & Checkpoints" /><SkeletonRows rows={6} /></>;
   if (templates.isError) return <ErrorState error={templates.error} onRetry={() => templates.refetch()} />;
@@ -138,12 +139,12 @@ export default function Templates() {
 
       <div className="toolbar templates-toolbar">
         <select className="input select-wide" style={{ width: 'auto', minWidth: 'min(340px, 100%)', maxWidth: '100%' }} value={template.id} aria-label="Template"
-          onChange={(e) => { setTemplateId(e.target.value); setVersionId(null); }}>
+          onChange={(e) => { if (!guardDirty()) { e.target.value = template.id; return; } setTemplateId(e.target.value); setVersionId(null); }}>
           {(templates.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code})</option>)}
         </select>
         <div className="chip-row">
           {(versions.data ?? []).map((v) => (
-            <button type="button" key={v.id} aria-pressed={version?.id === v.id} className={`chip ${version?.id === v.id ? 'active' : ''}`} onClick={() => setVersionId(v.id)}>
+            <button type="button" key={v.id} aria-pressed={version?.id === v.id} className={`chip ${version?.id === v.id ? 'active' : ''}`} onClick={() => { if (version?.id !== v.id && guardDirty()) setVersionId(v.id); }}>
               v{v.version_number} · {titleCase(v.status)}
             </button>
           ))}
@@ -231,6 +232,18 @@ export default function Templates() {
                           <input aria-label={`${c.code} unit`} className="input" style={{ maxWidth: 90 }} disabled={!editable} value={c.unit ?? ''} placeholder="mm"
                             onChange={(e) => patchCp(i, { unit: e.target.value || null })} />
                         </span></div>
+                    </>
+                  )}
+                  {c.result_type === 'SELECT' && (
+                    <>
+                      <div className="field"><label htmlFor={`cp-opts-${i}`}>Options (comma-separated)</label>
+                        <input id={`cp-opts-${i}`} className="input" disabled={!editable}
+                          value={(c.select_options ?? []).map(String).join(', ')} placeholder="OK, Minor, Major"
+                          onChange={(e) => patchCp(i, { select_options: parseCsvList(e.target.value) })} /></div>
+                      <div className="field"><label htmlFor={`cp-ng-${i}`}>NG values (comma-separated)</label>
+                        <input id={`cp-ng-${i}`} className="input" disabled={!editable}
+                          value={(c.ng_values ?? []).map(String).join(', ')} placeholder="Major"
+                          onChange={(e) => patchCp(i, { ng_values: parseCsvList(e.target.value) })} /></div>
                     </>
                   )}
                 </div>

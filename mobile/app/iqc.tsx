@@ -5,7 +5,7 @@
  * cannot inspect. No connection at submit: the whole submission is
  * queued on-device (encrypted) and replayed idempotently. */
 import React, { useCallback, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
@@ -21,6 +21,7 @@ import {
 import { Scanner } from '../src/components/scanner';
 import { Icon } from '../src/components/icons';
 import { cleanPartDisplayName } from '../src/lib/parts';
+import { keyboardBehavior } from '../src/lib/layout';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { enumLabel } from '../src/i18n';
@@ -73,6 +74,9 @@ export default function Iqc() {
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
+    // Role gate BEFORE any flush/fetch: a non-inspector opening this
+    // route must not replay queued IQCs or pull pending lots.
+    if (!canInspectIqc(user)) return;
     try {
       // Explicit screen flush: own items + legacy unstamped ones;
       // another user's stamped items stay quarantined (global
@@ -104,7 +108,7 @@ export default function Iqc() {
         .filter((q) => !q.owner_id || q.owner_id === user?.id)
         .length);
     }
-  }, [user?.id, t]);
+  }, [user, t]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -114,6 +118,9 @@ export default function Iqc() {
   const pickBatch = (b: MaterialBatch) => {
     setBatch(b); setDone(null); setPhotos([]);
     setRows(DEFAULT_IQC_CHECKS); setNumericTexts({});
+    // Quantities are per-lot: never carry the previous lot's
+    // sample/inspected/rejected into this lot's submission.
+    setQtys({ sample: '10', inspected: '10', rejected: '0' });
   };
 
   const onCode = useCallback(async (code: string) => {
@@ -365,7 +372,10 @@ export default function Iqc() {
     <Screen>
       <ScreenHeader title={t('iqc.title')}
         subtitle={t('iqc.subtitle')} right={pendingPill} />
-      <ScrollView
+      <KeyboardAvoidingView style={{ flex: 1 }}
+        behavior={keyboardBehavior(Platform.OS)}>
+      <ScrollView keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         refreshControl={(
           <RefreshControl refreshing={refreshing}
             onRefresh={onRefresh} tintColor={C.muted} />
@@ -552,7 +562,7 @@ export default function Iqc() {
                         <View style={{ flexDirection: 'row', gap: 8 }}>
                           <View style={{ flex: 1 }}>
                             <Field label={t('iqc.specMin')}
-                              keyboardType="decimal-pad"
+                              keyboardType="numbers-and-punctuation"
                               value={numericTexts[`${idx}:spec_min`]
                                 ?? r.spec_min?.toString() ?? ''}
                               onChangeText={(v: string) => {
@@ -563,7 +573,7 @@ export default function Iqc() {
                           </View>
                           <View style={{ flex: 1 }}>
                             <Field label={t('iqc.specMax')}
-                              keyboardType="decimal-pad"
+                              keyboardType="numbers-and-punctuation"
                               value={numericTexts[`${idx}:spec_max`]
                                 ?? r.spec_max?.toString() ?? ''}
                               onChangeText={(v: string) => {
@@ -574,7 +584,7 @@ export default function Iqc() {
                           </View>
                           <View style={{ flex: 1 }}>
                             <Field label={t('iqc.measured')}
-                              keyboardType="decimal-pad"
+                              keyboardType="numbers-and-punctuation"
                               value={numericTexts[`${idx}:measured`]
                                 ?? r.measured_value?.toString() ?? ''}
                               onChangeText={(v: string) => {
@@ -637,12 +647,14 @@ export default function Iqc() {
                 </Card>
                 <PrimaryButton title={t('iqc.submitVerdict')}
                   icon="check" loading={busy} onPress={submit}
-                  disabled={!iqcQtysValid(qtys, batch.qty_received)} />
+                  disabled={!iqcQtysValid(qtys, batch.qty_received,
+                    batch.inspection_mode)} />
               </>
             )}
           </>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }

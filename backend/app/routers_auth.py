@@ -81,28 +81,69 @@ def _change_password_rate_limited(key: str, now) -> bool:
         return False
 
 
-def _login_rate_limited(key: str, now) -> bool:
-    """Record one login attempt; True when the per-key limit is hit."""
-    with _login_attempts_lock:
-        attempts = [t for t in _login_attempts.get(key, [])
-                    if (now - t).total_seconds() < _LOGIN_WINDOW_SECONDS]
-        if len(attempts) >= settings.login_rate_limit:
-            _login_attempts[key] = attempts
-            return True
-        attempts.append(now)
-        _login_attempts[key] = attempts
+def _login_bucket_prune(now) -> None:
+    if len(_login_attempts) > _MAX_LOGIN_ATTEMPT_KEYS:
+        expired = [k for k, ts in _login_attempts.items()
+                   if not ts or (now - ts[-1]).total_seconds()
+                   >= _LOGIN_WINDOW_SECONDS]
+        for k in expired:
+            del _login_attempts[k]
         if len(_login_attempts) > _MAX_LOGIN_ATTEMPT_KEYS:
-            expired = [k for k, ts in _login_attempts.items()
-                       if not ts or (now - ts[-1]).total_seconds()
-                       >= _LOGIN_WINDOW_SECONDS]
-            for k in expired:
+            stalest = sorted(_login_attempts,
+                             key=lambda k: _login_attempts[k][-1])
+            for k in stalest[:len(_login_attempts)
+                             - _MAX_LOGIN_ATTEMPT_KEYS]:
                 del _login_attempts[k]
-            if len(_login_attempts) > _MAX_LOGIN_ATTEMPT_KEYS:
-                stalest = sorted(_login_attempts,
-                                 key=lambda k: _login_attempts[k][-1])
-                for k in stalest[:len(_login_attempts)
-                                 - _MAX_LOGIN_ATTEMPT_KEYS]:
-                    del _login_attempts[k]
+
+
+def _login_failures_in_window(key: str, now) -> list:
+    return [t for t in _login_attempts.get(key, [])
+            if (now - t).total_seconds() < _LOGIN_WINDOW_SECONDS]
+
+
+def _login_limited(user_key: str, ip_key: str, now) -> bool:
+    """Check-only: True when the per-user OR the independent
+    per-IP failure bucket is full. Successful logins are never
+    counted (previously every attempt counted, so a busy shared
+    tablet locked out legitimate users)."""
+    with _login_attempts_lock:
+        user_hits = _login_failures_in_window(user_key, now)
+        ip_hits = _login_failures_in_window(ip_key, now)
+        _login_attempts[user_key] = user_hits
+        _login_attempts[ip_key] = ip_hits
+        ip_limit = int(getattr(settings, "login_ip_rate_limit", 100)
+                       or 0)
+        return (len(user_hits) >= settings.login_rate_limit
+                or (ip_limit > 0 and len(ip_hits) >= ip_limit))
+
+
+def _record_login_failure(user_key: str, ip_key: str, now) -> None:
+    with _login_attempts_lock:
+        for key in (user_key, ip_key):
+            hits = _login_failures_in_window(key, now)
+            hits.append(now)
+            _login_attempts[key] = hits
+        _login_bucket_prune(now)
+
+
+def _clear_login_bucket(user_key: str) -> None:
+    """Success clears the per-user bucket (not the per-IP one: an
+    attacker with one valid account must not reset the stuffing
+    bucket for the whole IP)."""
+    with _login_attempts_lock:
+        _login_attempts.pop(user_key, None)
+
+
+def _login_rate_limited(key: str, now) -> bool:
+    """Back-compat wrapper (record-one-failure semantics)."""
+    with _login_attempts_lock:
+        hits = _login_failures_in_window(key, now)
+        if len(hits) >= settings.login_rate_limit:
+            _login_attempts[key] = hits
+            return True
+        hits.append(now)
+        _login_attempts[key] = hits
+        _login_bucket_prune(now)
         return False
 
 
@@ -184,8 +225,9 @@ def login(body: schemas.LoginRequest, request: Request, db: Session = Depends(ge
     # forwarded headers from untrusted peers are ignored.
     ip = client_ip(request, settings)
     key = f"{ip}:{body.username.lower()}"
+    ip_key = f"ip-only:{ip}"
     now = utcnow()
-    if _login_rate_limited(key, now):
+    if _login_limited(key, ip_key, now):
         raise ApiError(429, "RATE_LIMITED", "Too many login attempts; retry later")
 
     # Case-insensitive like username uniqueness (create) and the
@@ -204,6 +246,7 @@ def login(body: schemas.LoginRequest, request: Request, db: Session = Depends(ge
               after={"username": body.username[:64],
                      "reason": "unknown_or_inactive"})
         db.commit()
+        _record_login_failure(key, ip_key, now)
         raise ApiError(401, "UNAUTHENTICATED", "Invalid username or password")
     locked_until = user.locked_until.replace(tzinfo=timezone.utc) if user.locked_until and user.locked_until.tzinfo is None else user.locked_until
     if locked_until and locked_until > now:
@@ -214,18 +257,44 @@ def login(body: schemas.LoginRequest, request: Request, db: Session = Depends(ge
         verify_password(body.password, _DUMMY_HASH)
         audit(db, user, "AUTH_LOGIN_LOCKED", "user", user.id, ip=ip)
         db.commit()
+        _record_login_failure(key, ip_key, now)
         raise ApiError(401, "UNAUTHENTICATED", "Invalid username or password")
     if not verify_password(body.password, user.password_hash):
-        user.failed_login_count += 1
+        # Atomic increment: concurrent failures each read the same
+        # ORM value and overwrote each other (+= 1 lost updates), so
+        # parallel guessing never reached the lockout threshold.
+        db.query(models.User).filter_by(id=user.id).update(
+            {"failed_login_count":
+             models.User.failed_login_count + 1},
+            synchronize_session=False)
+        db.expire(user, ["failed_login_count"])
+        fresh_count = int(user.failed_login_count or 0)
         threshold_row = db.query(models.ApplicationSetting).filter_by(key="auth.lockout_threshold").first()
-        threshold = threshold_row.value if threshold_row else 5
-        if user.failed_login_count >= threshold:
+        raw_threshold = threshold_row.value if threshold_row else 5
+        threshold = (raw_threshold if isinstance(raw_threshold, int)
+                     and not isinstance(raw_threshold, bool)
+                     and 3 <= raw_threshold <= 10 else 5)
+        if fresh_count >= threshold:
             minutes_row = db.query(models.ApplicationSetting).filter_by(key="auth.lockout_minutes").first()
-            user.locked_until = now + timedelta(minutes=minutes_row.value if minutes_row else 15)
-            user.failed_login_count = 0
+            raw_minutes = minutes_row.value if minutes_row else 15
+            minutes = (raw_minutes if isinstance(raw_minutes, int)
+                       and not isinstance(raw_minutes, bool)
+                       and 5 <= raw_minutes <= 1440 else 15)
+            # Conditional claim: only the failure that still sees
+            # count >= threshold locks + resets; a concurrent
+            # success resetting the count is not clobbered.
+            db.query(models.User).filter(
+                models.User.id == user.id,
+                models.User.failed_login_count >= threshold).update(
+                {"locked_until": now + timedelta(minutes=minutes),
+                 "failed_login_count": 0},
+                synchronize_session=False)
+            db.expire(user, ["locked_until", "failed_login_count"])
         audit(db, user, "AUTH_LOGIN_FAILED", "user", user.id, ip=ip)
         db.commit()
+        _record_login_failure(key, ip_key, now)
         raise ApiError(401, "UNAUTHENTICATED", "Invalid username or password")
+    _clear_login_bucket(key)
     user.failed_login_count = 0
     user.locked_until = None
     user.last_login_at = now

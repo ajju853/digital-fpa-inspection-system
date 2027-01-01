@@ -31,6 +31,8 @@ export interface SupplierOption {
 }
 export interface PartOption {
   id: string; part_number: string; name: string;
+  revisions?: { id: string; revision_code: string;
+    is_current?: boolean }[];
 }
 export interface GrnResult {
   id: string; grn_number: string; duplicate?: boolean;
@@ -75,6 +77,7 @@ export function grnFormValid(form: {
 export function iqcQtysValid(
   qtys: { sample: string; inspected: string; rejected: string },
   qtyReceived?: number | null,
+  mode?: InspectionMode | string | null,
 ): boolean {
   const parse = (v: string) => {
     const n = Number(v);
@@ -87,6 +90,14 @@ export function iqcQtysValid(
     return false;
   }
   if (rejected > inspected) return false;
+  // Server submit rules (sqm_service): outside SKIP_LOT, sample and
+  // inspected must both be > 0; TIGHTENED inspected must cover the
+  // full sample. Catching these here keeps an offline-queued IQC
+  // from being dropped at flush for a form-visible quantity.
+  if (mode !== 'SKIP_LOT' && (sample <= 0 || inspected <= 0)) {
+    return false;
+  }
+  if (mode === 'TIGHTENED' && inspected < sample) return false;
   if (qtyReceived != null && Number.isFinite(qtyReceived)
     && (sample > qtyReceived || inspected > qtyReceived)) return false;
   return true;
@@ -108,7 +119,8 @@ export const createGrn = (body: {
   client_event_id: string; supplier_id: string;
   invoice_no?: string; po_no?: string;
   lines: {
-    part_id: string; material_category: MaterialCategory;
+    part_id: string; part_revision_id?: string;
+    material_category: MaterialCategory;
     supplier_batch_no: string; qty_received: number;
     unit?: string; storage_bin?: string; expiry_date?: string;
   }[];
@@ -116,7 +128,7 @@ export const createGrn = (body: {
 
 /* ---------------- SQM Phase 2: IQC ---------------- */
 import { ApiError, apiMultipart } from './api';
-import { KEYS, getJSON, setJSON } from './storage';
+import { KEYS, currentWipeEpoch, getJSON, setJSON } from './storage';
 import {
   deleteVaultPhoto, persistCapturedPhoto, resolvePhotoForUse,
 } from './photoVault';
@@ -376,6 +388,7 @@ export function flushIqcQueue(
 }> {
   if (flushIqcInFlight) return flushIqcInFlight;
   const run = (async () => {
+    const epoch = currentWipeEpoch();
     const queue = await loadIqcQueue();
     const done: IqcRecord[] = [];
     const dropped: { lot: string; reason: string }[] = [];
@@ -386,7 +399,7 @@ export function flushIqcQueue(
       return !!opts.includeLegacy;
     };
     for (const item of queue) {
-      if (!eligible(item)
+      if (!eligible(item) || currentWipeEpoch() !== epoch
         || (opts.isCurrent && !opts.isCurrent())) {
         keep.push(item);
         continue;
@@ -435,6 +448,11 @@ export function flushIqcQueue(
     const seen = new Set(queue.map((q) => q.client_event_id));
     const merged = [...keep,
       ...fresh.filter((q) => !seen.has(q.client_event_id))];
+    // Logout wipe landed mid-flush: writing merged back would
+    // resurrect the previous user's queued IQCs after the wipe.
+    if (currentWipeEpoch() !== epoch) {
+      return { done, dropped, remaining: 0 };
+    }
     await setJSON(KEYS.iqcQueue, merged);
     return { done, dropped, remaining: merged.length };
   })();

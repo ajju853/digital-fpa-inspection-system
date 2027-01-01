@@ -118,6 +118,8 @@ export default function OfflineDrafts() {
     { label: t('offline.counterDrafts'), value: pendingSync.drafts },
     { label: t('offline.counterOutbox'), value: pendingSync.outbox },
     { label: t('offline.counterVoice'), value: pendingSync.voice },
+    { label: t('offline.counterNcr'), value: pendingSync.ncr },
+    { label: t('offline.counterIqc'), value: pendingSync.iqc },
   ];
   return (
     <Screen>
@@ -202,13 +204,13 @@ export default function OfflineDrafts() {
         </Card> : null}
       </>}
       ListEmptyComponent={
-        <View accessible accessibilityLabel={t('offline.emptyTitle')} style={{ backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 16, paddingHorizontal: 20, paddingVertical: 28, alignItems: 'center' }}>
-          <View style={{ width: 52, height: 52, borderRadius: 14, backgroundColor: C.okBg, borderWidth: 1, borderColor: C.ok, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="checkCircle" size={26} color={C.okDark} />
+        <View accessible accessibilityLabel={pending ? t('offline.emptyPendingTitle') : t('offline.emptyTitle')} style={{ backgroundColor: C.card, borderWidth: 1, borderColor: pending ? C.amber : C.border, borderRadius: 16, paddingHorizontal: 20, paddingVertical: 28, alignItems: 'center' }}>
+          <View style={{ width: 52, height: 52, borderRadius: 14, backgroundColor: pending ? C.amberBg : C.okBg, borderWidth: 1, borderColor: pending ? C.amber : C.ok, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name={pending ? 'clock' : 'checkCircle'} size={26} color={pending ? C.amberDark : C.okDark} />
           </View>
-          <Text style={{ color: C.text, fontFamily: FONT.heading, fontSize: 16, lineHeight: 21, includeFontPadding: false, marginTop: 14, textAlign: 'center' }}>{t('offline.emptyTitle')}</Text>
+          <Text style={{ color: C.text, fontFamily: FONT.heading, fontSize: 16, lineHeight: 21, includeFontPadding: false, marginTop: 14, textAlign: 'center' }}>{pending ? t('offline.emptyPendingTitle') : t('offline.emptyTitle')}</Text>
           <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 18, includeFontPadding: false, marginTop: 5, textAlign: 'center' }}>
-            {t('offline.emptyHint')}
+            {pending ? t('offline.emptyPendingHint') : t('offline.emptyHint')}
           </Text>
           {canInspect ? (
             <Pressable accessibilityRole="button" accessibilityLabel={t('offline.scanQr')} onPress={() => router.push('/(tabs)/scan')}

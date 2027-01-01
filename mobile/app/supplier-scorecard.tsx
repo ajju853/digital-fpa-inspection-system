@@ -149,12 +149,13 @@ export default function SupplierScorecard() {
   const insets = useSafeAreaInsets();
   const { isDaylight } = useTheme();
   const [cards, setCards] = useState<Scorecard[] | null>(null);
-  const [scars, setScars] = useState<Scar[]>([]);
+  const [scars, setScars] = useState<Scar[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [disclaimerExpanded, setDisclaimerExpanded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
+    if (!canViewSqmReports(user)) return; // role gate before fetch
     try {
       const [scorecards, scarRows] = await Promise.all([
         fetchScorecards(), fetchScars(),
@@ -164,10 +165,10 @@ export default function SupplierScorecard() {
       setLoadError(null);
     } catch (e: any) {
       setLoadError(safeErrorMessage(e));
-      if (cards === null) setCards([]);
+      // Keep cards/scars null on failed first load — KPI zeros and
+      // 'no suppliers / no SCARs' would be a fake empty state.
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [user]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -457,7 +458,7 @@ export default function SupplierScorecard() {
             })}
 
             <SectionTitle>{t('scorecard.scars')}</SectionTitle>
-            {scars.length === 0 ? (
+            {scars === null ? <Skeleton /> : scars.length === 0 ? (
               <FramedEmpty icon="clipboard" title={t('scorecard.noScars')}
                 hint={t('scorecard.noScarsHint')} />
             ) : scars.map((s) => (

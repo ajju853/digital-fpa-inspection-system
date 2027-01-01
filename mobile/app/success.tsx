@@ -33,8 +33,8 @@ export default function Success() {
     <><StatusBar style={isDaylight ? 'dark' : 'light'} /><View style={{ flex: 1, backgroundColor: C.bg }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1, padding: S.lg, paddingTop: insets.top + S.xl, paddingBottom: insets.bottom + S.xl, justifyContent: 'center', alignItems: 'center' }}>
       <Animated.View accessible accessibilityLabel={approved ? t('status.APPROVED') : underReview ? t('status.UNDER_REVIEW') : t('status.SUBMITTED')}
-        style={{ width: 104, height: 104, borderRadius: 32, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', transform: [{ scale }] }}>
-        <Icon name={approved || underReview ? 'check' : 'clock'} size={52} color={C.onPrimary} />
+        style={{ width: 104, height: 104, borderRadius: 32, backgroundColor: approved ? C.primary : C.amber, alignItems: 'center', justifyContent: 'center', transform: [{ scale }] }}>
+        <Icon name={approved ? 'check' : 'clock'} size={52} color={approved ? C.onPrimary : '#121412'} />
       </Animated.View>
       <Text style={{ color: C.text, fontSize: 28, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.5, lineHeight: 37, marginTop: S.lg, textAlign: 'center' }}>{approved ? t('success.approvedTitle') : underReview ? t('success.submittedTitleReview') : t('success.submittedTitle')}</Text>
       <View style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>

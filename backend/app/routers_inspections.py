@@ -43,6 +43,66 @@ BARCODE_PHOTO_TYPES = {t: f"BARCODE_{t}" for t in BARCODE_TYPES}
 PHOTO_TYPES = ("CHECKPOINT", "SURFACE", "GENERAL", *BARCODE_PHOTO_TYPES.values())
 
 
+def _revalidation_missing(db: Session, insp: models.Inspection) -> list[str]:
+    """Submit/approval revalidation (master data may have changed
+    since the draft was created): active machine/part, current part
+    revision, active surface grade, batch/lot present (FPA), and the
+    material-lot IQC gate for the linked/resolved lot."""
+    missing: list[str] = []
+    machine = insp.machine or db.get(models.Machine, insp.machine_id)
+    if machine is None or machine.deleted_at is not None \
+            or not machine.is_active:
+        missing.append("machine_inactive")
+    revision = insp.part_revision or db.get(
+        models.PartRevision, insp.part_revision_id)
+    part = revision.part if revision else None
+    if revision is None or part is None or part.deleted_at is not None \
+            or not part.is_active:
+        missing.append("part_inactive")
+    elif not revision.is_current:
+        missing.append("part_revision_not_current")
+    if insp.surface_grade_id:
+        grade = insp.surface_grade or db.get(
+            models.SurfaceGrade, insp.surface_grade_id)
+        if grade is None or not grade.is_active:
+            missing.append("surface_grade_inactive")
+    if (getattr(insp, "inspection_kind", "FPA") or "FPA") == "FPA" \
+            and not (insp.batch_lot or "").strip() \
+            and not insp.material_batch_id:
+        missing.append("batch_lot")
+    # Material lot: linked id, or free-text batch resolving to a lot.
+    try:
+        from .release_gate import resolve_material_batch
+        from .sqm_service import raw_material_reasons
+        material_id = insp.material_batch_id
+        if not material_id and (insp.batch_lot or "").strip():
+            resolved, candidates = resolve_material_batch(
+                db, insp.batch_lot,
+                part_id=part.id if part else None)
+            if resolved is not None:
+                material_id = resolved.id
+            elif candidates:
+                missing.append("RAW_MATERIAL_NOT_APPROVED")
+        if material_id:
+            _batch, reasons = raw_material_reasons(
+                db, material_id, part_id=part.id if part else None)
+            for r in reasons:
+                if r["code"] not in missing:
+                    missing.append(r["code"])
+    except Exception:
+        missing.append("RAW_MATERIAL_NOT_APPROVED")
+    return missing
+
+
+def _is_superseded(db: Session, insp: models.Inspection) -> bool:
+    """True once a correction revision of this record COMPLETED:
+    the original is superseded and only COMMENT/CLOSE remain."""
+    return db.query(models.InspectionRevision.id).filter_by(
+        inspection_id=insp.id, status="COMPLETED").filter(
+        models.InspectionRevision.superseding_inspection_id
+        .isnot(None)).first() is not None
+
+
 def _approval_missing(db: Session, insp: models.Inspection) -> list[str]:
     """Completeness gate for APPROVE (defense in depth behind submit):
     mirrors the submit completeness gate — every required checkpoint of
@@ -119,9 +179,10 @@ def _approval_missing(db: Session, insp: models.Inspection) -> list[str]:
     # photo_required flag and regardless of those policy switches —
     # NG remark + photo are mandatory, like the remark gate above.
     rule_set = tv.rule_set if tv else dict(models.DEFAULT_RULE_SET)
-    photo_policy_blocks = \
-        rule_set.get("required_photo_policy", "BLOCK") == "BLOCK" \
-        and not get_setting(db, "photos.allow_submit_with_pending", False)
+    # Required-photo evidence is mandatory for APPROVAL under every
+    # policy: REVIEW / allow-submit-with-pending only let the record
+    # reach UNDER_REVIEW, they never make it approvable photo-less.
+    photo_policy_blocks = True
     ready_checkpoint_photos = {
         p.checkpoint_id for p in insp.photos
         if p.upload_status == "READY" and p.photo_type == "CHECKPOINT"}
@@ -150,6 +211,20 @@ def _approval_missing(db: Session, insp: models.Inspection) -> list[str]:
         if usage is None or (usage.snapshot or {}).get(
                 "calibration_status_at_use") != "VALID":
             missing.append(f"gauge:{r.checkpoint.code}")
+    missing.extend(_revalidation_missing(db, insp))
+    # barcode.duplicate_policy=BLOCK: a duplicate label can never be
+    # approved while the block policy is in force (fresh check, not
+    # the stale validation_status frozen at PUT/submit time).
+    if str(get_setting(db, "barcode.duplicate_policy", "WARN")
+           or "WARN").strip().upper() == "BLOCK":
+        chain_ids = _revision_chain_ids(db, insp.id)
+        for b in insp.barcodes:
+            if db.query(models.InspectionBarcode).filter(
+                    models.InspectionBarcode.normalized_value
+                    == b.normalized_value,
+                    models.InspectionBarcode.inspection_id.notin_(
+                        chain_ids)).first():
+                missing.append(f"barcode_duplicate:{b.barcode_type}")
     return list(dict.fromkeys(missing))
 
 
@@ -1174,11 +1249,17 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
                       if p.upload_status == "READY"
                       and p.photo_type == "CHECKPOINT"}
     photos_ready = required_photo_cp.issubset(ready_photo_cp)
-    if get_setting(db, "photos.allow_submit_with_pending", False):
-        photos_ready = True
+    # allow-submit-with-pending converts a BLOCK into a REVIEW floor:
+    # the record may submit, but never auto-approves photo-less.
+    effective_rule_set = rule_set
+    if not photos_ready and get_setting(
+            db, "photos.allow_submit_with_pending", False) \
+            and rule_set.get("required_photo_policy", "BLOCK") == "BLOCK":
+        effective_rule_set = {**rule_set,
+                              "required_photo_policy": "REVIEW"}
 
     result = calculate_status(
-        cp_inputs, barcode_inputs, grade_code, rule_set,
+        cp_inputs, barcode_inputs, grade_code, effective_rule_set,
         required_photos_ready=photos_ready,
         # DEMO/UNAPPROVED synthetic checkpoints may drive the demo flow
         # outside production; [QE TO CONFIGURE] placeholders never
@@ -1191,6 +1272,25 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
     # permissive (offline drafts may be half-filled); the submit gate
     # is where both are enforced.
     missing = list(result["missing"])
+    missing.extend(_revalidation_missing(db, insp))
+    # barcode.duplicate_policy setting (global): BLOCK blocks submit,
+    # REVIEW floors the outcome at UNDER_REVIEW. The template
+    # rule_set duplicate policy applies in calculate_status; the
+    # stricter of the two wins.
+    duplicate_types = [b.barcode_type for b in insp.barcodes
+                       if b.validation_status == "DUPLICATE_WARNING"]
+    dup_setting = str(get_setting(db, "barcode.duplicate_policy", "WARN")
+                      or "WARN").strip().upper()
+    if duplicate_types and dup_setting == "BLOCK":
+        missing.extend(f"barcode_duplicate:{t}" for t in duplicate_types)
+    elif duplicate_types and dup_setting == "REVIEW" \
+            and result["status"] == "APPROVED":
+        result = {**result, "status": "UNDER_REVIEW",
+                  "reasons": [r for r in result["reasons"]
+                              if r["code"] != "ALL_RULES_PASSED"] + [{
+                      "code": "BARCODE_DUPLICATE_WARNING",
+                      "message": "Duplicate barcode routed to Quality "
+                                 "Engineer (barcode.duplicate_policy)"}]}
     # Every required checkpoint of the template version must have a result
     # row (a missing row is as blocking as an UNSET verdict).
     if tv:
@@ -1594,7 +1694,30 @@ def create_photo(inspection_id: uuid.UUID, body: schemas.PhotoCreateRequest,
     db.add(photo)
     audit(db, user, "PHOTO_UPLOAD_STARTED", "inspection", insp.id,
           after={"photo_id": str(photo_id), "photo_type": body.photo_type})
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Concurrent identical create won the PK: replay its row
+        # (same evidence) instead of a 500; a different payload
+        # under the same id still conflicts.
+        db.rollback()
+        existing = db.query(models.InspectionPhoto).filter_by(
+            id=photo_id).first()
+        if existing is None:
+            raise ApiError(409, "CONFLICT",
+                           "Photo creation conflicted; retry")
+        if existing.inspection_id != insp.id or \
+                existing.photo_type != body.photo_type or \
+                existing.content_type != body.content_type or \
+                existing.checkpoint_id != body.checkpoint_id:
+            raise ApiError(409, "CONFLICT",
+                           "Photo id already exists with different "
+                           "photo_type/content_type/checkpoint_id")
+        response.headers["Location"] = f"/api/v1/photos/{existing.id}"
+        out = _photo_out(existing)
+        if existing.upload_status != "READY":
+            out["upload_url"] = f"/api/v1/photos/{existing.id}/upload"
+        return out
     db.refresh(photo)
     out = _photo_out(photo)
     out["upload_url"] = f"/api/v1/photos/{photo.id}/upload"
@@ -1931,6 +2054,12 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
         raise ApiError(403, "FORBIDDEN",
                        "Four-eyes rule: reviewer cannot be the inspector who submitted")
     from_status = insp.status
+    if action not in ("COMMENT", "CLOSE") and _is_superseded(db, insp):
+        _reject_attempt("superseded_by_completed_revision")
+        raise ApiError(
+            409, "INVALID_STATE_TRANSITION",
+            "This inspection was superseded by a completed correction "
+            "revision; only COMMENT or CLOSE remain on the original")
     revision_id = None
     transitions = {
         "APPROVE": ({"UNDER_REVIEW", "REJECTED"}, "APPROVED"),
@@ -2142,14 +2271,35 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
                 source_path = storage_path(p.object_key)
             except ValueError:
                 source_path = None
+            # A READY photo is only carried over as READY when its
+            # bytes exist and match the recorded sha256. Missing /
+            # corrupt evidence becomes QUARANTINED on the revision
+            # draft (submit gate then demands a re-upload) — never
+            # READY evidence pointing at nothing.
+            copy_status = p.upload_status
+            copy_sha = p.sha256
+            copy_size = p.size_bytes
             if source_path and os.path.exists(source_path):
-                shutil.copyfile(source_path, storage_path(new_key))
+                with open(source_path, "rb") as fh:
+                    content = fh.read()
+                digest = hashlib.sha256(content).hexdigest()
+                if p.upload_status == "READY" and p.sha256 \
+                        and digest != p.sha256:
+                    copy_status = "QUARANTINED"
+                else:
+                    shutil.copyfile(source_path,
+                                    storage_path(new_key))
+                    if p.upload_status == "READY":
+                        copy_sha = digest
+                        copy_size = len(content)
+            elif p.upload_status == "READY":
+                copy_status = "QUARANTINED"
             db.add(models.InspectionPhoto(
                 id=new_photo_id, inspection_id=new_insp.id,
                 checkpoint_id=p.checkpoint_id, photo_type=p.photo_type,
                 object_key=new_key, content_type=p.content_type,
-                size_bytes=p.size_bytes, width=p.width, height=p.height,
-                sha256=p.sha256, upload_status=p.upload_status,
+                size_bytes=copy_size, width=p.width, height=p.height,
+                sha256=copy_sha, upload_status=copy_status,
                 caption=p.caption, captured_at=p.captured_at,
                 finalized_at=p.finalized_at, uploaded_by=p.uploaded_by))
         db.add(models.InspectionRevision(

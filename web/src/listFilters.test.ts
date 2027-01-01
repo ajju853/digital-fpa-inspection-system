@@ -141,10 +141,10 @@ describe('sticky review decision panel', () => {
 
 describe('dashboard KPI navigation', () => {
   it('builds filtered inspections paths incl. the pending combo', () => {
-    expect(inspectionsPath()).toBe('/inspections');
-    expect(inspectionsPath('APPROVED')).toBe('/inspections?status=APPROVED');
+    expect(inspectionsPath()).toBe('/inspections?kind=FPA');
+    expect(inspectionsPath('APPROVED')).toBe('/inspections?status=APPROVED&kind=FPA');
     expect(inspectionsPath('UNDER_REVIEW,PENDING,SUBMITTED'))
-      .toBe('/inspections?status=UNDER_REVIEW,PENDING,SUBMITTED');
+      .toBe('/inspections?status=UNDER_REVIEW,PENDING,SUBMITTED&kind=FPA');
     expect(dashboardSrc).toContain("navigate(inspectionsPath('REJECTED', kpiCreatedFrom))");
     expect(dashboardSrc).toContain('View filtered inspections');
   });
@@ -155,7 +155,7 @@ describe('dashboard KPI navigation', () => {
     expect(statusFromSearchParams(new URLSearchParams('status=BOGUS'))).toBe('ALL');
     expect(statusFromSearchParams(new URLSearchParams(''))).toBe('ALL');
     expect(statusFromSearchParams(new URLSearchParams('status=APPROVED,APPROVED'))).toBe('APPROVED');
-    expect(inspectionsPath('PENDING,PENDING')).toBe('/inspections?status=PENDING');
+    expect(inspectionsPath('PENDING,PENDING')).toBe('/inspections?status=PENDING&kind=FPA');
   });
 });
 
