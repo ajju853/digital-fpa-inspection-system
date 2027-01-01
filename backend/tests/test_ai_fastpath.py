@@ -1,0 +1,163 @@
+"""Perceived-instant path: deterministic answers, sources-first SSE.
+
+Greeting / inspection list / record lookup must answer without LLM
+generation (model=instant*), role scope must hold (inspector own
+only, store receiver no inspection data), synthesis questions must
+NOT be hijacked, and streamed chat must emit verified `sources`
+before generation tokens.
+"""
+import hashlib
+import json
+import time
+import uuid
+
+import pytest
+
+from app.ai.fastpath import classify
+from tests.conftest import auth
+
+
+@pytest.fixture()
+def ai_settings():
+    from app.config import get_settings
+    settings = get_settings()
+    saved = {k: getattr(settings, k) for k in
+             ("ai_enabled", "ai_mock", "ai_rate_limit_per_minute",
+              "ai_fast_path")}
+    settings.ai_enabled = True
+    settings.ai_mock = True
+    settings.ai_rate_limit_per_minute = 100
+    settings.ai_fast_path = True
+    yield settings
+    for key, value in saved.items():
+        setattr(settings, key, value)
+
+
+def _chat_raw(client, headers, message):
+    started = time.perf_counter()
+    r = client.post("/api/v1/ai/chat", headers=headers,
+                    json={"message": message})
+    elapsed = time.perf_counter() - started
+    assert r.status_code == 200, r.text
+    events = []
+    for block in r.text.split("\n\n"):
+        if block.startswith("event: "):
+            name, _, data = block.partition("\ndata: ")
+            events.append((name[7:], json.loads(data)))
+    return events, elapsed
+
+
+def _done(events):
+    return [d for n, d in events if n == "done"][0]
+
+
+def test_classify_routes():
+    assert classify("Hi") == "greeting"
+    assert classify("give me all inspection details") == \
+        "inspection_list"
+    assert classify("kitni inspections hain?") == "inspection_list"
+    assert classify("What is gauge UAT-G-002 calibration status?") \
+        == "record_lookup"
+    assert classify("UAT-G-002 का कैलिब्रेशन स्टेटस क्या है?") \
+        == "record_lookup"
+    # Synthesis / how-to keeps the LLM path.
+    assert classify("Why are sink marks coming and how to fix?") \
+        is None
+    assert classify("What are the SOP steps for checkpoint CP-04?") \
+        is None
+    assert classify("Compare NCR-2026-0003 with NCR-2026-0004") \
+        is None
+
+
+def test_greeting_instant_no_llm(client, tokens, ai_settings):
+    events, elapsed = _chat_raw(client, auth(tokens, "inspector01"),
+                                "Hi")
+    done = _done(events)
+    assert done["model"] == "instant"
+    assert done["refused"] is False
+    assert "approved SOP" in done["answer"]
+    assert elapsed < 1.0
+
+
+def test_inspection_list_sql_instant(client, tokens, ai_settings):
+    events, elapsed = _chat_raw(
+        client, auth(tokens, "qe01"),
+        "give me all inspection details")
+    done = _done(events)
+    assert done["model"] == "instant-sql"
+    assert done["refused"] is False
+    assert "inspection" in done["answer"].lower()
+    assert elapsed < 1.0
+    # Sources event precedes done (evidence-first contract).
+    names = [n for n, _ in events]
+    assert names.index("meta") < names.index("done")
+
+
+def test_inspection_list_store_receiver_no_leak(
+        client, tokens, ai_settings):
+    from tests.conftest import login
+    store = {"Authorization":
+             f"Bearer {login(client, 'store01')['access_token']}"}
+    events, _ = _chat_raw(client, store,
+                          "give me all inspection details")
+    done = _done(events)
+    # Store corpus has no inspections: never the SQL list.
+    assert done["model"] != "instant-sql"
+
+
+def _seed_gauge_doc():
+    from app.ai.models import (ROLE_SCOPE_BY_SOURCE, AiChunk,
+                               AiDocument, role_scope_str)
+    from app.ai.ollama_client import MockOllamaClient
+    from app.database import SessionLocal
+    text = ("# Gauge UAT-G-002 calibration\n"
+            "Gauge UAT-G-002 last calibration 2026-01-08, "
+            "due 2027-01-08. Status valid for FPA measurement.")
+    db = SessionLocal()
+    try:
+        doc = AiDocument(
+            source_type="GAUGE", source_id=str(uuid.uuid4()),
+            title="Gauge UAT-G-002", rev_code="valid",
+            sha256=hashlib.sha256(text.encode()).hexdigest(),
+            role_scope=role_scope_str(ROLE_SCOPE_BY_SOURCE["GAUGE"]),
+            internal_route="/gauges", is_current=True)
+        db.add(doc)
+        db.flush()
+        db.add(AiChunk(
+            document_id=doc.id, chunk_idx=0, text=text,
+            section_ref="calibration",
+            token_count=len(text.split()),
+            embed_model="bge-m3 (mock)",
+            embedding=MockOllamaClient().embed([text])[0]))
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_record_lookup_extractive_no_generation(
+        client, tokens, ai_settings):
+    _seed_gauge_doc()
+    events, elapsed = _chat_raw(
+        client, auth(tokens, "qe01"),
+        "What is gauge UAT-G-002 calibration status?")
+    done = _done(events)
+    assert done["model"] == "instant-extractive"
+    assert "2027-01-08" in done["answer"]
+    assert "[SRC-1]" in done["answer"]
+    assert done["citations"]
+    assert elapsed < 1.0
+
+
+def test_streamed_chat_sources_before_tokens(
+        client, tokens, ai_settings):
+    _seed_gauge_doc()
+    # Synthesis phrasing -> LLM (mock) stream; sources must land
+    # before the first token so the UI shows evidence in ~1 s.
+    events, _ = _chat_raw(
+        client, auth(tokens, "qe01"),
+        "Why does gauge UAT-G-002 calibration matter for FPA?")
+    names = [n for n, _ in events]
+    if "sources" in names and "token" in names:
+        assert names.index("sources") < names.index("token")
+        sources = [d for n, d in events if n == "sources"][0]
+        assert sources["citations"]

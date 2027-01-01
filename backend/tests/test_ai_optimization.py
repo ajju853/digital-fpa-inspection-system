@@ -14,11 +14,12 @@ from app.config import Settings
 def test_serving_profile_defaults_cpu_friendly():
     s = Settings({})
     assert s.ai_num_ctx == 4096
-    assert s.ai_max_output_tokens == 384
-    assert s.ai_context_max_chars == 9000
+    assert s.ai_max_output_tokens == 256
+    assert s.ai_context_max_chars == 6000
     assert s.ai_keep_alive == "30m"
     assert s.ai_max_concurrent == 1
-    assert s.ai_cache_ttl_seconds == 300
+    assert s.ai_cache_ttl_seconds == 1800
+    assert s.ai_fast_path is True
 
 
 def test_serving_profile_env_clamped():
@@ -36,7 +37,7 @@ def test_ollama_payload_pinned_profile():
     assert payload["keep_alive"] == "30m"
     assert payload["think"] is False
     assert payload["options"]["num_ctx"] == 4096
-    assert payload["options"]["num_predict"] == 384
+    assert payload["options"]["num_predict"] == 256
     assert payload["options"]["temperature"] == 0.1
 
 

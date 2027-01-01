@@ -281,6 +281,9 @@ def test_m2_stream_yields_incrementally(monkeypatch):
     assert pulled == []  # handler did not block on generation
     assert "event: meta" in next(gen)
     assert pulled == []
+    # Evidence-first: verified sources stream before generation.
+    assert "event: sources" in next(gen)
+    assert pulled == []
     first_token = next(gen)
     assert "event: token" in first_token
     assert pulled == ["Torque "]  # incremental, not list(iterator)

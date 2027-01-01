@@ -266,6 +266,94 @@ async function apiInner<T = any>(path: string, opts: Opts = {}, retried = false)
   return (opts.rawText ? text : data) as T;
 }
 /**
+ * Streaming POST (SSE): delivers body text incrementally via XHR
+ * onprogress — React Native fetch buffers the whole body, which made
+ * the AI sheet wait for full CPU generation before showing anything
+ * (sources/token events existed on the wire but never rendered).
+ * Same guarantees as api(): Bearer auth, single refresh-on-401 retry
+ * (only before any chunk was delivered), bounded timeout with
+ * TIMEOUT vs NETWORK distinction, error envelope on non-2xx.
+ * onChunk receives (delta, fullTextSoFar). Resolves full text.
+ */
+export async function apiStreamText(
+  path: string,
+  opts: { body?: any; timeoutMs?: number; signal?: AbortSignal;
+          onChunk?: (delta: string, full: string) => void } = {},
+  retried = false,
+): Promise<string> {
+  const base = await getBase();
+  const token = await tokens.getAccess();
+  const timeoutMs = opts.timeoutMs !== undefined
+    && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+    ? opts.timeoutMs : 60000;
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      let delivered = 0;
+      let settled = false;
+      const done = (fn: () => void) => {
+        if (!settled) { settled = true; cleanup(); fn(); }
+      };
+      const timer = setTimeout(() => {
+        done(() => {
+          try { xhr.abort(); } catch { /* already closed */ }
+          reject(new ApiError(0, 'TIMEOUT',
+            'Request timed out. Please retry.'));
+        });
+      }, timeoutMs);
+      const onAbort = () => done(() => {
+        try { xhr.abort(); } catch { /* already closed */ }
+        const e = new Error('Request stopped') as Error & { code: string };
+        e.name = 'AbortError'; e.code = 'AI_ABORTED';
+        reject(e);
+      });
+      const cleanup = () => {
+        clearTimeout(timer);
+        opts.signal?.removeEventListener('abort', onAbort);
+      };
+      if (opts.signal?.aborted) { onAbort(); return; }
+      opts.signal?.addEventListener('abort', onAbort, { once: true });
+      xhr.open('POST', `${base}${path}`);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.setRequestHeader('Accept', 'text/event-stream');
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.onprogress = () => {
+        const full = xhr.responseText ?? '';
+        if (full.length > delivered) {
+          const delta = full.slice(delivered);
+          delivered = full.length;
+          try { opts.onChunk?.(delta, full); } catch { /* UI best-effort */ }
+        }
+      };
+      xhr.onerror = () => done(() => reject(new ApiError(
+        0, 'NETWORK',
+        'Cannot reach server. Check connection / server URL.')));
+      xhr.onload = () => done(() => {
+        const text = xhr.responseText ?? '';
+        if (xhr.status >= 200 && xhr.status < 300) { resolve(text); return; }
+        let data: any = null;
+        try { data = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
+        const err = data?.error ?? {};
+        reject(new ApiError(xhr.status, err.code || 'ERROR',
+          err.message || 'Request failed. Please try again.',
+          err.details));
+      });
+      xhr.send(opts.body !== undefined ? JSON.stringify(opts.body) : undefined);
+    });
+  } catch (e) {
+    // Refresh once on 401 — only when nothing streamed yet (a retry
+    // after partial delivery would duplicate events to the caller).
+    if (e instanceof ApiError && e.status === 401 && !retried
+        && await tryRefresh()) {
+      return apiStreamText(path, opts, true);
+    }
+    throw e;
+  } finally {
+    clearApiCache(); // POST: same invalidation rule as api()
+  }
+}
+
+/**
  * Multipart POST with the same guarantees as api(): refresh-on-401
  * (single retry), a bounded 60s abort covering headers AND body (a
  * hung socket otherwise hangs the sync drain / queue flush behind

@@ -24,7 +24,7 @@ import { C, FONT, R, S, getActiveThemeMode } from '../theme';
 import { Icon } from '../components/icons';
 import { keyboardBehavior, WEB_NO_OUTLINE } from '../lib/layout';
 import {
-  AiContext, AiHealthState, AiMessage, appendAiMessage, askCopilot,
+  AiCitation, AiContext, AiHealthState, AiMessage, appendAiMessage, askCopilot,
   citationSegments, classifyAiError, copilotChipPrompts, fetchAiHealth,
   getAiSessionMessages,
   AI_MAX_QUESTION_CHARS, aiSessionEpoch, isAiAbortError, sendAiFeedback,
@@ -80,6 +80,10 @@ export function CopilotSheet({ visible, onClose, context }: {
   const [messages, setMessages] = useState<AiMessage[]>(getAiSessionMessages());
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  // Evidence-first: verified sources stream in ~1 s, before the
+  // CPU model finishes drafting — shown immediately, replaced by
+  // the final answer card on done.
+  const [liveSources, setLiveSources] = useState<AiCitation[]>([]);
   const [errorKind, setErrorKind] =
     useState<'rate_limited' | 'timeout' | 'error' | null>(null);
   const [stopped, setStopped] = useState(false);
@@ -132,7 +136,7 @@ export function CopilotSheet({ visible, onClose, context }: {
     const question = raw.trim();
     if (!question || busyRef.current) return;
     busyRef.current = true; setBusy(true); setErrorKind(null);
-    setStopped(false);
+    setStopped(false); setLiveSources([]);
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     const epoch = aiSessionEpoch();
@@ -144,6 +148,9 @@ export function CopilotSheet({ visible, onClose, context }: {
     try {
       const reply = await askCopilot({
         message: question, language: lang, context, signal: ctrl.signal,
+        onSources: (citations) => {
+          if (epoch === aiSessionEpoch()) setLiveSources(citations);
+        },
       });
       // Logout / clear-chat during the request wiped the session:
       // the late reply must not resurrect history.
@@ -173,7 +180,7 @@ export function CopilotSheet({ visible, onClose, context }: {
       else { setErrorKind(kind === 'rate_limited' ? kind : 'error'); }
     } finally {
       if (abortRef.current === ctrl) abortRef.current = null;
-      busyRef.current = false; setBusy(false);
+      busyRef.current = false; setBusy(false); setLiveSources([]);
     }
   }, [context, lang, t]);
 
@@ -674,8 +681,33 @@ export function CopilotSheet({ visible, onClose, context }: {
                       }}>
                         <ActivityIndicator color={C.primaryDeep} />
                         <Text accessibilityLiveRegion="polite"
-                          style={{ color: C.muted, fontSize: 13.5 }}>{t('ai.searching')}</Text>
+                          style={{ color: C.muted, fontSize: 13.5 }}>
+                          {liveSources.length
+                            ? t('ai.draftingFromSources')
+                            : t('ai.searching')}</Text>
                       </View>
+                      {liveSources.length ? (
+                        <View style={{
+                          backgroundColor: C.card, borderWidth: 1,
+                          borderColor: C.border, borderRadius: R.ctrl,
+                          padding: S.md, gap: 6,
+                        }}>
+                          <Text style={{
+                            color: C.muted, fontSize: 12,
+                            fontFamily: FONT.semibold, fontWeight: '600',
+                          }}>{t('ai.verifiedSources', {
+                            count: liveSources.length })}</Text>
+                          {liveSources.map((c) => (
+                            <Text key={c.tag} numberOfLines={1}
+                              style={{ color: C.text, fontSize: 13.5 }}>
+                              {`[${c.tag}] ${c.title}`}
+                              {c.revisionCode
+                                ? ` · ${t('ai.sourceRev', { rev: c.revisionCode })}`
+                                : ''}
+                            </Text>
+                          ))}
+                        </View>
+                      ) : null}
                       <Pressable accessibilityRole="button"
                         accessibilityLabel={t('ai.stopAnswer')}
                         onPress={() => abortRef.current?.abort()}

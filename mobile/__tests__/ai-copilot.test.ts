@@ -16,8 +16,27 @@ jest.mock('../src/lib/api', () => {
     }
   }
   const listeners = new Set<() => void>();
+
+  const api = jest.fn();
+  const apiStreamText = (path: string, opts: any = {}) => {
+    const request = api(path, { method: 'POST', body: opts.body,
+      timeoutMs: opts.timeoutMs, rawText: true });
+    const streamed = Promise.resolve(request).then((raw: string) => {
+      opts.onChunk?.(raw, raw); return raw;
+    });
+    if (!opts.signal) return streamed;
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        const e: any = new Error('stopped');
+        e.name = 'AbortError'; e.code = 'AI_ABORTED'; reject(e);
+      };
+      if (opts.signal.aborted) { onAbort(); return; }
+      opts.signal.addEventListener('abort', onAbort, { once: true });
+      streamed.then(resolve, reject);
+    });
+  };
   return {
-    ApiError, api: jest.fn(),
+    ApiError, api, apiStreamText,
     onBaseUrlChange: (fn: () => void) => {
       listeners.add(fn); return () => listeners.delete(fn);
     },
@@ -30,7 +49,8 @@ import { aiEn, aiHi, aiMr } from '../src/i18n/fragments/ai';
 import {
   appendAiMessage, askCopilot, citationSegments, classifyAiError,
   draftShiftBrief,
-  fetchAiHealth, getAiSessionMessages, lockedStatTiles, parseChatSse,
+  drainSseFrames, fetchAiHealth, getAiSessionMessages,
+  lockedStatTiles, parseChatSse,
   sanitizeAnswerCitations, shouldShowCopilotEntry, wipeAiSession,
 } from '../src/ai/aiApi';
 import { api } from '../src/lib/api';
@@ -175,7 +195,7 @@ describe('locked SQL shift-brief tiles', () => {
 describe('API contract + wiring + tokens', () => {
   it('aiApi hits exactly the four blueprint endpoints', () => {
     const src = read('src/ai/aiApi.ts');
-    const paths = [...src.matchAll(/api(?:<[^>]+>)?\('([^']+)'/g)]
+    const paths = [...src.matchAll(/api(?:StreamText)?(?:<[^>]+>)?\('([^']+)'/g)]
       .map((m) => m[1]).sort();
     expect(paths).toEqual([
       '/ai/chat', '/ai/draft/shift-brief', '/ai/feedback', '/ai/health',
@@ -318,7 +338,7 @@ describe('backend contract alignment (router.py field names)', () => {
     expect(src).toContain('feedback: rating.toUpperCase()');
     expect(src).toContain('d?.brief ??');
     expect(src).toContain("d?.ollama ?? d?.status");
-    expect(src).toContain('rawText: true');
+    expect(src).toContain('apiStreamText'); // true SSE streaming, not buffered
   });
 });
 
@@ -372,5 +392,31 @@ describe('mobile home entry + shift payload + server-url reset', () => {
     const apiSrc = read('src/lib/api.ts');
     expect(apiSrc).toContain('export function onBaseUrlChange');
     expect(apiSrc).toContain('baseChangeListeners.forEach');
+  });
+});
+
+
+describe('evidence-first streaming (perceived instant)', () => {
+  it('drainSseFrames yields complete frames, keeps partial tail', () => {
+    const chunk = 'event: sources\ndata: {"citations":[]}\n\n'
+      + 'event: token\ndata: {"token":"hal';
+    const { frames, rest } = drainSseFrames(chunk);
+    expect(frames).toEqual([{ event: 'sources', data: { citations: [] } }]);
+    expect(rest).toContain('event: token');
+  });
+  it('onSources fires from the sources frame before done resolves', async () => {
+    wipeAiSession(); mockApi.mockReset();
+    mockApi.mockResolvedValue(
+      'event: sources\ndata: {"citations":[{"tag":"SRC-1",'
+      + '"title":"Gauge UAT-G-002"}]}\n\n'
+      + 'event: done\ndata: {"answer":"ok [SRC-1]","citations":'
+      + '[{"tag":"SRC-1","title":"Gauge UAT-G-002"}],"refused":false}\n\n');
+    const seen: string[][] = [];
+    const reply = await askCopilot({
+      message: 'gauge status?', language: 'en',
+      onSources: (c) => seen.push(c.map((x) => x.title)),
+    });
+    expect(seen).toEqual([['Gauge UAT-G-002']]);
+    expect(reply.answer).toContain('[SRC-1]');
   });
 });

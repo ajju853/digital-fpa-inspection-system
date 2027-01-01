@@ -271,14 +271,23 @@ class Settings:
         # parallel users queue briefly instead of thrashing CPU/RAM.
         # GPU plant servers can raise these via env.
         self.ai_num_ctx = _ai_int(env, "AI_NUM_CTX", 4096, 2048, 32768)
+        # Perceived-instant profile: decode tokens are the latency
+        # bill on CPU, so chat answers are short by default (draft
+        # modes keep their larger explicit caps in the router) and
+        # context is 3 tight chunks, not 5 wide ones. Exact-answer
+        # cache lives 30 min (corpus fingerprint invalidates on any
+        # index change, so a stale SOP can never be served).
         self.ai_max_output_tokens = _ai_int(
-            env, "AI_MAX_OUTPUT_TOKENS", 384, 64, 2048)
+            env, "AI_MAX_OUTPUT_TOKENS", 256, 64, 2048)
         self.ai_context_max_chars = _ai_int(
-            env, "AI_CONTEXT_MAX_CHARS", 9000, 2000, 60000)
+            env, "AI_CONTEXT_MAX_CHARS", 6000, 2000, 60000)
         self.ai_keep_alive = str(env.get(
             "AI_KEEP_ALIVE", "30m")).strip()[:16] or "30m"
         self.ai_cache_ttl_seconds = _ai_int(
-            env, "AI_CACHE_TTL_SECONDS", 300, 0, 3600)
+            env, "AI_CACHE_TTL_SECONDS", 1800, 0, 86400)
+        # Deterministic instant path (greeting / inspection list /
+        # record lookup) bypasses LLM generation entirely.
+        self.ai_fast_path = _is_truthy(env.get("AI_FAST_PATH", "1"))
         self.ai_max_concurrent = _ai_int(
             env, "AI_MAX_CONCURRENT", 1, 1, 16)
         self.ai_queue_timeout_seconds = _ai_float(

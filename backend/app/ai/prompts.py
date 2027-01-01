@@ -12,7 +12,7 @@ from .cross_lingual import detect_language
 # Bump on any system/mode instruction change: interactions and the
 # exact-answer cache key carry it, so quality shifts are attributable
 # and stale cached answers never survive a prompt change.
-PROMPT_VERSION = "2026-12-31.1"
+PROMPT_VERSION = "2027-01-01.1"
 
 SYSTEM_PROMPT = (
     "You are the Digital FPA Copilot. Answer ONLY using facts inside "
@@ -26,8 +26,10 @@ SYSTEM_PROMPT = (
     "output external URLs. You draft and summarise; humans decide.")
 
 _MODE_INSTRUCTIONS = {
-    "CHAT": "Answer the question concisely in the user's language "
-            "(EN/HI/MR) using only the cited evidence.",
+    "CHAT": "Answer in the user's language (EN/HI/MR) using only "
+            "the cited evidence. Direct answer first, then at most "
+            "4 short bullets; 120 words maximum. No preamble, no "
+            "repeating the question.",
     "DRAFT_NCR_5WHY": "Draft a 5-Why (lines W1..W5) for QE review. "
                       "Mark anything not in evidence as "
                       "'[Verify on machine — no PLC log in RAG]'. "

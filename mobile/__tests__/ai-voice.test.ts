@@ -16,7 +16,27 @@ jest.mock('../src/lib/api', () => {
       super(message); this.status = status; this.code = code;
     }
   }
-  return { ApiError, api: jest.fn() };
+
+  const api = jest.fn();
+  const apiStreamText = (path: string, opts: any = {}) => {
+    const request = api(path, { method: 'POST', body: opts.body,
+      timeoutMs: opts.timeoutMs, rawText: true });
+    const streamed = Promise.resolve(request).then((raw: string) => {
+      opts.onChunk?.(raw, raw); return raw;
+    });
+    if (!opts.signal) return streamed;
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        const e: any = new Error('stopped');
+        e.name = 'AbortError'; e.code = 'AI_ABORTED'; reject(e);
+      };
+      if (opts.signal.aborted) { onAbort(); return; }
+      opts.signal.addEventListener('abort', onAbort, { once: true });
+      streamed.then(resolve, reject);
+    });
+  };
+  return { ApiError, api, apiStreamText,
+    onBaseUrlChange: () => () => undefined };
 });
 
 import { LOCALES, translate } from '../src/i18n';

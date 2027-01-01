@@ -24,7 +24,7 @@
  * and wiped on logout (store.logout -> wipeAiSession) so shared
  * shop-floor tablets stay clean.
  */
-import { api, ApiError, onBaseUrlChange } from '../lib/api';
+import { api, ApiError, apiStreamText, onBaseUrlChange } from '../lib/api';
 import type { Locale, TranslationKey, Translator } from '../i18n';
 
 export interface AiCitation {
@@ -408,12 +408,12 @@ const askInFlight = new Map<string, Promise<AiChatReply>>();
 
 export function askCopilot(args: {
   message: string; language: Locale; context?: AiContext;
-  /** Stop-stream: aborting rejects with aiAbortError() and the late
-   * reply is discarded by the caller. NOTE: src/lib/api.ts buffers
-   * the SSE body (res.text()) and takes no AbortSignal, so this
-   * cancels UI consumption, not the underlying socket — token-level
-   * streaming/abort needs an api.ts change (outside this slice). */
+  /** Stop-stream: aborting cancels the underlying XHR stream. */
   signal?: AbortSignal;
+  /** Evidence-first: verified sources arrive ~1 s in (retrieval
+   * only), long before CPU generation finishes — render them while
+   * the draft is still being written. */
+  onSources?: (citations: AiCitation[]) => void;
 }): Promise<AiChatReply> {
   // Reject, never throw synchronously: this wrapper is not async
   // (dedupe map), and .catch() callers must still get a promise.
@@ -435,25 +435,63 @@ export function askCopilot(args: {
   return promise;
 }
 
+/** Extract complete SSE frames from a growing buffer; returns the
+ * unconsumed tail. Exported for contract tests. */
+export function drainSseFrames(buffer: string): {
+  frames: { event: string; data: any }[]; rest: string;
+} {
+  const frames: { event: string; data: any }[] = [];
+  let rest = buffer.replace(/^\uFEFF/, '');
+  for (;;) {
+    const match = /\r\n\r\n|\n\n|\r\r/.exec(rest);
+    if (!match) break;
+    const frame = rest.slice(0, match.index);
+    rest = rest.slice(match.index + match[0].length);
+    let event = ''; const dataLines: string[] = [];
+    for (const line of frame.split(/\r\n|\n|\r/)) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (!dataLines.length) continue;
+    try {
+      frames.push({ event, data: JSON.parse(dataLines.join('\n')) });
+    } catch { /* malformed frame: never an answer */ }
+  }
+  return { frames, rest };
+}
+
 async function askCopilotOnce(args: {
   message: string; language: Locale; context?: AiContext;
   signal?: AbortSignal;
+  onSources?: (citations: AiCitation[]) => void;
 }): Promise<AiChatReply> {
   if (args.signal?.aborted) throw aiAbortError();
-  const request = api<string>('/ai/chat', {
-    method: 'POST', timeoutMs: 60000, rawText: true,
+  // True streaming (XHR onprogress): sources render in ~1 s while
+  // the CPU model drafts; the verified `done` frame still decides
+  // the final answer (parseChatSse contract unchanged).
+  let buffer = '';
+  let sourcesSent = false;
+  const raw = await apiStreamText('/ai/chat', {
+    timeoutMs: 90000, signal: args.signal,
     body: buildAiChatBody(args),
+    onChunk: (delta) => {
+      if (!args.onSources || sourcesSent) return;
+      buffer += delta;
+      const { frames, rest } = drainSseFrames(buffer);
+      buffer = rest;
+      for (const frame of frames) {
+        if (frame.event === 'sources') {
+          sourcesSent = true;
+          args.onSources(normalizeCitations(frame.data?.citations));
+        }
+      }
+    },
+  }).catch((e) => {
+    if (isAiAbortError(e)) throw aiAbortError();
+    throw e;
   });
-  const raw = args.signal
-    ? await new Promise<string>((resolve, reject) => {
-      const onAbort = () => reject(aiAbortError());
-      args.signal!.addEventListener('abort', onAbort, { once: true });
-      request.then(
-        (v) => { args.signal!.removeEventListener('abort', onAbort); resolve(v); },
-        (e) => { args.signal!.removeEventListener('abort', onAbort); reject(e); },
-      );
-    })
-    : await request;
   const d = parseChatSse(raw);
   const citations = normalizeCitations(d?.citations);
   return {

@@ -26,12 +26,12 @@ and why, and how to tune per hardware.
 | Var | Default | Why |
 |---|---|---|
 | `AI_NUM_CTX` | 4096 | Pinned: changing num_ctx reloads Ollama runner; smaller KV = faster prefill |
-| `AI_MAX_OUTPUT_TOKENS` | 384 (draft 512, shift 256) | Output tokens are the latency bill on CPU |
-| `AI_CONTEXT_MAX_CHARS` | 9000 | Fewer, better chunks; lost-in-the-middle |
+| `AI_MAX_OUTPUT_TOKENS` | 256 (draft 512, shift 256) | Output tokens are the latency bill on CPU |
+| `AI_CONTEXT_MAX_CHARS` | 6000 (chat: max 3 chunks) | Fewer, better chunks; lost-in-the-middle |
 | `AI_KEEP_ALIVE` | 30m | No cold reload mid-shift |
 | `AI_MAX_CONCURRENT` | 1 | Queue briefly, don't thrash; raise on GPU |
 | `AI_QUEUE_TIMEOUT_SECONDS` | 5 | Then honest 429 AI_BUSY |
-| `AI_CACHE_TTL_SECONDS` | 300 | Exact-answer cache (0 disables) |
+| `AI_CACHE_TTL_SECONDS` | 1800 | Exact-answer cache (0 disables) |
 
 Plus `think:false`, temperature 0.1, top_p 0.9, repeat_penalty
 1.05, seed 42, `POST /ai/admin/warmup` to preload models.
@@ -107,3 +107,33 @@ OLLAMA_FLASH_ATTENTION=1 OLLAMA_KEEP_ALIVE=30m`, benchmark first.
 - LLM latency metrics TTFT/TPOT, OTel GenAI conventions:
   https://clickhouse.com/resources/engineering/llm-inference-latency
 - BGE-M3 multilingual: https://huggingface.co/BAAI/bge-m3
+
+## Perceived-instant update (2027-01-01)
+
+Operator ask: "1 sec jawab chahiye". Honest physics: CPU generation
+of a grounded answer is 15-33 s and no prompt trick changes that;
+what CAN be ~1 s is the first useful, verified content. Adopted:
+
+- **Deterministic fast path** (`AI_FAST_PATH=1`, `ai/fastpath.py`):
+  greeting, inspection list/details/count (role-scoped SQL), and
+  record lookups by explicit code (gauge/NCR/FPA id -> verbatim
+  extractive evidence with citations) bypass embedding+generation
+  entirely — measured <1 s end to end. Synthesis/how/why/compare
+  and SOP-steps keep the LLM path. Inspector = own inspections
+  only; store receiver gets no inspection list.
+- **Evidence-first streaming**: `/ai/chat` emits a verified
+  `sources` SSE event after retrieval, before generation; mobile
+  now truly streams (XHR onprogress — RN fetch buffered the whole
+  SSE body, so sources/tokens never rendered until done) and shows
+  source cards while drafting. Web already folded citations live.
+- **Generation diet**: chat 256 output tokens, 6000 context chars,
+  max 3 chunks, prompt capped at 120 words / direct-answer-first.
+- **Warmup on open**: health probe (sheet/drawer open) preloads
+  chat+embed models in background, throttled 10 min — first
+  question pays no cold load.
+- Exact-answer cache TTL 300 -> 1800 s (corpus fingerprint still
+  invalidates instantly on any index change).
+
+Still true: a novel synthesis question on CPU takes seconds to
+draft; sources land in ~1 s and tokens stream. Sub-second full
+generation needs GPU serving (profile above) or a smaller model.

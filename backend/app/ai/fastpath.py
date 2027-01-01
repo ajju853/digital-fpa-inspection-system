@@ -1,0 +1,179 @@
+"""Deterministic instant answers — no LLM, no embedding (<1 s).
+
+Why: on a CPU laptop a grounded LLM answer takes 15-33 s of
+generation, but a large share of shop-floor questions are not
+synthesis at all — they are record lookups ("give me all inspection
+details", "gauge UAT-G-002 status?", "hi"). Industry copilots route
+those to deterministic data paths and reserve the LLM for
+how/why/compare. This module is that router:
+
+* greeting            -> canned steer to a real question
+* inspection list     -> role-scoped SQL counts + latest rows
+* record lookup       -> extractive answer composed ONLY from the
+                         retrieved chunk text (already RBAC-filtered
+                         and PII-redacted at index time), with the
+                         same [SRC-n] citations the LLM path uses
+
+Safety contract is unchanged: copilot-only, draft-only, no verdicts,
+no invented numbers (SQL counts / verbatim evidence only), inspector
+sees own inspections only, store receiver gets no inspection data.
+Anything ambiguous returns None and the normal RAG+LLM path runs.
+"""
+import re
+
+from sqlalchemy import func
+
+from .. import models
+from .retriever import user_role_codes
+
+_GREETING = re.compile(
+    r"^(hi+|hello+|hey+|namaste|namaskar|good\s+(morning|afternoon|"
+    r"evening)|नमस्ते|नमस्कार|हाय|हेलो)[\s!.?]*$", re.I)
+
+# "give me all inspection details" / "inspection list dikhao" /
+# "kitni inspections hain" — list/count intent, no specific record id.
+_INSPECTION_WORD = re.compile(
+    r"\b(inspections?|fpa)\b|निरीक्षण|इन्स्पेक्शन", re.I)
+_LIST_INTENT = re.compile(
+    r"\b(all|list|details?|show|give|kitn\w*|count|how many|latest|"
+    r"recent|summary|status|dikhao|batao|saari|sab|total)\b|"
+    r"सभी|सूची|विवरण|कितने|कितनी|दाखवा|सर्व", re.I)
+# A specific record code (FPA-2026-0001, NCR-2026-0003, UAT-G-002,
+# DEMO-PN-9999, GRN-...): lookup, not list.
+_RECORD_CODE = re.compile(
+    r"\b[A-Za-z]{2,}(?:-[A-Za-z0-9]+){1,4}\b")
+_LOOKUP_INTENT = re.compile(
+    r"\b(status|details?|about|what|which|when|due|calibration|"
+    r"happened|show|give|check|kya|kab|batao|dikhao)\b|"
+    r"क्या|कब|स्थिति|काय|केव्हा", re.I)
+# Synthesis questions must keep the LLM (extractive would mislead).
+_SYNTHESIS = re.compile(
+    r"\b(why|how\s+(to|do|should|can)|compare|difference|trend|"
+    r"root cause|should|recommend|analyse|analyze|explain|steps?|"
+    r"procedure|kyun|"
+    r"kaise|क्यों|कैसे)\b",
+    re.I)
+
+
+def classify(message):
+    """'greeting' | 'inspection_list' | 'record_lookup' | None."""
+    text = " ".join(str(message or "").split())
+    if not text:
+        return None
+    if _GREETING.match(text):
+        return "greeting"
+    has_code = bool(_RECORD_CODE.search(text))
+    if _INSPECTION_WORD.search(text) and _LIST_INTENT.search(text) \
+            and not has_code and not _SYNTHESIS.search(text):
+        return "inspection_list"
+    if has_code and _LOOKUP_INTENT.search(text) \
+            and not _SYNTHESIS.search(text):
+        return "record_lookup"
+    return None
+
+
+_GREETING_ANSWER = {
+    "hi": "नमस्ते! मैं approved SOP और records से जवाब देता हूँ — "
+          "जैसे gauge calibration, NCR या inspection details पूछिए।",
+    "mr": "नमस्कार! मी मंजूर SOP आणि records वरून उत्तर देतो — "
+          "उदा. gauge calibration, NCR किंवा inspection details विचारा.",
+    "en": "Hi! I answer from approved SOPs and records — try a "
+          "gauge calibration, an NCR number, or inspection details.",
+}
+
+
+def greeting_answer(language):
+    return _GREETING_ANSWER.get(language or "en",
+                                _GREETING_ANSWER["en"])
+
+
+def inspection_list_answer(db, user, language=None, limit=8):
+    """Role-scoped SQL summary. None => caller falls through to RAG
+    (e.g. store receiver: inspections are outside their corpus)."""
+    roles = set(user_role_codes(user))
+    if not roles & {"INSPECTOR", "QUALITY_ENGINEER",
+                    "QUALITY_MANAGER", "ADMINISTRATOR"}:
+        return None
+    insp = models.Inspection
+    query = db.query(insp)
+    own_only = "INSPECTOR" in roles and not roles & {
+        "QUALITY_ENGINEER", "QUALITY_MANAGER", "ADMINISTRATOR"}
+    if own_only:
+        query = query.filter(insp.inspector_id == user.id)
+    counts = dict(query.with_entities(insp.status, func.count(insp.id))
+                  .group_by(insp.status).all())
+    total = sum(counts.values())
+    rows = (query.join(models.Machine,
+                       insp.machine_id == models.Machine.id)
+            .join(models.PartRevision,
+                  insp.part_revision_id == models.PartRevision.id)
+            .join(models.Part,
+                  models.PartRevision.part_id == models.Part.id)
+            .with_entities(
+                insp.inspection_number, insp.status,
+                models.Machine.code, models.Part.part_number,
+                models.PartRevision.revision_code, insp.batch_lot,
+                insp.submitted_at, insp.created_at, insp.id)
+            .order_by(insp.created_at.desc(), insp.id.desc())
+            .limit(limit).all())
+    hi = language in ("hi", "mr")
+    if total == 0:
+        return {"answer": ("अभी कोई inspection record नहीं है।"
+                           if hi else
+                           "No inspection records yet."),
+                "citations": [], "refused": False}
+    scope = ("your" if own_only else "all")
+    head = (f"कुल {total} inspections" if hi else
+            f"{total} {scope} inspection(s)")
+    by_status = ", ".join(f"{k} {v}" for k, v in
+                          sorted(counts.items(), key=lambda x: -x[1]))
+    lines = [f"{head}: {by_status}.",
+             ("Latest:" if not hi else "नवीनतम:")]
+    citations = []
+    for n, (number, status, machine, part, rev, batch,
+            submitted, created, iid) in enumerate(rows, start=1):
+        when = submitted or created
+        day = when.strftime("%d %b %Y") if when else "-"
+        lines.append(
+            f"• {number or iid} · {status} · {machine} · "
+            f"{part} Rev {rev} · batch {batch or '-'} · {day} "
+            f"[SRC-{n}]")
+        citations.append({
+            "tag": f"SRC-{n}", "document_id": str(iid),
+            "source_type": "INSPECTION",
+            "title": f"Inspection {number or iid}",
+            "rev_code": status, "section_ref": None,
+            "internal_route": f"/inspections/{iid}",
+            "score": 1.0})
+    if total > len(rows):
+        lines.append(f"(+{total - len(rows)} more — open History/"
+                     f"Inspections for the full register)")
+    return {"answer": "\n".join(lines), "citations": citations,
+            "refused": False}
+
+
+def extractive_answer(retrieved, max_chars=900):
+    """Verbatim evidence answer for a record lookup.
+
+    Composed only from retrieved chunk lines (index-time redacted,
+    RBAC-prefiltered). Heading lines and the most relevant lines of
+    the top chunk, then one line each from the next sources. Every
+    factual line carries its [SRC-n]. Returns None when the top
+    evidence is too weak to present without synthesis.
+    """
+    if not retrieved or retrieved[0].score < 0.5:
+        return None
+    lines, used = [], 0
+    for n, item in enumerate(retrieved[:3], start=1):
+        raw = [ln.strip(" #") for ln in
+               str(item.chunk.text or "").splitlines() if ln.strip()]
+        picked = raw[:4] if n == 1 else raw[:1]
+        for line in picked:
+            line = " ".join(line.split())[:300]
+            if not line or used + len(line) > max_chars:
+                continue
+            lines.append(f"{line} [SRC-{n}]")
+            used += len(line)
+    if not lines:
+        return None
+    return "\n".join(lines)

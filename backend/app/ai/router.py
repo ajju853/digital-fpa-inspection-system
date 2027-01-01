@@ -38,7 +38,7 @@ from ..database import get_db
 from ..deps import ApiError, get_current_user, require_permission
 from ..rate_limit import limiter
 from . import cache as ai_cache
-from . import dossier as dossier_mod
+from . import dossier as dossier_mod, fastpath
 from . import prompts, radar as radar_mod, safety, sop_vault
 from .cross_lingual import detect_language
 from .models import (AiChunk, AiDocument, AiFeedbackTicket,
@@ -295,7 +295,8 @@ def _generate(db, user, mode, question, retrieved, best_score,
     client = get_client(settings)
     retrieved = pack_context(
         retrieved,
-        max_chars=int(getattr(settings, "ai_context_max_chars", 9000)))
+        max_chars=int(getattr(settings, "ai_context_max_chars", 6000)),
+        max_chunks=3 if mode == "CHAT" else 5)
     answer_lang = _answer_language(language, question)
     if mode != "DRAFT_SHIFT_BRIEF" and (
             not retrieved or best_score < settings.ai_min_score):
@@ -365,6 +366,36 @@ def _retrieve_or_503(db, user, query, settings, **kw):
                        "screens stay fully operational") from exc
 
 
+# Model warmup throttle: the sheet/drawer health probe fires when
+# the operator opens Copilot — preload chat+embed in the background
+# then, so the first question does not pay cold model load. At most
+# one warmup per 10 minutes per process; never blocks health.
+_warmup_lock = threading.Lock()
+_warmup_last = 0.0
+
+
+def _maybe_warmup(settings):
+    global _warmup_last
+    if getattr(settings, "ai_mock", False):
+        return
+    with _warmup_lock:
+        if time.monotonic() - _warmup_last < 600:
+            return
+        _warmup_last = time.monotonic()
+
+    def _run():
+        try:
+            client = get_client(settings)
+            warm = getattr(client, "warmup", None)
+            if warm:
+                warm()
+        except Exception:
+            pass  # best-effort; chat surfaces AI_UNAVAILABLE honestly
+
+    threading.Thread(target=_run, daemon=True,
+                     name="ai-warmup").start()
+
+
 @router.get("/health", response_model=dict)
 def ai_health(user: models.User = Depends(get_current_user),
               db: Session = Depends(get_db)):
@@ -380,6 +411,7 @@ def ai_health(user: models.User = Depends(get_current_user),
                 "indexed_documents_current": indexed_current,
                 "draft_only": True}
     client = get_client(settings)
+    _maybe_warmup(settings)
     return {"enabled": True,
             "ollama": "healthy" if client.health() else "unavailable",
             "mock": bool(settings.ai_mock),
@@ -430,7 +462,8 @@ def _stream_chat(db, user, body, retrieved, best, settings,
         return None
     retrieved = pack_context(
         retrieved,
-        max_chars=int(getattr(settings, "ai_context_max_chars", 9000)))
+        max_chars=int(getattr(settings, "ai_context_max_chars", 6000)),
+        max_chunks=3)
     messages = prompts.build_messages(
         "CHAT", body.message, retrieved, language=body.language)
     _gen_sem_holder = {"sem": None}
@@ -453,6 +486,15 @@ def _stream_chat(db, user, body, retrieved, best, settings,
                                   "model": client.chat_model,
                                   "draft_only": True,
                                   "streaming": True})
+        # Evidence-first: verified sources reach the operator in
+        # ~1 s (retrieval only), while CPU generation drafts the
+        # prose. Citations here are the exact set the final answer
+        # may cite — same RBAC prefilter, no preview of unverified
+        # model text.
+        yield _sse_event("sources", {
+            "citations": _citations(
+                retrieved, list(range(1, len(retrieved) + 1))),
+            "draft_only": True})
         emitted, raw_parts = [], []
         stream_error = False
         unavailable_at_start = False
@@ -563,12 +605,64 @@ def _stream_chat(db, user, body, retrieved, best, settings,
     return _wrapped()
 
 
+def _instant_response(db, user, body, answer, citations, model,
+                      started, score=None, cited_doc_ids=None):
+    """Deterministic fast-path answer as the same SSE contract
+    (meta/token/done) — clients need no special case, feedback and
+    audit logging work identically, latency is SQL/extractive only."""
+    row = _log_interaction(
+        db, user, "CHAT", body.message, cited_doc_ids or [],
+        model, False, (time.perf_counter() - started) * 1000,
+        score, ttft_ms=0, retrieval_ms=0,
+        retrieved_count=len(citations or []))
+
+    def _sse():
+        yield _sse_event("meta", {"refused": False, "model": model,
+                                  "draft_only": True,
+                                  "instant": True})
+        if citations:
+            yield _sse_event("sources", {"citations": citations,
+                                         "draft_only": True})
+        yield _sse_event("token", {"token": answer})
+        yield _sse_event("done", {
+            "answer": answer, "citations": citations or [],
+            "refused": False, "interaction_id": str(row.id),
+            "model": model, "draft_only": True, "instant": True})
+
+    return StreamingResponse(
+        _sse(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache",
+                 "X-Accel-Buffering": "no"})
+
+
 @router.post("/chat", response_model=dict)
 def ai_chat(body: ChatIn, request: Request,
             user: models.User = Depends(require_permission("ai:use")),
             db: Session = Depends(get_db)):
     settings = _require_enabled()
     _rate_limit(user)
+    # Perceived-instant path: greeting / inspection list never touch
+    # embedding or generation (SQL only, well under 1 s). Record
+    # lookups are handled extractively after retrieval below.
+    _fast_started = time.perf_counter()
+    _fast_kind = (fastpath.classify(body.message)
+                  if getattr(settings, "ai_fast_path", True) else None)
+    if _fast_kind == "greeting":
+        return _instant_response(
+            db, user, body,
+            fastpath.greeting_answer(
+                _answer_language(body.language, body.message)),
+            [], "instant", _fast_started)
+    if _fast_kind == "inspection_list":
+        result = fastpath.inspection_list_answer(
+            db, user,
+            language=_answer_language(body.language, body.message))
+        if result is not None:
+            return _instant_response(
+                db, user, body, result["answer"],
+                result["citations"], "instant-sql", _fast_started,
+                cited_doc_ids=[c["document_id"]
+                               for c in result["citations"]])
     machine_id, part_id = body.machine_id, body.part_id
     if machine_id is None and body.machine_code:
         row = (db.query(models.Machine)
@@ -657,6 +751,21 @@ def ai_chat(body: ChatIn, request: Request,
         db, user, query, settings,
         machine_id=machine_id, part_id=part_id)
     retrieval_ms = (time.perf_counter() - _ret_started) * 1000
+    # Record lookup ("gauge UAT-G-002 status?"): verbatim evidence
+    # IS the answer — extractive composition skips 15-33 s of CPU
+    # generation entirely. Weak evidence falls through to the LLM
+    # path / honest refusal exactly as before.
+    if _fast_kind == "record_lookup" and retrieved \
+            and best >= settings.ai_min_score:
+        packed = pack_context(retrieved, max_chunks=3)
+        answer = fastpath.extractive_answer(packed)
+        if answer:
+            return _instant_response(
+                db, user, body, answer,
+                _citations(packed,
+                           list(range(1, len(packed) + 1))),
+                "instant-extractive", _fast_started, score=best,
+                cited_doc_ids=[r.document.id for r in packed])
     # True streaming when the parallel stream_guard/chat_stream are
     # present and the evidence gate passes; otherwise the existing
     # verified generate-then-stream contract, unchanged.
