@@ -585,3 +585,28 @@ def test_h2_eval_sse_parse_context_flatten_and_scoring(monkeypatch):
         golden, {c["id"]: ev.mock_answer(c) for c in golden})
     assert mock_metrics["cases_run"] == 100
     assert mock_metrics["passed"] is True, mock_metrics["failures"]
+
+
+def test_redact_preserves_record_ids_not_phones():
+    """Live P0: FPA-2026-000001 indexed as FPA-[redacted-phone]."""
+    from app.ai.safety import redact
+    from app.ai.stream_guard import TagBufferFilter
+    for code in ("FPA-2026-000001", "FPA-2026-000002",
+                 "NCR-2026-000003", "GRN-2026-000012",
+                 "UAT-G-002", "SCAR-2026-000007"):
+        assert redact(f"Inspection {code} approved") == \
+            f"Inspection {code} approved"
+    for phone in ("9876543210", "+91 98765 43210",
+                  "(022) 4890 1234", "98765.43210", "98765-43210"):
+        assert redact(f"call {phone} now") == \
+            "call [redacted-phone] now", phone
+    # Streaming split across tokens keeps the ID, redacts phone.
+    guard = TagBufferFilter(max_citations=3)
+    out = guard.feed("Record FPA-2026-")
+    out += guard.feed("000001 status, call 98765")
+    out += guard.feed("43210 done [SRC-1]")
+    tail, count = guard.finish()
+    text = out + tail
+    assert "FPA-2026-000001" in text
+    assert "[redacted-phone]" in text and "9876543210" not in text
+    assert count == 1

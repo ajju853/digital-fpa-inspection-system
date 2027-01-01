@@ -11,6 +11,7 @@ chunk's relevance; below AI_MIN_SCORE the router refuses without
 calling the LLM.
 """
 import math
+import re
 import threading
 from collections import Counter, OrderedDict
 from dataclasses import dataclass
@@ -237,6 +238,13 @@ _STOPWORDS = frozenset({
 _SINGLE_TERM_BM25_CAP = 0.2
 
 
+def _code_in(code, *haystacks):
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9-])" + re.escape(code)
+        + r"(?![A-Za-z0-9-])", re.I)
+    return any(h and pattern.search(str(h)) for h in haystacks)
+
+
 def retrieve(db, user, query_text, client, machine_id=None,
              part_id=None, source_types=None, keep=KEEP_TOP,
              exclude_source_ids=None, min_score=None):
@@ -343,6 +351,10 @@ def retrieve(db, user, query_text, client, machine_id=None,
     # genuine semantic match is not a lexical accident. Single- and
     # two-term queries are exempt (one match is real coverage).
     content_terms = {t for t in query_tokens if t not in _STOPWORDS}
+    _query_codes = [m.group(0) for m in re.finditer(
+        r"\b[A-Za-z]{2,}(?:-[A-Za-z0-9]+){1,4}\b",
+        str(query_text or ""))
+        if any(ch.isdigit() for ch in m.group(0))]
     fused = []
     for i, (chunk, doc) in enumerate(rows):
         rrf = (1.0 / (RRF_K + bm25_rank[i])
@@ -359,6 +371,15 @@ def retrieve(db, user, query_text, client, machine_id=None,
         if not math.isfinite(relevance):
             relevance = 0.0
         relevance = min(1.0, max(0.0, relevance))
+        # Exact record-code identity beats similarity: a chunk
+        # containing the asked code (FPA-2026-000001) in title or
+        # text ranks ahead of merely-similar GRN-2026-* chunks
+        # and clears the gate on identity, not cosine luck.
+        if _query_codes and any(
+                _code_in(code, doc.title, doc.rev_code, chunk.text)
+                for code in _query_codes):
+            relevance = max(relevance, 0.9)
+            rrf += 1.0
         fused.append(Retrieved(doc, chunk, relevance, rrf,
                                bm25[i], cosines[i]))
     fused.sort(key=lambda r: (-r.rrf, str(r.document.id),

@@ -606,18 +606,19 @@ def _stream_chat(db, user, body, retrieved, best, settings,
 
 
 def _instant_response(db, user, body, answer, citations, model,
-                      started, score=None, cited_doc_ids=None):
+                      started, score=None, cited_doc_ids=None,
+                      refused=False):
     """Deterministic fast-path answer as the same SSE contract
     (meta/token/done) — clients need no special case, feedback and
     audit logging work identically, latency is SQL/extractive only."""
     row = _log_interaction(
         db, user, "CHAT", body.message, cited_doc_ids or [],
-        model, False, (time.perf_counter() - started) * 1000,
+        model, refused, (time.perf_counter() - started) * 1000,
         score, ttft_ms=0, retrieval_ms=0,
         retrieved_count=len(citations or []))
 
     def _sse():
-        yield _sse_event("meta", {"refused": False, "model": model,
+        yield _sse_event("meta", {"refused": refused, "model": model,
                                   "draft_only": True,
                                   "instant": True})
         if citations:
@@ -626,7 +627,7 @@ def _instant_response(db, user, body, answer, citations, model,
         yield _sse_event("token", {"token": answer})
         yield _sse_event("done", {
             "answer": answer, "citations": citations or [],
-            "refused": False, "interaction_id": str(row.id),
+            "refused": refused, "interaction_id": str(row.id),
             "model": model, "draft_only": True, "instant": True})
 
     return StreamingResponse(
@@ -699,6 +700,10 @@ def ai_chat(body: ChatIn, request: Request,
     ttl = int(getattr(settings, "ai_cache_ttl_seconds", 300))
     if getattr(settings, "ai_mock", False):
         ttl = 0  # mock/demo answers must never be served as real
+    if _fast_kind == "record_lookup":
+        # Identity answers are never cache-served: a cached
+        # wrong-record answer must not outlive an index fix.
+        ttl = 0
     if ttl > 0:
         fingerprint = _corpus_fingerprint(db)
         cache_key = ai_cache.answer_key(
@@ -755,10 +760,32 @@ def ai_chat(body: ChatIn, request: Request,
     # IS the answer — extractive composition skips 15-33 s of CPU
     # generation entirely. Weak evidence falls through to the LLM
     # path / honest refusal exactly as before.
+    _codes = (fastpath.record_codes(body.message)
+              if _fast_kind == "record_lookup" else [])
+    if _codes:
+        # Exact identity gate (live P0): similarity returned
+        # GRN-2026-* for a missing FPA-2026-000001. Only chunks
+        # containing the requested code are evidence; none =>
+        # honest refusal naming the code, never wrong records
+        # (and no sources event with unrelated citations).
+        exact = fastpath.filter_exact_record_matches(
+            retrieved, _codes)
+        if not exact:
+            return _instant_response(
+                db, user, body,
+                "No current approved record found for "
+                + ", ".join(_codes)
+                + " in the documents your role can access. "
+                + safety.refusal_text(
+                    _answer_language(body.language, body.message)),
+                [], "instant-refusal", _fast_started,
+                score=best, refused=True)
+        retrieved = exact
+        best = max(r.score for r in retrieved)
     if _fast_kind == "record_lookup" and retrieved \
             and best >= settings.ai_min_score:
         packed = pack_context(retrieved, max_chunks=3)
-        answer = fastpath.extractive_answer(packed)
+        answer = fastpath.extractive_answer(packed, codes=_codes)
         if answer:
             return _instant_response(
                 db, user, body, answer,

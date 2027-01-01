@@ -60,10 +60,40 @@ _PHONE_RE = re.compile(
     r"|\d(?:[\s.-]?\d){9,14})(?!\d)")
 
 
+# Manufacturing/QMS record IDs are NOT phone numbers: the digit
+# groups in FPA-2026-000001 (2026+000001 = 10 digits) matched
+# _PHONE_RE and every real inspection ID was indexed as
+# "FPA-[redacted-phone]" (live P0, 2027-01-01). Known record-code
+# prefixes with hyphenated segments (at least one digit-bearing)
+# are protected verbatim; bare phone shapes still redact.
+_RECORD_ID_RE = re.compile(
+    r"\b(?:FPA|NCR|SCAR|GRN|CO|QRN|CAPA|SOP|CAL|UAT|LOT|MAT|"
+    r"BATCH|WO|PO|INV|DEMO|MLD|ASM|FWL|CP|PN|GAUGE)"
+    r"(?:-[A-Za-z0-9]+){1,4}\b", re.I)
+
+
 def redact(text: str) -> str:
-    """Strip emails/phone-like strings before indexing (PII guard)."""
-    text = _EMAIL_RE.sub("[redacted-email]", text or "")
-    return _PHONE_RE.sub("[redacted-phone]", text)
+    """Strip emails/phone-like strings before indexing (PII guard).
+
+    Record IDs (FPA-2026-000001, NCR-2026-000012, UAT-G-002)
+    survive intact via placeholder protection; real phones
+    (9876543210, +91 98765 43210, (022) 4890 1234) still redact.
+    """
+    protected = []
+
+    def _protect(match):
+        token = match.group(0)
+        if not any(ch.isdigit() for ch in token):
+            return token
+        protected.append(token)
+        return f"\x00{len(protected) - 1}\x00"
+
+    text = _RECORD_ID_RE.sub(_protect, text or "")
+    text = _EMAIL_RE.sub("[redacted-email]", text)
+    text = _PHONE_RE.sub("[redacted-phone]", text)
+    for i, token in enumerate(protected):
+        text = text.replace(f"\x00{i}\x00", token)
+    return text
 
 
 def strip_invalid_citations(answer: str, valid_count: int):

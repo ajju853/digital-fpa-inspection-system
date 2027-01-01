@@ -152,7 +152,46 @@ def inspection_list_answer(db, user, language=None, limit=8):
             "refused": False}
 
 
-def extractive_answer(retrieved, max_chars=900):
+def record_codes(message):
+    """Explicit digit-bearing record codes in the question
+    (FPA-2026-000001, UAT-G-002). Hyphenated prose is excluded."""
+    codes = []
+    for match in _RECORD_CODE.finditer(str(message or "")):
+        code = match.group(0)
+        if any(ch.isdigit() for ch in code) \
+                and code.upper() not in [c.upper() for c in codes]:
+            codes.append(code)
+    return codes
+
+
+def _item_matches_code(item, code):
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9-])" + re.escape(code)
+        + r"(?![A-Za-z0-9-])", re.I)
+    doc = getattr(item, "document", None)
+    chunk = getattr(item, "chunk", None)
+    haystacks = [getattr(doc, "title", None),
+                 getattr(doc, "rev_code", None),
+                 getattr(chunk, "text", None)]
+    return any(h and pattern.search(str(h)) for h in haystacks)
+
+
+def filter_exact_record_matches(retrieved, codes):
+    """Only chunks that actually contain a requested record code.
+
+    Live P0: asking FPA-2026-000001 (missing from the index after
+    the redaction bug) returned unrelated GRN-2026-* chunks at
+    score 0.6125. Similarity is not identity: for an explicit
+    code, a chunk without that exact code is never evidence.
+    Exact matches also rank first regardless of fused score."""
+    if not codes:
+        return list(retrieved or [])
+    return [item for item in (retrieved or [])
+            if any(_item_matches_code(item, code)
+                   for code in codes)]
+
+
+def extractive_answer(retrieved, max_chars=900, codes=None):
     """Verbatim evidence answer for a record lookup.
 
     Composed only from retrieved chunk lines (index-time redacted,
@@ -161,6 +200,10 @@ def extractive_answer(retrieved, max_chars=900):
     factual line carries its [SRC-n]. Returns None when the top
     evidence is too weak to present without synthesis.
     """
+    if codes:
+        retrieved = filter_exact_record_matches(retrieved, codes)
+        if not retrieved:
+            return None
     if not retrieved or retrieved[0].score < 0.5:
         return None
     lines, used = [], 0

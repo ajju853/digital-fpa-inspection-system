@@ -161,3 +161,66 @@ def test_streamed_chat_sources_before_tokens(
         assert names.index("sources") < names.index("token")
         sources = [d for n, d in events if n == "sources"][0]
         assert sources["citations"]
+
+
+def _seed_doc(source_type, title, text):
+    from app.ai.models import (ROLE_SCOPE_BY_SOURCE, AiChunk,
+                               AiDocument, role_scope_str)
+    from app.ai.ollama_client import MockOllamaClient
+    from app.database import SessionLocal
+    db = SessionLocal()
+    try:
+        doc = AiDocument(
+            source_type=source_type, source_id=str(uuid.uuid4()),
+            title=title, rev_code="APPROVED",
+            sha256=hashlib.sha256(
+                (title + text).encode()).hexdigest(),
+            role_scope=role_scope_str(
+                ROLE_SCOPE_BY_SOURCE[source_type]),
+            internal_route="/inspections", is_current=True)
+        db.add(doc)
+        db.flush()
+        db.add(AiChunk(
+            document_id=doc.id, chunk_idx=0, text=text,
+            section_ref=None, token_count=len(text.split()),
+            embed_model="bge-m3 (mock)",
+            embedding=MockOllamaClient().embed([text])[0]))
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_record_lookup_never_returns_wrong_record_type(
+        client, tokens, ai_settings):
+    """Live P0: FPA-2026-000001 asked, GRN-2026-* returned."""
+    _seed_doc("GRN", "GRN GRN-2026-0012",
+              "# GRN GRN-2026-0012\nStatus received 2026, "
+              "material lot accepted.")
+    events, _ = _chat_raw(
+        client, auth(tokens, "qe01"),
+        "What is the status of FPA-2026-000001?")
+    done = _done(events)
+    assert done["refused"] is True
+    assert "FPA-2026-000001" in done["answer"]
+    assert "GRN-2026-0012" not in done["answer"]
+    assert not done["citations"]
+    assert not [d for n, d in events if n == "sources"]
+
+
+def test_record_lookup_returns_matching_inspection(
+        client, tokens, ai_settings):
+    _seed_doc("GRN", "GRN GRN-2026-0012",
+              "# GRN GRN-2026-0012\nStatus received 2026.")
+    _seed_doc("INSPECTION", "Inspection FPA-2026-000001",
+              "# Inspection FPA-2026-000001\nStatus APPROVED, "
+              "checkpoint CP-03 OK.")
+    events, elapsed = _chat_raw(
+        client, auth(tokens, "qe01"),
+        "What is the status of FPA-2026-000001?")
+    done = _done(events)
+    assert done["refused"] is False
+    assert "FPA-2026-000001" in done["answer"]
+    assert "GRN-2026-0012" not in done["answer"]
+    assert done["citations"][0]["title"] == \
+        "Inspection FPA-2026-000001"
+    assert elapsed < 1.0
