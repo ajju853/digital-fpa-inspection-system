@@ -72,6 +72,16 @@ export function translate(
 }
 
 export type Translator = (key: TranslationKey, params?: TranslateParams) => string;
+
+/** Localized label for a server enum value (`prefix.VALUE`). An
+ * unknown/new server enum falls back to the raw value — never the
+ * raw translation key (`grn.supplierStatus.NEW_STATE`) on screen. */
+export function enumLabel(
+  t: Translator, prefix: string, value: string,
+): string {
+  const key = `${prefix}.${value}`;
+  return key in LOCALES.en ? t(key as TranslationKey) : value;
+}
 export function makeTranslator(locale: Locale): Translator {
   return (key, params) => translate(locale, key, params);
 }

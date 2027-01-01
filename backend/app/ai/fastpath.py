@@ -153,17 +153,27 @@ def inspection_list_answer(db, user, language=None, limit=8):
         day = when.strftime("%d %b %Y") if when else "-"
         rev_label = rev if str(rev or "").lower().startswith("rev") \
             else f"Rev {rev}"
-        safe_batch = re.sub(r"[<>\[\]]|https?://\S+", "", str(batch or "-"))
+        # Master-data strings are free text (part_number/revision
+        # have no code pattern): none may forge a [SRC-n] tag,
+        # smuggle a URL/HTML, or break the one-line row. Batch
+        # alone was sanitised before; every field gets it now.
+        def _safe(value):
+            cleaned = re.sub(r"[<>\[\]]|https?://\S+|www\.\S+",
+                             "", str(value or "-"))
+            return " ".join(cleaned.split()) or "-"
+
         lines.append(
-            f"• {display_inspection_number(number)} · {status} · "
-            f"{machine} · "
-            f"{part} {rev_label} · batch {safe_batch} · {day} "
+            f"• {_safe(display_inspection_number(number))} · "
+            f"{_safe(status)} · "
+            f"{_safe(machine)} · "
+            f"{_safe(part)} {_safe(rev_label)} · "
+            f"batch {_safe(batch)} · {day} "
             f"[SRC-{n}]")
         citations.append({
             "tag": f"SRC-{n}", "document_id": str(iid),
             "source_type": "INSPECTION",
             "title": "Inspection "
-                     + display_inspection_number(number),
+                     + _safe(display_inspection_number(number)),
             "rev_code": status, "section_ref": None,
             "internal_route": f"/inspections/{iid}",
             "score": 1.0})

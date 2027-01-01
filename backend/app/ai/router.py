@@ -465,13 +465,19 @@ def _stream_chat(db, user, body, retrieved, best, settings,
     for the honest refusal."""
     client = get_client(settings)
     chat_stream = getattr(client, "chat_stream", None)
-    tag_filter = _make_tag_filter(len(retrieved))
-    if chat_stream is None or tag_filter is None:
+    if chat_stream is None:
         return None
+    # Pack FIRST, then size the stream guard to the packed set:
+    # sizing it to the pre-pack list (up to 6) let the model flush
+    # a fabricated [SRC-6] token to the client when only 3 chunks
+    # were actually in context / citable in the done frame.
     retrieved = pack_context(
         retrieved,
         max_chars=int(getattr(settings, "ai_context_max_chars", 6000)),
         max_chunks=3)
+    tag_filter = _make_tag_filter(len(retrieved))
+    if tag_filter is None:
+        return None
     messages = prompts.build_messages(
         "CHAT", body.message, retrieved, language=body.language)
     _gen_sem_holder = {"sem": None}
@@ -1321,9 +1327,12 @@ def machine_dossier(
                                       body.window_days)
     has_data = any(v for k, v in stats.items()
                    if k != "window_days")
-    _log_interaction(db, user, "DOSSIER", f"dossier:{machine.id}",
-                     [], get_client(settings).chat_model,
-                     not has_data, 0, None)
+    # Exactly one audit row per dossier request, every format:
+    # the JSON path previously logged a second time below.
+    row = _log_interaction(db, user, "DOSSIER",
+                           f"dossier:{machine.id}",
+                           [], get_client(settings).chat_model,
+                           not has_data, 0, None)
     if body.format == "csv":
         # CSV is pure SQL stats: never burn an LLM call on it.
         return Response(
@@ -1345,7 +1354,6 @@ def machine_dossier(
             headers={"Content-Disposition":
                      f'attachment; filename="dossier-'
                      f'{machine.code}.pdf"'})
-    row = _log_interaction(db, user, "DOSSIER", f"dossier:{machine.id}", [], get_client(settings).chat_model, not has_data, 0, None)
     return {"machine_id": str(machine.id),
             "machine_code": machine.code, "stats": stats,
             "summary": summary, "summary_source": source,

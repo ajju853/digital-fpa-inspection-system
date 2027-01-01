@@ -130,7 +130,7 @@ def test_ai_v2_migration_up_down_up(tmp_path):
 
     run_alembic_upgrade(url)
     assert v2_tables <= _tables()
-    assert _head() == {"d6e7f8a9b0c1"}
+    assert _head() == {"e7f8a9b0c1d2"}
     command.check(alembic_config(url))  # no model/migration drift
     conn = sqlite3.connect(str(db_path))
     try:
@@ -168,7 +168,7 @@ def test_ai_v2_migration_up_down_up(tmp_path):
         conn.close()
     run_alembic_upgrade(url)
     assert v2_tables <= _tables()
-    assert _head() == {"d6e7f8a9b0c1"}
+    assert _head() == {"e7f8a9b0c1d2"}
 
 
 # ---- SOP Vault -------------------------------------------------------

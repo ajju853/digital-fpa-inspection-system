@@ -41,7 +41,11 @@ def storage_path(object_key: str) -> str:
     if key.startswith("/") or (len(key) > 1 and key[1] == ":"):
         raise ValueError("object key escapes storage root")
     path = os.path.realpath(os.path.join(root, key))
-    if path != root and not path.startswith(root + os.sep):
+    # path == root is an empty/dot key: resolving to the storage
+    # directory itself turned downloads into IsADirectoryError 500s
+    # and deletes into attempts on the root. A real object key always
+    # names a file below the root.
+    if path == root or not path.startswith(root + os.sep):
         raise ValueError("object key escapes storage root")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     return path

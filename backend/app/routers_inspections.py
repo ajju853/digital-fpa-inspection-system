@@ -581,6 +581,30 @@ def create_inspection(body: schemas.InspectionCreate, response: Response,
             # BH-19: same client UUID, different payload != retry.
             raise ApiError(409, "CONFLICT",
                            "Inspection id already exists with different machine/part")
+        # Same UUID with a different batch/lot, material lot, device
+        # or client timestamp is likewise not a retry: silently
+        # returning the first record dropped the changed batch/lot
+        # traceability. Omitted (None) fields stay a plain retry.
+        # (Batch compare skipped when a material lot is linked: the
+        # stored batch is canonicalised to the lot's internal code,
+        # so an exact retry naming the supplier code would differ.)
+        if body.batch_lot is not None and not existing.material_batch_id \
+                and not body.material_batch_id and \
+                (existing.batch_lot or None) != (body.batch_lot.strip() or None):
+            raise ApiError(409, "CONFLICT",
+                           "Inspection id already exists with different batch_lot")
+        if body.material_batch_id is not None and \
+                existing.material_batch_id != body.material_batch_id:
+            raise ApiError(409, "CONFLICT",
+                           "Inspection id already exists with different material_batch_id")
+        if body.device_id is not None and \
+                existing.device_id != body.device_id:
+            raise ApiError(409, "CONFLICT",
+                           "Inspection id already exists with different device_id")
+        if body.client_created_at is not None and \
+                as_utc(existing.client_created_at) != as_utc(body.client_created_at):
+            raise ApiError(409, "CONFLICT",
+                           "Inspection id already exists with different client_created_at")
         return existing
 
     existing = _existing_or_none()
@@ -677,15 +701,20 @@ def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=
                      created_from: datetime | None = None,
                      created_to: datetime | None = None,
                      search: str | None = Query(None, max_length=120),
-                     barcode: str | None = None,
+                     barcode: str | None = Query(None, max_length=128),
                      user: models.User = Depends(require_permission("inspections:read")),
                      db: Session = Depends(get_db)):
     query = db.query(models.Inspection).options(*_list_load_options())
     if not ({"inspections:review", "review_queue:read"} & user_permissions(user)):
         query = query.filter(models.Inspection.inspector_id == user.id)
     if status:
-        statuses = [s.strip() for s in status.split(",")]
-        invalid = [s for s in statuses if s not in models.INSPECTION_STATUSES]
+        # Case-insensitive like /reviews/queue: "under_review" from a
+        # client is the same filter, not a 422. Empty segments
+        # (trailing comma) are ignored; all-empty stays invalid.
+        statuses = list(dict.fromkeys(
+            s.strip().upper() for s in status.split(",") if s.strip()))
+        invalid = [s for s in statuses if s not in models.INSPECTION_STATUSES] \
+            or ([] if statuses else [status])
         if invalid:
             raise ApiError(422, "VALIDATION_ERROR", f"Unknown status: {invalid}",
                            {"fields": {"status": ["unknown value"]}})
@@ -834,6 +863,10 @@ def patch_inspection(inspection_id: uuid.UUID, body: schemas.InspectionPatch,
     # Explicit null clears (FPA-QA-006); omitted fields are untouched.
     # _get_editable_draft above guarantees DRAFT-only mutation.
     _require_expected_version(body.expected_version)
+    if not (body.model_fields_set - {"expected_version"}):
+        # No-op PATCH: do not bump the version (offline clients sync
+        # against it; a phantom bump 409s their next real mutation).
+        return inspection_out(db, insp)
     # SQM-2 lot validation BEFORE the atomic claim (a blocked lot
     # must not bump the draft version). The batch/material pair is
     # resolved as a unit: null-clearing one side cannot bypass the
@@ -954,6 +987,8 @@ def put_checkpoints(inspection_id: uuid.UUID, body: schemas.CheckpointResultsReq
             gauge = kept_gauge
         planned.append((item, row, gauge, clear_usage))
     _require_expected_version(body.expected_version)
+    if not planned:
+        return inspection_out(db, insp)  # no-op: no version bump
     _claim_draft_mutation(db, user, insp)  # SEC-FPA-016 atomic claim
     for item, row, gauge, clear_usage in planned:
         row.result_value = item.result_value
@@ -1040,6 +1075,8 @@ def put_barcodes(inspection_id: uuid.UUID, body: schemas.BarcodesRequest,
                            "Same barcode value used for two barcode types",
                            {"fields": {"value": ["duplicate within inspection"]}})
     _require_expected_version(body.expected_version)
+    if not body.barcodes:
+        return inspection_out(db, insp)  # no-op: no version bump
     _claim_draft_mutation(db, user, insp)  # SEC-FPA-016 atomic claim
     cleared_types = []
     for item in body.barcodes:
@@ -1462,7 +1499,7 @@ def list_revisions(inspection_id: uuid.UUID,
 
 
 @router.post("/inspections/barcode-lookup", response_model=schemas.CursorPageOut)
-def barcode_lookup(value: str = Query(...),
+def barcode_lookup(value: str = Query(..., max_length=128),
                    limit: int = Query(50, ge=1, le=100),
                    cursor: str | None = None,
                    user: models.User = Depends(require_permission("review_queue:read")),
@@ -1660,8 +1697,12 @@ def finalize_photo(photo_id: uuid.UUID,
         # BH-06: submitted evidence is immutable.
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        "Photos of submitted inspections cannot be finalized")
-    path = os.path.join(settings.storage_dir, photo.object_key)
-    if photo.upload_status == "PENDING_UPLOAD" and os.path.exists(path):
+    try:
+        path = storage_path(photo.object_key)
+    except ValueError:
+        path = None  # tampered key: never read outside storage root
+    if path and photo.upload_status == "PENDING_UPLOAD" \
+            and os.path.exists(path):
         _claim_evidence_change(db, user, insp)  # SEC-FPA-002 atomic claim
         # FPA-QA-011: finalize is not a validation bypass — bytes that
         # reached storage without the upload route (or were corrupted
@@ -2097,8 +2138,11 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
             ext = {"image/jpeg": "jpg", "image/png": "png",
                    "image/webp": "webp"}.get(p.content_type, "jpg")
             new_key = f"inspections/{new_insp.id}/{new_photo_id}.{ext}"
-            source_path = os.path.join(settings.storage_dir, p.object_key)
-            if os.path.exists(source_path):
+            try:
+                source_path = storage_path(p.object_key)
+            except ValueError:
+                source_path = None
+            if source_path and os.path.exists(source_path):
                 shutil.copyfile(source_path, storage_path(new_key))
             db.add(models.InspectionPhoto(
                 id=new_photo_id, inspection_id=new_insp.id,

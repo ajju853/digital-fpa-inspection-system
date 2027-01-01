@@ -12,9 +12,12 @@ import * as ImagePicker from 'expo-image-picker';
 import { showAlert } from '../src/lib/alert';
 import { compressEvidencePhoto } from '../src/lib/photoCompress';
 import { useApp } from '../src/lib/store';
-import { canUpdateOwnCapa, canVerifyNcr } from '../src/lib/roles';
 import {
-  Card, ErrorBox, Field, GhostButton, PrimaryButton, Screen, Skeleton,
+  canUpdateOwnCapa, canVerifyNcr, canViewNcr,
+} from '../src/lib/roles';
+import {
+  Card, EmptyState, ErrorBox, Field, GhostButton, PrimaryButton,
+  Screen, ScreenHeader, Skeleton,
 } from '../src/components/ui';
 import { goBackOrHome } from '../src/lib/navigation';
 import { useTheme } from '../src/lib/themeContext';
@@ -80,6 +83,7 @@ export default function Ncr() {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
+    if (!canViewNcr(user)) return;
     // Replay any offline completions first (idempotent server-side).
     // Explicit screen flush: own items + legacy unstamped ones;
     // another user's stamped items stay quarantined (global
@@ -100,7 +104,7 @@ export default function Ncr() {
       if (actions === null) setActions([]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+  }, [user]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const pickPhoto = async () => {
@@ -177,6 +181,12 @@ export default function Ncr() {
         ...text(12.5, 18) }}>{hint}</Text>
     </View>
   );
+
+  // Deep-link role gate (home already hides the entry): a role
+  // without read permission (e.g. Store Receiver) gets a blocked
+  // state with a way home, not a 403 error + retry loop. Backend
+  // RBAC remains authoritative.
+  if (!canViewNcr(user)) return <Screen><ScreenHeader title={t('nav.ncr')} /><EmptyState icon="lock" title={t('shared.notEnabledTitle')} hint={t('shared.notEnabledHint')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
 
   return (
     <Screen>

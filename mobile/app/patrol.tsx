@@ -11,12 +11,14 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { showAlert } from '../src/lib/alert';
 import { useApp } from '../src/lib/store';
-import { canRunPatrol, canSkipPatrol } from '../src/lib/roles';
+import {
+  canRunPatrol, canSkipPatrol, canViewPatrol,
+} from '../src/lib/roles';
 import { goBackOrHome } from '../src/lib/navigation';
 import { useTheme } from '../src/lib/themeContext';
 import {
-  ErrorBox, Field, GhostButton, PrimaryButton, Screen, SectionTitle,
-  Skeleton,
+  EmptyState, ErrorBox, Field, GhostButton, PrimaryButton, Screen,
+  ScreenHeader, SectionTitle, Skeleton,
 } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
@@ -95,13 +97,14 @@ export default function Patrol() {
   const [skipReason, setSkipReason] = useState('');
 
   const load = useCallback(async () => {
+    if (!canViewPatrol(user)) return;
     try {
       setData(await fetchMyDue());
       setLoadError(null);
     } catch (e: any) {
       setLoadError(safeErrorMessage(e));
     }
-  }, []);
+  }, [user]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const refresh = async () => {
@@ -175,6 +178,12 @@ export default function Patrol() {
     { label: t('patrol.kpiUpcoming'), value: data.upcoming_count,
       color: '#FFFFFF' },
   ] : [];
+
+  // Deep-link role gate (home already hides the entry): a role
+  // without read permission (e.g. Store Receiver) gets a blocked
+  // state with a way home, not a 403 error + retry loop. Backend
+  // RBAC remains authoritative.
+  if (!canViewPatrol(user)) return <Screen><ScreenHeader title={t('nav.patrol')} /><EmptyState icon="lock" title={t('shared.notEnabledTitle')} hint={t('shared.notEnabledHint')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
 
   return (
     <Screen>

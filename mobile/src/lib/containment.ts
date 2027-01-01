@@ -55,7 +55,9 @@ export function validateCreateHold(
   if (!input.inspection_id && !(input.batch_lot ?? '').trim()) {
     errors.batch_lot = 'Batch / lot is required for traceability';
   }
-  if (!(Number(input.qty_initial) > 0)) {
+  // Finite too: Infinity passes > 0, then JSON sends null.
+  if (!(Number.isFinite(Number(input.qty_initial))
+    && Number(input.qty_initial) > 0)) {
     errors.qty_initial = 'Quantity must be greater than zero';
   }
   if (!(input.current_location ?? '').trim()) {

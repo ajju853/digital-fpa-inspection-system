@@ -15,6 +15,7 @@ import { hardMissingItems, missingItems } from '../src/lib/completeness';
 import { barcodePhotoStatus } from '../src/lib/barcodePhotos';
 import { cleanMachineDisplayName } from '../src/lib/machines';
 import { formatRevisionLabel } from '../src/lib/parts';
+import { validateBatchLot } from '../src/lib/validate';
 import type { Translator } from '../src/i18n';
 /** Localized display for a canonical missingItems() string (the English
  * original stays the submit-gate/filter key; unknown strings pass through). */
@@ -28,6 +29,7 @@ const localizeMissing = (t: Translator, m: string): string => {
   if (m === 'Machine not selected') return t('flow.missing.machineNotSelected');
   if (m === 'Part / revision not selected') return t('flow.missing.partRevisionNotSelected');
   if (m === 'Batch / lot missing') return t('flow.missing.batchLotMissing');
+  if (m === 'Batch / lot has invalid characters') return t('flow.validation.batchLotInvalidChars');
   if ((g = m.match(/^(Internal barcode|External barcode|Bin card barcode) missing$/)))
     return t('flow.missing.barcodeMissing', { title: barcodeTitle(g[1]) });
   if ((g = m.match(/^(Internal barcode|External barcode|Bin card barcode) is invalid — re-scan$/)))
@@ -101,7 +103,7 @@ export default function Summary() {
     const checklist: ChecklistItem[] = [
       { id: 'machine', label: t('summary.machine'), value: machineLabel, done: !!draft.machine },
       { id: 'part', label: t('summary.part'), value: draft.part ? [draft.part.part_number, revisionLabel].filter(Boolean).join(' · ') : '—', done: !!draft.part },
-      { id: 'batchLot', label: t('summary.batchLot'), value: draft.batchLot || t('summary.notEntered'), done: !!draft.batchLot, href: '/part-info' },
+      { id: 'batchLot', label: t('summary.batchLot'), value: draft.batchLot || t('summary.notEntered'), done: validateBatchLot(draft.batchLot ?? '').ok, href: '/part-info' },
       { id: 'barcodes', label: t('summary.barcodes'), value: t('summary.capturedCount', { count: draft.barcodes.length }), done: draft.barcodes.length >= 3, href: '/barcode/1' },
       { id: 'barcodePhotos', label: t('summary.barcodePhotos'), value: t('summary.barcodePhotosValue', { present: bcPhotos.filter((x) => x.present).length, uploaded: bcPhotos.filter((x) => x.uploaded).length }), done: bcPhotos.every((x) => x.present), href: '/barcode-photos' },
       { id: 'checkpoints', label: t('summary.checkpoints'), value: hasCheckpoints ? t('summary.checkpointsValue', { ok, ng, pending }) : t('summary.noCheckpointsLoaded'), done: hasCheckpoints && pending === 0, href: '/checklist' },

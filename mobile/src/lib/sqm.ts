@@ -4,6 +4,7 @@
  * inspector (SQM-2). Backend RBAC authoritative. */
 import { api } from './api';
 import { fetchAllPages } from './pagination';
+import { isValidDateOnlyString } from './dates';
 
 export type SupplierStatus = 'PROBATION' | 'APPROVED' | 'CONDITIONAL'
   | 'BLOCKED' | 'INACTIVE';
@@ -54,10 +55,41 @@ export function receivingBlocked(
 export function grnFormValid(form: {
   supplier_id: string; part_id: string;
   supplier_batch_no: string; qty_received: string;
+  expiry_date?: string;
 }): boolean {
+  const qty = Number(form.qty_received);
+  const expiry = (form.expiry_date ?? '').trim();
   return !!form.supplier_id && !!form.part_id
     && !!form.supplier_batch_no.trim()
-    && Number(form.qty_received) > 0;
+    // Finite: 'Infinity' / '1e999' pass a bare > 0 check, then JSON
+    // sends null and the server rejects the whole GRN.
+    && Number.isFinite(qty) && qty > 0
+    && (!expiry || isValidDateOnlyString(expiry));
+}
+
+/** IQC sample/inspected/rejected quantities, mirroring the server
+ * rules (ge=0, rejected <= inspected, sample/inspected <= lot qty)
+ * so an offline-queued submission can never be dropped at flush
+ * for a quantity the form could have caught. Empty = invalid
+ * (never silently submitted as 0). */
+export function iqcQtysValid(
+  qtys: { sample: string; inspected: string; rejected: string },
+  qtyReceived?: number | null,
+): boolean {
+  const parse = (v: string) => {
+    const n = Number(v);
+    return v.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  const sample = parse(qtys.sample);
+  const inspected = parse(qtys.inspected);
+  const rejected = parse(qtys.rejected);
+  if (sample === null || inspected === null || rejected === null) {
+    return false;
+  }
+  if (rejected > inspected) return false;
+  if (qtyReceived != null && Number.isFinite(qtyReceived)
+    && (sample > qtyReceived || inspected > qtyReceived)) return false;
+  return true;
 }
 
 /** Page-walked: a single page_size=200 fetch silently hid every

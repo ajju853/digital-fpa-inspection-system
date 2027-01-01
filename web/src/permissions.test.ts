@@ -92,11 +92,11 @@ describe('permission helpers', () => {
     expect(isAdminOnly(admin)).toBe(true);
     expect(isAdminOnly(mk(['ADMINISTRATOR', 'QUALITY_MANAGER'], []))).toBe(false);
   });
-  it('inspector: dashboard view + own inspections + golden view + notifications only', () => {
+  it('inspector: dashboard view + own inspections + golden/SOP view + notifications only', () => {
     expect(isInspectorOnly(inspector)).toBe(true);
     expect(isInspectorOnly(qe)).toBe(false);
     expect(visible(inspector)).toEqual(
-      ['/dashboard', '/inspections', '/containment', '/ncr', '/patrol', '/changeover', '/suppliers', '/iqc', '/golden-samples', '/notifications']);
+      ['/dashboard', '/inspections', '/containment', '/ncr', '/patrol', '/changeover', '/suppliers', '/iqc', '/golden-samples', '/sop-vault', '/notifications']);
     expect(canViewIntelligence(inspector)).toBe(false);
     expect(canViewGrades(inspector)).toBe(false); // grades:read is operational only
     expect(canViewGoldenSamples(inspector)).toBe(true);

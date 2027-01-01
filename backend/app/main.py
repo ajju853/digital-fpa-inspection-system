@@ -104,28 +104,42 @@ class BodySizeLimitMiddleware:
                     return
             except ValueError:
                 pass
+        # Buffer the body BEFORE dispatch, bounded by the limit.
+        # The previous count-while-passing-through design only
+        # swapped the response for a 413 after the handler ran, so a
+        # chunked (no Content-Length) oversized request still
+        # executed its side effects (creates/uploads/audit rows)
+        # while telling the client it was rejected. Buffering is
+        # bounded by limit + one chunk, which the parser would have
+        # materialised anyway.
+        chunks = []
         received = 0
-        exceeded = False
-
-        async def counting_receive():
-            nonlocal received, exceeded
+        while True:
             message = await receive()
-            if message["type"] == "http.request":
-                received += len(message.get("body") or b"")
-                if received > limit:
-                    exceeded = True
-            return message
-
-        async def guarded_send(message):
-            if exceeded and message["type"] == "http.response.start":
+            if message["type"] == "http.disconnect":
+                return  # client gone; never dispatch a partial body
+            if message["type"] != "http.request":
+                continue
+            chunk = message.get("body") or b""
+            received += len(chunk)
+            if received > limit:
                 await self._reject(scope, send, limit)
-                raise _BodyTooLarge
-            await send(message)
+                return
+            chunks.append(chunk)
+            if not message.get("more_body"):
+                break
+        body = b"".join(chunks)
+        replayed = False
 
-        try:
-            await self.app(scope, counting_receive, guarded_send)
-        except _BodyTooLarge:
-            pass
+        async def replay_receive():
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": body,
+                        "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay_receive, send)
 
     async def _reject(self, scope, send, limit=None):
         import json as _json

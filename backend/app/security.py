@@ -191,6 +191,19 @@ def verify_download_signature(resource: str, exp, sig) -> bool:
                                   str(sig))
 
 
+def safe_download_filename(name, fallback: str = "download") -> str:
+    """Filename safe to interpolate into Content-Disposition.
+
+    Upload paths already sanitize stored file names, but a legacy /
+    tampered DB row carrying a quote, semicolon or CRLF would break
+    (or split) the header at download time. Anything outside
+    [A-Za-z0-9._-] becomes '_', matching the upload-side rule."""
+    import re as _re
+    cleaned = _re.sub(r"[^A-Za-z0-9._-]", "_",
+                      str(name or "")).strip("._")
+    return cleaned[:255] or fallback
+
+
 def escape_like(term: str) -> str:
     """Escape LIKE/ILIKE wildcards (SEC-FPA-033): user search text must
     match literally, never as a %/_ pattern. Use with escape='\\\\'."""

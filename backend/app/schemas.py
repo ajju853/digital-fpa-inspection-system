@@ -812,18 +812,24 @@ class SettingPatch(RequestModel):
 
 
 class SyncSessionRequest(RequestModel):
-    device_id: str | None = None
+    # Bounded to the DeviceSyncRecord columns (device_id String(128),
+    # app_version String(32), platform String(16), counters Integer):
+    # overlong/overflow values are a client 422, never a PostgreSQL
+    # truncation/overflow 500 (SQLite silently accepted them).
+    device_id: Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=128)] | None = None
     # Legacy mobile builds sent {device, pending} (QA-04); accept the alias
     # so sync sessions from old builds are still recorded. `pending` is a
     # queue depth, not applied operations, so it is accepted but not
     # misrecorded as operations_applied.
-    device: str | None = None
-    pending: int | None = None
-    app_version: str | None = None
-    platform: str | None = None
-    operations_applied: int = Field(default=0, ge=0)
-    operations_failed: int = Field(default=0, ge=0)
-    conflicts: int = Field(default=0, ge=0)
+    device: Annotated[str, StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=128)] | None = None
+    pending: int | None = Field(default=None, ge=0, le=2_147_483_647)
+    app_version: str | None = Field(default=None, max_length=32)
+    platform: str | None = Field(default=None, max_length=16)
+    operations_applied: int = Field(default=0, ge=0, le=2_147_483_647)
+    operations_failed: int = Field(default=0, ge=0, le=2_147_483_647)
+    conflicts: int = Field(default=0, ge=0, le=2_147_483_647)
 
     @model_validator(mode="after")
     def _require_device_id(self):

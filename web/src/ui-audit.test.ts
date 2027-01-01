@@ -69,7 +69,7 @@ describe('role guards (static)', () => {
     const inspector = mk(['INSPECTOR'],
       ['machines:read', 'parts:read', 'inspections:read', 'reports:read']);
     expect(NAV.filter((n) => n.visible(inspector)).map((n) => n.to))
-      .toEqual(['/inspections', '/notifications']);
+      .toEqual(['/inspections', '/sop-vault', '/notifications']); // SOP read for every role (slice C)
     // Administrator: every permission except inspections:review (separation of duties)
     const admin = mk(['ADMINISTRATOR'],
       ['dashboard:read', 'inspections:read', 'machines:read', 'parts:read', 'templates:read',

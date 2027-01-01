@@ -143,7 +143,7 @@ describe('role journeys with real backend permission sets', () => {
     // Operational reads (machines/parts/grades/gauges) never open the
     // management pages; QI/reports/review/masters stay hidden.
     expect(visible(INSPECTOR)).toEqual(
-      ['/dashboard', '/inspections', '/containment', '/ncr', '/patrol', '/changeover', '/suppliers', '/iqc', '/golden-samples', '/notifications']);
+      ['/dashboard', '/inspections', '/containment', '/ncr', '/patrol', '/changeover', '/suppliers', '/iqc', '/golden-samples', '/sop-vault', '/notifications']);
     expect(homePath(INSPECTOR)).toBe('/dashboard');
     expect(navGroupsFor(INSPECTOR).map((g) => g.label)).toEqual(['Operations', 'Setup']);
   });

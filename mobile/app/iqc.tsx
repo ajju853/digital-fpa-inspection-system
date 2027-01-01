@@ -23,11 +23,13 @@ import { Icon } from '../src/components/icons';
 import { cleanPartDisplayName } from '../src/lib/parts';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
-import type { TranslationKey } from '../src/i18n';
+import { enumLabel } from '../src/i18n';
+import { parseNumericText } from '../src/lib/numericInput';
 import {
   DEFAULT_IQC_CHECKS, createIqc,
   fetchBatchByLotCode, fetchPendingBatches, flushIqcQueue,
-  loadIqcQueue, parseLotCode, previewVerdict, putIqcResults,
+  iqcQtysValid, loadIqcQueue, parseLotCode, previewVerdict,
+  putIqcResults,
   queueIqcOffline, submitIqc, uploadIqcPhoto,
   type IqcPhotoKind, type IqcResultRow, type MaterialBatch,
 } from '../src/lib/sqm';
@@ -35,10 +37,7 @@ import {
 const text = (fontSize: number, lineHeight: number) => ({
   fontSize, lineHeight, includeFontPadding: false as const,
 });
-const num = (v: string): number | null => {
-  const n = Number(v);
-  return v.trim() === '' || Number.isNaN(n) ? null : n;
-};
+const num = parseNumericText;
 
 export default function Iqc() {
   const { user, t } = useApp();
@@ -50,16 +49,18 @@ export default function Iqc() {
     'COA verified against specification': t('iqc.checkCoa'),
     'Visual / dimensional sample check': t('iqc.checkVisual'),
   } as Record<string, string>)[label] ?? label;
-  const modeLabel = (m: string) =>
-    t(`iqc.mode.${m}` as TranslationKey);
-  const kindLabel = (k: string) =>
-    t(`iqc.photoKind.${k}` as TranslationKey);
+  const modeLabel = (m: string) => enumLabel(t, 'iqc.mode', m);
+  const kindLabel = (k: string) => enumLabel(t, 'iqc.photoKind', k);
   const insets = useSafeAreaInsets();
   const [pending, setPending] = useState<MaterialBatch[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [batch, setBatch] = useState<MaterialBatch | null>(null);
   const [rows, setRows] = useState<IqcResultRow[]>(DEFAULT_IQC_CHECKS);
+  // Raw spec/measured text per row+field: deriving the field value
+  // from the parsed number eats the decimal point while typing.
+  const [numericTexts, setNumericTexts] = useState<
+    Record<string, string>>({});
   const [qtys, setQtys] = useState({ sample: '10', inspected: '10',
                                      rejected: '0' });
   const [photos, setPhotos] = useState<
@@ -112,7 +113,7 @@ export default function Iqc() {
 
   const pickBatch = (b: MaterialBatch) => {
     setBatch(b); setDone(null); setPhotos([]);
-    setRows(DEFAULT_IQC_CHECKS);
+    setRows(DEFAULT_IQC_CHECKS); setNumericTexts({});
   };
 
   const onCode = useCallback(async (code: string) => {
@@ -552,24 +553,35 @@ export default function Iqc() {
                           <View style={{ flex: 1 }}>
                             <Field label={t('iqc.specMin')}
                               keyboardType="decimal-pad"
-                              value={r.spec_min?.toString() ?? ''}
-                              onChangeText={(v: string) =>
-                                set({ spec_min: num(v) })} />
+                              value={numericTexts[`${idx}:spec_min`]
+                                ?? r.spec_min?.toString() ?? ''}
+                              onChangeText={(v: string) => {
+                                setNumericTexts((prev) => ({
+                                  ...prev, [`${idx}:spec_min`]: v }));
+                                set({ spec_min: num(v) });
+                              }} />
                           </View>
                           <View style={{ flex: 1 }}>
                             <Field label={t('iqc.specMax')}
                               keyboardType="decimal-pad"
-                              value={r.spec_max?.toString() ?? ''}
-                              onChangeText={(v: string) =>
-                                set({ spec_max: num(v) })} />
+                              value={numericTexts[`${idx}:spec_max`]
+                                ?? r.spec_max?.toString() ?? ''}
+                              onChangeText={(v: string) => {
+                                setNumericTexts((prev) => ({
+                                  ...prev, [`${idx}:spec_max`]: v }));
+                                set({ spec_max: num(v) });
+                              }} />
                           </View>
                           <View style={{ flex: 1 }}>
                             <Field label={t('iqc.measured')}
                               keyboardType="decimal-pad"
-                              value={r.measured_value?.toString()
-                                ?? ''}
-                              onChangeText={(v: string) =>
-                                set({ measured_value: num(v) })} />
+                              value={numericTexts[`${idx}:measured`]
+                                ?? r.measured_value?.toString() ?? ''}
+                              onChangeText={(v: string) => {
+                                setNumericTexts((prev) => ({
+                                  ...prev, [`${idx}:measured`]: v }));
+                                set({ measured_value: num(v) });
+                              }} />
                           </View>
                         </View>
                       </View>
@@ -624,7 +636,8 @@ export default function Iqc() {
                   </Text>
                 </Card>
                 <PrimaryButton title={t('iqc.submitVerdict')}
-                  icon="check" loading={busy} onPress={submit} />
+                  icon="check" loading={busy} onPress={submit}
+                  disabled={!iqcQtysValid(qtys, batch.qty_received)} />
               </>
             )}
           </>

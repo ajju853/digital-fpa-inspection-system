@@ -341,6 +341,16 @@ export function canCloseScar(user: User | null): boolean {
   return can(user, 'sqm:scar_close') && hasRole(user, QM);
 }
 
+/* ---------------- SOP Vault ---------------- */
+
+/** SOP Vault page visibility: every internal role may read the
+ * controlled SOP list (upload QE/QM, approve QM — gated in the page).
+ * One predicate for nav + route guard so a role the guard admits can
+ * always reach the page from the sidebar / command search. */
+export function canViewSopVault(user: User | null): boolean {
+  return hasRole(user, 'INSPECTOR', QE, QM, ADMIN, STORE);
+}
+
 /* ---------------- Reports / Users / Audit / Settings ---------------- */
 
 /** Reports page + generate: QE/QM/Admin. Inspector reports:read (legacy)
@@ -394,6 +404,7 @@ export const NAV: NavItem[] = [
   { to: '/bulk-import', label: 'Bulk Import', icon: 'upload', group: 'Setup', visible: (u) => canBulkImport(u) },
   { to: '/qr-labels', label: 'QR Labels', icon: 'qr', group: 'Setup', visible: (u) => canQrLabels(u) },
   { to: '/gauges', label: 'Gauge Calibration', icon: 'gauge', group: 'Setup', visible: (u) => canViewGauges(u) },
+  { to: '/sop-vault', label: 'SOP Vault', icon: 'file', group: 'Setup', visible: (u) => canViewSopVault(u) },
   { to: '/intelligence', label: 'Quality Intelligence', icon: 'intelligence', group: 'Operations', visible: (u) => canViewIntelligence(u) },
   { to: '/users', label: 'Users', icon: 'users', group: 'Admin', visible: (u) => can(u, 'users:read') && !isInspectorOnly(u) },
   { to: '/audit', label: 'Audit Logs', icon: 'audit', group: 'Admin', visible: (u) => can(u, 'audit:read') && !isInspectorOnly(u) },

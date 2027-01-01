@@ -266,6 +266,8 @@ def allowed_numbers(evidence_texts=(), stats: dict | None = None) -> set:
         # word and its digit form in the answer.
         for match in _NUMBER_WORD_RE.finditer(str(text or "")):
             allowed.add(float(_NUMBER_WORDS[match.group(1).lower()]))
+        for match in _HINDI_NUMBER_RE.finditer(str(text or "")):
+            allowed.add(float(_HINDI_NUMBER_WORDS[match.group(1)]))
     for value in (stats or {}).values():
         if isinstance(value, (int, float)) \
                 and not isinstance(value, bool):
@@ -297,6 +299,14 @@ def guard_grounded_numbers(answer: str, evidence_texts=(),
         return match.group(0) if value in allowed else "[verify]"
 
     text = _NUMBER_WORD_RE.sub(_word_repl, text)
+    # Hindi/Marathi spelled numbers are the same invented spec
+    # ("पचास Nm") — numbers_outside_stats already guarded them
+    # for shift briefs; the grounded guard must too.
+    def _hindi_repl(match):
+        value = float(_HINDI_NUMBER_WORDS[match.group(1)])
+        return match.group(0) if value in allowed else "[verify]"
+
+    text = _HINDI_NUMBER_RE.sub(_hindi_repl, text)
     for i, tag in enumerate(tags):
         text = text.replace(chr(0xE000 + i), tag)
     return text
@@ -320,6 +330,25 @@ _VERDICT_RES = (
                r"(?:approved|rejected|pass|passed|fail|failed|ok|ng)\b"),
     re.compile(r"(?i)\b(?:verdict|decision|result)\s*[:=]\s*"
                r"(?:approved?|rejected?|pass|fail|ok|ng)\b"),
+    # Hinglish/Hindi verdicts: HI/MR/Hinglish answers are a
+    # first-class path, so the copilot-only guard must cover
+    # "yeh part approved hai" / "is lot ko reject kar do" too.
+    # Narrow demonstrative/imperative shapes only — procedural
+    # SOP wording ("NG ho to lot reject karo per SOP") without a
+    # demonstrative subject is left alone, mirroring English.
+    re.compile(r"(?i)\b(?:yeh|ye|is|iss|yah)\s+"
+               r"(?:part|inspection|lot|batch|piece|component|"
+               r"material)\s+(?:ko\s+)?"
+               r"(?:approved?|rejected?|pass|fail|ok|ng)\b[^.\n]*"),
+    re.compile(r"(?i)\b(?:is|iss|yeh|ye)\s+"
+               r"(?:part|inspection|lot|batch|piece|component|"
+               r"material)\s+ko\s+"
+               r"(?:approve|reject|pass|fail|accept)\s+"
+               r"(?:kar\s*do|karo|kar\s*dena|kijiye)\b"),
+    re.compile(r"(?:यह|ये|इस)\s+"
+               r"(?:पार्ट|लॉट|बैच|इन्स्पेक्शन|निरीक्षण)\s+"
+               r"(?:approved?|rejected?|pass|fail|ok|ng|"
+               r"स्वीकृत|अस्वीकृत)\b[^।\n]*", re.I),
 )
 VERDICT_PLACEHOLDER = "[human decision required]"
 

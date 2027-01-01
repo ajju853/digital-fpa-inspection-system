@@ -18,7 +18,11 @@ describe('changeover register polish', () => {
     expect(s).toContain('canCreate && !creating');
     expect(s).toContain("accessibilityLabel={t('changeover.startA11y')}");
     expect(qms).toContain('Start changeover');
-    expect(s).not.toContain('ScreenHeader');
+    // ScreenHeader only in the deep-link role gate; the register
+    // itself keeps the custom industrial header above.
+    expect(s).toContain(
+      "canViewChangeover(user)) return <Screen><ScreenHeader");
+    expect(s.split('ScreenHeader').length - 1).toBe(2); // import+gate
   });
 
   it('KPI + segmented counts are real, from loaded records', () => {

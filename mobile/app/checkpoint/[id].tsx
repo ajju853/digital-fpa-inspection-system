@@ -20,6 +20,7 @@ import {
   gaugeStatusLabel, gaugeTypeApproved, gaugesForCheckpoint, isGaugeUsable,
 } from '../../src/lib/gauges';
 import { safeErrorMessage } from '../../src/lib/validate';
+import { numericTextOf, parseNumericText } from '../../src/lib/numericInput';
 import { validUuidParam } from '../../src/lib/deeplink';
 import { C, FONT, R, S } from '../../src/theme';
 
@@ -43,6 +44,16 @@ export default function CheckpointDetail() {
   const [gauges, setGauges] = useState<Gauge[]>([]);
   const [gaugeError, setGaugeError] = useState('');
   const [showScanner, setShowScanner] = useState(false);
+  // Raw measurement text: deriving the field value from the parsed
+  // number eats the decimal point while typing ("12." -> 12 -> 123).
+  const [numericText, setNumericText] = useState(
+    () => numericTextOf(draft?.results[id]?.numeric_value));
+  useEffect(() => {
+    setNumericText(numericTextOf(draft?.results[id]?.numeric_value));
+    // Reset only when navigating to another checkpoint, never on
+    // every keystroke-driven draft update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
   useEffect(loadGrades, []);
   const gaugeCp = draft?.checkpoints.find((c) => c.checkpoint_id === id);
   const showGauge = !!gaugeCp && (checkpointNeedsGauge(gaugeCp)
@@ -206,8 +217,8 @@ export default function CheckpointDetail() {
       <Card style={{ marginTop: S.md, backgroundColor: C.card }}>
         <Field label={t('checkpoint.remarks')} value={result.remark || ''} onChangeText={(text: string) => patch({ remark: text })} placeholder={result.result_value === 'NG' ? t('checkpoint.remarkNgPlaceholder') : t('checkpoint.remarkPlaceholder')} multiline
           error={result.result_value === 'NG' && !result.remark?.trim() ? t('checkpoint.remarkRequiredError') : undefined} />
-        <Field label={t('checkpoint.measuredValue')} value={result.numeric_value != null ? String(result.numeric_value) : ''} keyboardType="decimal-pad"
-          onChangeText={(t: string) => { const v = Number(t); patch({ numeric_value: t.trim() === '' || Number.isNaN(v) ? null : v }); }} placeholder="e.g. 12.45" />
+        <Field label={t('checkpoint.measuredValue')} value={numericText} keyboardType="decimal-pad"
+          onChangeText={(text: string) => { setNumericText(text); patch({ numeric_value: parseNumericText(text) }); }} placeholder="e.g. 12.45" />
       </Card>
       <View style={{ marginTop: S.md }} />
       <GhostButton title={t('checkpoint.capturePhoto', { count: draft.photoUris.length })} icon="camera" onPress={() => router.push({ pathname: '/camera', params: { photoType: 'CHECKPOINT', checkpointId: cp.checkpoint_id } })} />

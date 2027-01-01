@@ -4,14 +4,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, fmtDate, timeAgo, useToast } from '../ui';
 import type { CursorPage, NotificationItem } from '../types';
-
-const TYPE_ICON: Record<string, [string, string]> = {
-  INSPECTION_APPROVED: ['check', 'ok'], INSPECTION_REJECTED: ['x', 'ng'],
-  REVIEW_REQUESTED: ['eye', 'warn'], ESCALATION: ['alert', 'ng'],
-  REVISION_REQUESTED: ['refresh', 'warn'],
-};
+import { useAuth } from '../auth';
+import { notificationIcon, notificationTarget } from '../notifications';
 
 export default function Notifications() {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
@@ -61,15 +58,16 @@ export default function Notifications() {
           : (
             <div className="card" style={{ padding: '8px 22px' }}>
               {rows.map((n) => {
-                const [icon, cls] = TYPE_ICON[n.type] ?? ['bell', 'info'];
-                const openable = n.entity_type === 'inspection' && n.entity_id;
+                const [icon, cls] = notificationIcon(n.type);
+                const target = notificationTarget(n, user);
+                const openable = !!target;
                 return (
                   <button type="button" key={n.id} className={`feed-item feed-btn ${n.is_read ? '' : 'notif-unread'}`}
                     style={{ margin: '0 -22px', padding: '14px 22px', width: 'calc(100% + 44px)' }}
-                    aria-label={`${n.title}${openable ? ' — open inspection' : n.is_read ? '' : ' — mark read'}`}
+                    aria-label={`${n.title}${openable ? ' — open' : n.is_read ? '' : ' — mark read'}`}
                     onClick={() => {
                       if (!n.is_read) markRead.mutate(n.id);
-                      if (openable) navigate(`/inspections/${n.entity_id}`);
+                      if (target) navigate(target);
                     }}>
                     <span className={`feed-dot ${cls}`}><Icon name={icon} size={17} /></span>
                     <span style={{ minWidth: 0, textAlign: 'left' }}>

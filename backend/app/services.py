@@ -52,6 +52,16 @@ def evaluate_checkpoint(snapshot: dict, result_value, numeric_value) -> str:
     if result_value is None and numeric_value is None:
         return "UNSET"
     value = str(result_value).strip().upper() if result_value is not None else None
+    if value == "" and numeric_value is None:
+        # An empty/whitespace answer is no answer: TEXT/GRADE used to
+        # fall through to PASS, so a required checkpoint could
+        # auto-approve on a blank result.
+        return "UNSET"
+    if value in ("NG", "FAIL"):
+        # Explicit NG/FAIL is NG for every result type (a NUMERIC
+        # checkpoint with an in-range number but an NG verdict, or a
+        # TEXT "NG" with no configured ng_values, must never PASS).
+        return "NG"
     if value == "NA":
         return "NA" if snapshot.get("config", {}).get("allows_na") else "NG"
     ng_values = [str(v).strip().upper() for v in (snapshot.get("ng_values") or [])]

@@ -15,11 +15,11 @@ import { api } from '../src/lib/api';
 import { fetchAllPages } from '../src/lib/pagination';
 import { useApp } from '../src/lib/store';
 import {
-  canClearChangeover, canCreateChangeover,
+  canClearChangeover, canCreateChangeover, canViewChangeover,
 } from '../src/lib/roles';
 import {
   Card, EmptyState, ErrorBox, GhostButton, PrimaryButton,
-  Screen, Skeleton, StatusPill,
+  Screen, ScreenHeader, Skeleton, StatusPill,
 } from '../src/components/ui';
 import { cleanPartDisplayName } from '../src/lib/parts';
 import { WEB_NO_OUTLINE } from '../src/lib/layout';
@@ -200,6 +200,7 @@ export default function Changeover() {
   });
 
   const load = useCallback(async () => {
+    if (!canViewChangeover(user)) return;
     try {
       const list = await fetchChangeovers();
       setRecords(list.data ?? []);
@@ -209,7 +210,7 @@ export default function Changeover() {
       if (records === null) setRecords([]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [user]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const openCreate = async () => {
@@ -377,6 +378,12 @@ export default function Changeover() {
     || `${m.code} ${m.name}`.toLowerCase().includes(mq));
   const partOptions = parts.filter((pt) => !mq
     || `${pt.part_number} ${pt.name ?? ''}`.toLowerCase().includes(mq));
+
+  // Deep-link role gate (home already hides the entry): a role
+  // without read permission (e.g. Store Receiver) gets a blocked
+  // state with a way home, not a 403 error + retry loop. Backend
+  // RBAC remains authoritative.
+  if (!canViewChangeover(user)) return <Screen><ScreenHeader title={t('nav.changeover')} /><EmptyState icon="lock" title={t('shared.notEnabledTitle')} hint={t('shared.notEnabledHint')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
 
   return (
     <Screen>
@@ -854,7 +861,9 @@ export default function Changeover() {
             <View style={{ marginTop: 16 }}>
               <PrimaryButton title={t('changeover.startClearance')}
                 loading={busy}
-                disabled={!form.machine_id || !form.to_part_id}
+                disabled={!form.machine_id || !form.to_part_id
+                  || (!!form.from_part_id
+                    && form.from_part_id === form.to_part_id)}
                 onPress={create} />
             </View>
             <View style={{ marginTop: 8 }}>

@@ -34,7 +34,7 @@ from .gauge_service import (STATUS_EXPIRED, STATUS_VALID,
                             calibration_record_out, calibration_status,
                             gauge_out, today_ist, usage_out)
 from .routers_master import storage_path
-from .security import escape_like
+from .security import escape_like, safe_download_filename
 from .serializers import get_setting
 from .services import audit, notify
 from .upload_validation import (InvalidUploadError, sanitize_image_bytes,
@@ -641,7 +641,10 @@ def download_certificate(gauge_id: uuid.UUID, record_id: uuid.UUID,
     record = _get_record(db, gauge_id, record_id)
     if not record.certificate_object_key:
         raise ApiError(404, "NOT_FOUND", "No certificate attached to this record")
-    path = os.path.join(settings.storage_dir, record.certificate_object_key)
+    try:
+        path = storage_path(record.certificate_object_key)
+    except ValueError:
+        raise ApiError(404, "NOT_FOUND", "Certificate file missing")
     if not os.path.exists(path):
         raise ApiError(404, "NOT_FOUND", "Certificate file missing")
     with open(path, "rb") as fh:
@@ -656,7 +659,8 @@ def download_certificate(gauge_id: uuid.UUID, record_id: uuid.UUID,
     return Response(
         content=content, media_type=record.certificate_content_type,
         headers={"Content-Disposition":
-                 f'attachment; filename="{record.certificate_file_name}"',
+                 f'attachment; filename="'
+                 f'{safe_download_filename(record.certificate_file_name, "certificate")}"',
                  "X-Content-Type-Options": "nosniff"})
 
 

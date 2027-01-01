@@ -59,11 +59,11 @@ describe('areaIcon', () => {
   });
 });
 
-describe('sidebar semantics (all 25 items)', () => {
+describe('sidebar semantics (all 26 items)', () => {
   it('every nav icon is a distinct registered key', () => {
-    expect(NAV).toHaveLength(25);
+    expect(NAV).toHaveLength(26); // + SOP Vault (slice C: guard-admitted roles could not reach it)
     const icons = NAV.map((n) => n.icon);
-    expect(new Set(icons).size).toBe(25);
+    expect(new Set(icons).size).toBe(26);
     for (const icon of icons) expect(ICON_NAMES).toContain(icon);
   });
   it('fixed metaphors: tv/machine/goldenSample/gauge/intelligence', () => {

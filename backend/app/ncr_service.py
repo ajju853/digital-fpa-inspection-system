@@ -872,6 +872,13 @@ def create_ncr(db: Session, user, payload: dict):
             client_event_id=client_event_id, source_type=source_type,
             inspection_id=inspection.id if inspection else None,
             quarantine_id=quarantine.id if quarantine else None,
+            # Carry the material lot from the source inspection /
+            # hold so genealogy and material-scoped checks see
+            # this NCR (SCARs already set it from the IQC batch).
+            material_batch_id=(
+                inspection.material_batch_id if inspection
+                and inspection.material_batch_id else
+                quarantine.material_batch_id if quarantine else None),
             alert_id=alert.id if alert else None,
             machine_id=machine.id, area_id=machine.area_id,
             part_id=part.id,

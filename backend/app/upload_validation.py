@@ -267,6 +267,89 @@ _PDF_HEADER = re.compile(rb"%PDF-(1\.[0-7]|2\.0)[\r\n]")
 _PDF_ACTIVE = (b"/JavaScript", b"/JS", b"/OpenAction", b"/AA",
                b"/EmbeddedFile", b"/EmbeddedFiles", b"/Launch",
                b"/RichMedia", b"/XFA")
+_PDF_NAME = re.compile(rb"/[^\s<>\[\]{}/%()]*")
+_PDF_HEX_ESCAPE = re.compile(rb"#([0-9A-Fa-f]{2})")
+# Object streams hold whole dictionaries (catalog included) inside a
+# usually-Flate stream body, invisible to the dictionary scan below.
+# Decompress and scan them, bounded so a crafted ObjStm cannot expand
+# without limit (certificates are <=10 MB on the wire).
+_MAX_OBJSTM_DECOMPRESSED = 20 * 1024 * 1024
+
+
+def _normalize_pdf_names(data: bytes) -> bytes:
+    """Decode #xx hex escapes inside PDF name objects.
+
+    /Open#41ction IS /OpenAction to every PDF reader; scanning only
+    the literal spelling let hex-encoded active-content names (and
+    /Encrypt) straight through. Only name tokens are rewritten, so
+    literal strings containing '#41' are untouched."""
+    def decode(match):
+        return _PDF_HEX_ESCAPE.sub(
+            lambda m: bytes([int(m.group(1), 16)]), match.group(0))
+    return _PDF_NAME.sub(decode, data)
+
+
+def _pdf_object_stream_bodies(content: bytes) -> list[bytes]:
+    """Decompressed bodies of every /ObjStm stream (fail closed).
+
+    An ObjStm whose filter we cannot decode (anything but plain
+    FlateDecode / unfiltered) is rejected rather than waved through
+    unscanned: its dictionaries could carry the catalog's
+    /OpenAction where the plain dictionary scan cannot see it."""
+    import zlib
+    bodies = []
+    total = 0
+    # \b so the "stream" inside "endstream" is not a second match.
+    for match in re.finditer(rb"\bstream\r?\n", content):
+        # The stream dictionary is the text since the previous
+        # object/stream ended (nested << >> included).
+        boundary = max(content.rfind(b"endstream", 0, match.start()),
+                       content.rfind(b"endobj", 0, match.start()))
+        header = _normalize_pdf_names(
+            content[boundary + 1:match.start()])
+        if b"/ObjStm" not in header:
+            continue
+        end = content.find(b"endstream", match.end())
+        if end < 0:
+            raise InvalidUploadError("PDF object stream is truncated")
+        # /Length is authoritative: stripping trailing CR/LF bytes
+        # instead can eat compressed-data bytes that happen to be
+        # 0x0A/0x0D and corrupt the stream.
+        length_match = re.search(rb"/Length\s+(\d+)(?!\s+\d+\s+R)",
+                                 header)
+        if length_match:
+            length = int(length_match.group(1))
+            raw = content[match.end():match.end() + length]
+            if len(raw) != length:
+                raise InvalidUploadError(
+                    "PDF object stream is truncated")
+        else:
+            raw = content[match.end():end]
+            if raw.endswith(b"\r\n"):
+                raw = raw[:-2]
+            elif raw.endswith(b"\n"):
+                raw = raw[:-1]
+        if b"/Filter" in header:
+            if b"/FlateDecode" not in header or \
+                    header.count(b"/Filter") != 1 or \
+                    re.search(rb"/Filter\s*\[", header):
+                raise InvalidUploadError(
+                    "PDF object stream uses an unsupported filter and "
+                    "cannot be verified")
+            try:
+                body = zlib.decompressobj().decompress(
+                    raw, _MAX_OBJSTM_DECOMPRESSED + 1)
+            except Exception:
+                raise InvalidUploadError(
+                    "PDF object stream cannot be decoded")
+        else:
+            body = raw
+        total += len(body)
+        if total > _MAX_OBJSTM_DECOMPRESSED:
+            raise InvalidUploadError(
+                "PDF object streams expand beyond the verifiable limit")
+        bodies.append(body)
+    return bodies
 
 
 def validate_pdf_bytes(content: bytes) -> None:
@@ -293,22 +376,28 @@ def validate_pdf_bytes(content: bytes) -> None:
     at_xref = content[xref_offset:xref_offset + 64]
     if at_xref.startswith(b"xref"):
         # Classic table: trailer dictionary must reference the catalog.
-        trailer = content[xref_offset:]
+        trailer = _normalize_pdf_names(content[xref_offset:])
         if b"trailer" not in trailer or b"/Root" not in trailer:
             raise InvalidUploadError("PDF trailer has no document catalog")
     elif re.match(rb"\d+\s+\d+\s+obj", at_xref):
         # Cross-reference stream (PDF 1.5+): its dictionary carries
         # /Type /XRef and /Root.
-        header = content[xref_offset:xref_offset + 4096]
+        header = _normalize_pdf_names(
+            content[xref_offset:xref_offset + 4096])
         if b"/XRef" not in header or b"/Root" not in header:
             raise InvalidUploadError("PDF xref stream has no catalog")
     else:
         raise InvalidUploadError("PDF startxref does not point at an xref")
     # Scan dictionaries only: compressed stream bodies are binary and
     # could contain these byte sequences by chance (false reject),
-    # while action/attachment dictionaries live outside streams.
-    dictionaries = re.sub(rb"stream\r?\n.*?endstream", b"",
-                          content, flags=re.DOTALL)
+    # while action/attachment dictionaries live outside streams —
+    # except object streams, whose decompressed dictionaries are
+    # scanned too. Name hex escapes are decoded first
+    # (/Open#41ction == /OpenAction).
+    dictionaries = _normalize_pdf_names(re.sub(
+        rb"\bstream\r?\n.*?endstream", b"", content, flags=re.DOTALL))
+    for body in _pdf_object_stream_bodies(content):
+        dictionaries += b"\n" + _normalize_pdf_names(body)
     if b"/Encrypt" in dictionaries:
         raise InvalidUploadError(
             "encrypted PDFs cannot be verified and are not accepted")

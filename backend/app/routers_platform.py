@@ -1402,8 +1402,14 @@ def patch_setting(key: str, body: schemas.SettingPatch,
             "description": row.description}
 
 
+# FPA offline bundle (machines/parts/grades/templates): gated on
+# inspections:read like the operational reads it mirrors — a Store
+# Receiver (sqm:read/iqc:receive/parts:read only) must not receive
+# the full FPA master/template bundle. Inspector/QE/QM/Admin all
+# hold inspections:read, so mobile sync is unaffected.
 @router.get("/sync/reference-data", response_model=dict)
-def reference_data(user: models.User = Depends(get_current_user),
+def reference_data(user: models.User = Depends(
+                       require_permission("inspections:read")),
                    db: Session = Depends(get_db)):
     areas = db.query(models.ProductionArea).order_by(models.ProductionArea.sort_order).all()
     counts = dict(db.query(models.Machine.area_id, func.count(models.Machine.id))

@@ -1,5 +1,5 @@
 import { BARCODE_STEPS } from './barcodes';
-import { validateBarcode } from './validate';
+import { validateBarcode, validateBatchLot } from './validate';
 import { checkpointNeedsGauge } from './gauges';
 import { barcodePhotoStatus } from './barcodePhotos';
 import { hasVerdict } from './checklistGate';
@@ -28,7 +28,11 @@ export function missingItems(draft: any): string[] {
   const m: string[] = [];
   if (!draft.machine) m.push('Machine not selected');
   if (!draft.part || !draft.revision) m.push('Part / revision not selected');
+  // Same rule as part-info entry: a lot edited after Proceed (or a
+  // legacy/corrupt resumed draft) with invalid chars / over-length
+  // must block here, not reach the server as a 422 sync conflict.
   if (typeof draft.batchLot !== 'string' || !draft.batchLot.trim()) m.push('Batch / lot missing');
+  else if (!validateBatchLot(draft.batchLot).ok) m.push('Batch / lot has invalid characters');
   // Legacy/corrupt resumed drafts may lack these collections entirely;
   // the submit gate must report them missing, never crash the list screen.
   const barcodes = Array.isArray(draft.barcodes) ? draft.barcodes : [];

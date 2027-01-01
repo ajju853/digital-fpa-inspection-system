@@ -4410,9 +4410,13 @@ def csv_safe(value):
         return "TRUE" if value else "FALSE"
     if isinstance(value, (int, float)):
         return value
+    # Strip DEL/BOM too (bulk_import._safe_cell twin): "\x7f=cmd" /
+    # "\ufeff=cmd" must not smuggle a formula past the check.
     text = "".join(ch for ch in str(value)
-                   if ch in "\t\n\r" or ord(ch) >= 0x20)
-    if text.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@", "|", "%"):
+                   if (ch in "\t\n\r" or ord(ch) >= 0x20)
+                   and ord(ch) != 0x7f and ch != "\ufeff")
+    if text[:1] in ("\t", "\r") or \
+            text.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@", "|", "%"):
         return "'" + text
     return text
 
@@ -4788,8 +4792,33 @@ def traceability(db, batch_no):
                          joinedload(sm.IqcInspection.inspector))
                 .filter_by(batch_id=batch.id)
                 .order_by(sm.IqcInspection.created_at).all())
+        # Holds link to a lot three ways: material_batch_id
+        # (IQC/inspection-derived), lot codes on a manual hold
+        # (batch_lot/material_lot/supplier_lot for this part, the
+        # same matching the batch-release gate uses), or via an
+        # FPA inspection that consumed this lot. Matching only
+        # material_batch_id undercounted recall impact (open
+        # holds invisible) for manual/inspection holds.
+        codes = {str(c).strip().lower() for c in (
+            batch.internal_lot_code, batch.supplier_batch_no) if c}
+        insp_ids = [row[0] for row in db.query(models.Inspection.id)
+                    .filter_by(material_batch_id=batch.id).all()]
+        hold_link = (cm.QuarantineRecord.material_batch_id
+                     == batch.id)
+        if codes:
+            hold_link = hold_link | (
+                (cm.QuarantineRecord.part_id == batch.part_id)
+                & or_(func.lower(cm.QuarantineRecord.batch_lot)
+                      .in_(codes),
+                      func.lower(cm.QuarantineRecord.material_lot)
+                      .in_(codes),
+                      func.lower(cm.QuarantineRecord.supplier_lot)
+                      .in_(codes)))
+        if insp_ids:
+            hold_link = hold_link | (
+                cm.QuarantineRecord.inspection_id.in_(insp_ids))
         holds = (db.query(cm.QuarantineRecord)
-                 .filter_by(material_batch_id=batch.id)
+                 .filter(hold_link)
                  .order_by(cm.QuarantineRecord.created_at).all())
         scars = (db.query(nm.NcrRecord)
                  .filter(nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
@@ -4854,8 +4883,9 @@ def traceability(db, batch_no):
             "impact": {
                 "machines_affected": len(machines),
                 "fpa_inspections": len(inspections),
-                "open_holds": sum(1 for h in holds
-                                  if h.status == "HOLD"),
+                "open_holds": sum(
+                    1 for h in holds
+                    if h.status in cm.OPEN_QUARANTINE_STATUSES),
                 "open_scars": sum(1 for s in scars
                                   if s.status == "OPEN"),
                 "qty_received": float(batch.qty_received),

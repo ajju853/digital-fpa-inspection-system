@@ -36,6 +36,7 @@ from .deps import (ApiError, get_current_user, require_permission,
 from .qr_labels import render_lot_label_pdf
 from .routers_master import storage_path
 from .schemas import RequestModel
+from .security import safe_download_filename
 from .services import audit
 from .upload_validation import (InvalidUploadError,
                                 sanitize_image_bytes,
@@ -460,7 +461,10 @@ def download_coa(grn_id: uuid.UUID,
     grn = db.query(sm.GrnReceipt).filter_by(id=grn_id).first()
     if grn is None or not grn.coa_object_key:
         raise ApiError(404, "NOT_FOUND", "No COA attached to this GRN")
-    path = os.path.join(settings.storage_dir, grn.coa_object_key)
+    try:
+        path = storage_path(grn.coa_object_key)
+    except ValueError:
+        raise ApiError(404, "NOT_FOUND", "COA file missing")
     if not os.path.exists(path):
         raise ApiError(404, "NOT_FOUND", "COA file missing")
     with open(path, "rb") as fh:
@@ -473,7 +477,8 @@ def download_coa(grn_id: uuid.UUID,
     return Response(
         content=content, media_type=grn.coa_content_type,
         headers={"Content-Disposition":
-                 f'attachment; filename="{grn.coa_file_name}"',
+                 f'attachment; filename="'
+                 f'{safe_download_filename(grn.coa_file_name, "coa")}"',
                  "X-Content-Type-Options": "nosniff"})
 
 
@@ -706,7 +711,10 @@ def download_iqc_photo(iqc_id: uuid.UUID, photo_id: uuid.UUID,
              .filter_by(id=photo_id, iqc_id=iqc_id).first())
     if photo is None:
         raise ApiError(404, "NOT_FOUND", "IQC photo not found")
-    path = os.path.join(settings.storage_dir, photo.object_key)
+    try:
+        path = storage_path(photo.object_key)
+    except ValueError:
+        raise ApiError(404, "NOT_FOUND", "IQC photo file missing")
     if not os.path.exists(path):
         raise ApiError(404, "NOT_FOUND", "IQC photo file missing")
     with open(path, "rb") as fh:
@@ -718,7 +726,8 @@ def download_iqc_photo(iqc_id: uuid.UUID, photo_id: uuid.UUID,
     return Response(
         content=content, media_type=photo.content_type,
         headers={"Content-Disposition":
-                 f'inline; filename="{photo.file_name}"',
+                 f'inline; filename="'
+                 f'{safe_download_filename(photo.file_name, "iqc-photo")}"',
                  "X-Content-Type-Options": "nosniff"})
 
 

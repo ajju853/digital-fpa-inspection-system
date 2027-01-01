@@ -32,9 +32,15 @@ HEADERS = ["Inspection No", "Status", "Submitted", "Area", "Machine", "Part Numb
 
 def _safe(value):
     if isinstance(value, str):
+        # Same guard as bulk_import._safe_cell: strip C0/DEL controls
+        # and BOM so "\x7f=cmd" / "\ufeff=cmd" cannot smuggle a
+        # formula past the leading-character check.
         value = "".join(ch for ch in value
-                        if ch in "\t\n\r" or ord(ch) >= 0x20)
-        if value.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@", "|", "%"):
+                        if (ch in "\t\n\r" or ord(ch) >= 0x20)
+                        and ord(ch) != 0x7f and ch != "\ufeff")
+        if value[:1] in ("\t", "\r") or \
+                value.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@",
+                                                "|", "%"):
             return "'" + value
     return value
 

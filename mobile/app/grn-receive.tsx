@@ -30,7 +30,7 @@ import {
   receivingBlocked,
   type MaterialCategory, type PartOption, type SupplierOption,
 } from '../src/lib/sqm';
-import type { TranslationKey } from '../src/i18n';
+import { enumLabel } from '../src/i18n';
 
 const text = (fontSize: number, lineHeight: number) => ({
   fontSize, lineHeight, includeFontPadding: false as const,
@@ -396,7 +396,7 @@ export default function GrnReceive() {
                           }}>{supplier.legal_name}</Text>
                         </View>
                         <Pill
-                          label={t(`grn.supplierStatus.${supplier.approval_status}` as TranslationKey)}
+                          label={enumLabel(t, 'grn.supplierStatus', supplier.approval_status)}
                           {...supplierPill(supplier.approval_status)} />
                       </View>
                     ) : (
@@ -451,7 +451,7 @@ export default function GrnReceive() {
                                     }}>{s.legal_name}</Text>
                                   </View>
                                   <Pill
-                                    label={t(`grn.supplierStatus.${s.approval_status}` as TranslationKey)}
+                                    label={enumLabel(t, 'grn.supplierStatus', s.approval_status)}
                                     {...supplierPill(s.approval_status)} />
                                 </View>
                               </Pressable>
@@ -587,7 +587,7 @@ export default function GrnReceive() {
                         return (
                           <Pressable key={c} accessibilityRole="button"
                             accessibilityLabel={t('grn.categoryA11y',
-                              { label: t(`grn.category.${c}` as TranslationKey) })}
+                              { label: enumLabel(t, 'grn.category', c) })}
                             accessibilityState={{ selected }}
                             onPress={() => setForm(
                               { ...form, material_category: c })}
@@ -606,7 +606,7 @@ export default function GrnReceive() {
                                 fontFamily: FONT.semibold,
                                 fontWeight: '600', ...text(13, 17),
                               }}>
-                              {t(`grn.category.${c}` as TranslationKey)}
+                              {enumLabel(t, 'grn.category', c)}
                             </Text>
                           </Pressable>
                         );

@@ -28,6 +28,13 @@ export function isValidCalendarDate(year: number, month: number, day: number): b
   return day <= daysInMonth[month - 1];
 }
 
+/** Strict YYYY-MM-DD calendar date (GRN expiry): rejects
+ * '2026-13-99', '31-12-2026', free text — the server 422s those. */
+export function isValidDateOnlyString(value: string): boolean {
+  const m = DATE_ONLY.exec((value ?? '').trim());
+  return !!m && isValidCalendarDate(Number(m[1]), Number(m[2]), Number(m[3]));
+}
+
 function toDate(value?: string | number | Date | null): Date | null {
   if (value == null || value === '') return null;
   if (value instanceof Date || typeof value === 'number') {

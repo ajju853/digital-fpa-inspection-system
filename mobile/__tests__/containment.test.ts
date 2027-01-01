@@ -129,7 +129,11 @@ describe('containment polish (shared industrial)', () => {
     expect(qms).toContain('CREATE HOLDS');
     expect(screen).toContain("t('containment.emptyHint')");
     expect(qms).toContain('Holds are created from a rejected FPA.');
-    expect(screen).not.toContain('EmptyState');
+    // EmptyState only in the deep-link role gate; the register
+    // empty state stays the framed check-tile above.
+    expect(screen).toContain(
+      "canViewContainment(user)) return <Screen><ScreenHeader");
+    expect(screen.split('EmptyState').length - 1).toBe(2);
     // shieldCheck stays brand-only (icon-system rule); check carries it.
     expect(screen).not.toContain('shieldCheck');
   });

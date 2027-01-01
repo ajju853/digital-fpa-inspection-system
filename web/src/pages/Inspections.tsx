@@ -6,7 +6,7 @@ import { useAuth } from '../auth';
 import { isInspectorOnly } from '../permissions';
 import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, StatusPill, fmtDate, fmtDay, inspectionRefLabel } from '../ui';
 import type { CursorPage, Inspection } from '../types';
-import { INSPECTION_STATUSES, statusFromSearchParams } from '../listFilters';
+import { INSPECTION_STATUSES, createdFromFromSearchParams, statusFromSearchParams } from '../listFilters';
 import { cleanMachineDisplayName, formatRevisionLabel } from '../displayLabels';
 
 const STATUSES = INSPECTION_STATUSES;
@@ -53,7 +53,7 @@ export default function Inspections() {
   const [searchParams, setSearchParams] = useSearchParams();
   const status = statusFromSearchParams(searchParams);
   // Dashboard KPI deep-link window (created_at, matching the KPI count).
-  const createdFrom = searchParams.get('created_from') ?? '';
+  const createdFrom = createdFromFromSearchParams(searchParams);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [dateFrom, setDateFrom] = useState('');

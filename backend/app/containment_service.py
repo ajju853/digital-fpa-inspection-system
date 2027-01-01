@@ -587,6 +587,14 @@ def create_hold(db: Session, user, payload: dict):
             hold_tag_no=_next_hold_tag(db),
             client_event_id=client_event_id,
             inspection_id=inspection.id if inspection else None,
+            # Carry the source inspection's material lot (or the
+            # linked NCR's) so genealogy/recall and material-scoped
+            # gates see this hold; manual holds by lot code keep
+            # material_batch_id NULL and match by code instead.
+            material_batch_id=(
+                inspection.material_batch_id if inspection
+                and inspection.material_batch_id else
+                linked_ncr.material_batch_id if linked_ncr else None),
             ncr_id=payload.get("ncr_id"),
             machine_id=machine.id, area_id=machine.area_id,
             part_id=part.id,

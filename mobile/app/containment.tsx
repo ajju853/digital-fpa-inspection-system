@@ -12,10 +12,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { showAlert } from '../src/lib/alert';
 import { useApp } from '../src/lib/store';
 import { safeParamText } from '../src/lib/deeplink';
-import { canCreateHold, canMoveHold, canReleaseHold } from '../src/lib/roles';
 import {
-  Card, ErrorBox, Field, GhostButton, PrimaryButton,
-  Screen, SectionTitle, Skeleton,
+  canCreateHold, canMoveHold, canReleaseHold, canViewContainment,
+} from '../src/lib/roles';
+import {
+  Card, EmptyState, ErrorBox, Field, GhostButton, PrimaryButton,
+  Screen, ScreenHeader, SectionTitle, Skeleton,
 } from '../src/components/ui';
 import { goBackOrHome } from '../src/lib/navigation';
 import { WEB_NO_OUTLINE } from '../src/lib/layout';
@@ -96,6 +98,7 @@ export default function Containment() {
     `mobile-move-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 
   const load = useCallback(async () => {
+    if (!canViewContainment(user)) return;
     try {
       const result = await fetchOpenHolds(machineId || undefined);
       setHolds(result.data ?? []);
@@ -103,7 +106,7 @@ export default function Containment() {
     } catch (e: any) {
       setLoadError(safeErrorMessage(e));
     }
-  }, [machineId]);
+  }, [machineId, user]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const submit = async () => {
@@ -222,6 +225,12 @@ export default function Containment() {
         color={partial ? C.amberDark : C.ngDark} />
     </View>
   );
+
+  // Deep-link role gate (home already hides the entry): a role
+  // without read permission (e.g. Store Receiver) gets a blocked
+  // state with a way home, not a 403 error + retry loop. Backend
+  // RBAC remains authoritative.
+  if (!canViewContainment(user)) return <Screen><ScreenHeader title={t('nav.containment')} /><EmptyState icon="lock" title={t('shared.notEnabledTitle')} hint={t('shared.notEnabledHint')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
 
   return (
     <Screen>

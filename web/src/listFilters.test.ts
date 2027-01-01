@@ -175,11 +175,12 @@ describe('sidebar groups', () => {
     expect(groups.find((g) => g.label === 'Admin')!.items.map((i) => i.to))
       .toEqual(['/users', '/audit', '/settings']);
   });
-  it('inspector sees one Operations group, no empty sections', () => {
+  it('inspector sees Operations + SOP Vault Setup group, no empty sections', () => {
     const inspector = { ...user('i', 'Insp', ['INSPECTOR']), permissions: ['inspections:read'] };
     const groups = navGroupsFor(inspector);
-    expect(groups.map((g) => g.label)).toEqual(['Operations']);
+    expect(groups.map((g) => g.label)).toEqual(['Operations', 'Setup']);
     expect(groups[0].items.map((i) => i.to)).toEqual(['/inspections', '/notifications']);
+    expect(groups[1].items.map((i) => i.to)).toEqual(['/sop-vault']);
     expect(appSrc).toContain('navGroupsFor(user)');
   });
 });
