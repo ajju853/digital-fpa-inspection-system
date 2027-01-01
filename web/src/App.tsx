@@ -333,6 +333,11 @@ function Shell({ children }: { children: ReactNode }) {
             route: location.pathname,
             inspection_id: location.pathname.startsWith('/inspections/')
               ? location.pathname.split('/')[2] : null,
+            ncr_id: new URLSearchParams(location.search).get('id')
+              && location.pathname.startsWith('/ncr')
+              ? new URLSearchParams(location.search).get('id') : null,
+            machine_code: new URLSearchParams(location.search).get('machine'),
+            part_number: new URLSearchParams(location.search).get('part'),
           }}
         initialQuery={aiQuery} initialQueryKey={aiQueryKey} />
 

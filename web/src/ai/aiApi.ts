@@ -218,11 +218,14 @@ export function normalizeAdminStatus(v: unknown): AiAdminStatus {
       };
     }),
     workerHealthy: (() => {
-      const w = rec(r.worker);
+      if (str(r.in_process_worker) === 'running') return true;
+      const w = rec(r.standalone_worker ?? r.worker);
       const st = str(w.status)?.toLowerCase();
       return bool(w.healthy) ?? (st ? st === 'healthy' : null);
     })(),
-    workerLabel: str(rec(r.worker).status),
+    workerLabel: str(r.in_process_worker) === 'running'
+      ? 'running (in-process)'
+      : str(rec(r.standalone_worker ?? r.worker).status),
     feedbackOpen: num(r.feedback_open),
     // Audit summary metadata only — never prompt/answer contents.
     recent: recentRaw === null ? null : recentRaw.slice(0, 8).map((c) => {
@@ -596,8 +599,10 @@ const validCode = (v: string | null | undefined): string | undefined => {
 export function buildChatBody(req: AiChatRequest): Record<string, unknown> {
   const c = req.context ?? {};
   const inspectionId = c.inspection_id?.trim();
+  const ncrId = c.ncr_id?.trim();
   return {
-    message: req.query,
+    message: ncrId && UUID_RE.test(ncrId)
+      ? `${req.query} (context: NCR record ${ncrId})` : req.query,
     ...(req.language && ['en', 'hi', 'mr'].includes(req.language)
       ? { language: req.language } : {}),
     ...(inspectionId && UUID_RE.test(inspectionId)

@@ -70,7 +70,7 @@ def extract_template(db, entity_id):
     vid = _uuid_or_none(entity_id)
     tv = (db.query(models.InspectionTemplateVersion)
           .filter_by(id=vid).first() if vid else None)
-    if tv is None or tv.status != "PUBLISHED":
+    if tv is None or tv.status != "PUBLISHED" or not getattr(tv.template,'is_active',True):
         return None
     tpl = tv.template
     lines = [f"# {tpl.code} {tpl.name}",
@@ -130,6 +130,7 @@ def extract_scar(db, entity_id):
     rid = _uuid_or_none(entity_id)
     rec = db.query(NcrRecord).filter_by(id=rid).first() if rid else None
     if rec is None or rec.ncr_kind != "SUPPLIER_SCAR" \
+            or str(rec.status).upper() in ("CANCELLED","CANCELED") \
             or not rec.supplier_response_summary:
         return None
     lines = [f"# {rec.ncr_number} supplier SCAR",

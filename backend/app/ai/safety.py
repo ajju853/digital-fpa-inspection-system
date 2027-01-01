@@ -40,8 +40,8 @@ INSUFFICIENT = "INSUFFICIENT_EVIDENCE"
 # digits] crash int() (Python's 4300-digit limit) into a 500.
 _CITE_RE = re.compile(r"\[SRC-(\d{1,6})(?:[^\]]*)\]")
 _URL_RE = re.compile(
-    r"https?://\S+|www\.\S+|(?<![\w/])//[\w.-]+\.[a-z]{2,}(?:/\S*)?"
-    r"|\b(?:javascript|data|vbscript|file):\S+", re.I)
+    r"https?:\\?/?/?\S+|www\.\S+|(?<![\w/])//[\w.-]+(?:/\S*)?"
+    r"|\b(?:javascript|data|vbscript|file|ftp):\S+", re.I)
 # Markdown links/images: [text](target) / ![alt](target) — the target
 # is dropped, the visible text kept. Internal [SRC-n] tags have no
 # "(...)" suffix and are handled by _CITE_RE first.
@@ -88,7 +88,11 @@ def redact(text: str) -> str:
         protected.append(token)
         return f"\x00{len(protected) - 1}\x00"
 
-    text = _RECORD_ID_RE.sub(_protect, text or "")
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text or "")
+    # Bound regex cost on pathological digit runs (quadratic scan):
+    # a >64-char digit/separator run is never a phone to preserve.
+    text = re.sub(r"[\d][\d\s.()-]{64,}\d", "[redacted-phone]", text)
+    text = _RECORD_ID_RE.sub(_protect, text)
     text = _EMAIL_RE.sub("[redacted-email]", text)
     text = _PHONE_RE.sub("[redacted-phone]", text)
     for i, token in enumerate(protected):
@@ -145,6 +149,14 @@ _NUMBER_WORDS = {
 _NUMBER_WORD_RE = re.compile(
     r"(?i)(?<![\w-])(" + "|".join(sorted(_NUMBER_WORDS, key=len,
                                          reverse=True)) + r")(?![\w-])")
+_HINDI_NUMBER_WORDS = {
+    "शून्य":0,"एक":1,"दो":2,"तीन":3,"चार":4,"पाँच":5,"पांच":5,"छह":6,
+    "सात":7,"आठ":8,"नौ":9,"दस":10,"बीस":20,"तीस":30,"चालीस":40,
+    "पचास":50,"साठ":60,"सत्तर":70,"अस्सी":80,"नब्बे":90,"सौ":100,
+    "हजार":1000,"हज़ार":1000,"लाख":100000,"करोड़":10000000,
+    "पन्नास":50,"शंभर":100,"हजार":1000}
+_HINDI_NUMBER_RE = re.compile(
+    "(" + "|".join(sorted(_HINDI_NUMBER_WORDS, key=len, reverse=True)) + ")")
 
 
 def _allowed_numbers(stats: dict) -> set:
@@ -160,12 +172,25 @@ def numbers_outside_stats(answer: str, stats: dict) -> list:
     server-verified references, not counts, and are ignored."""
     allowed = _allowed_numbers(stats)
     text = _CITE_RE.sub("", answer or "")
-    found = re.findall(r"(?<!\w)\d+(?!\w)", text)
-    bad = {n for n in found
-           if not (n.isascii() and len(n) <= 18
-                   and int(n) in allowed)}
+    found = re.findall(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?!\d)(?!\.\d)", text)
+    bad = set()
+    for n in found:
+        plain = n.replace(",", "")
+        ok = plain.isascii() and len(plain) <= 18 and (
+            int(plain) in allowed if "." not in plain
+            else float(plain) in {float(a) for a in allowed})
+        if not ok:
+            bad.add(n)
+    # hyphenated spelled numbers: ninety-nine = 99
+    for m in re.finditer(r"(?i)\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-"
+                         r"(one|two|three|four|five|six|seven|eight|nine)\b", text):
+        val = _NUMBER_WORDS[m.group(1).lower()] + _NUMBER_WORDS[m.group(2).lower()]
+        if val not in allowed:
+            bad.add(m.group(0).lower())
     bad.update(m.group(1).lower() for m in _NUMBER_WORD_RE.finditer(text)
                if _NUMBER_WORDS[m.group(1).lower()] not in allowed)
+    bad.update(m.group(1) for m in _HINDI_NUMBER_RE.finditer(text)
+               if _HINDI_NUMBER_WORDS[m.group(1)] not in allowed)
     return sorted(bad)
 
 
@@ -191,11 +216,13 @@ def replace_numbers_outside_stats(answer: str, stats: dict) -> str:
     text = _CITE_RE.sub(_stash, re.sub(
         r"[\ue000-\ue0ff]", "", answer or ""))
     for n in numbers_outside_stats(text, stats):
-        if n in _NUMBER_WORDS:
+        if n in _NUMBER_WORDS or "-" in n and n.replace("-","").isalpha():
             text = re.sub(rf"(?i)(?<![\w-]){re.escape(n)}(?![\w-])",
                           "[verify]", text)
+        elif n in _HINDI_NUMBER_WORDS:
+            text = text.replace(n, "[verify]")
         else:
-            text = re.sub(rf"(?<!\w){re.escape(n)}(?!\w)",
+            text = re.sub(rf"(?<![\w.]){re.escape(n)}(?!\d)(?!\.\d)",
                           "[verify]", text)
     # Any remaining spelled number whose value SQL supplied stays;
     # placeholders restore the exact citation tags.

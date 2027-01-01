@@ -196,7 +196,7 @@ _GROUPS = [
     ("changeover", ["चेंजओवर"]),
     ("setup", ["सेटअप"]),
     ("trial", ["ट्रायल", "चाचणी", "chachani"]),
-    ("patrol", ["पॅट्रोल"]),
+    ("patrol", ["पॅट्रोल", "पेट्रोल", "गस्त"]),
     ("release", ["रिलीज", "रिलीझ"]),
     ("rework", ["रीवर्क", "पुनर्काम", "punarkam"]),
     ("scrap", ["स्क्रैप", "भंगार", "bhangar"]),
@@ -223,7 +223,7 @@ _GROUPS = [
     ("oil", ["तेल", "ऑयल", "tel"]),
     ("grease", ["ग्रीस"]),
     ("water", ["पानी", "पाणी", "paani"]),
-    ("air", ["हवा", "hawa"]),
+    ("air", ["hawa"]),
     ("escalate", ["एस्केलेट"]),
     ("bin card", ["बिनकार्ड"]),
     ("ok", ["ओके"]),
@@ -231,9 +231,9 @@ _GROUPS = [
     ("pass", ["पास"]),
     ("fail", ["फेल", "नापास", "napas"]),
     ("point", ["बिंदु", "बिंदू", "bindu"]),
-    ("step", ["स्टेप", "पायरी", "पायऱ्या", "payri"]),
+    ("step", ["स्टेप", "स्टेप्स", "पायरी", "पायऱ्या", "payri"]),
     ("current", ["वर्तमान", "सध्याचा", "सध्याच्या", "vartaman"]),
-    ("previous", ["पिछला", "मागील", "pichla", "magil"]),
+    ("previous", ["पिछला", "पिछले", "मागील", "pichla", "magil"]),
     ("without", ["बिना", "शिवाय", "bina", "shivay"]),
     # Question words (क्या/काय/kya/kaise...) are deliberately NOT
     # mapped: they carry no domain evidence.
@@ -261,7 +261,7 @@ _SUFFIXES = (
     "मध्ये", "मधून", "कडे", "वरून", "पर्यंत", "पासून", "कडून",
     "ायचे", "ायचा", "ायची", "ायला", "ावे", "ावी", "ावा",
     "तून", "वर", "ला", "ने", "नी", "चा", "ची", "चे", "च्या",
-    "ों", "ना", "नी", "ने", "ता", "ती", "ते", "कर", "ात",
+    "ों", "ना", "नी", "ने", "ता", "ती", "ते", "कर", "ात", "त",
     "ाला", "ाने", "ाचा", "ाची", "ाचे", "ा", "ी", "े", "ो",
 )
 _MAX_ADDED_TERMS = 60
@@ -312,6 +312,8 @@ def expand_query(text: str) -> str:
 
 # ---- answer-language detection (explicit param always wins) ------
 _MR_MARKERS = {"आहे", "आहेत", "काय", "आणि", "नाही", "साठी",
+               "कसा", "कशी", "कसे", "जुळवायचा", "तपासणीत", "धरले",
+               "जाते", "करा", "तयार", "लॉटसाठी", "कधी", "स्थिती",
                "मध्ये", "तपासणी", "तपासायचे", "करायचे", "कोणत्या",
                "कोणता", "सध्याच्या", "आल्यावर", "पायऱ्या", "मंजुरी",
                "कसे", "कधी", "कुठे", "किती", "झाले", "करावे",
@@ -338,7 +340,8 @@ def detect_language(text: str):
     if not tokens:
         return None
     if any("ऀ" <= ch <= "ॿ" for tok in tokens for ch in tok):
-        mr = sum(tok in _MR_MARKERS for tok in tokens)
+        mr = sum(tok in _MR_MARKERS or tok.endswith("साठी")
+                 or tok.endswith("मध्ये") for tok in tokens)
         hi = sum(tok in _HI_MARKERS for tok in tokens)
         return "mr" if mr > hi else "hi"
     hits = sum(tok in _HINGLISH_MARKERS for tok in tokens)

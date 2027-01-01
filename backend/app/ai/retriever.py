@@ -10,6 +10,7 @@ top-20 fused -> keep top-6. The min-score gate uses the best
 chunk's relevance; below AI_MIN_SCORE the router refuses without
 calling the LLM.
 """
+import hashlib
 import math
 import re
 import threading
@@ -39,7 +40,9 @@ _derived_lock = threading.Lock()
 
 
 def _derived_for(chunk, doc):
-    key = (str(chunk.id), chunk.embed_model, len(chunk.text or ""),
+    key = (str(chunk.id), chunk.embed_model,
+           hashlib.sha256((chunk.text or "").encode()).hexdigest(),
+           hashlib.sha256(repr(chunk.embedding).encode()).hexdigest(),
            chunk.token_count, doc.title, doc.rev_code,
            chunk.section_ref)
     with _derived_lock:
@@ -92,6 +95,12 @@ def pack_context(retrieved, max_chars=9000, max_chunks=5):
         if i >= 2 and item.score < floor:
             continue
         size = len(item.chunk.text or "")
+        if not kept and size > max_chars:
+            # First chunk must not blow the context cap whole.
+            from copy import copy as _copy
+            item = _copy(item); item.chunk = _copy(item.chunk)
+            item.chunk.text = item.chunk.text[:max_chars]
+            size = max_chars
         if kept and total + size > max_chars:
             continue
         kept.append(item)
@@ -301,11 +310,40 @@ def retrieve(db, user, query_text, client, machine_id=None,
         AiDocument.title, AiDocument.rev_code,
         AiDocument.internal_route, AiDocument.machine_id,
         AiDocument.part_id, AiDocument.owner_id)
+    # Per-source-type caps: a single global newest-2000 cap let
+    # thousands of inspection chunks starve older SOP/template/
+    # gauge docs out of the candidate set entirely (silent
+    # "no record"). Each type keeps its own newest slice.
+    _types = [t for (t,) in query.with_entities(
+        AiDocument.source_type).distinct().all()]
+    _per_type = max(250, CANDIDATE_CAP // max(1, len(_types)))
+    _raw = []
+    for _t in _types:
+        _raw.extend(projected.filter(AiDocument.source_type == _t)
+                    .order_by(AiDocument.updated_at.desc(),
+                              AiDocument.id, AiChunk.chunk_idx,
+                              AiChunk.id).limit(_per_type).all())
+    # Exact record-code rows are always candidates, any age.
+    _codes0 = [m.group(0) for m in re.finditer(
+        r"\b[A-Za-z]{2,}(?:-[A-Za-z0-9]+){1,4}\b",
+        str(query_text or ""))
+        if any(ch.isdigit() for ch in m.group(0))]
+    if _codes0:
+        from sqlalchemy import or_ as _or
+        _conds = []
+        for _c in _codes0:
+            _like = f"%{_c}%"
+            _conds += [AiDocument.title.ilike(_like),
+                       AiDocument.rev_code.ilike(_like),
+                       AiChunk.text.ilike(_like)]
+        _raw.extend(projected.filter(_or(*_conds)).limit(100).all())
+    _seen_ids, _dedup = set(), []
+    for _r in _raw:
+        if _r[0] in _seen_ids:
+            continue
+        _seen_ids.add(_r[0]); _dedup.append(_r)
     rows = []
-    for r in (projected.order_by(AiDocument.updated_at.desc(),
-                                 AiDocument.id, AiChunk.chunk_idx,
-                                 AiChunk.id)
-              .limit(CANDIDATE_CAP).all()):
+    for r in _dedup:
         chunk = SimpleNamespace(
             id=r[0], document_id=r[1], chunk_idx=r[2], text=r[3],
             section_ref=r[4], token_count=r[5], embed_model=r[6],
@@ -376,7 +414,12 @@ def retrieve(db, user, query_text, client, machine_id=None,
         # text ranks ahead of merely-similar GRN-2026-* chunks
         # and clears the gate on identity, not cosine luck.
         if _query_codes and any(
-                _code_in(code, doc.title, doc.rev_code, chunk.text)
+                _code_in(code, doc.title, doc.rev_code)
+                for code in _query_codes):
+            relevance = max(relevance, 0.95)
+            rrf += 2.0
+        elif _query_codes and any(
+                _code_in(code, chunk.text)
                 for code in _query_codes):
             relevance = max(relevance, 0.9)
             rrf += 1.0
@@ -384,11 +427,10 @@ def retrieve(db, user, query_text, client, machine_id=None,
                                bm25[i], cosines[i]))
     fused.sort(key=lambda r: (-r.rrf, str(r.document.id),
                               r.chunk.chunk_idx))
-    top = fused[:FUSE_TOP]
-    # One chunk per document in the final context (diversity + the
-    # citation list stays readable), best chunk wins.
+    # Dedupe per document across the whole fused list: top-20
+    # first let one long SOP fill every slot and starve doc #2.
     seen, kept = set(), []
-    for item in top:
+    for item in fused:
         if item.document.id in seen:
             continue
         seen.add(item.document.id)

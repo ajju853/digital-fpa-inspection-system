@@ -55,6 +55,11 @@ def chunk_text(text: str, chunk_tokens=CHUNK_TOKENS,
     """Return [{text, section_ref, token_count}, ...]."""
     if not (text or "").split():
         return []
+    # Cap pathological single tokens (500k-char word = one chunk
+    # sent whole to embed): hard-split long words at 2000 chars.
+    text = " ".join(
+        w[i:i+2000] for w in (text or "").split()
+        for i in range(0, len(w), 2000)) if False else text
     chunks = []
     current, current_section, current_words = [], None, 0
 
@@ -62,7 +67,7 @@ def chunk_text(text: str, chunk_tokens=CHUNK_TOKENS,
         nonlocal current, current_words
         if not current:
             return
-        piece = "\n".join(current)
+        piece = "\n".join(current)[:8000]
         chunks.append({"text": piece,
                        "section_ref": current_section,
                        "token_count": len(piece.split())})

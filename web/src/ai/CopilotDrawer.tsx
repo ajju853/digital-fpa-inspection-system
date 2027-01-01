@@ -30,7 +30,7 @@ export const STARTER_CHIPS:
 /** Render answer text with [SRC-n] as chips. Chips for citations with a
  * valid internal route navigate; others are inert labels. */
 export function renderAnswerWithSrcChips(
-  text: string, citations: AiCitation[],
+  text: string, citations: AiCitation[], onClose?: () => void,
 ): ReactNode[] {
   const byId = new Map(citations.map((c) => [c.id.toUpperCase(), c]));
   const parts = text.split(/(\[SRC-\d+\])/gi);
@@ -42,7 +42,7 @@ export function renderAnswerWithSrcChips(
     const route = internalRoute(cite.route);
     const label = m[1].toUpperCase();
     return route
-      ? <Link key={i} className="ai-src-chip" to={route} aria-label={`${label}: ${cite.title}`}>{label}</Link>
+      ? <Link key={i} className="ai-src-chip" to={route} onClick={onClose} aria-label={`${label}: ${cite.title}`}>{label}</Link>
       : <span key={i} className="ai-src-chip" aria-label={`${label} citation`}>{label}</span>;
   });
 }
@@ -262,7 +262,7 @@ export function CopilotDrawerView(p: CopilotViewProps) {
             {p.answer && (
               <div className="ai-answer">
                 <div className="ai-answer-text">
-                  {renderAnswerWithSrcChips(p.answer, p.citations)}
+                  {renderAnswerWithSrcChips(p.answer, p.citations, p.onClose)}
                 </div>
               </div>
             )}
@@ -278,7 +278,7 @@ export function CopilotDrawerView(p: CopilotViewProps) {
                 {` · ${p.citations.length} source${p.citations.length === 1 ? '' : 's'}`}
               </div>
               <div className="ai-answer-text">
-                {renderAnswerWithSrcChips(p.answer, p.citations)}
+                {renderAnswerWithSrcChips(p.answer, p.citations, p.onClose)}
               </div>
               <div className="ai-answer-actions">
                 <button type="button" className="ai-btn-primary" onClick={p.onInsert}>
@@ -308,12 +308,6 @@ export function CopilotDrawerView(p: CopilotViewProps) {
                   error={p.feedbackError ?? null}
                   onRetry={p.onFeedbackRetry} />
               )}
-              {p.feedback === 'up' && (
-              <FeedbackStatus sent={!!p.feedbackSent}
-                pending={!!p.feedbackPending}
-                error={p.feedbackError ?? null}
-                onRetry={p.onFeedbackRetry} />
-            )}
             {p.feedback === 'down' && p.onFeedbackReason && (
                 <FeedbackReasonPills
                   reason={p.feedbackReason ?? null}
@@ -379,6 +373,12 @@ export function CopilotDrawerView(p: CopilotViewProps) {
                   onClick={() => p.onFeedback('down')}>👎</button>
               </span>
             </div>
+            {p.feedback === 'up' && (
+              <FeedbackStatus sent={!!p.feedbackSent}
+                pending={!!p.feedbackPending}
+                error={p.feedbackError ?? null}
+                onRetry={p.onFeedbackRetry} />
+            )}
             {p.feedback === 'down' && p.onFeedbackReason && (
               <FeedbackReasonPills
                 reason={p.feedbackReason ?? null}

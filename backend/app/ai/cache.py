@@ -48,11 +48,12 @@ class _LruTtl:
             self.hits += 1
             return copy.deepcopy(value)
 
-    def put(self, key, value):
+    def put(self, key, value, ttl_seconds=None):
         if self.ttl <= 0:
             return
         with self._lock:
-            self._items[key] = (time.monotonic() + self.ttl,
+            ttl = self.ttl if ttl_seconds is None else max(0.0, float(ttl_seconds))
+            self._items[key] = (time.monotonic() + ttl,
                                 copy.deepcopy(value))
             self._items.move_to_end(key)
             while len(self._items) > self.max_items:
@@ -75,7 +76,7 @@ class _LruTtl:
 # Query embeddings are deterministic per model; 512 x 1024 floats is
 # a few MB and covers repeated chips/questions across a shift.
 _embedding_cache = _LruTtl(512, 3600)
-_answer_cache = _LruTtl(256, 300)
+_answer_cache = _LruTtl(256, 1800)
 
 
 def _key(*parts):
@@ -94,7 +95,7 @@ def put_embedding(model, text, vector):
 def answer_key(*, user_id, roles, context, language, question,
                chat_model, embed_model, prompt_version, fingerprint):
     return _key(user_id, ",".join(sorted(roles or [])), context,
-                language, " ".join(str(question or "").lower().split()),
+                str(language or "en").lower(), " ".join(str(question or "").lower().split()),
                 chat_model, embed_model, prompt_version, fingerprint)
 
 
@@ -109,7 +110,7 @@ def get_answer(key, ttl_seconds=None):
 def put_answer(key, value, ttl_seconds=None):
     if ttl_seconds is not None and float(ttl_seconds) <= 0:
         return
-    _answer_cache.put(key, value)
+    _answer_cache.put(key, value, ttl_seconds=ttl_seconds)
 
 
 def cache_stats():

@@ -123,7 +123,7 @@ def extract_pdf_text(data: bytes):
             from PyPDF2 import PdfReader  # noqa: F401
         except ImportError:
             text, pages = _fallback_extract(data)
-            return text, pages, "PYPDF"
+            return text, pages, "FALLBACK"
     try:
         reader = PdfReader(io.BytesIO(data))
         pages = len(reader.pages)
@@ -140,7 +140,7 @@ def extract_pdf_text(data: bytes):
             pages, "PYPDF"
     except Exception:
         text, pages = _fallback_extract(data)
-        return text, pages, "PYPDF"
+        return text, pages, "FALLBACK"
 
 
 def _ocr_enabled() -> bool:
@@ -193,9 +193,18 @@ def upload_sop(db, user, data: bytes, *, doc_code, title, rev_code,
     if len(data) > MAX_PDF_BYTES:
         raise SopError(413, "PAYLOAD_TOO_LARGE",
                        "SOP PDF exceeds the 15MB limit")
-    doc_code = str(doc_code or "").strip()[:64]
-    title = str(title or "").strip()[:512]
-    rev_code = str(rev_code or "").strip()[:64]
+    doc_code = str(doc_code or "").strip()
+    title = str(title or "").strip()
+    rev_code = str(rev_code or "").strip()
+    if len(doc_code) > 64 or len(title) > 512 or len(rev_code) > 64 \
+            or (category and len(str(category)) > 128):
+        raise SopError(422, "VALIDATION_ERROR",
+                       "doc_code/rev_code max 64, title max 512, "
+                       "category max 128 characters")
+    if not __import__("re").fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", doc_code or "") \
+            or not __import__("re").fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", rev_code or ""):
+        raise SopError(422, "VALIDATION_ERROR",
+                       "doc_code/rev_code: letters, digits, . _ / - only")
     if not doc_code or not title or not rev_code:
         raise SopError(422, "VALIDATION_ERROR",
                        "doc_code, title and rev_code are required")
@@ -244,6 +253,9 @@ def upload_sop(db, user, data: bytes, *, doc_code, title, rev_code,
                        f"Revision {rev_code} already exists for "
                        f"{doc_code}")
     text, page_count, parser = extract_pdf_text(data)
+    if not page_count and len(text.strip()) >= MIN_CHARS_PER_PAGE:
+        raise SopError(422, "VALIDATION_ERROR",
+                       "PDF has no readable pages")
     if page_count and page_count > MAX_PDF_PAGES:
         raise SopError(422, "VALIDATION_ERROR",
                        f"SOP PDF exceeds the {MAX_PDF_PAGES}-page "
@@ -399,6 +411,31 @@ def _version_dict(v, chunk_count=None, chunk_preview=None,
                 if content_visible else None)}
 
 
+def retire_sop(db, user, version_id):
+    """QM withdraws a version: APPROVED/PENDING/OCR_CHECK ->
+    ARCHIVED/REJECTED, enqueue reindex so corpus drops it.
+    Caller commits. Frees rev_code reuse for OCR_CHECK/PENDING
+    by suffixing? No: rev stays burned for audit, but document
+    can receive a new rev immediately."""
+    version = db.query(SopVersion).filter_by(id=version_id).first()
+    if version is None:
+        raise SopError(404, "NOT_FOUND", "SOP version not found")
+    if version.status in ("ARCHIVED", "REJECTED"):
+        raise SopError(409, "CONFLICT", f"Version already {version.status}")
+    doc = db.query(SopDocument).filter_by(
+        id=version.sop_document_id).first()
+    was_approved = version.status == "APPROVED"
+    version.status = "ARCHIVED" if was_approved else "REJECTED"
+    if was_approved:
+        db.add(AiIndexOutbox(
+            event_type="SOP_RETIRED", entity_type="sop_document",
+            entity_id=str(doc.id), status="PENDING",
+            payload={"source_id": str(doc.id),
+                     "version_id": str(version.id)}))
+    db.flush()
+    return doc, version
+
+
 def list_sop_vault(db, user):
     """Role-filtered listing. INSPECTOR/STORE_RECEIVER see only
     APPROVED versions of docs whose role_scope includes them, and
@@ -423,6 +460,11 @@ def list_sop_vault(db, user):
         ai_doc = (db.query(AiDocument)
                   .filter_by(source_type="SOP", source_id=str(doc.id),
                              is_current=True).first())
+        _approved = next((v for v in versions
+                          if v.status == "APPROVED"), None)
+        if ai_doc is not None and _approved is not None \
+                and ai_doc.rev_code != _approved.rev_code:
+            ai_doc = None  # stale rev preview under new rev label
         if ai_doc is not None:
             indexed_chunks = (db.query(AiChunk)
                               .filter_by(document_id=ai_doc.id)

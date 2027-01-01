@@ -159,6 +159,8 @@ class OllamaClient:
             messages, False, max_tokens))
         if not isinstance(out, dict):
             raise AiUnavailable("Ollama returned a malformed response")
+        if out.get("done") is not True:
+            raise AiUnavailable("Ollama stream ended before done=true (truncated)")
         if out.get("done_reason") == "length":
             # Truncated mid-answer: citations/verdict may be cut;
             # never present a partial generation as complete.
@@ -203,6 +205,7 @@ class OllamaClient:
             method="POST")
         total = 0
         yielded = False
+        saw_done = False
         try:
             # Socket timeout bounds a single blocked read; the
             # monotonic deadline below bounds the whole stream.
@@ -247,6 +250,8 @@ class OllamaClient:
                     message = chunk.get("message")
                     content = message.get("content") if isinstance(
                         message, dict) else None
+                    if chunk.get("done"):
+                        saw_done = True
                     if content is None and chunk.get("done"):
                         break
                     if not isinstance(content, str):
@@ -267,6 +272,8 @@ class OllamaClient:
             raise
         except Exception as exc:  # URLError/timeout/HTTP
             raise AiUnavailable(f"Ollama unavailable: {exc}") from exc
+        if not saw_done:
+            raise AiUnavailable("Ollama stream ended before done=true (truncated)")
         if not yielded:
             raise AiUnavailable("Ollama returned an empty response")
 

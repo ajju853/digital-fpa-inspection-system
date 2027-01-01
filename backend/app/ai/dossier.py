@@ -136,6 +136,7 @@ def executive_summary(machine_code, stats, client=None):
     if not raw or safety.INSUFFICIENT in raw:
         return fallback, "deterministic"
     text, _cited = safety.strip_invalid_citations(raw, 0)
+    text = safety.strip_verdict_phrases(text)
     text = safety.replace_numbers_outside_stats(text, stats)
     if not text.strip():
         return fallback, "deterministic"

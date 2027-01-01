@@ -208,7 +208,7 @@ export default function AiAdminTab() {
           Quality queue
         </button>
       </div>
-    <AiAdminTabView
+    {!qualityView && <AiAdminTabView
       status={status} unavailable={unavailable}
       busy={reindex.isPending || probing || statusQ.isFetching}
       onResync={() => reindex.mutate()}
@@ -227,11 +227,11 @@ export default function AiAdminTab() {
             qc.invalidateQueries({ queryKey: ['ai-health'] });
           });
       }}
-    />
-    <FeedbackQueue
+    />}
+    {qualityView && <FeedbackQueue
       fallbackDlqFailed={status.failed}
       fallbackWorkerHealthy={status.workerHealthy ?? null}
-      focusOnMount={qualityView} />
+      focusOnMount={qualityView} />}
     </div>
   );
 }

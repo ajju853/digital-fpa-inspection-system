@@ -146,7 +146,7 @@ describe('sheet v2 polish (Ajju 2026-12-31 17:00 mockup, items 1-6)', () => {
     expect(sheet).toContain("? '#FFFBF2' : C.amberBg");
     expect(sheet).toContain("borderStyle: m.refused ? 'dashed' : 'solid'");
     expect(sheet).toContain('<Icon name="alertTriangle" size={15}');
-    expect(sheet).toContain("?? 'gemma4:e2b'");
+    expect(sheet).not.toContain("?? 'gemma4:e2b'");
     expect(sheet).toContain("t('ai.refusedBody')");
     expect(sheet).toContain("t('ai.editQuestion')");
     expect(sheet).toContain('<Icon name="pencil" size={14}');

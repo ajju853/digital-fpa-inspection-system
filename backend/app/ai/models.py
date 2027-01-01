@@ -260,8 +260,8 @@ class SopVersion(Base, TimestampMixin):
         Index("ix_sop_version_doc_status", "sop_document_id", "status"),
         CheckConstraint(
             "status IN ('DRAFT','OCR_CHECK','PENDING','APPROVED',"
-            "'ARCHIVED')", name="ck_sop_version_status"),
-        CheckConstraint("parser IN ('PYPDF','OCR')",
+            "'ARCHIVED','REJECTED')", name="ck_sop_version_status"),
+        CheckConstraint("parser IN ('PYPDF','OCR','FALLBACK')",
                         name="ck_sop_version_parser"),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True,

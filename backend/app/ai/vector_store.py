@@ -365,8 +365,10 @@ class QdrantVectorStore:
     def _request(self, method, path, payload=None):
         from urllib.parse import urlparse
         parsed = urlparse(self.base_url)
+        from ..config import ollama_url_is_loopback
         if parsed.scheme not in ("http", "https") or not parsed.hostname \
-                or parsed.username or parsed.password:
+                or parsed.username or parsed.password \
+                or not ollama_url_is_loopback(self.base_url):
             raise VectorStoreNotConfigured(
                 f"invalid AI_QDRANT_URL: {self.base_url!r}")
         req = urllib.request.Request(

@@ -321,7 +321,7 @@ describe('backend contract alignment (router.py field names)', () => {
     expect(c.subtitle).toBe('4.1');
   });
   it('chat/feedback/shift bodies use backend field names', () => {
-    expect(apiSrc).toContain('message: req.query');
+    expect(apiSrc).toContain('message: ncrId');
     expect(apiSrc).toContain('feedback: rating.toUpperCase()');
     expect(apiSrc).toContain('shift_label: payload.shift');
     expect(apiSrc).toContain("r.evidence_status === 'INSUFFICIENT_EVIDENCE'");

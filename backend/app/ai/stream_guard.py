@@ -84,7 +84,9 @@ _HOST_TAIL_RE = re.compile(r"//[\w.-]*$")
 # domains ("qa@nexvitech"). Holding a harmless trailing number/date
 # one token longer is safe: finish() only redacts true PII shapes.
 _PII_TAIL_RE = re.compile(
-    r"(?:\(?\+?\d(?:[\s.()-]?\d)*[\s.()-]?"
+    r"(?:\(\d{2,5}\)[\s.-]?(?:\d[\s.-]?)*"
+    r"|\(?\+?\d(?:[\s.()-]?\d)*[\s.()-]*"
+    r"|[A-Za-z]{2,}(?:-[A-Za-z0-9]+)+[ \t]?"
     r"|[\w.+-]+(?:@[\w.-]*)?)$")
 
 
@@ -127,6 +129,11 @@ class TagBufferFilter:
         if final:
             self._pii_hold = ""
             return _redact_pii(buf)
+        if len(buf) > 4096:
+            # Bound rescan cost on pathological digit/word runs:
+            # redact all but a generous tail window now.
+            cut = len(buf) - 512
+            return _redact_pii(buf[:cut]) + self._pii_filter(buf[cut:], final=False)
         match = _PII_TAIL_RE.search(buf)
         if match and match.start() < len(buf):
             self._pii_hold = buf[match.start():]

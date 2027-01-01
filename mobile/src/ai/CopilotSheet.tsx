@@ -292,6 +292,9 @@ export function CopilotSheet({ visible, onClose, context }: {
                 {messages.length > 0 ? (
                   <Pressable accessibilityRole="button" accessibilityLabel={t('ai.clearChat')}
                     onPress={() => {
+                      abortRef.current?.abort();
+                      busyRef.current = false; setBusy(false);
+                      setLiveSources([]);
                       wipeAiSession(); setFeedback({});
                       setErrorKind(null); setInput('');
                       setStopped(false);
@@ -362,7 +365,7 @@ export function CopilotSheet({ visible, onClose, context }: {
                   <Text accessibilityLiveRegion="polite"
                     style={{ color: C.muted, fontSize: 13.5 }}>{t('ai.connecting')}</Text>
                 </View>
-              ) : calm ? (
+              ) : calm && messages.length === 0 ? (
                 <View style={{
                   backgroundColor: C.card, borderRadius: R.card, borderWidth: 1,
                   borderColor: C.border, padding: S.lg, alignItems: 'center',
@@ -511,13 +514,14 @@ export function CopilotSheet({ visible, onClose, context }: {
                                 fontFamily: FONT.mono,
                               }} numberOfLines={1}>{m.model
                                 ?? (health.kind === 'enabled' ? health.model : undefined)
-                                ?? 'gemma4:e2b'}</Text>
+                                ?? t('ai.title')}</Text>
                             </View>
                           </View>
                           <Text style={{
                             color: C.text, fontSize: 14, lineHeight: 20,
                             fontFamily: FONT.body,
-                          }}>{t('ai.refusedBody')}</Text>
+                          }}>{m.text && m.text.length > 20
+                            ? m.text : t('ai.refusedBody')}</Text>
                           <View style={{
                             flexDirection: 'row', flexWrap: 'wrap',
                             gap: S.sm, marginTop: S.sm,
@@ -732,13 +736,20 @@ export function CopilotSheet({ visible, onClose, context }: {
                       marginTop: S.md,
                     }}>{t('ai.stopped')}</Text>
                   ) : null}
-                  {errorKind ? (
+                  {errorKind ? (<>
                     <Text accessibilityLiveRegion="polite" style={{
                       color: C.amberDark, fontSize: 13.5, lineHeight: 19,
                       marginTop: S.md,
                     }}>{errorKind === 'rate_limited' ? t('ai.rateLimited')
                       : errorKind === 'timeout' ? t('ai.timeoutBody')
                         : t('ai.genericError')}</Text>
+                    <Pressable accessibilityRole="button"
+                      accessibilityLabel={t('ai.editQuestion')}
+                      onPress={() => editQuestion(messages.length)}
+                      style={{ minHeight: 48, justifyContent: 'center' }}>
+                      <Text style={{ color: C.primaryDeep, fontSize: 13.5,
+                        fontFamily: FONT.semibold }}>{t('ai.editQuestion')}</Text>
+                    </Pressable></>
                   ) : null}
                 </>
               )}

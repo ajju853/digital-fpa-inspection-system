@@ -257,7 +257,7 @@ def test_ollama_chat_and_stream_disable_thinking(monkeypatch):
                 json.dumps({"message": {"content": "ok [SRC-1]"},
                             "done": True}).encode() + b"\n"])
         return FakeResp(json.dumps(
-            {"message": {"content": "ok [SRC-1]"}}).encode())
+            {"message": {"content": "ok [SRC-1]"}, "done": True}).encode())
 
     fake = SimpleNamespace(open=fake_open)
     monkeypatch.setattr(OllamaClient, "_opener",

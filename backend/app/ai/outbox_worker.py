@@ -440,9 +440,12 @@ def _archive_stale_current(db) -> int:
         doc = db.query(AiDocument).filter_by(id=doc_id).first()
         if doc is None or not doc.is_current:
             continue
+        _sp = db.begin_nested()
         try:
             extracted = _source_extracted(db, doc)
+            _sp.commit()
         except Exception:
+            _sp.rollback()
             # One corrupt source row must not 500 the whole admin
             # reindex. Fail closed: archive the doc (a reindex
             # re-adds it once the source is readable again)
@@ -451,7 +454,6 @@ def _archive_stale_current(db) -> int:
                 "AI archive sweep extractor failed for %s %s; "
                 "archiving fail-closed",
                 doc.source_type, doc.source_id)
-            db.rollback()
             doc = db.query(AiDocument).filter_by(id=doc_id).first()
             if doc is None or not doc.is_current:
                 continue

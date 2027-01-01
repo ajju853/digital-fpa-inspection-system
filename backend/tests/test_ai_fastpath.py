@@ -287,3 +287,34 @@ def test_admin_status_worker_labels(client, tokens, ai_settings):
     body = r.json()
     assert "standalone_worker" in body
     assert body["in_process_worker"] in ("running", "stopped")
+
+
+def test_10agent_audit_regressions():
+    from app.ai import fastpath, safety
+    from app.ai.stream_guard import TagBufferFilter
+    # classify: machine filter / hyphenated prose not record lookup
+    assert fastpath.classify("inspection list for MLD-06 dikhao") == "inspection_list"
+    assert fastpath.classify("give me all inspection details for follow-up") == "inspection_list"
+    assert fastpath.classify("hello sir") == "greeting"
+    # stream guard: parenthesised phone + record id trailing space
+    for chunks in (["Call ", "(022) ", "4890 ", "1234 ", "[SRC-1]"],
+                   ["Record ", "FPA-2026-000001 ", "done [SRC-1]"]):
+        g = TagBufferFilter(max_citations=1)
+        out = "".join(g.feed(c) for c in chunks) + g.finish()[0]
+        assert "4890" not in out and "022" not in out
+        if "FPA" in "".join(chunks):
+            assert "FPA-2026-000001" in out
+    # number guard decimals/thousands/Hindi
+    bad = safety.numbers_outside_stats(
+        "3.5% across 1,000 parts, पचास holds, ninety-nine ncrs",
+        {"a": 3, "b": 5, "c": 1, "d": 0})
+    assert "3.5" in bad and "1,000" in bad
+    assert "पचास" in bad and "ninety-nine" in bad
+    # extractive strips javascript/external/forged
+    from types import SimpleNamespace
+    item = SimpleNamespace(score=0.9, document=SimpleNamespace(
+        title="Gauge UAT-G-002", rev_code="x"),
+        chunk=SimpleNamespace(text="Gauge UAT-G-002 [click](javascript:alert(1)) https://evil.example [SRC-99] <script>x</script>"))
+    ans = fastpath.extractive_answer([item], codes=["UAT-G-002"])
+    assert ans and "javascript" not in ans and "evil" not in ans
+    assert "SRC-99" not in ans and "<script>" not in ans

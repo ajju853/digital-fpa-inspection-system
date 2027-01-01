@@ -28,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import (APIRouter, Depends, File, Form, Request, Response,
                      UploadFile)
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -104,6 +104,14 @@ _CODE = r"^[A-Za-z0-9][A-Za-z0-9._\-/ ]{0,63}$"
 
 
 class ChatIn(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_audio(cls, data):
+        if isinstance(data, dict) and any(
+                k in data for k in ("audio", "audio_base64", "voice")):
+            raise ValueError("audio must never be sent; transcript only")
+        return data
+
     message: str = Field(min_length=1, max_length=2000)
     machine_id: uuid.UUID | None = None
     part_id: uuid.UUID | None = None
@@ -371,7 +379,7 @@ def _retrieve_or_503(db, user, query, settings, **kw):
 # then, so the first question does not pay cold model load. At most
 # one warmup per 10 minutes per process; never blocks health.
 _warmup_lock = threading.Lock()
-_warmup_last = 0.0
+_warmup_last = -1e9
 
 
 def _maybe_warmup(settings):
@@ -444,7 +452,7 @@ def _make_tag_filter(max_citations):
 
 
 def _stream_chat(db, user, body, retrieved, best, settings,
-                 cache_key=None):
+                 cache_key=None, retrieval_ms=None):
     """SSE generator using chat_stream + TagBufferFilter, or None
     when streaming is unavailable (caller falls back to the verified
     non-stream path). Tokens are yielded incrementally as Ollama
@@ -571,7 +579,8 @@ def _stream_chat(db, user, body, retrieved, best, settings,
             db, user, "CHAT", body.message,
             [retrieved[n - 1].document.id for n in cited],
             client.chat_model, refused, latency, best,
-            ttft_ms=ttft_ms, retrieved_count=len(retrieved))
+            ttft_ms=ttft_ms, retrieval_ms=retrieval_ms,
+            retrieved_count=len(retrieved))
         if cache_key and not refused:
             ai_cache.put_answer(cache_key, {
                 "answer": text,
@@ -790,18 +799,21 @@ def ai_chat(body: ChatIn, request: Request,
             packed, codes=_codes,
             language=_answer_language(body.language, body.message))
         if answer:
+            _cited = sorted({int(n) for n in
+                             re.findall(r"\[SRC-(\d+)\]", answer)})
             return _instant_response(
                 db, user, body, answer,
-                _citations(packed,
-                           list(range(1, len(packed) + 1))),
+                _citations(packed, _cited),
                 "instant-extractive", _fast_started, score=best,
-                cited_doc_ids=[r.document.id for r in packed])
+                cited_doc_ids=[packed[n-1].document.id
+                               for n in _cited if n <= len(packed)])
     # True streaming when the parallel stream_guard/chat_stream are
     # present and the evidence gate passes; otherwise the existing
     # verified generate-then-stream contract, unchanged.
     if retrieved and best >= settings.ai_min_score:
         stream = _stream_chat(db, user, body, retrieved, best,
-                              settings, cache_key=cache_key)
+                              settings, cache_key=cache_key,
+                              retrieval_ms=retrieval_ms)
         if stream is not None:
             return StreamingResponse(
                 stream, media_type="text/event-stream",
@@ -887,6 +899,7 @@ def _shift_stats(db, hours):
     since = datetime.now(timezone.utc) - timedelta(hours=hours)
     insp = models.Inspection
     base = db.query(func.count(insp.id)).filter(
+        insp.inspection_kind == "FPA",
         insp.submitted_at.isnot(None), insp.submitted_at >= since)
 
     def _count(*statuses):
@@ -1060,9 +1073,9 @@ def ai_admin_status(user: models.User = Depends(
                        AiInteraction.feedback)
               .order_by(AiInteraction.created_at.desc())
               .limit(1000).all())
-    lat = [r[0] for r in recent]
-    ttfts = [r[1] for r in recent]
-    rets = [r[2] for r in recent]
+    lat = [r[0] for r in recent if r[0]]
+    ttfts = [r[1] for r in recent if r[1]]
+    rets = [r[2] for r in recent if r[2]]
     cache_hits = sum(1 for r in recent if r[3])
     fb_up = sum(1 for r in recent if r[4] == "UP")
     fb_down = sum(1 for r in recent if r[4] == "DOWN")
@@ -1169,7 +1182,7 @@ async def sop_vault_upload(
         file: UploadFile = File(...),
         doc_code: str = Form(...), title: str = Form(...),
         rev_code: str = Form(...),
-        category: str | None = Form(default=None),
+        category: str | None = Form(default=None, max_length=128),
         machine_id: uuid.UUID | None = Form(default=None),
         part_id: uuid.UUID | None = Form(default=None),
         role_scope: str | None = Form(default=None),
@@ -1219,6 +1232,25 @@ def sop_vault_approve(
             "indexing": "QUEUED", "draft_only": True}
 
 
+@router.post("/sop-vault/{version_id}/retire", response_model=dict)
+def sop_vault_retire(version_id: uuid.UUID,
+        user: models.User = Depends(require_permission("ai:use")),
+        db: Session = Depends(get_db)):
+    """QM withdraws an approved/pending SOP version (four-eyes:
+    approver/uploader cannot retire own approved rev alone is
+    not required for safety withdrawal; QM role is the gate)."""
+    _require_enabled()
+    _require_roles(user, ("QUALITY_MANAGER",), "SOP Vault retire")
+    _rate_limit(user)
+    try:
+        doc, version = sop_vault.retire_sop(db, user, version_id)
+    except sop_vault.SopError as exc:
+        db.rollback(); raise _sop_http(exc) from exc
+    db.commit()
+    return {"document_id": str(doc.id), "version_id": str(version.id),
+            "status": version.status, "draft_only": True}
+
+
 @router.get("/sop-vault", response_model=dict)
 def sop_vault_list(
         user: models.User = Depends(require_permission("ai:use")),
@@ -1241,7 +1273,8 @@ def sop_vault_download(
     return Response(
         content=data, media_type="application/pdf",
         headers={"Content-Disposition":
-                 f'attachment; filename="{filename}"',
+                 'attachment; filename="'
+                 + re.sub(r"[^A-Za-z0-9._-]", "_", filename) + '"',
                  "X-Content-Type-Options": "nosniff"})
 
 
@@ -1265,6 +1298,8 @@ def similar_defects(
     except AiUnavailable as exc:
         raise ApiError(503, "AI_UNAVAILABLE",
                        "Local AI service is unreachable") from exc
+    _log_interaction(db, user, "RADAR", body.query, [],
+                     client.chat_model, not hints, 0, None)
     return {"hints": hints, "hint_only": True, "draft_only": True}
 
 
@@ -1277,14 +1312,18 @@ def machine_dossier(
     _require_roles(user, ("QUALITY_ENGINEER", "QUALITY_MANAGER"),
                    "Machine dossier")
     _rate_limit(user)
-    machine = db.query(models.Machine).filter_by(
-        id=body.machine_id).first()
+    machine = (db.query(models.Machine).filter_by(id=body.machine_id)
+               .filter(models.Machine.deleted_at.is_(None),
+                       models.Machine.is_active.is_(True)).first())
     if machine is None:
         raise ApiError(404, "NOT_FOUND", "Machine not found")
     stats = dossier_mod.dossier_stats(db, machine.id,
                                       body.window_days)
     has_data = any(v for k, v in stats.items()
                    if k != "window_days")
+    _log_interaction(db, user, "DOSSIER", f"dossier:{machine.id}",
+                     [], get_client(settings).chat_model,
+                     not has_data, 0, None)
     if body.format == "csv":
         # CSV is pure SQL stats: never burn an LLM call on it.
         return Response(
@@ -1306,10 +1345,7 @@ def machine_dossier(
             headers={"Content-Disposition":
                      f'attachment; filename="dossier-'
                      f'{machine.code}.pdf"'})
-    row = _log_interaction(db, user, "DOSSIER",
-                           f"dossier:{machine.id}", [],
-                           get_client(settings).chat_model,
-                           not has_data, 0, None)
+    row = _log_interaction(db, user, "DOSSIER", f"dossier:{machine.id}", [], get_client(settings).chat_model, not has_data, 0, None)
     return {"machine_id": str(machine.id),
             "machine_code": machine.code, "stats": stats,
             "summary": summary, "summary_source": source,

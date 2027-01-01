@@ -28,7 +28,8 @@ from .retriever import user_role_codes
 
 _GREETING = re.compile(
     r"^(hi+|hello+|hey+|namaste|namaskar|good\s+(morning|afternoon|"
-    r"evening)|नमस्ते|नमस्कार|हाय|हेलो)[\s!.?]*$", re.I)
+    r"evening)|नमस्ते|नमस्कार|हाय|हेलो)"
+    r"(\s+(sir|madam|ji|bhai|team))?[\s!.?]*$", re.I)
 
 # "give me all inspection details" / "inspection list dikhao" /
 # "kitni inspections hain" — list/count intent, no specific record id.
@@ -37,7 +38,7 @@ _INSPECTION_WORD = re.compile(
 _LIST_INTENT = re.compile(
     r"\b(all|list|details?|show|give|kitn\w*|count|how many|latest|"
     r"recent|summary|status|dikhao|batao|saari|sab|total)\b|"
-    r"सभी|सूची|विवरण|कितने|कितनी|दाखवा|सर्व", re.I)
+    r"सभी|सूची|विवरण|कितने|कितनी|दाखवा|सर्व|दिखाओ|दाखव", re.I)
 # A specific record code (FPA-2026-0001, NCR-2026-0003, UAT-G-002,
 # DEMO-PN-9999, GRN-...): lookup, not list.
 _RECORD_CODE = re.compile(
@@ -45,7 +46,7 @@ _RECORD_CODE = re.compile(
 _LOOKUP_INTENT = re.compile(
     r"\b(status|details?|about|what|which|when|due|calibration|"
     r"happened|show|give|check|kya|kab|batao|dikhao)\b|"
-    r"क्या|कब|स्थिति|काय|केव्हा", re.I)
+    r"क्या|कब|स्थिति|काय|केव्हा|कधी|स्थिती|कैलिब्रेशन|कॅलिब्रेशन", re.I)
 # Synthesis questions must keep the LLM (extractive would mislead).
 _SYNTHESIS = re.compile(
     r"\b(why|how\s+(to|do|should|can)|compare|difference|trend|"
@@ -62,11 +63,15 @@ def classify(message):
         return None
     if _GREETING.match(text):
         return "greeting"
-    has_code = bool(_RECORD_CODE.search(text))
+    codes = record_codes(text)
+    # Machine/checkpoint codes (MLD-06, CP-04) are filters, not
+    # record identity; hyphenated prose (follow-up) is not a code.
+    record = [c for c in codes if not re.match(
+        r"(?i)^(MLD|ASM|FWL|CP)-\d+$", c)]
     if _INSPECTION_WORD.search(text) and _LIST_INTENT.search(text) \
-            and not has_code and not _SYNTHESIS.search(text):
+            and not record and not _SYNTHESIS.search(text):
         return "inspection_list"
-    if has_code and _LOOKUP_INTENT.search(text) \
+    if record and _LOOKUP_INTENT.search(text) \
             and not _SYNTHESIS.search(text):
         return "record_lookup"
     return None
@@ -106,7 +111,7 @@ def inspection_list_answer(db, user, language=None, limit=8):
               "You can ask about GRN / material records instead.")
         return {"answer": text, "citations": [], "refused": True}
     insp = models.Inspection
-    query = db.query(insp)
+    query = db.query(insp).filter(insp.inspection_kind == "FPA")
     own_only = "INSPECTOR" in roles and not roles & {
         "QUALITY_ENGINEER", "QUALITY_MANAGER", "ADMINISTRATOR"}
     if own_only:
@@ -127,28 +132,32 @@ def inspection_list_answer(db, user, language=None, limit=8):
                 insp.submitted_at, insp.created_at, insp.id)
             .order_by(insp.created_at.desc(), insp.id.desc())
             .limit(limit).all())
-    hi = language in ("hi", "mr")
     if total == 0:
-        return {"answer": ("अभी कोई inspection record नहीं है।"
-                           if hi else
-                           "No inspection records yet."),
-                "citations": [], "refused": False}
+        empty = {"hi": "अभी कोई inspection record नहीं है।",
+                 "mr": "अजून कोणताही inspection record नाही."}.get(
+                     language or "en", "No inspection records yet.")
+        return {"answer": empty, "citations": [], "refused": False}
     scope = ("your" if own_only else "all")
-    head = (f"कुल {total} inspections" if hi else
-            f"{total} {scope} inspection(s)")
+    head = {"hi": f"कुल {total} inspections",
+            "mr": f"एकूण {total} inspections"}.get(
+                language or "en", f"{total} {scope} inspection(s)")
     by_status = ", ".join(f"{k} {v}" for k, v in
                           sorted(counts.items(), key=lambda x: -x[1]))
     lines = [f"{head}: {by_status}.",
-             ("Latest:" if not hi else "नवीनतम:")]
+             {"hi": "नवीनतम:", "mr": "नवीनतम:"}.get(
+                 language or "en", "Latest:")]
     citations = []
     for n, (number, status, machine, part, rev, batch,
             submitted, created, iid) in enumerate(rows, start=1):
         when = submitted or created
         day = when.strftime("%d %b %Y") if when else "-"
+        rev_label = rev if str(rev or "").lower().startswith("rev") \
+            else f"Rev {rev}"
+        safe_batch = re.sub(r"[<>\[\]]|https?://\S+", "", str(batch or "-"))
         lines.append(
             f"• {display_inspection_number(number)} · {status} · "
             f"{machine} · "
-            f"{part} Rev {rev} · batch {batch or '-'} · {day} "
+            f"{part} {rev_label} · batch {safe_batch} · {day} "
             f"[SRC-{n}]")
         citations.append({
             "tag": f"SRC-{n}", "document_id": str(iid),
@@ -182,10 +191,22 @@ def record_codes(message):
     return codes
 
 
+def _code_pattern(code):
+    return re.compile(r"(?<![A-Za-z0-9-])" + re.escape(code)
+                      + r"(?![A-Za-z0-9-])", re.I)
+
+
+def _item_identity_code(item, code):
+    """Code in title/rev = this IS the record; body mention is not."""
+    pattern = _code_pattern(code)
+    doc = getattr(item, "document", None)
+    return any(h and pattern.search(str(h)) for h in
+               [getattr(doc, "title", None),
+                getattr(doc, "rev_code", None)])
+
+
 def _item_matches_code(item, code):
-    pattern = re.compile(
-        r"(?<![A-Za-z0-9-])" + re.escape(code)
-        + r"(?![A-Za-z0-9-])", re.I)
+    pattern = _code_pattern(code)
     doc = getattr(item, "document", None)
     chunk = getattr(item, "chunk", None)
     haystacks = [getattr(doc, "title", None),
@@ -204,9 +225,21 @@ def filter_exact_record_matches(retrieved, codes):
     Exact matches also rank first regardless of fused score."""
     if not codes:
         return list(retrieved or [])
-    return [item for item in (retrieved or [])
-            if any(_item_matches_code(item, code)
-                   for code in codes)]
+    items = list(retrieved or [])
+    identity = [i for i in items if any(
+        _item_identity_code(i, c) for c in codes)]
+    if identity:
+        return identity
+    # No identity doc: a body mention is not the record itself.
+    # Only accept mention when chunk heading/first line names it
+    # (gauge/SOP chunks titled generically) — else honest refusal.
+    out = []
+    for item in items:
+        text = str(getattr(getattr(item, "chunk", None), "text", "") or "")
+        first = text.strip().splitlines()[0] if text.strip() else ""
+        if any(_code_pattern(c).search(first) for c in codes):
+            out.append(item)
+    return out
 
 
 _EXTRACTIVE_HEADER = {
@@ -262,15 +295,18 @@ def extractive_answer(retrieved, max_chars=900, codes=None,
             return None
     if not retrieved or retrieved[0].score < 0.5:
         return None
+    from .safety import strip_invalid_citations
     lines, used = [], 0
-    if language in ("hi", "mr"):
-        lines.append(_EXTRACTIVE_HEADER[language])
+    header = _EXTRACTIVE_HEADER.get(language or "")
     for n, item in enumerate(retrieved[:3], start=1):
         raw = [ln.strip(" #") for ln in
                str(item.chunk.text or "").splitlines() if ln.strip()]
         picked = raw[:4] if n == 1 else raw[:1]
         for line in picked:
             line = " ".join(line.split())[:300]
+            # Output safety: verbatim chunk text must not smuggle
+            # javascript:/external links/HTML/forged citations.
+            line, _ = strip_invalid_citations(line, 0)
             line = _localize_field_label(line, language)
             if not line or used + len(line) > max_chars:
                 continue
@@ -278,4 +314,10 @@ def extractive_answer(retrieved, max_chars=900, codes=None,
             used += len(line)
     if not lines:
         return None
-    return "\n".join(lines)
+    if codes:
+        missing = [c for c in codes if not any(
+            _item_matches_code(i, c) for i in retrieved)]
+        if missing:
+            lines.append("No current approved record found for "
+                         + ", ".join(missing) + ".")
+    return "\n".join(([header] if header else []) + lines)

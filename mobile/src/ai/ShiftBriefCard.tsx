@@ -32,6 +32,7 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
   const [copied, setCopied] = useState(false);
   const [forbidden, setForbidden] = useState(false);
   const genRef = useRef(0);
+  const busyRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -69,7 +70,8 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
   }, [handoverId, lang]);
 
   const generate = useCallback(async () => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     const gen = ++genRef.current;
     setBusy(true); setError(null); setCopied(false);
     try {
@@ -95,7 +97,7 @@ export function ShiftBriefCard({ handoverId, onCopyToHandover }: {
       // own copy via the generic setError path (kind preserved).
       else if (kind === 'auth') setError({ kind, code });
       else setError({ kind, code });
-    } finally { if (gen === genRef.current) setBusy(false); }
+    } finally { busyRef.current = false; if (gen === genRef.current) setBusy(false); }
   }, [busy, handoverId, lang]);
 
   // Shop-floor rule: no AI, no card — zero dead buttons. Backend
