@@ -591,6 +591,13 @@ def start_background_worker() -> bool:
     return True
 
 
+def background_worker_running() -> bool:
+    """True when the in-process outbox drain thread is alive."""
+    return bool(_worker_thread is not None
+                and _worker_thread.is_alive()
+                and not _worker_stop.is_set())
+
+
 def stop_background_worker() -> None:
     """Stop the daemon thread (tests / clean shutdown)."""
     _worker_stop.set()

@@ -18,17 +18,31 @@ import { AuditDossierView } from './AuditDossierTab';
 import { FeedbackQueueView } from './FeedbackQueue';
 import { SopVaultView, type SopVaultViewProps }
   from '../pages/SopVault';
-import apiSrc from './aiApi.ts?raw';
-import drawerSrc from './CopilotDrawer.tsx?raw';
-import radarSrc from './RepeatDefectRadar.tsx?raw';
-import adminSrc from './AiAdminTab.tsx?raw';
-import appSrc from '../App.tsx?raw';
-import ncrSrc from '../pages/NcrCapa.tsx?raw';
-import reportsSrc from '../pages/Reports.tsx?raw';
-import scarSrc from '../pages/SupplierReports.tsx?raw';
-import suppliersSrc from '../pages/Suppliers.tsx?raw';
-import gaugesSrc from '../pages/Gauges.tsx?raw';
-import aiCss from './ai.css?raw';
+import apiSrcRaw from './aiApi.ts?raw';
+import drawerSrcRaw from './CopilotDrawer.tsx?raw';
+import radarSrcRaw from './RepeatDefectRadar.tsx?raw';
+import adminSrcRaw from './AiAdminTab.tsx?raw';
+import appSrcRaw from '../App.tsx?raw';
+import ncrSrcRaw from '../pages/NcrCapa.tsx?raw';
+import reportsSrcRaw from '../pages/Reports.tsx?raw';
+import scarSrcRaw from '../pages/SupplierReports.tsx?raw';
+import suppliersSrcRaw from '../pages/Suppliers.tsx?raw';
+import gaugesSrcRaw from '../pages/Gauges.tsx?raw';
+import aiCssRaw from './ai.css?raw';
+
+// Windows CRLF: source assertions use \n literals.
+const normalizeSrc = (src: string) => src.replace(/\r\n/g, '\n');
+const apiSrc = normalizeSrc(apiSrcRaw);
+const drawerSrc = normalizeSrc(drawerSrcRaw);
+const radarSrc = normalizeSrc(radarSrcRaw);
+const adminSrc = normalizeSrc(adminSrcRaw);
+const appSrc = normalizeSrc(appSrcRaw);
+const ncrSrc = normalizeSrc(ncrSrcRaw);
+const reportsSrc = normalizeSrc(reportsSrcRaw);
+const scarSrc = normalizeSrc(scarSrcRaw);
+const suppliersSrc = normalizeSrc(suppliersSrcRaw);
+const gaugesSrc = normalizeSrc(gaugesSrcRaw);
+const aiCss = normalizeSrc(aiCssRaw);
 
 const noop = () => {};
 const wrap = (el: React.ReactElement) =>

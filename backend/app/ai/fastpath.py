@@ -88,12 +88,23 @@ def greeting_answer(language):
 
 
 def inspection_list_answer(db, user, language=None, limit=8):
-    """Role-scoped SQL summary. None => caller falls through to RAG
-    (e.g. store receiver: inspections are outside their corpus)."""
+    """Role-scoped SQL summary; out-of-scope roles get an instant
+    honest refusal dict (refused=True), never an LLM fall-through."""
     roles = set(user_role_codes(user))
     if not roles & {"INSPECTOR", "QUALITY_ENGINEER",
                     "QUALITY_MANAGER", "ADMINISTRATOR"}:
-        return None
+        # Store receiver: inspections are outside their role scope.
+        # Instant honest refusal — never fall through to a slow LLM
+        # call that answers with unrelated GRN policy text.
+        text = {
+            "hi": "Inspection details आपके role scope में नहीं हैं। "
+                  "आप GRN / material records के बारे में पूछ सकते हैं।",
+            "mr": "Inspection details तुमच्या role scope मध्ये नाहीत. "
+                  "तुम्ही GRN / material records बद्दल विचारू शकता.",
+        }.get(language or "en",
+              "Inspection details are outside your role scope. "
+              "You can ask about GRN / material records instead.")
+        return {"answer": text, "citations": [], "refused": True}
     insp = models.Inspection
     query = db.query(insp)
     own_only = "INSPECTOR" in roles and not roles & {
@@ -135,13 +146,15 @@ def inspection_list_answer(db, user, language=None, limit=8):
         when = submitted or created
         day = when.strftime("%d %b %Y") if when else "-"
         lines.append(
-            f"• {number or iid} · {status} · {machine} · "
+            f"• {display_inspection_number(number)} · {status} · "
+            f"{machine} · "
             f"{part} Rev {rev} · batch {batch or '-'} · {day} "
             f"[SRC-{n}]")
         citations.append({
             "tag": f"SRC-{n}", "document_id": str(iid),
             "source_type": "INSPECTION",
-            "title": f"Inspection {number or iid}",
+            "title": "Inspection "
+                     + display_inspection_number(number),
             "rev_code": status, "section_ref": None,
             "internal_route": f"/inspections/{iid}",
             "score": 1.0})
@@ -150,6 +163,11 @@ def inspection_list_answer(db, user, language=None, limit=8):
                      f"Inspections for the full register)")
     return {"answer": "\n".join(lines), "citations": citations,
             "refused": False}
+
+
+def display_inspection_number(number):
+    """Unnumbered drafts must never show a raw UUID to operators."""
+    return number or "DRAFT (unnumbered)"
 
 
 def record_codes(message):
@@ -191,7 +209,45 @@ def filter_exact_record_matches(retrieved, codes):
                    for code in codes)]
 
 
-def extractive_answer(retrieved, max_chars=900, codes=None):
+_EXTRACTIVE_HEADER = {
+    "hi": "मंजूर record से विवरण:",
+    "mr": "मंजूर record मधून तपशील:",
+}
+_FIELD_LABELS = {
+    "hi": {"Status": "स्थिति", "Severity": "गंभीरता",
+           "Machine": "मशीन", "Part": "पार्ट", "Batch": "बैच",
+           "Lot": "लॉट", "Supplier": "Supplier", "Quantity": "मात्रा",
+           "Date": "तारीख", "Checkpoint": "Checkpoint",
+           "Result": "परिणाम", "Grade": "Grade", "Revision": "Revision",
+           "Calibration": "कैलिब्रेशन", "Due": "Due तारीख",
+           "Last calibration": "पिछला कैलिब्रेशन",
+           "Title": "शीर्षक", "Description": "विवरण",
+           "Root cause": "मूल कारण", "Action": "कार्रवाई"},
+    "mr": {"Status": "स्थिती", "Severity": "गंभीरता",
+           "Machine": "मशीन", "Part": "पार्ट", "Batch": "बॅच",
+           "Lot": "लॉट", "Supplier": "Supplier", "Quantity": "प्रमाण",
+           "Date": "तारीख", "Checkpoint": "Checkpoint",
+           "Result": "निकाल", "Grade": "Grade", "Revision": "Revision",
+           "Calibration": "कॅलिब्रेशन", "Due": "Due तारीख",
+           "Last calibration": "मागील कॅलिब्रेशन",
+           "Title": "शीर्षक", "Description": "तपशील",
+           "Root cause": "मूळ कारण", "Action": "कृती"},
+}
+
+
+def _localize_field_label(line, language):
+    """Translate a leading 'Key:' label for HI/MR; evidence values
+    (codes, dates, statuses) stay verbatim from the approved chunk."""
+    labels = _FIELD_LABELS.get(language or "")
+    if not labels or ":" not in line:
+        return line
+    key, _, rest = line.partition(":")
+    translated = labels.get(key.strip())
+    return f"{translated}:{rest}" if translated else line
+
+
+def extractive_answer(retrieved, max_chars=900, codes=None,
+                      language=None):
     """Verbatim evidence answer for a record lookup.
 
     Composed only from retrieved chunk lines (index-time redacted,
@@ -207,12 +263,15 @@ def extractive_answer(retrieved, max_chars=900, codes=None):
     if not retrieved or retrieved[0].score < 0.5:
         return None
     lines, used = [], 0
+    if language in ("hi", "mr"):
+        lines.append(_EXTRACTIVE_HEADER[language])
     for n, item in enumerate(retrieved[:3], start=1):
         raw = [ln.strip(" #") for ln in
                str(item.chunk.text or "").splitlines() if ln.strip()]
         picked = raw[:4] if n == 1 else raw[:1]
         for line in picked:
             line = " ".join(line.split())[:300]
+            line = _localize_field_label(line, language)
             if not line or used + len(line) > max_chars:
                 continue
             lines.append(f"{line} [SRC-{n}]")

@@ -98,11 +98,16 @@ def test_inspection_list_store_receiver_no_leak(
     from tests.conftest import login
     store = {"Authorization":
              f"Bearer {login(client, 'store01')['access_token']}"}
-    events, _ = _chat_raw(client, store,
-                          "give me all inspection details")
+    events, elapsed = _chat_raw(client, store,
+                                "give me all inspection details")
     done = _done(events)
-    # Store corpus has no inspections: never the SQL list.
-    assert done["model"] != "instant-sql"
+    # Instant honest role-scope refusal: no slow LLM fall-through,
+    # no GRN policy text, no inspection data.
+    assert done["model"] == "instant-sql"
+    assert done["refused"] is True
+    assert "role scope" in done["answer"]
+    assert not done["citations"]
+    assert elapsed < 1.0
 
 
 def _seed_gauge_doc():
@@ -224,3 +229,61 @@ def test_record_lookup_returns_matching_inspection(
     assert done["citations"][0]["title"] == \
         "Inspection FPA-2026-000001"
     assert elapsed < 1.0
+
+
+def test_extractive_answer_hindi_labels():
+    from types import SimpleNamespace
+    from app.ai.fastpath import extractive_answer
+    item = SimpleNamespace(
+        score=0.9,
+        document=SimpleNamespace(title="Inspection FPA-2026-000001",
+                                 rev_code="APPROVED"),
+        chunk=SimpleNamespace(
+            text="Inspection FPA-2026-000001\n"
+                 "Status: APPROVED\nMachine: MLD-06"))
+    answer = extractive_answer([item], codes=["FPA-2026-000001"],
+                               language="hi")
+    assert "मंजूर record से विवरण" in answer
+    assert "स्थिति: APPROVED" in answer
+    assert "मशीन: MLD-06" in answer
+    assert "FPA-2026-000001" in answer
+    mr = extractive_answer([item], codes=["FPA-2026-000001"],
+                           language="mr")
+    assert "स्थिती: APPROVED" in mr
+
+
+def test_draft_display_never_raw_uuid():
+    from app.ai.fastpath import display_inspection_number
+    assert display_inspection_number(None) == "DRAFT (unnumbered)"
+    assert display_inspection_number("FPA-2026-000001") == \
+        "FPA-2026-000001"
+
+
+def test_dossier_csv_skips_llm_summary(client, tokens, ai_settings,
+                                       monkeypatch):
+    from app.ai import dossier as dossier_mod
+    def _boom(*a, **k):
+        raise AssertionError("CSV must not call the LLM")
+    monkeypatch.setattr(dossier_mod, "executive_summary", _boom)
+    from app import models
+    from app.database import SessionLocal
+    db = SessionLocal()
+    try:
+        machine_id = str(db.query(models.Machine).first().id)
+    finally:
+        db.close()
+    r = client.post("/api/v1/ai/dossier",
+                    headers=auth(tokens, "qe01"),
+                    json={"machine_id": machine_id,
+                          "format": "csv"})
+    assert r.status_code == 200, r.text
+    assert "text/csv" in r.headers["content-type"]
+
+
+def test_admin_status_worker_labels(client, tokens, ai_settings):
+    r = client.get("/api/v1/ai/admin/status",
+                   headers=auth(tokens, "qm01"))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "standalone_worker" in body
+    assert body["in_process_worker"] in ("running", "stopped")

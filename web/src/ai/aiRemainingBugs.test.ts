@@ -15,16 +15,29 @@ import { CopilotDrawerView } from './CopilotDrawer';
 import { FeedbackQueueView } from './FeedbackQueue';
 import { NcrDraftCardView, mergeDraftWhys } from './NcrDraftCard';
 import { appendLessonsToDraft } from './RepeatDefectRadar';
-import aiApiSrc from './aiApi.ts?raw';
-import adminSrc from './AiAdminTab.tsx?raw';
-import dossierSrc from './AuditDossierTab.tsx?raw';
-import drawerSrc from './CopilotDrawer.tsx?raw';
-import ncrCardSrc from './NcrDraftCard.tsx?raw';
-import appSrc from '../App.tsx?raw';
-import ncrSrc from '../pages/NcrCapa.tsx?raw';
-import reportsSrc from '../pages/Reports.tsx?raw';
-import settingsSrc from '../pages/Settings.tsx?raw';
-import sopSrc from '../pages/SopVault.tsx?raw';
+import aiApiSrcRaw from './aiApi.ts?raw';
+import adminSrcRaw from './AiAdminTab.tsx?raw';
+import dossierSrcRaw from './AuditDossierTab.tsx?raw';
+import drawerSrcRaw from './CopilotDrawer.tsx?raw';
+import ncrCardSrcRaw from './NcrDraftCard.tsx?raw';
+import appSrcRaw from '../App.tsx?raw';
+import ncrSrcRaw from '../pages/NcrCapa.tsx?raw';
+import reportsSrcRaw from '../pages/Reports.tsx?raw';
+import settingsSrcRaw from '../pages/Settings.tsx?raw';
+import sopSrcRaw from '../pages/SopVault.tsx?raw';
+
+// Windows CRLF: source assertions use \n literals.
+const normalizeSrc = (src: string) => src.replace(/\r\n/g, '\n');
+const aiApiSrc = normalizeSrc(aiApiSrcRaw);
+const adminSrc = normalizeSrc(adminSrcRaw);
+const dossierSrc = normalizeSrc(dossierSrcRaw);
+const drawerSrc = normalizeSrc(drawerSrcRaw);
+const ncrCardSrc = normalizeSrc(ncrCardSrcRaw);
+const appSrc = normalizeSrc(appSrcRaw);
+const ncrSrc = normalizeSrc(ncrSrcRaw);
+const reportsSrc = normalizeSrc(reportsSrcRaw);
+const settingsSrc = normalizeSrc(settingsSrcRaw);
+const sopSrc = normalizeSrc(sopSrcRaw);
 
 /* Regressions for the remaining confirmed WEB AI bug batch. */
 

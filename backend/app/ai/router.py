@@ -663,7 +663,8 @@ def ai_chat(body: ChatIn, request: Request,
                 db, user, body, result["answer"],
                 result["citations"], "instant-sql", _fast_started,
                 cited_doc_ids=[c["document_id"]
-                               for c in result["citations"]])
+                               for c in result["citations"]],
+                refused=bool(result.get("refused")))
     machine_id, part_id = body.machine_id, body.part_id
     if machine_id is None and body.machine_code:
         row = (db.query(models.Machine)
@@ -785,7 +786,9 @@ def ai_chat(body: ChatIn, request: Request,
     if _fast_kind == "record_lookup" and retrieved \
             and best >= settings.ai_min_score:
         packed = pack_context(retrieved, max_chunks=3)
-        answer = fastpath.extractive_answer(packed, codes=_codes)
+        answer = fastpath.extractive_answer(
+            packed, codes=_codes,
+            language=_answer_language(body.language, body.message))
         if answer:
             return _instant_response(
                 db, user, body, answer,
@@ -1034,6 +1037,14 @@ def _worker_health():
         return None
 
 
+def _in_process_worker_state():
+    try:
+        from .outbox_worker import background_worker_running
+        return "running" if background_worker_running() else "stopped"
+    except Exception:
+        return "stopped"
+
+
 @router.get("/admin/status", response_model=dict)
 def ai_admin_status(user: models.User = Depends(
         require_permission("ai:admin")), db: Session = Depends(get_db)):
@@ -1106,8 +1117,12 @@ def ai_admin_status(user: models.User = Depends(
         .scalar() or 0,
         "sop_versions_approved": db.query(func.count(SopVersion.id))
         .filter(SopVersion.status == "APPROVED").scalar() or 0,
-        # Parallel-agent worker_loop, when present.
+        # _worker_health() is the STANDALONE worker_loop heartbeat;
+        # the in-process outbox thread is separate. Label both so
+        # "worker: stopped" never misleads when indexing is running.
         "worker": _worker_health(),
+        "standalone_worker": _worker_health(),
+        "in_process_worker": _in_process_worker_state(),
         "draft_only": True,
     }
 
@@ -1268,17 +1283,18 @@ def machine_dossier(
         raise ApiError(404, "NOT_FOUND", "Machine not found")
     stats = dossier_mod.dossier_stats(db, machine.id,
                                       body.window_days)
-    summary, source = dossier_mod.executive_summary(
-        machine.code, stats, client=get_client(settings))
     has_data = any(v for k, v in stats.items()
                    if k != "window_days")
     if body.format == "csv":
+        # CSV is pure SQL stats: never burn an LLM call on it.
         return Response(
             content=dossier_mod.dossier_csv(machine.code, stats),
             media_type="text/csv",
             headers={"Content-Disposition":
                      f'attachment; filename="dossier-'
                      f'{machine.code}.csv"'})
+    summary, source = dossier_mod.executive_summary(
+        machine.code, stats, client=get_client(settings))
     if body.format == "pdf":
         pdf = dossier_mod.dossier_pdf(machine.code, stats, summary)
         if pdf is None:

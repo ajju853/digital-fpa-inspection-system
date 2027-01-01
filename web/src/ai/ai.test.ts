@@ -14,15 +14,27 @@ import {
 } from './CopilotDrawer';
 import { NcrDraftCardView } from './NcrDraftCard';
 import { AiAdminTabView } from './AiAdminTab';
-import drawerSrc from './CopilotDrawer.tsx?raw';
-import apiSrc from './aiApi.ts?raw';
-import ncrCardSrc from './NcrDraftCard.tsx?raw';
-import appSrc from '../App.tsx?raw';
-import cmdkSrc from '../CommandSearch.tsx?raw';
-import tvSrc from '../pages/ShopFloorTv.tsx?raw';
-import ncrPageSrc from '../pages/NcrCapa.tsx?raw';
-import settingsSrc from '../pages/Settings.tsx?raw';
-import aiCss from './ai.css?raw';
+import drawerSrcRaw from './CopilotDrawer.tsx?raw';
+import apiSrcRaw from './aiApi.ts?raw';
+import ncrCardSrcRaw from './NcrDraftCard.tsx?raw';
+import appSrcRaw from '../App.tsx?raw';
+import cmdkSrcRaw from '../CommandSearch.tsx?raw';
+import tvSrcRaw from '../pages/ShopFloorTv.tsx?raw';
+import ncrPageSrcRaw from '../pages/NcrCapa.tsx?raw';
+import settingsSrcRaw from '../pages/Settings.tsx?raw';
+import aiCssRaw from './ai.css?raw';
+
+// Windows CRLF: source assertions use \n literals.
+const normalizeSrc = (src: string) => src.replace(/\r\n/g, '\n');
+const drawerSrc = normalizeSrc(drawerSrcRaw);
+const apiSrc = normalizeSrc(apiSrcRaw);
+const ncrCardSrc = normalizeSrc(ncrCardSrcRaw);
+const appSrc = normalizeSrc(appSrcRaw);
+const cmdkSrc = normalizeSrc(cmdkSrcRaw);
+const tvSrc = normalizeSrc(tvSrcRaw);
+const ncrPageSrc = normalizeSrc(ncrPageSrcRaw);
+const settingsSrc = normalizeSrc(settingsSrcRaw);
+const aiCss = normalizeSrc(aiCssRaw);
 
 const empty: AiChatResult = {
   text: '', citations: [], refused: false,
