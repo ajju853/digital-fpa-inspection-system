@@ -17,8 +17,9 @@ describe('TV 16:9 one-screen fit (approved wallboard design)', () => {
     expect(tvCss).toMatch(/\.tv-machine b\{font-size:clamp\([^)]*vh/);
     expect(tvSrc).toContain("import './shopFloorTv.css'");
     // Balanced zone grids: machines + rate tile -> 10x3 / 4x2 / 3x2.
-    expect(tvSrc).toContain('function colsFor(cells: number, single: boolean)');
-    expect(tvSrc).toContain('if (cells > 16) return 10;');
+    expect(tvSrc).toContain(
+      'function colsFor(cells: number, single: boolean, wide: boolean)');
+    expect(tvSrc).toContain('const targetRows = wide ? 3 : 2;');
     expect(tvSrc).toContain('className="tv-rate"');
     // Footer lists capped so telemetry cannot push off-screen.
     expect(tvSrc).not.toContain('.slice(0, 6)');
@@ -112,6 +113,34 @@ describe('TV zone label + tile clipping regressions (Ajju screenshot)', () => {
   it('rate tile cannot overflow-overlap neighbours', () => {
     expect(tvCss).toMatch(/\.tv-rate\{[^}]*overflow:hidden/);
     expect(tvSrc).toContain('flexGrow: 1.3 *');
+  });
+  it('52 stations (33/11/8) keep 3/2/2 rows, tiles never clip status', () => {
+    // Ajju screenshot 2027-01-02: fixed 10/4 cols -> 4/3/3 rows, tile
+    // height < code+status, every status line clipped. Row-capped
+    // cols: hero 34 cells -> 12x3, side 12 -> 6x2, 9 -> 5x2.
+    const colsFor = (cells: number, wide: boolean) => cells <= 4
+      ? Math.max(1, cells)
+      : Math.min(wide ? 14 : 7, Math.ceil(cells / (wide ? 3 : 2)));
+    expect([colsFor(34, true), colsFor(12, false), colsFor(9, false)])
+      .toEqual([12, 6, 5]);
+    expect([Math.ceil(34 / 12), Math.ceil(12 / 6), Math.ceil(9 / 5)])
+      .toEqual([3, 2, 2]);
+    // Original 41-station layout unchanged: 10x3 / 4x2 / 3x2.
+    expect([colsFor(30, true), colsFor(8, false), colsFor(6, false)])
+      .toEqual([10, 4, 3]);
+    expect(tvSrc).toContain("const dense = rows >= 4 || cols >= 12;");
+    expect(tvCss).toContain('.tv-grid-dense .tv-machine{');
+    // Side zone head stays one line: no pill wrap stealing grid height.
+    expect(tvSrc).toContain("'tv-area-side'");
+    expect(tvCss).toContain('.tv-area-side .tv-area-pills{flex-wrap:nowrap');
+  });
+  it('header has an explicit Back button to the dashboard', () => {
+    expect(tvSrc).toContain('className="tv-back" to="/dashboard"');
+    expect(tvSrc).toContain('aria-label="Back to dashboard"');
+    expect(tvSrc).toContain('<span>Back</span>');
+    expect(tvSrc).not.toContain('Exit TV view');
+    expect(tvCss).toContain('.tv-back{');
+    expect(tvCss).toContain('.tv-back:focus-visible{');
   });
   it('area heading is width-capped so FIREWALL INSPECTION never clips', () => {
     // 1024x768: vh-only sizing ellipsised the heading (scrollW 206 > 172).

@@ -16,7 +16,15 @@
 /* ---------- header ---------- */
 .tv-head{flex:0 0 auto;display:flex;justify-content:space-between;
   align-items:center;gap:1.4vw}
-.tv-brand{display:flex;align-items:center;gap:.85vw;min-width:0}
+.tv-back{flex:0 0 auto;display:inline-flex;align-items:center;gap:.45vw;
+  padding:1vh .95vw;border-radius:999px;color:#F4F6F2;text-decoration:none;
+  background:rgba(255,255,255,.045);
+  border:1px solid rgba(255,255,255,.18);
+  font-size:clamp(13px,1.7vh,22px);font-weight:800;line-height:1;
+  white-space:nowrap}
+.tv-back:hover{border-color:rgba(220,255,0,.65);color:#DCFF00}
+.tv-back:focus-visible{outline:2px solid #DCFF00;outline-offset:2px}
+.tv-brand{flex:1 1 auto;display:flex;align-items:center;gap:.85vw;min-width:0}
 .tv-brand svg{width:5.9vh;height:5.9vh;flex:0 0 auto;
   filter:drop-shadow(0 0 1.6vh rgba(220,255,0,.35))}
 .tv-head h1{font-size:clamp(20px,3.05vh,40px);line-height:1.05;
@@ -175,8 +183,8 @@
   grid-auto-rows:minmax(0,1fr);gap:.75vh .55vw}
 .tv-grid-single{grid-auto-rows:minmax(0,17vh);align-content:center}
 .tv-machine{min-height:0;min-width:0;display:flex;flex-direction:column;
-  justify-content:space-between;gap:.4vh;overflow:hidden;
-  padding:.85vh .72vw;border-radius:1.35vh;
+  justify-content:space-between;gap:.3vh;overflow:hidden;
+  padding:.7vh .72vw;border-radius:1.35vh;
   border:1.5px solid rgba(255,255,255,.18);background:rgba(255,255,255,.03)}
 .tv-machine-top{display:flex;align-items:flex-start;
   justify-content:space-between;gap:.4vw}
@@ -225,11 +233,49 @@
   overflow:hidden;
   border:1.5px dashed rgba(255,255,255,.22);background:rgba(0,0,0,.28)}
 .tv .tv-rate-label{font-size:clamp(9px,1.22vh,16px);font-weight:800;
-  letter-spacing:.11em;text-transform:uppercase;color:#9AA39A}
+  letter-spacing:.11em;text-transform:uppercase;color:#9AA39A;
+  white-space:nowrap}
 .tv-rate b{font-size:clamp(18px,2.45vh,34px);line-height:1;font-weight:850;
   color:#DCFF00;font-variant-numeric:tabular-nums}
 .tv-rate b.tv-rate-good{color:#4ADE80}
-.tv .tv-rate-sub{font-size:clamp(9px,1.28vh,16px);color:#9AA39A}
+.tv .tv-rate-sub{font-size:clamp(9px,1.18vh,15px);color:#9AA39A;
+  white-space:nowrap}
+
+/* Dense grids (many stations: 12+ columns or 4+ rows): shrink tile
+   type/padding so code + status always fit the tile height instead
+   of clipping the status line (52-station screenshot 2027-01-02). */
+.tv-grid-dense{gap:.6vh .45vw}
+.tv-grid-dense .tv-machine{padding:.55vh .55vw;gap:.2vh}
+.tv-grid-dense .tv-machine b{font-size:clamp(11px,1.62vh,22px);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tv-grid-dense .tv-machine-top svg{width:14px;height:14px}
+.tv .tv-grid-dense .tv-machine-status{font-size:clamp(8px,1.08vh,15px)}
+.tv-grid-dense .tv-rate{padding:.45vh .6vw;gap:.05vh}
+.tv .tv-grid-dense .tv-rate-label{font-size:clamp(8px,1.08vh,14px);
+  white-space:nowrap}
+.tv-grid-dense .tv-rate b{font-size:clamp(16px,2.15vh,30px)}
+.tv .tv-grid-dense .tv-rate-sub{font-size:clamp(8px,1.05vh,14px);
+  white-space:nowrap}
+
+/* 1600x900 tier: narrower tiles, so shrink tile type before codes
+   wrap (ASM-01) or ellipsise (TEST-001) at 52 stations. */
+@media(min-width:901px) and (max-width:1700px){
+  .tv-machine{padding:.55vh .55vw}
+  .tv-machine b{font-size:clamp(11px,1.55vh,20px);white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis}
+  .tv .tv-machine-status{font-size:clamp(8px,1.02vh,13px);
+    white-space:nowrap}
+  .tv-machine-top svg{width:14px;height:14px}
+}
+
+/* Side-by-side zone heads: heading + meta + pills on ONE line.
+   Pills wrapping to a second row stole grid height and ellipsised
+   "ASSEMBLY – ONLINE INSPECTION" (same screenshot). */
+.tv-area-side .tv-area-head{flex-wrap:nowrap}
+.tv-area-side h2{font-size:min(clamp(14px,1.9vh,25px),1.15vw)}
+.tv-area-side .tv-area-pills{flex-wrap:nowrap;flex:0 0 auto}
+.tv-area-side .tv-pill{padding:.35vh .6vw;
+  font-size:clamp(9px,1.25vh,16px)}
 
 /* ---------- bottom telemetry ---------- */
 .tv-foot{flex:0 0 auto;display:grid;gap:.85vw;

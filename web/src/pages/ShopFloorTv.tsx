@@ -60,14 +60,19 @@ function zonePrefix(area: TvArea): string {
     ?? area.area_code.slice(0, 3);
 }
 
-/** Balanced grid columns for machines + 1 rate tile: 30 cells -> 10x3,
- *  8 cells -> 4x2, 6 cells -> 3x2, so no zone leaves a ragged last row. */
-function colsFor(cells: number, single: boolean): number {
+/** Balanced grid columns for machines + 1 rate tile, capped by ROWS so
+ *  tile height never shrinks below the two-line content: hero zone
+ *  max 3 rows (30 cells -> 10x3, 34 cells -> 12x3), side zones max
+ *  2 rows (8 -> 4x2, 6 -> 3x2, 12 -> 6x2, 9 -> 5x2). The old fixed
+ *  10/4 columns turned a 52-station plant (33/11/8) into 4/3/3 rows
+ *  and clipped every tile's status line (Ajju screenshot 2027-01-02).
+ *  Column caps keep tiles readable; beyond them the dense grid class
+ *  shrinks tile type/padding instead of clipping. */
+function colsFor(cells: number, single: boolean, wide: boolean): number {
   if (single) return Math.max(1, Math.min(10, Math.ceil(cells / 3)));
-  if (cells > 16) return 10;
-  if (cells > 6) return 4;
-  if (cells > 4) return 3;
-  return Math.max(1, cells);
+  if (cells <= 4) return Math.max(1, cells);
+  const targetRows = wide ? 3 : 2;
+  return Math.min(wide ? 14 : 7, Math.ceil(cells / targetRows));
 }
 
 function statusIcon(status: string): string {
@@ -190,8 +195,9 @@ export default function ShopFloorTv() {
     const c = area.machine_status_counts;
     const zoneFp = firstPassView(area.first_pass);
     const cells = area.machines.length + 1; // + rate tile closes the grid
-    const cols = colsFor(cells, single);
+    const cols = colsFor(cells, single, wide);
     const rows = Math.ceil(cells / cols);
+    const dense = rows >= 4 || cols >= 12;
     const pills = [
       { key: 'ok', value: n(c, 'APPROVED'),
         label: wide ? 'Approved' : 'OK' },
@@ -207,7 +213,8 @@ export default function ShopFloorTv() {
         label: 'Inactive' },
     ].filter((p) => p.value > 0);
     return (
-      <section key={area.area_code} className="tv-area"
+      <section key={area.area_code}
+        className={`tv-area ${wide ? 'tv-area-wide' : 'tv-area-side'}`}
         style={{ flexGrow: growBy === 'rows' ? rows : cols }}
         aria-label={area.area_name}>
         <div className="tv-area-head">
@@ -228,7 +235,8 @@ export default function ShopFloorTv() {
             ))}
           </span>
         </div>
-        <div className={single ? 'tv-grid tv-grid-single' : 'tv-grid'}
+        <div className={`tv-grid${single ? ' tv-grid-single' : ''}`
+          + `${dense ? ' tv-grid-dense' : ''}`}
           style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))` }}>
           {area.machines.map((m) => (
             <div key={m.machine_code}
@@ -277,6 +285,11 @@ export default function ShopFloorTv() {
   return (
     <div className="tv" data-testid="shop-floor-tv">
       <header className="tv-head">
+        <Link className="tv-back" to="/dashboard"
+          aria-label="Back to dashboard">
+          <Icon name="arrowLeft" size={20} />
+          <span>Back</span>
+        </Link>
         <div className="tv-brand">
           <Logo size={54} />
           <div>
@@ -392,7 +405,6 @@ export default function ShopFloorTv() {
           </section>
 
           <div className="tv-controls" aria-label="Display controls">
-            <Link className="tv-chip" to="/dashboard">Exit TV view</Link>
             {['ALL', ...data.areas.map((a) => a.area_code)].map((code) => (
               <button key={code} type="button" aria-pressed={shownView === code}
                 className={shownView === code ? 'tv-chip active' : 'tv-chip'}
@@ -430,7 +442,7 @@ export default function ShopFloorTv() {
               <div className="tv-areas-row"
                 style={{ flexGrow: 1.3 * Math.max(...sideAreas.map((a) =>
                   Math.ceil((a.machines.length + 1)
-                    / colsFor(a.machines.length + 1, single)))) }}>
+                    / colsFor(a.machines.length + 1, single, single)))) }}>
                 {sideAreas.map((area) => renderArea(area, single, 'cols'))}
               </div>
             )}

@@ -104,7 +104,8 @@ describe('TV view is read-only', () => {
   it('no edit/navigation controls, no mutating API calls', () => {
     expect(tvSrc).not.toMatch(/method:\s*'(POST|PUT|PATCH|DELETE)'/);
     expect(tvSrc).not.toContain('<NavLink');
-    expect(tvSrc).toContain('Exit TV view');
+    // Explicit header Back button is the only way out to the portal.
+    expect(tvSrc).toContain('aria-label="Back to dashboard"');
     expect(tvSrc).not.toContain('<input');
     expect(tvSrc).not.toContain('<form');
     expect(tvSrc).not.toContain('navigate(');
