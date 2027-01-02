@@ -1962,12 +1962,16 @@ textarea[id^="cp-instruction-"],textarea[id^="cp-criteria-"]{
 .row-actions{flex-wrap:wrap}
 td .row-actions{flex-wrap:nowrap}
 
-/* FIX-C: SQM/field controls were unstyled when markup omitted .input */
-.field input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
-.field select,.field textarea{width:100%;min-width:0;box-sizing:border-box;
+/* FIX-C: SQM/field controls were unstyled when markup omitted .input.
+   :not(.input) is load-bearing: without it this rule's specificity
+   (0,4,1) beats page sheets, so login.css padding-left:40px for the
+   username/password icons was overridden to 12px and the icons
+   overlapped the placeholder/dots (Ajju screenshot 2027-01-02). */
+.field input:not(.input):not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.field select:not(.input),.field textarea:not(.input){width:100%;min-width:0;box-sizing:border-box;
   padding:10px 12px;border:1px solid var(--border);border-radius:10px;
   background:var(--surface,var(--card));color:var(--ink,var(--text));font:inherit}
-.field input:focus,.field select:focus,.field textarea:focus{
+.field input:not(.input):focus,.field select:not(.input):focus,.field textarea:not(.input):focus{
   outline:2px solid var(--focus,var(--lime));outline-offset:1px}
 .trace,.trace-tree,.genealogy{max-width:100%;overflow-x:auto;overflow-wrap:anywhere}
 .grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
