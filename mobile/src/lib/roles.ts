@@ -247,3 +247,19 @@ export function canManageScar(u: User | null | undefined): boolean {
 export function canCloseScar(u: User | null | undefined): boolean {
   return can(u, 'sqm:scar_close') && hasRole(u, QM);
 }
+
+/** Dispatch Gate (Module 1): read for dispatch:read holders
+ * (Admin view-only, Inspector own/view in backend). */
+export function canViewDispatch(u: User | null | undefined): boolean {
+  return can(u, 'dispatch:read');
+}
+/** Scan/verify at the dock: Store/QE/QM only — Inspector and pure
+ * Administrator never verify, even with a stray grant. */
+export function canVerifyDispatch(u: User | null | undefined): boolean {
+  return can(u, 'dispatch:verify')
+    && hasAnyRole(u, ['STORE_RECEIVER', QE, QM]);
+}
+/** Waive a BLOCK scan: QM only (four-eyes in backend). */
+export function canWaiveDispatch(u: User | null | undefined): boolean {
+  return can(u, 'dispatch:waive') && hasRole(u, QM);
+}

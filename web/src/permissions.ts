@@ -341,6 +341,24 @@ export function canCloseScar(user: User | null): boolean {
   return can(user, 'sqm:scar_close') && hasRole(user, QM);
 }
 
+/* ---------------- Dispatch Gate (Module 1) ---------------- */
+
+/** Dock register visibility: dispatch:read holders (Admin view-only,
+ * Inspector own/view enforced by backend). */
+export function canViewDispatch(user: User | null): boolean {
+  return can(user, 'dispatch:read');
+}
+/** Create session / scan / close: Store/QE/QM only — Inspector and
+ * pure Administrator never verify, even with a stray grant. */
+export function canVerifyDispatch(user: User | null): boolean {
+  return can(user, 'dispatch:verify')
+    && hasRole(user, STORE, QE, QM);
+}
+/** Waive a BLOCK scan: QM only (four-eyes in backend). */
+export function canWaiveDispatch(user: User | null): boolean {
+  return can(user, 'dispatch:waive') && hasRole(user, QM);
+}
+
 /* ---------------- SOP Vault ---------------- */
 
 /** SOP Vault page visibility: every internal role may read the
@@ -395,6 +413,7 @@ export const NAV: NavItem[] = [
   { to: '/suppliers', label: 'Suppliers / GRN', icon: 'barcode', group: 'Operations', visible: (u) => canViewSuppliers(u) },
   { to: '/iqc', label: 'Incoming IQC', icon: 'checkCircle', group: 'Operations', visible: (u) => canViewIqc(u) },
   { to: '/suppliers/reports', label: 'Supplier Reports', icon: 'analytics', group: 'Operations', visible: (u) => canViewSqmReports(u) },
+  { to: '/dispatch-gate', label: 'Dispatch Gate', icon: 'barcode', group: 'Operations', visible: (u) => canViewDispatch(u) },
   { to: '/machines', label: 'Machines', icon: 'machine', group: 'Setup', visible: (u) => can(u, 'machines:read') && !isInspectorOnly(u) },
   { to: '/parts', label: 'Parts', icon: 'part', group: 'Setup', visible: (u) => can(u, 'parts:read') && !isInspectorOnly(u) && !isStoreReceiverOnly(u) },
   { to: '/golden-samples', label: 'Golden Samples', icon: 'goldenSample', group: 'Setup', visible: (u) => canViewGoldenSamples(u) },

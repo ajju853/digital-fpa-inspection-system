@@ -65,6 +65,10 @@ ROLE_SCOPE_BY_SOURCE = {
     # its own role_scope which the extractor stamps verbatim, so a
     # store-scoped SOP is possible only by explicit QM/QE choice.
     "SOP": QUALITY_ROLES,
+    # Module 1 dispatch scans: Store/QE/QM/Admin (dock register).
+    # Inspector is blocked in SQL prefilter — a blocked shipment's
+    # reasons are a dock/quality surface, not inspector corpus.
+    "DISPATCH_SCAN": ("STORE_RECEIVER",) + QE_QM_ADMIN,
 }
 
 SOURCE_TYPES = tuple(ROLE_SCOPE_BY_SOURCE)
@@ -87,7 +91,8 @@ class AiDocument(Base, TimestampMixin):
         Index("ix_ai_doc_machine_part", "machine_id", "part_id"),
         CheckConstraint(
             "source_type IN ('TEMPLATE','GOLDEN','GAUGE','INSPECTION',"
-            "'NCR','SCAR','GRN','SOP')", name="ck_ai_doc_source_type"),
+            "'NCR','SCAR','GRN','SOP','DISPATCH_SCAN')",
+            name="ck_ai_doc_source_type"),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True,
                                           default=_uuid)

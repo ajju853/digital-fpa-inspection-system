@@ -109,6 +109,12 @@ PERMISSIONS = [
     # Administrator only (index status/reindex). Copilot drafts only:
     # neither grant can approve/reject/close anything.
     "ai:use", "ai:admin",
+    # Module 1 Dispatch & Label Verification Gate: dispatch:read
+    # Inspector own/view + Store/QE/QM + Admin view; dispatch:verify
+    # (create session / scan / close) Store/QE/QM only — Inspector
+    # and Administrator never verify; dispatch:waive QM only
+    # (four-eyes approver != scanner, DB CHECK + service).
+    "dispatch:read", "dispatch:verify", "dispatch:waive",
 ]
 
 _QI_READ = ["quality_alerts:read", "machine_health:read",
@@ -132,6 +138,7 @@ ROLES = {
         "patrol:read", "patrol:run",
         "changeover:read", "changeover:create",
         "sqm:read", "iqc:inspect",  # IQC own lots; never receive/release/approve vendor
+        "dispatch:read",  # own/view only; never verify or waive
         "ai:use",
     ]),
     "QUALITY_ENGINEER": ("Quality Engineer", [
@@ -151,6 +158,7 @@ ROLES = {
         "changeover:read", "changeover:create", "changeover:clear",
         "sqm:read", "sqm:manage", "iqc:receive", "iqc:inspect",
         "iqc:release", "sqm:reports", "sqm:scar_manage", "ai:use",
+        "dispatch:read", "dispatch:verify",  # scan gate; waiver QM only
         # no sqm:approve_vendor / scorecard_config / scar_close:
         # QE views vendor status + reports, QM decides/closes
     ]),
@@ -176,6 +184,7 @@ ROLES = {
         "sqm:read", "sqm:manage", "sqm:approve_vendor", "iqc:receive",
         "iqc:inspect", "iqc:release", "sqm:reports",
         "sqm:scorecard_config", "sqm:scar_manage", "sqm:scar_close",
+        "dispatch:read", "dispatch:verify", "dispatch:waive",
         "ai:use", "ai:admin",
     ]),
     # Explicit list (never all-permissions): system administration +
@@ -203,6 +212,7 @@ ROLES = {
         "changeover:read",  # view-only: never create/clear/block
         "sqm:read",  # view-only quality: never manage/approve/receive
         "sqm:reports",  # vendor reports view only; no config/SCAR close
+        "dispatch:read",  # view-only: never verify/waive a shipment
         "ai:use", "ai:admin",  # AI index admin; still no quality approval
     ]),
     # SQM Phase 1 store receiving: a lightweight dedicated role
@@ -212,6 +222,7 @@ ROLES = {
     # GRN-form part select only.
     "STORE_RECEIVER": ("Store Receiver", [
         "sqm:read", "iqc:receive", "iqc:release", "parts:read",  # release ACCEPTED only; never IQC
+        "dispatch:read", "dispatch:verify",  # dock scan gate; never waive
         "ai:use",  # GRN/material corpus only (SQL prefilter)
     ]),
 }

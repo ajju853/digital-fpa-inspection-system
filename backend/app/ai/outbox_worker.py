@@ -52,8 +52,9 @@ def _register_source_models():
     mapper configuration (KeyError/InvalidRequestError) and kills
     the drain. Importing the set up front makes standalone and
     in-process behaviour identical."""
-    from .. import (containment_models, gauge_models,  # noqa: F401
-                    golden_sample_models, ncr_models, sqm_models)
+    from .. import (containment_models, dispatch_models,  # noqa: F401
+                    gauge_models, golden_sample_models, ncr_models,
+                    sqm_models)
 
 
 def enqueue_ai_event(db, event_type, entity_type, entity_id,
@@ -522,6 +523,11 @@ def reindex_all(db) -> int:
     # SOP Vault (V2): only documents with an APPROVED version; the
     # extractor re-checks status/role_scope and archives the rest.
     from .models import SopDocument, SopVersion
+    # Module 1 dispatch scans (Store/QE/QM/Admin scope on the doc).
+    from ..dispatch_models import DispatchScan
+    for scan in db.query(DispatchScan).all():
+        queued += enqueue_ai_event(
+            db, "REINDEX", "dispatch_scan", scan.id)
     approved_doc_ids = {row[0] for row in db.query(
         SopVersion.sop_document_id).filter_by(
             status="APPROVED").all()}

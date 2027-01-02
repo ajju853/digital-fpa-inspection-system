@@ -42,6 +42,8 @@ from . import changeover_models as _changeover_models  # noqa: F401
 from .routers_changeover import router as changeover_router
 from . import sqm_models as _sqm_models  # noqa: F401 (register tables)
 from .routers_sqm import router as sqm_router
+from . import dispatch_models as _dispatch_models  # noqa: F401 (register tables)
+from .routers_dispatch import router as dispatch_router
 # AI RAG Copilot: isolated package, AI_ENABLED=0 default (503 when off).
 from .ai import models as _ai_models  # noqa: F401 (register tables)
 from .ai.router import router as ai_router
@@ -374,7 +376,7 @@ for r in (auth_router, master_router, inspections_router, platform_router,
           intelligence_router, bulk_router, golden_router,
           i18n_voice_router, gauges_router, fpa_triggers_router,
           containment_router, ncr_router, patrol_router,
-          changeover_router, sqm_router, ai_router):
+          changeover_router, sqm_router, dispatch_router, ai_router):
     app.include_router(r, prefix=settings.api_prefix)
 
 

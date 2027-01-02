@@ -25,7 +25,7 @@ const inspector = mk(['INSPECTOR'], [
   'containment:read', 'containment:create', 'containment:move',
   'ncr:read', 'ncr:update_own',
   'patrol:read', 'patrol:run', 'changeover:read', 'changeover:create',
-  'sqm:read', 'iqc:inspect',
+  'sqm:read', 'iqc:inspect', 'dispatch:read',
 ]);
 const qe = mk(['QUALITY_ENGINEER'], [
   'machines:read', 'parts:read', 'templates:read', 'checkpoints:read',
@@ -45,6 +45,7 @@ const qe = mk(['QUALITY_ENGINEER'], [
   'changeover:read', 'changeover:create', 'changeover:clear',
   'sqm:read', 'sqm:manage', 'iqc:receive', 'iqc:inspect',
   'iqc:release', 'sqm:reports', 'sqm:scar_manage',
+  'dispatch:read', 'dispatch:verify',
 ]);
 const qm = mk(['QUALITY_MANAGER'], [
   'users:read', 'machines:read', 'parts:read', 'templates:read',
@@ -67,6 +68,7 @@ const qm = mk(['QUALITY_MANAGER'], [
   'sqm:read', 'sqm:manage', 'sqm:approve_vendor', 'iqc:receive',
   'iqc:inspect', 'iqc:release', 'sqm:reports',
   'sqm:scorecard_config', 'sqm:scar_manage', 'sqm:scar_close',
+  'dispatch:read', 'dispatch:verify', 'dispatch:waive',
 ]);
 const admin = mk(['ADMINISTRATOR'], [
   'users:read', 'users:manage', 'machines:read', 'machines:manage',
@@ -79,6 +81,7 @@ const admin = mk(['ADMINISTRATOR'], [
   'repeat_defect_warning:read', 'gauges:read', 'gauges:manage',
   'release_gate:read', 'containment:read', 'ncr:read',
   'patrol:read', 'changeover:read', 'sqm:read', 'sqm:reports',
+  'dispatch:read',
 ]);
 const visible = (u: User) => NAV.filter((n) => n.visible(u)).map((n) => n.to);
 
@@ -96,7 +99,7 @@ describe('permission helpers', () => {
     expect(isInspectorOnly(inspector)).toBe(true);
     expect(isInspectorOnly(qe)).toBe(false);
     expect(visible(inspector)).toEqual(
-      ['/dashboard', '/inspections', '/containment', '/ncr', '/patrol', '/changeover', '/suppliers', '/iqc', '/golden-samples', '/sop-vault', '/notifications']);
+      ['/dashboard', '/inspections', '/containment', '/ncr', '/patrol', '/changeover', '/suppliers', '/iqc', '/dispatch-gate', '/golden-samples', '/sop-vault', '/notifications']);
     expect(canViewIntelligence(inspector)).toBe(false);
     expect(canViewGrades(inspector)).toBe(false); // grades:read is operational only
     expect(canViewGoldenSamples(inspector)).toBe(true);

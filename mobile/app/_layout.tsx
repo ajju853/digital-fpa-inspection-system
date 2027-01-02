@@ -129,6 +129,7 @@ function AppStack({ screenOptions }: { screenOptions: any }) {
           <Stack.Screen name="grn-receive" options={{ title: t('nav.grn'), headerShown: false }} />
           <Stack.Screen name="iqc" options={{ title: t('nav.iqc'), headerShown: false }} />
           <Stack.Screen name="supplier-scorecard" options={{ title: t('nav.scorecard'), headerShown: false }} />
+          <Stack.Screen name="dispatch-gate" options={{ title: t('nav.dispatchGate'), headerShown: false }} />
     </Stack>
   );
 }

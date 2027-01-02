@@ -253,9 +253,13 @@ def _approved_candidates(db: Session, machine_id, part_id,
     q = (db.query(models.Inspection)
          .options(joinedload(models.Inspection.part_revision)
                   .joinedload(models.PartRevision.part))
-         .filter(models.Inspection.machine_id == machine_id,
-                 _was_approved_condition(),
+         .filter(_was_approved_condition(),
                  models.Inspection.inspection_kind == "FPA"))
+    if machine_id is not None:
+        # machine_id=None is the dispatch-gate scope: a finished lot
+        # may leave the dock on any machine's still-valid FPA for the
+        # exact part + revision + batch/lot key.
+        q = q.filter(models.Inspection.machine_id == machine_id)
     if part_revision_id:
         q = q.filter(
             models.Inspection.part_revision_id == part_revision_id)
@@ -803,5 +807,178 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
         "policy_version": policy.version,
         "policy_is_demo": bool(policy.is_demo),
         "disclaimer": DISCLAIMER if policy.is_demo else None,
+        "evaluated_at": utc_iso(now),
+    }
+
+
+def evaluate_release_gate(db: Session, batch_lot, part_id=None,
+                          part_revision_id=None,
+                          material_batch_id=None,
+                          now_utc: datetime | None = None) -> dict:
+    """Dispatch-gate release evaluation keyed by part + revision +
+    batch/lot (no machine: the shipment is at the dock, not on a
+    machine). Reuses the same validity policy, approved-FPA
+    candidates, free-text MaterialBatch resolution and raw-material
+    reasons as evaluate_machine_release. Fail-closed: a blank lot,
+    unknown/inactive part, non-current revision, ambiguous material
+    lot, unapproved/expired material, or a missing/expired FPA for
+    the exact key all block. Quarantine holds are checked by the
+    caller (dispatch_service) so hold tags surface verbatim.
+    Returns {state, can_release, blocking_reasons, warnings, ...}.
+    """
+    now = aware(now_utc) or datetime.now(timezone.utc)
+    policy = ensure_validity_policy(db)
+    batch_text = (batch_lot or "").strip() or None
+    blocking: list[dict] = []
+    warnings: list[dict] = []
+
+    def reason(code, message, blocks=True, **extra):
+        (blocking if blocks else warnings).append(
+            {"code": code, "message": message, **extra})
+
+    part = (db.query(models.Part).filter(models.Part.id == part_id)
+            .first() if part_id else None)
+    revision = (db.query(models.PartRevision)
+                .filter(models.PartRevision.id == part_revision_id)
+                .first() if part_revision_id else None)
+    if part_id and part is None:
+        reason("PART_NOT_FOUND", "Expected part not found; dispatch "
+               "blocked")
+    if part is not None and (part.deleted_at is not None
+                             or not part.is_active):
+        reason("PART_INACTIVE",
+               f"Part {part.part_number} is deleted or inactive; "
+               "dispatch blocked")
+    if part_revision_id and revision is None:
+        reason("PART_REVISION_NOT_FOUND",
+               "Expected part revision not found; dispatch blocked")
+    if revision is not None and part_id and revision.part_id != part_id:
+        reason("PART_REVISION_MISMATCH",
+               "Expected revision does not belong to the expected "
+               "part; dispatch blocked")
+    if revision is not None and not revision.is_current:
+        reason("PART_REVISION_NOT_CURRENT",
+               f"Revision {revision.revision_code} is not the "
+               "current revision; dispatch blocked")
+    if batch_text is None:
+        reason("LOT_CODE_MISSING",
+               "Internal lot code is blank; dispatch blocked "
+               "(fail-closed)")
+
+    # Material lot: resolve free text so a held/rejected lot code
+    # typed by hand cannot bypass IQC; ambiguity blocks.
+    material_batch = None
+    effective_material_id = material_batch_id
+    if batch_text:
+        resolved, candidates = resolve_material_batch(
+            db, batch_text, part_id=part_id)
+        if resolved is not None:
+            if material_batch_id and resolved.id != material_batch_id:
+                reason("MATERIAL_BATCH_MISMATCH",
+                       f"Lot {batch_text} is material lot "
+                       f"{resolved.internal_lot_code}, not the linked "
+                       "material lot; dispatch blocked",
+                       material_batch_id=str(resolved.id),
+                       internal_lot_code=resolved.internal_lot_code)
+            elif not material_batch_id:
+                effective_material_id = resolved.id
+                material_batch = resolved
+        elif candidates and not (
+                material_batch_id
+                and any(c.id == material_batch_id for c in candidates)):
+            reason("MATERIAL_LOT_AMBIGUOUS",
+                   f"Lot {batch_text} matches multiple material lots "
+                   "and cannot be verified; dispatch blocked",
+                   batch_lot=batch_text)
+    if effective_material_id:
+        try:
+            from .sqm_service import raw_material_reasons
+            material_batch, found = raw_material_reasons(
+                db, effective_material_id, part_id=part_id)
+            blocking.extend(found)
+        except Exception:
+            db.rollback()
+            reason("RAW_MATERIAL_NOT_APPROVED",
+                   "Material lot could not be verified; dispatch "
+                   "blocked (fail-closed)",
+                   material_batch_id=str(effective_material_id))
+
+    approved = None
+    valid_until = None
+    if batch_text and part is not None and revision is not None:
+        candidates = _approved_candidates(
+            db, None, part_id, batch_lot=batch_text,
+            part_revision_id=part_revision_id,
+            material_batch=material_batch)
+        scored = []
+        for cand in candidates:
+            cand_until, _src = _candidate_valid_until(db, cand, policy)
+            scored.append((cand, cand_until))
+        still_valid = [x for x in scored
+                       if x[1] is not None and now < x[1]]
+        pool = still_valid or scored
+        if pool:
+            approved, valid_until = max(
+                pool, key=lambda x: (
+                    x[1] or datetime.min.replace(tzinfo=timezone.utc),
+                    aware(x[0].submitted_at)
+                    or datetime.min.replace(tzinfo=timezone.utc)))
+        if approved is None:
+            reason("NO_APPROVED_FPA",
+                   "No approved FPA exists for this part, revision "
+                   f"and batch/lot {batch_text}; dispatch blocked",
+                   blocks=policy.block_on_missing_fpa,
+                   batch_lot=batch_text)
+        elif valid_until is None:
+            reason("FPA_VALIDITY_UNKNOWN",
+                   "Approved FPA has no validity evidence; a new "
+                   "FPA is required before dispatch",
+                   blocks=policy.block_on_expired)
+        elif now >= valid_until:
+            reason("FPA_EXPIRED",
+                   "Approved FPA validity has expired; a new FPA is "
+                   "required before dispatch",
+                   blocks=policy.block_on_expired,
+                   valid_until=utc_iso(valid_until))
+        elif now >= valid_until - timedelta(
+                minutes=policy.expiring_soon_minutes):
+            warnings.append({
+                "code": "FPA_EXPIRING_SOON",
+                "message": "Approved FPA validity expires soon",
+                "valid_until": utc_iso(valid_until)})
+
+    codes = {r["code"] for r in blocking}
+    if codes & {"FPA_EXPIRED", "FPA_VALIDITY_UNKNOWN"}:
+        state = "EXPIRED"
+    elif "NO_APPROVED_FPA" in codes:
+        state = "FPA_REQUIRED"
+    elif blocking:
+        state = "BLOCKED"
+    elif approved is not None:
+        state = "EXPIRING_SOON" if warnings else "VALID"
+    else:
+        state = "BLOCKED"
+        if not blocking:
+            reason("GATE_UNVERIFIED",
+                   "Release gate could not verify this lot; "
+                   "dispatch blocked (fail-closed)")
+    return {
+        "state": state,
+        "can_release": not blocking,
+        "blocking_reasons": blocking,
+        "warnings": warnings,
+        "batch_lot": batch_text,
+        "material_batch_id": (str(effective_material_id)
+                              if effective_material_id else None),
+        "internal_lot_code": (material_batch.internal_lot_code
+                              if material_batch else None),
+        "material_iqc_status": (material_batch.iqc_status
+                                if material_batch else None),
+        "approved_inspection_id": str(approved.id) if approved else None,
+        "approved_inspection_number": (
+            approved.inspection_number if approved else None),
+        "valid_until": utc_iso(valid_until) if valid_until else None,
+        "policy_version": policy.version,
+        "policy_is_demo": bool(policy.is_demo),
         "evaluated_at": utc_iso(now),
     }

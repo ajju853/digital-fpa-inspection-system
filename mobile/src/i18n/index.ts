@@ -25,21 +25,23 @@ import { flowEn, flowHi, flowMr } from './fragments/flow';
 import { qmsEn, qmsHi, qmsMr } from './fragments/qms';
 import { sqmEn, sqmHi, sqmMr } from './fragments/sqm';
 import { aiEn, aiHi, aiMr } from './fragments/ai';
+import { dispatchEn, dispatchHi, dispatchMr } from './fragments/dispatch';
 
 /** Every UI string key: base locale file + per-screen-group fragments.
  * Full-app coverage: every screen reads through t() so switching
  * language re-renders the whole app, not just the checklist. */
 export type TranslationKey =
   | keyof typeof en | keyof typeof coreEn | keyof typeof flowEn
-  | keyof typeof qmsEn | keyof typeof sqmEn | keyof typeof aiEn;
+  | keyof typeof qmsEn | keyof typeof sqmEn | keyof typeof aiEn
+  | keyof typeof dispatchEn;
 export type AnyLocaleStrings = Partial<Record<TranslationKey, string>>;
 
 export type Locale = 'en' | 'hi' | 'mr';
 export const DEFAULT_LOCALE: Locale = 'en';
 export const LOCALES: Record<Locale, AnyLocaleStrings> = {
-  en: { ...en, ...coreEn, ...flowEn, ...qmsEn, ...sqmEn, ...aiEn },
-  hi: { ...hi, ...coreHi, ...flowHi, ...qmsHi, ...sqmHi, ...aiHi },
-  mr: { ...mr, ...coreMr, ...flowMr, ...qmsMr, ...sqmMr, ...aiMr },
+  en: { ...en, ...coreEn, ...flowEn, ...qmsEn, ...sqmEn, ...aiEn, ...dispatchEn },
+  hi: { ...hi, ...coreHi, ...flowHi, ...qmsHi, ...sqmHi, ...aiHi, ...dispatchHi },
+  mr: { ...mr, ...coreMr, ...flowMr, ...qmsMr, ...sqmMr, ...aiMr, ...dispatchMr },
 };
 export const LOCALE_OPTIONS: { code: Locale; labelKey: TranslationKey }[] = [
   { code: 'en', labelKey: 'language.en' },

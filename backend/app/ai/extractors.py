@@ -282,6 +282,48 @@ def extract_sop_document(db, entity_id):
                 role_scope_override=doc.role_scope)
 
 
+def extract_dispatch_scan(db, entity_id):
+    """Dispatch scan verdict + exact blocking reasons (Module 1).
+
+    Role scope Store/QE/QM/Admin via ROLE_SCOPE_BY_SOURCE (SQL
+    prefilter in retriever); inspector never retrieves dispatch
+    scans. Draft-only: the copilot explains a block, it can never
+    waive or clear one.
+    """
+    from ..dispatch_models import DispatchScan
+    sid = _uuid_or_none(entity_id)
+    scan = (db.query(DispatchScan).filter_by(id=sid).first()
+            if sid else None)
+    if scan is None:
+        return None
+    session = scan.session
+    lines = [
+        f"# Dispatch {session.dispatch_no if session else ''} "
+        f"scan verdict {scan.verdict}",
+        f"Customer: {session.customer_name if session else '-'}; "
+        f"dock: {session.dock_code if session else '-'}; "
+        f"session status: {session.status if session else '-'}",
+        f"Internal lot: {scan.internal_lot_code}; label part "
+        f"{scan.parsed_part_no or '-'} rev {scan.parsed_rev or '-'} "
+        f"qty {scan.parsed_qty if scan.parsed_qty is not None else '-'}",
+    ]
+    for reason in (scan.blocking_reasons or []):
+        if isinstance(reason, dict):
+            lines.append(
+                f"Blocking reason {reason.get('code')}: "
+                f"{reason.get('message')}")
+    if scan.waiver is not None:
+        lines.append(
+            f"QM waiver until {scan.waiver.expires_at}: "
+            f"{scan.waiver.reason}")
+    return _doc(
+        "DISPATCH_SCAN", scan.id,
+        f"Dispatch {session.dispatch_no if session else scan.id} "
+        f"{scan.verdict}",
+        scan.verdict, lines, internal_route="/dispatch-gate",
+        part_id=(session.expected_part_id if session else None))
+
+
 # entity_type (outbox) -> extractor. Anything else is rejected.
 EXTRACTORS = {
     "template_version": extract_template,
@@ -292,6 +334,7 @@ EXTRACTORS = {
     "inspection": extract_inspection,
     "grn": extract_grn,
     "sop_document": extract_sop_document,
+    "dispatch_scan": extract_dispatch_scan,
 }
 
 # entity_type -> source_type, for archiving when extractor returns None.
@@ -299,4 +342,5 @@ ENTITY_SOURCE_TYPE = {
     "template_version": "TEMPLATE", "ncr": "NCR", "scar": "SCAR",
     "gauge": "GAUGE", "golden_sample": "GOLDEN",
     "inspection": "INSPECTION", "grn": "GRN", "sop_document": "SOP",
+    "dispatch_scan": "DISPATCH_SCAN",
 }
