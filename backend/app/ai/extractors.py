@@ -354,6 +354,53 @@ def extract_skill_cert(db, entity_id):
                 cert.level, lines, internal_route="/skill-matrix",
                 owner_id=cert.user_id, machine_id=cert.machine_id)
 
+def extract_customer_complaint(db, entity_id):
+    """Module 4 complaint corpus: QE/QM/Admin only (role_scope in
+    ai/models.py); Inspector/Store can never retrieve it."""
+    from ..complaint_models import CustomerComplaint
+    cid = _uuid_or_none(entity_id)
+    rec = (db.query(CustomerComplaint).filter_by(id=cid).first()
+           if cid else None)
+    if rec is None:
+        return None
+    lines = [f"# {rec.complaint_no} customer complaint "
+             f"from {rec.customer_name}",
+             f"Severity {rec.severity} status {rec.status}. "
+             f"Affected lot {rec.affected_lot_code or 'No Data'}. "
+             f"Reported qty {rec.reported_qty}.",
+             f"Problem: {rec.description}",
+             f"Linked NCR: {rec.ncr.ncr_number if rec.ncr else '-'} "
+             f"({rec.ncr.status if rec.ncr else '-'})."]
+    if rec.closure_note:
+        lines.append(f"Closure: {rec.closure_note}")
+    return _doc("CUSTOMER_COMPLAINT", rec.id, rec.complaint_no,
+                rec.status, lines,
+                internal_route=f"/complaints?id={rec.id}",
+                part_id=rec.part_id)
+
+
+def extract_debit_note(db, entity_id):
+    """Module 4 debit-note corpus: FINANCIAL — QM/Admin only via
+    role_scope; never Inspector/Store/QE. REJECTED notes archive."""
+    from ..complaint_models import DebitNote
+    did = _uuid_or_none(entity_id)
+    note = db.query(DebitNote).filter_by(id=did).first() if did else None
+    if note is None or note.status == "REJECTED":
+        return None
+    complaint = note.complaint
+    lines = [f"# {note.dn_number} debit note {note.status}",
+             f"Complaint {complaint.complaint_no if complaint else '-'} "
+             f"customer {complaint.customer_name if complaint else '-'}.",
+             f"Total INR {note.total_inr}. "
+             f"ERP ref {note.erp_ref_no or 'pending'}."]
+    for ln in note.lines:
+        lines.append(f"Charge {ln.charge_type}: {ln.description} "
+                     f"qty {ln.qty} rate INR {ln.rate_inr} "
+                     f"amount INR {ln.amount_inr}")
+    return _doc("DEBIT_NOTE", note.id, note.dn_number, note.status,
+                lines, internal_route="/complaints",
+                part_id=complaint.part_id if complaint else None)
+
 
 # entity_type (outbox) -> extractor. Anything else is rejected.
 EXTRACTORS = {
@@ -367,6 +414,8 @@ EXTRACTORS = {
     "sop_document": extract_sop_document,
     "dispatch_scan": extract_dispatch_scan,
     "skill_cert": extract_skill_cert,
+    "customer_complaint": extract_customer_complaint,
+    "debit_note": extract_debit_note,
 }
 
 # entity_type -> source_type, for archiving when extractor returns None.
@@ -376,4 +425,6 @@ ENTITY_SOURCE_TYPE = {
     "inspection": "INSPECTION", "grn": "GRN", "sop_document": "SOP",
     "dispatch_scan": "DISPATCH_SCAN",
     "skill_cert": "SKILL_CERT",
+    "customer_complaint": "CUSTOMER_COMPLAINT",
+    "debit_note": "DEBIT_NOTE",
 }

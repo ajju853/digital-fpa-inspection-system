@@ -74,6 +74,7 @@ const qm = mk(['QUALITY_MANAGER'], [
   'dispatch:read', 'dispatch:verify', 'dispatch:waive',
   'skills:read', 'skills:check', 'skills:manage',
   'copq:read', 'copq:configure',
+  'complaints:read', 'complaints:manage', 'debit_note:approve',
 ]);
 const admin = mk(['ADMINISTRATOR'], [
   'users:read', 'users:manage', 'machines:read', 'machines:manage',
@@ -89,6 +90,7 @@ const admin = mk(['ADMINISTRATOR'], [
   'dispatch:read',
   'skills:read',
   'copq:read',
+  'complaints:read',
 ]);
 const visible = (u: User) => NAV.filter((n) => n.visible(u)).map((n) => n.to);
 

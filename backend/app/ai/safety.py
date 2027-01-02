@@ -72,7 +72,7 @@ _PHONE_RE = re.compile(
 # single-segment codes (MLD-06, CP-04) are not phone-shaped and
 # need no protection.
 _RECORD_ID_RE = re.compile(
-    r"\b(?:FPA|NCR|SCAR|GRN|CO|QRN|CAPA|SOP|CAL|UAT|LOT|MAT|"
+    r"\b(?:FPA|NCR|SCAR|GRN|CO|QRN|CAPA|SOP|CAL|UAT|LOT|MAT|CC|DN|"
     r"BATCH|WO|PO|INV|DEMO|MLD|ASM|FWL|CP|PN|GAUGE)"
     r"(?:-[A-Za-z0-9]+){2,4}\b", re.I)
 

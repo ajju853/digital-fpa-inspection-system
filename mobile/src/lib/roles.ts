@@ -147,6 +147,15 @@ export function canReleaseHold(u: User | null | undefined): boolean {
 export function canViewNcr(u: User | null | undefined): boolean {
   return can(u, 'ncr:read');
 }
+/** Module 4 complaints: complaints:read (Inspector assigned-only
+ * via backend object scope; Admin view-only; Store no grant). */
+export function canViewComplaints(u: User | null | undefined): boolean {
+  return can(u, 'complaints:read');
+}
+/** Containment photo upload: assigned Inspector/QE/QM, never Admin. */
+export function canUploadComplaintEvidence(u: User | null | undefined): boolean {
+  return can(u, 'complaints:read') && !isAdminOnly(u);
+}
 /** Raise/advance 8D: QE/QM only (desktop-first; mobile is floor actions). */
 export function canManageNcr(u: User | null | undefined): boolean {
   return can(u, 'ncr:manage') && hasAnyRole(u, [QE, QM]);

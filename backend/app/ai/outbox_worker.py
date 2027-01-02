@@ -536,6 +536,16 @@ def reindex_all(db) -> int:
             queued += enqueue_ai_event(
                 db, "REINDEX", "sop_document", doc.id,
                 {"source_id": str(doc.id)})
+    # Module 4: complaints (QE/QM/Admin scope) + debit notes
+    # (QM/Admin ONLY scope — extractor/role_scope enforce it).
+    from ..complaint_models import CustomerComplaint, DebitNote
+    for complaint in db.query(CustomerComplaint).all():
+        queued += enqueue_ai_event(
+            db, "REINDEX", "customer_complaint", complaint.id)
+    for note in db.query(DebitNote).filter(
+            DebitNote.status != "REJECTED").all():
+        queued += enqueue_ai_event(
+            db, "REINDEX", "debit_note", note.id)
     return queued
 
 

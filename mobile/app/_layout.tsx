@@ -124,6 +124,7 @@ function AppStack({ screenOptions }: { screenOptions: any }) {
           <Stack.Screen name="production-change" options={{ title: t('nav.productionChange') }} />
           <Stack.Screen name="containment" options={{ title: t('nav.containment'), headerShown: false }} />
           <Stack.Screen name="ncr" options={{ title: t('nav.ncr'), headerShown: false }} />
+          <Stack.Screen name="complaints/[id]" options={{ title: t('complaints.title'), headerShown: false }} />
           <Stack.Screen name="patrol" options={{ title: t('nav.patrol'), headerShown: false }} />
           <Stack.Screen name="changeover" options={{ title: t('nav.changeover'), headerShown: false }} />
           <Stack.Screen name="grn-receive" options={{ title: t('nav.grn'), headerShown: false }} />

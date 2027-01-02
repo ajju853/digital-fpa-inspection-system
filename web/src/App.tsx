@@ -3,7 +3,7 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
 import { api } from './api';
-import { can, canAny, canBulkImport, canQrLabels, canViewContainment, canViewGauges, canViewNcr, canViewPatrol, canViewChangeover, canViewSuppliers, canViewIqc, canViewSqmReports, canViewGoldenSamples, canViewGrades, canViewIntelligence, canViewReports, canViewReviewQueue, canViewSopVault, canViewDispatch, homePath, isInspectorOnly, isStoreReceiverOnly, navGroupsFor, primaryRoleLabel, canViewSkillMatrix, canViewCopq } from './permissions';
+import { can, canAny, canBulkImport, canQrLabels, canViewContainment, canViewGauges, canViewNcr, canViewPatrol, canViewChangeover, canViewSuppliers, canViewIqc, canViewSqmReports, canViewGoldenSamples, canViewGrades, canViewIntelligence, canViewReports, canViewReviewQueue, canViewSopVault, canViewDispatch, homePath, isInspectorOnly, isStoreReceiverOnly, navGroupsFor, primaryRoleLabel, canViewSkillMatrix, canViewCopq, canViewComplaints } from './permissions';
 import { Icon, Logo, Modal, initials } from './ui';
 import CommandSearch from './CommandSearch';
 import CopilotDrawer, { AiCopilotTrigger } from './ai/CopilotDrawer';
@@ -34,6 +34,7 @@ const Gauges = lazy(() => import('./pages/Gauges'));
 const ShopFloorTv = lazy(() => import('./pages/ShopFloorTv'));
 const Containment = lazy(() => import('./pages/Containment'));
 const NcrCapa = lazy(() => import('./pages/NcrCapa'));
+const Complaints = lazy(() => import('./pages/Complaints'));
 const Patrol = lazy(() => import('./pages/Patrol'));
 const Changeover = lazy(() => import('./pages/Changeover'));
 const Suppliers = lazy(() => import('./pages/Suppliers'));
@@ -104,6 +105,7 @@ const TITLES: [string, string, string][] = [
   ['/inspections', 'Inspections', 'First Piece Approval register'],
   ['/containment', 'Containment / Quarantine', 'NG hold · Custody ledger · Four-eyes release'],
   ['/ncr', 'NCR / 8D CAPA', 'Severity-based · 5-Why · Effectiveness gate'],
+  ['/complaints', 'Customer Complaints & Debit Notes', 'D3/D4/D6/D8 SLA · Linked 8D · QM four-eyes debit note'],
   ['/patrol', 'Patrol Inspection', '2-hourly IST · Running machines only'],
   ['/changeover', 'Changeover Clearance', 'Anti-mix barcode guard · Four-eyes sign-off'],
   ['/suppliers', 'Suppliers / GRN', 'Approved Supplier List · Store receiving · Pending IQC lots'],
@@ -394,6 +396,7 @@ export default function App() {
         <Route path="/inspections/:id" element={<Shell><Guard allow={(u) => can(u, 'inspections:read')}><InspectionDetail /></Guard></Shell>} />
         <Route path="/containment" element={<Shell><Guard allow={(u) => canViewContainment(u)}><Containment /></Guard></Shell>} />
         <Route path="/ncr" element={<Shell><Guard allow={(u) => canViewNcr(u)}><NcrCapa /></Guard></Shell>} />
+        <Route path="/complaints" element={<Shell><Guard allow={(u) => canViewComplaints(u)}><Complaints /></Guard></Shell>} />
         <Route path="/patrol" element={<Shell><Guard allow={(u) => canViewPatrol(u)}><Patrol /></Guard></Shell>} />
         <Route path="/changeover" element={<Shell><Guard allow={(u) => canViewChangeover(u)}><Changeover /></Guard></Shell>} />
         <Route path="/suppliers" element={<Shell><Guard allow={(u) => canViewSuppliers(u)}><Suppliers /></Guard></Shell>} />

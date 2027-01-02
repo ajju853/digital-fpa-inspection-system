@@ -73,6 +73,11 @@ ROLE_SCOPE_BY_SOURCE = {
     # inspector owner-only via the retriever SQL owner clause
     # (own certs only), QE/QM/Admin all, store blocked.
     "SKILL_CERT": QUALITY_ROLES,
+    # Module 4: customer complaints QE/QM/Admin (Inspector/Store
+    # blocked); debit notes are financial — QM/Admin ONLY, never
+    # Inspector/Store/QE retrieval.
+    "CUSTOMER_COMPLAINT": QE_QM_ADMIN,
+    "DEBIT_NOTE": ("QUALITY_MANAGER", "ADMINISTRATOR"),
 }
 
 SOURCE_TYPES = tuple(ROLE_SCOPE_BY_SOURCE)
@@ -95,7 +100,8 @@ class AiDocument(Base, TimestampMixin):
         Index("ix_ai_doc_machine_part", "machine_id", "part_id"),
         CheckConstraint(
             "source_type IN ('TEMPLATE','GOLDEN','GAUGE','INSPECTION',"
-            "'NCR','SCAR','GRN','SOP','DISPATCH_SCAN','SKILL_CERT')",
+            "'NCR','SCAR','GRN','SOP','DISPATCH_SCAN','SKILL_CERT',"
+            "'CUSTOMER_COMPLAINT','DEBIT_NOTE')",
             name="ck_ai_doc_source_type"),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True,

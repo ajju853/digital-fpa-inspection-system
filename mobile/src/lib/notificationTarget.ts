@@ -13,7 +13,8 @@
  */
 import {
   can, canInspectIqc, canReceiveGrn, canViewChangeover,
-  canViewContainment, canViewIntelligence, canViewNcr, canViewPatrol,
+  canViewComplaints, canViewContainment, canViewIntelligence,
+  canViewNcr, canViewPatrol,
   canViewSqmReports,
 } from './roles';
 import type { AppNotification, User } from './types';
@@ -49,6 +50,14 @@ export function notificationTarget(
         : null;
     case 'ncr_record':
       return canViewNcr(user) ? withId('/ncr', id) : null;
+    case 'customer_complaint':
+      return id && canViewComplaints(user)
+        ? { pathname: '/complaints/[id]', params: { id } }
+        : null;
+    case 'debit_note':
+      // Read-only on mobile; approval stays QM-only on web. No
+      // complaint id on the notification, so mark-read only.
+      return null;
     case 'quarantine_record':
       return canViewContainment(user) ? withId('/containment', id) : null;
     case 'changeover_clearance':

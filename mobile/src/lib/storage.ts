@@ -122,13 +122,13 @@ export const KEYS = {
   cpTranslations: 'fpa_cp_translations_v1',
   partsCache: 'fpa_parts_cache_v1', gradesCache: 'fpa_grades_cache_v1',
   quarantine: 'fpa_quarantine_v1', ncrQueue: 'fpa_ncr_queue_v1',
-  iqcQueue: 'fpa_iqc_queue_v1',
+  iqcQueue: 'fpa_iqc_queue_v1', complaintQueue: 'fpa_complaint_queue_v1',
 };
 /** Keys whose values contain user/inspection content → encrypted at rest. */
 const SENSITIVE_KEYS: ReadonlySet<string> = new Set([
   KEYS.drafts, KEYS.outbox, KEYS.voiceQueue, KEYS.userCache, KEYS.refCache,
   KEYS.partsCache, KEYS.gradesCache, KEYS.quarantine, KEYS.ncrQueue,
-  KEYS.iqcQueue,
+  KEYS.iqcQueue, KEYS.complaintQueue,
 ]);
 
 /** A persistence failure the caller MUST surface. setJSON used to swallow
@@ -328,6 +328,6 @@ async function wipeLocalDataInner() {
   await attempt(() => tokens.clear());
   // Deleting the key crypto-shreds any leftover ciphertext.
   await attempt(() => secureSet(OFFLINE_KEY, null));
-  await attempt(() => AsyncStorage.multiRemove([KEYS.drafts, KEYS.outbox, KEYS.refCache, KEYS.userCache, KEYS.voiceQueue, KEYS.cpTranslations, KEYS.partsCache, KEYS.gradesCache, KEYS.quarantine, KEYS.ncrQueue, KEYS.iqcQueue]));
+  await attempt(() => AsyncStorage.multiRemove([KEYS.drafts, KEYS.outbox, KEYS.refCache, KEYS.userCache, KEYS.voiceQueue, KEYS.cpTranslations, KEYS.partsCache, KEYS.gradesCache, KEYS.quarantine, KEYS.ncrQueue, KEYS.iqcQueue, KEYS.complaintQueue]));
   if (firstError) throw firstError;
 }

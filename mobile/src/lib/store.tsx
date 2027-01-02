@@ -29,6 +29,7 @@ import { VoiceSource } from '../voice/transcript';
 import { applyLocaleFonts } from '../theme';
 import { flushQueue as flushNcrQueue } from './ncr';
 import { flushIqcQueue } from './sqm';
+import { flushEvidenceQueue } from './complaints';
 import { wipeAiSession } from '../ai/aiApi';
 
 export interface SaveVoiceRemarkArgs {
@@ -743,6 +744,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       void flushNcrQueue({ ownerId, skipFailed: true, isCurrent })
         .catch(() => { /* stays queued; timer retries */ });
       void flushIqcQueue({ ownerId, isCurrent })
+        .catch(() => { /* stays queued; timer retries */ });
+      void flushEvidenceQueue({ ownerId, skipFailed: true, isCurrent })
         .catch(() => { /* stays queued; timer retries */ });
     };
     attempt();

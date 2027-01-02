@@ -767,6 +767,7 @@ def test_every_extractor_internal_route_matches_app_tsx_route():
         "/suppliers/reports?scar=sample-id", "/gauges?id=sample-id",
         "/golden-samples", "/inspections/sample-id",
         "/suppliers?grn=sample-id", "/sop-vault?doc=sample-id",
+        "/complaints?id=sample-id", "/complaints",
     ])
 
     def matches(route, pattern):

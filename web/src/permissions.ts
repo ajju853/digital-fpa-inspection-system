@@ -373,6 +373,20 @@ export function canManageSkills(user: User | null): boolean {
 /** WARN/BLOCK policy toggle: QM only. */
 export function canManageSkillPolicy(user: User | null): boolean {
   return can(user, 'skills:manage') && hasRole(user, QM);
+/* ---------------- Module 4 Complaints & Debit Notes ---------------- */
+
+/** Complaints desk: complaints:read (Inspector assigned-only via
+ * backend object scope; Admin view-only; Store has no grant). */
+export function canViewComplaints(user: User | null): boolean {
+  return can(user, 'complaints:read');
+}
+/** Log complaint / status / close / debit draft: QE/QM, never Admin. */
+export function canManageComplaints(user: User | null): boolean {
+  return can(user, 'complaints:manage') && hasRole(user, QE, QM);
+}
+/** Debit-note approval: QM only (four-eyes also in backend). */
+export function canApproveDebitNote(user: User | null): boolean {
+  return can(user, 'debit_note:approve') && hasRole(user, QM);
 }
 
 /* ---------------- SOP Vault ---------------- */
@@ -437,6 +451,7 @@ export const NAV: NavItem[] = [
   { to: '/inspections', label: 'Inspections', icon: 'inspections', group: 'Operations', visible: (u) => can(u, 'inspections:read') },
   { to: '/containment', label: 'Containment', icon: 'shield', group: 'Operations', visible: (u) => canViewContainment(u) },
   { to: '/ncr', label: 'NCR / 8D CAPA', icon: 'clipboardList', group: 'Operations', visible: (u) => canViewNcr(u) },
+  { to: '/complaints', label: 'Complaints & Debit Notes', icon: 'alertTriangle', group: 'Operations', visible: (u) => canViewComplaints(u) },
   { to: '/patrol', label: 'Patrol', icon: 'clock', group: 'Operations', visible: (u) => canViewPatrol(u) },
   { to: '/changeover', label: 'Changeover', icon: 'change4m', group: 'Operations', visible: (u) => canViewChangeover(u) },
   { to: '/suppliers', label: 'Suppliers / GRN', icon: 'barcode', group: 'Operations', visible: (u) => canViewSuppliers(u) },

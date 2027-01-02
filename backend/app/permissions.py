@@ -126,6 +126,12 @@ PERMISSIONS = [
     # (Admin view-only financial; Inspector/Store never see costs);
     # copq:configure QM only (cost master + rates).
     "copq:read", "copq:configure",
+    # Module 4 Customer Complaints & Debit Notes: read Inspector
+    # (assigned only, object scope) / QE / QM / Admin (view-only);
+    # manage QE/QM; debit_note:approve QM only, four-eyes
+    # server-side. Admin never approves financial notes; Store
+    # Receiver gets no complaint access at all.
+    "complaints:read", "complaints:manage", "debit_note:approve",
 ]
 
 _QI_READ = ["quality_alerts:read", "machine_health:read",
@@ -151,6 +157,7 @@ ROLES = {
         "sqm:read", "iqc:inspect",  # IQC own lots; never receive/release/approve vendor
         "dispatch:read",  # own/view only; never verify or waive
         "skills:read", "skills:check",  # own verdict + backups; never certify
+        "complaints:read",  # assigned complaints only (object scope)
         "ai:use",
     ]),
     "QUALITY_ENGINEER": ("Quality Engineer", [
@@ -173,6 +180,7 @@ ROLES = {
         "dispatch:read", "dispatch:verify",  # scan gate; waiver QM only
         "skills:read", "skills:check", "skills:manage",  # certify; policy QM only
         "copq:read",  # view costs; QM configures
+        "complaints:read", "complaints:manage",  # debit draft only; QM approves
         # no sqm:approve_vendor / scorecard_config / scar_close:
         # QE views vendor status + reports, QM decides/closes
     ]),
@@ -200,6 +208,7 @@ ROLES = {
         "sqm:scorecard_config", "sqm:scar_manage", "sqm:scar_close",
         "dispatch:read", "dispatch:verify", "dispatch:waive",
         "skills:read", "skills:check", "skills:manage",  # certify + policy
+        "complaints:read", "complaints:manage", "debit_note:approve",
         "ai:use", "ai:admin",
         "copq:read", "copq:configure",  # QM owns cost master/rates
     ]),
@@ -230,6 +239,7 @@ ROLES = {
         "sqm:reports",  # vendor reports view only; no config/SCAR close
         "dispatch:read",  # view-only: never verify/waive a shipment
         "skills:read",  # skill matrix view only; never certify/override/policy
+        "complaints:read",  # view-only: never manage/approve debit notes
         "ai:use", "ai:admin",  # AI index admin; still no quality approval
         "copq:read",  # view-only financial; never configure costs
     ]),

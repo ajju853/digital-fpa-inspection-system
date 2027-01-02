@@ -270,7 +270,8 @@ EXPECTED_GRANTS = {
         "changeover:read", "changeover:create",
         "sqm:read", "iqc:inspect", "ai:use",
         # Module 2 ILUO: own verdict/backups, never certify.
-        "skills:read", "skills:check", "dispatch:read"},
+        "skills:read", "skills:check", "dispatch:read",
+        "complaints:read"},
     "QUALITY_ENGINEER": {
         "machines:read", "parts:read", "templates:read", "checkpoints:read",
         "grades:read", "golden_samples:read",
@@ -292,7 +293,8 @@ EXPECTED_GRANTS = {
         "iqc:release", "sqm:reports", "sqm:scar_manage", "ai:use",
         # Module 2 ILUO: certify/override; policy QM only.
         "skills:read", "skills:check", "skills:manage", "copq:read",
-        "dispatch:read", "dispatch:verify"},
+        "dispatch:read", "dispatch:verify",
+        "complaints:read", "complaints:manage"},
     "QUALITY_MANAGER": {
         "users:read", "machines:read", "parts:read",
         "templates:read", "templates:manage", "templates:publish",
@@ -322,7 +324,8 @@ EXPECTED_GRANTS = {
         # Module 2 ILUO: certify + WARN/BLOCK policy.
         "skills:read", "skills:check", "skills:manage",
         "copq:read", "copq:configure",
-        "dispatch:read", "dispatch:verify", "dispatch:waive"},
+        "dispatch:read", "dispatch:verify", "dispatch:waive",
+        "complaints:read", "complaints:manage", "debit_note:approve"},
     "ADMINISTRATOR": {
         "users:read", "users:manage", "machines:read", "machines:manage",
         "parts:read", "parts:manage", "templates:read", "checkpoints:read",
@@ -338,7 +341,8 @@ EXPECTED_GRANTS = {
         "patrol:read", "changeover:read", "sqm:read",
         "sqm:reports", "ai:use", "ai:admin",
         # Module 2 ILUO: matrix view only.
-        "skills:read", "copq:read", "dispatch:read"},
+        "skills:read", "copq:read", "dispatch:read",
+        "complaints:read"},
     # SQM store receiving: GRN/lots + release ACCEPTED only;
     # no IQC inspect, no vendor approval.
     "STORE_RECEIVER": {"sqm:read", "iqc:receive", "iqc:release",

@@ -48,6 +48,8 @@ from . import skill_models as _skill_models  # noqa: F401 (register tables)
 from .routers_skills import router as skills_router
 from . import copq_models as _copq_models  # noqa: F401 (register tables)
 from .routers_copq import router as copq_router
+from . import complaint_models as _complaint_models  # noqa: F401 (register tables)
+from .routers_complaints import router as complaints_router
 # AI RAG Copilot: isolated package, AI_ENABLED=0 default (503 when off).
 from .ai import models as _ai_models  # noqa: F401 (register tables)
 from .ai.router import router as ai_router
@@ -75,6 +77,9 @@ def _startup():
         # lazy-on-read sync covers board/my-due/TV without it).
         from .patrol_service import start_background_sweep
         start_background_sweep()
+        # Module 4: complaint SLA reminders, same sweep gate.
+        from .complaint_service import start_background_sweep as _complaint_sweep
+        _complaint_sweep()
         # AI Copilot outbox worker: when AI_ENABLED=1, publish/retire
         # events index themselves — no admin reindex, no cron.
         # No-op while AI_ENABLED=0 (default).
@@ -381,7 +386,7 @@ for r in (auth_router, master_router, inspections_router, platform_router,
           i18n_voice_router, gauges_router, fpa_triggers_router,
           containment_router, ncr_router, patrol_router,
           changeover_router, sqm_router, dispatch_router, skills_router,
-          copq_router, ai_router):
+          copq_router, complaints_router, ai_router):
     app.include_router(r, prefix=settings.api_prefix)
 
 
