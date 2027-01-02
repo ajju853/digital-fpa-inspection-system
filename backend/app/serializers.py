@@ -310,6 +310,7 @@ def inspection_out(db: Session, insp: models.Inspection, detail: bool = True) ->
            "material_batch_id": getattr(insp, "material_batch_id", None),
            "internal_lot_code": None,
            "status_reasons": insp.status_reasons or [],
+           "skill_warning": getattr(insp, "skill_warning", None),
            "submitted_at": utc_iso(insp.submitted_at),
            "valid_until": utc_iso(getattr(insp, "valid_until", None)),
            "inspection_kind": getattr(insp, "inspection_kind", None) or "FPA",

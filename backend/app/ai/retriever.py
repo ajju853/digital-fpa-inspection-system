@@ -177,7 +177,7 @@ def prefilter_query(db, user, machine_id=None, part_id=None,
             {"QUALITY_ENGINEER", "QUALITY_MANAGER", "ADMINISTRATOR"}
             & set(roles)):
         owner_clause = or_(
-            AiDocument.source_type != "INSPECTION",
+            AiDocument.source_type.notin_(("INSPECTION", "SKILL_CERT")),
             AiDocument.owner_id == user.id)
     else:
         owner_clause = True

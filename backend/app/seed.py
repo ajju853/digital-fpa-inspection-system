@@ -321,5 +321,12 @@ def seed(db: Session, demo_users: bool | None = None,
         db.rollback()
         raise
 
+    # Module 2 ILUO: DEMO WARN skill policy v1 (is_demo until QM
+    # confirms via PUT /skills/policy). Seeded here so the first
+    # inspection create never races to create it; ensure_policy is
+    # idempotent and never overwrites a QM-confirmed version.
+    from .skill_service import ensure_policy
+    ensure_policy(db)
+
     db.commit()
     return created

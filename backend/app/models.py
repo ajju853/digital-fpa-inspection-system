@@ -384,6 +384,11 @@ class Inspection(Base, TimestampMixin):
     # IQC ACCEPTED/RELEASED and unexpired (409 otherwise).
     material_batch_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("material_batches.id"), nullable=True, index=True)
+    # Module 2 ILUO: frozen skill-gate stamp when the operator was
+    # below the required level at create (WARN allowed, or a QE/QM
+    # temporary override applied). Null = met the level (or legacy).
+    skill_warning: Mapped[dict | None] = mapped_column(
+        JSON, nullable=True)
     status_reasons: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     status_inputs_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     rule_set_version: Mapped[int | None] = mapped_column(Integer, nullable=True)

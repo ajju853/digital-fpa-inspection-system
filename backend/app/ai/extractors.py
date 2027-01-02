@@ -322,6 +322,37 @@ def extract_dispatch_scan(db, entity_id):
         f"{scan.verdict}",
         scan.verdict, lines, internal_route="/dispatch-gate",
         part_id=(session.expected_part_id if session else None))
+def extract_skill_cert(db, entity_id):
+    """Operator ILUO certification (Module 2). ACTIVE rows only —
+    a revoked cert returns None and archives any indexed revision.
+    Dates are stated verbatim (expiry is derived by the reader
+    against the certified/expires dates, never a stale baked-in
+    EXPIRED label). Owner-scoped for inspectors in SQL prefilter;
+    evidence file contents are never indexed."""
+    from ..skill_models import SkillCertification
+    cid = _uuid_or_none(entity_id)
+    cert = (db.query(SkillCertification).filter_by(id=cid).first()
+            if cid else None)
+    if cert is None or cert.status != "ACTIVE":
+        return None
+    operator = cert.user.full_name if cert.user else "Operator"
+    machine = cert.machine
+    machine_label = (f"{machine.code} {machine.name}"
+                     if machine else "machine")
+    lines = [
+        f"# Skill certification {operator} — {machine_label}",
+        f"Operator {operator} holds ILUO level {cert.level} for "
+        f"machine {machine_label}.",
+        f"Certified at: {cert.certified_at or 'not recorded'}. "
+        f"Expires at: {cert.expires_at or 'not recorded'}. "
+        "An expired certification counts as level 0 / Unassigned.",
+        "Skill levels: 0 Unassigned, I trainee (supervised), "
+        "L independent, U can train others, O expert/assessor.",
+    ]
+    return _doc("SKILL_CERT", cert.id,
+                f"Skill {operator} {machine.code if machine else ''}",
+                cert.level, lines, internal_route="/skill-matrix",
+                owner_id=cert.user_id, machine_id=cert.machine_id)
 
 
 # entity_type (outbox) -> extractor. Anything else is rejected.
@@ -335,6 +366,7 @@ EXTRACTORS = {
     "grn": extract_grn,
     "sop_document": extract_sop_document,
     "dispatch_scan": extract_dispatch_scan,
+    "skill_cert": extract_skill_cert,
 }
 
 # entity_type -> source_type, for archiving when extractor returns None.
@@ -343,4 +375,5 @@ ENTITY_SOURCE_TYPE = {
     "gauge": "GAUGE", "golden_sample": "GOLDEN",
     "inspection": "INSPECTION", "grn": "GRN", "sop_document": "SOP",
     "dispatch_scan": "DISPATCH_SCAN",
+    "skill_cert": "SKILL_CERT",
 }

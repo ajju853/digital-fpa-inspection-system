@@ -357,6 +357,22 @@ export function canVerifyDispatch(user: User | null): boolean {
 /** Waive a BLOCK scan: QM only (four-eyes in backend). */
 export function canWaiveDispatch(user: User | null): boolean {
   return can(user, 'dispatch:waive') && hasRole(user, QM);
+/* ---------------- Skill Matrix / ILUO (Module 2) ---------------- */
+
+/** Matrix page visibility: QE/QM/Admin view (Admin view-only).
+ * Inspector holds skills:read/check for the mobile skill-check,
+ * not the web management grid. */
+export function canViewSkillMatrix(user: User | null): boolean {
+  return can(user, 'skills:read') && hasRole(user, QE, QM, ADMIN);
+}
+/** Certify/revoke/evidence/override: QE/QM with skills:manage.
+ * Administrator is view-only even with a stray grant. */
+export function canManageSkills(user: User | null): boolean {
+  return can(user, 'skills:manage') && hasRole(user, QE, QM);
+}
+/** WARN/BLOCK policy toggle: QM only. */
+export function canManageSkillPolicy(user: User | null): boolean {
+  return can(user, 'skills:manage') && hasRole(user, QM);
 }
 
 /* ---------------- SOP Vault ---------------- */
@@ -424,6 +440,7 @@ export const NAV: NavItem[] = [
   { to: '/qr-labels', label: 'QR Labels', icon: 'qr', group: 'Setup', visible: (u) => canQrLabels(u) },
   { to: '/gauges', label: 'Gauge Calibration', icon: 'gauge', group: 'Setup', visible: (u) => canViewGauges(u) },
   { to: '/sop-vault', label: 'SOP Vault', icon: 'file', group: 'Setup', visible: (u) => canViewSopVault(u) },
+  { to: '/skill-matrix', label: 'Skill Matrix', icon: 'users', group: 'Setup', visible: (u) => canViewSkillMatrix(u) },
   { to: '/intelligence', label: 'Quality Intelligence', icon: 'intelligence', group: 'Operations', visible: (u) => canViewIntelligence(u) },
   { to: '/users', label: 'Users', icon: 'users', group: 'Admin', visible: (u) => can(u, 'users:read') && !isInspectorOnly(u) },
   { to: '/audit', label: 'Audit Logs', icon: 'audit', group: 'Admin', visible: (u) => can(u, 'audit:read') && !isInspectorOnly(u) },

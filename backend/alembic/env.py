@@ -18,6 +18,7 @@ from app import patrol_models  # noqa: F401  (patrol tables)
 from app import changeover_models  # noqa: F401  (changeover tables)
 from app import sqm_models  # noqa: F401  (SQM supplier/GRN/lot tables)
 from app.ai import models as ai_models  # noqa: F401  (AI RAG/SOP/feedback tables)
+from app import skill_models  # noqa: F401 (Module 2 skill matrix tables)
 
 config = context.config
 if config.config_file_name is not None:

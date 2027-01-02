@@ -115,6 +115,13 @@ PERMISSIONS = [
     # and Administrator never verify; dispatch:waive QM only
     # (four-eyes approver != scanner, DB CHECK + service).
     "dispatch:read", "dispatch:verify", "dispatch:waive",
+    # Module 2 Operator Skill Matrix / ILUO: skills:read matrix +
+    # export (Inspector/QE/QM/Admin view); skills:check verdict +
+    # ranked backups + temp sign-off request (Inspector/QE/QM);
+    # skills:manage certify/revoke/evidence/override QE+QM only
+    # (policy PUT additionally QM-role-checked; Admin view-only,
+    # Store Receiver no skill surface).
+    "skills:read", "skills:check", "skills:manage",
 ]
 
 _QI_READ = ["quality_alerts:read", "machine_health:read",
@@ -139,6 +146,7 @@ ROLES = {
         "changeover:read", "changeover:create",
         "sqm:read", "iqc:inspect",  # IQC own lots; never receive/release/approve vendor
         "dispatch:read",  # own/view only; never verify or waive
+        "skills:read", "skills:check",  # own verdict + backups; never certify
         "ai:use",
     ]),
     "QUALITY_ENGINEER": ("Quality Engineer", [
@@ -159,6 +167,7 @@ ROLES = {
         "sqm:read", "sqm:manage", "iqc:receive", "iqc:inspect",
         "iqc:release", "sqm:reports", "sqm:scar_manage", "ai:use",
         "dispatch:read", "dispatch:verify",  # scan gate; waiver QM only
+        "skills:read", "skills:check", "skills:manage",  # certify; policy QM only
         # no sqm:approve_vendor / scorecard_config / scar_close:
         # QE views vendor status + reports, QM decides/closes
     ]),
@@ -185,6 +194,7 @@ ROLES = {
         "iqc:inspect", "iqc:release", "sqm:reports",
         "sqm:scorecard_config", "sqm:scar_manage", "sqm:scar_close",
         "dispatch:read", "dispatch:verify", "dispatch:waive",
+        "skills:read", "skills:check", "skills:manage",  # certify + policy
         "ai:use", "ai:admin",
     ]),
     # Explicit list (never all-permissions): system administration +
@@ -213,6 +223,7 @@ ROLES = {
         "sqm:read",  # view-only quality: never manage/approve/receive
         "sqm:reports",  # vendor reports view only; no config/SCAR close
         "dispatch:read",  # view-only: never verify/waive a shipment
+        "skills:read",  # skill matrix view only; never certify/override/policy
         "ai:use", "ai:admin",  # AI index admin; still no quality approval
     ]),
     # SQM Phase 1 store receiving: a lightweight dedicated role

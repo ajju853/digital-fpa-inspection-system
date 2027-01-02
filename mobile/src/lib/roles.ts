@@ -180,6 +180,12 @@ export function canSkipPatrol(u: User | null | undefined): boolean {
 export function canConfigPatrol(u: User | null | undefined): boolean {
   return can(u, 'patrol:config') && hasRole(u, QM);
 }
+/** Skill check (Module 2 ILUO): own verdict + ranked backups +
+ * temp sign-off request. Inspector/QE/QM; Admin view-only on web,
+ * no mobile check; Store Receiver none. */
+export function canCheckSkills(u: User | null | undefined): boolean {
+  return can(u, 'skills:check') && !isAdminOnly(u);
+}
 /** Changeover register view: every role (Admin view-only). */
 export function canViewChangeover(u: User | null | undefined): boolean {
   return can(u, 'changeover:read');

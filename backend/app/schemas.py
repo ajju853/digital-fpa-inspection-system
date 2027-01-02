@@ -674,6 +674,8 @@ class InspectionOut(BaseModel):
     material_batch_id: uuid.UUID | None = None
     internal_lot_code: str | None = None
     status_reasons: list = []
+    # Module 2 ILUO skill-gate stamp (WARN / override), else null.
+    skill_warning: dict | None = None
     submitted_at: UtcDateTime | None = None
     # Phase 1: FPA validity stamp (on approval) + inspection kind.
     valid_until: UtcDateTime | None = None

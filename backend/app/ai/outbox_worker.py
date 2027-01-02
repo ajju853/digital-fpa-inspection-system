@@ -54,7 +54,7 @@ def _register_source_models():
     in-process behaviour identical."""
     from .. import (containment_models, dispatch_models,  # noqa: F401
                     gauge_models, golden_sample_models, ncr_models,
-                    sqm_models)
+                    skill_models, sqm_models)
 
 
 def enqueue_ai_event(db, event_type, entity_type, entity_id,

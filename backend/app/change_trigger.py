@@ -431,6 +431,10 @@ def evaluate_and_raise(db: Session, user, event: tm.ProductionChangeEvent,
                if (rules.get(t) or {}).get("enabled")]
     disabled = [t for t in (event.change_types or []) if t not in matched]
     evaluation = {
+        # Module 2 ILUO: operator skill verdict frozen on the event
+        # (resolved operator only; unresolved free-text names are
+        # stamped NO_DATA, never guessed).
+        "skill_check": getattr(event, "_skill_check", None),
         "matched_change_types": matched,
         "disabled_change_types": disabled,
         "config_version": cfg.version,
@@ -583,6 +587,45 @@ def record_change(db: Session, user, data: dict) -> tuple[tm.ProductionChangeEve
 
     cfg = ensure_trigger_config(db)
     validate_change_payload(cfg, data)
+    # Module 2 ILUO: an OPERATOR 4M change naming a resolvable
+    # operator (exact username / employee_id / full name, unique)
+    # runs the same skill gate as inspection create. WARN stamps +
+    # notifies QE and the change is recorded; BLOCK refuses with
+    # 409 SKILL_CERT_REQUIRED unless a QE/QM override covers the
+    # new operator on this machine. An unresolvable free-text name
+    # is stamped NO_DATA and never blocks recording the change.
+    skill_operator = None
+    skill_evaluation = None
+    skill_check = None
+    if "OPERATOR" in (data.get("change_types") or []):
+        from .skill_service import enforce_operator_skill
+        needle = (data.get("new_operator") or "").strip().casefold()
+        matches = [u for u in db.query(models.User).filter(
+            models.User.is_active.is_(True)).all()
+            if needle and needle in {
+                (u.username or "").casefold(),
+                (u.employee_id or "").casefold(),
+                (u.full_name or "").casefold()}]
+        if len(matches) == 1:
+            skill_operator = matches[0]
+            skill_evaluation = enforce_operator_skill(
+                db, skill_operator, machine)
+            skill_check = {
+                "resolved": True,
+                "user_id": str(skill_operator.id),
+                "operator_name": skill_operator.full_name,
+                "verdict": skill_evaluation["verdict"],
+                "level": skill_evaluation["level"],
+                "required_level": skill_evaluation["required_level"],
+                "flags": skill_evaluation["flags"],
+                "skill_warning": skill_evaluation.get("skill_warning"),
+            }
+        else:
+            skill_check = {
+                "resolved": False, "verdict": "NO_DATA",
+                "detail": "New operator name did not resolve to "
+                          "exactly one active user; skill level "
+                          "not evaluated."}
     occurred_at = aware(data.get("occurred_at")) or datetime.now(timezone.utc)
     now = datetime.now(timezone.utc)
     if occurred_at > now + timedelta(minutes=5):
@@ -625,8 +668,15 @@ def record_change(db: Session, user, data: dict) -> tuple[tm.ProductionChangeEve
     # Transient batch/lot scope for suppression; persisted into
     # event.evaluation by evaluate_and_raise.
     event._batch_lot = (data.get("batch_lot") or "").strip() or None
+    event._skill_check = skill_check
     db.add(event)
     db.flush()
+    if skill_operator is not None and skill_evaluation is not None:
+        from .skill_service import notify_skill_warning
+        notify_skill_warning(
+            db, skill_operator, machine, skill_evaluation,
+            dedupe_prefix=f"skill-warning:change:{event.id}",
+            entity_type="production_change_event", entity_id=event.id)
     audit(db, user, "PRODUCTION_CHANGE_RECORDED", "production_change_event",
           event.id, after={"machine": machine.code,
                            "change_types": event.change_types,

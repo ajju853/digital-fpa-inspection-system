@@ -698,6 +698,16 @@ def create_inspection(body: schemas.InspectionCreate, response: Response,
                 db.rollback()  # a racing twin stored the key first
         response.headers["Location"] = f"/api/v1/inspections/{existing.id}"
         return out
+    # Module 2 ILUO skill gate (operator = creator). BLOCK policy:
+    # 409 SKILL_CERT_REQUIRED unless a QE/QM temp override covers
+    # this operator+machine(+inspection). WARN (DEMO default):
+    # allowed, skill_warning stamped below + deduped QE notice.
+    # Idempotent replays returned above never re-gate a draft that
+    # was already created.
+    from .skill_service import (enforce_operator_skill,
+                                notify_skill_warning)
+    skill_evaluation = enforce_operator_skill(
+        db, user, machine, inspection_id=insp_id)
     batch_lot, material_batch_id = _resolve_batch_pair(
         db, user, part_id=part_rev.part_id, batch_lot=body.batch_lot,
         material_batch_id=body.material_batch_id,
@@ -708,6 +718,7 @@ def create_inspection(body: schemas.InspectionCreate, response: Response,
         inspector_id=user.id, status="DRAFT",
         batch_lot=batch_lot,
         material_batch_id=material_batch_id,
+        skill_warning=skill_evaluation.get("skill_warning"),
         client_created_at=body.client_created_at, device_id=body.device_id)
     try:
         db.add(insp)
@@ -719,7 +730,13 @@ def create_inspection(body: schemas.InspectionCreate, response: Response,
                 verdict="UNSET"))
         audit(db, user, "INSPECTION_CREATED", "inspection", insp.id,
               after={"machine": machine.code,
-                     "part": part_rev.part.part_number})
+                     "part": part_rev.part.part_number,
+                     "skill_verdict": skill_evaluation["verdict"],
+                     "skill_level": skill_evaluation["level"]})
+        notify_skill_warning(
+            db, user, machine, skill_evaluation,
+            dedupe_prefix=f"skill-warning:inspection:{insp.id}",
+            entity_type="inspection", entity_id=insp.id)
         db.flush()
         out = inspection_out(db, _load_inspection(db, insp.id))
         if isinstance(replay, tuple):

@@ -69,6 +69,10 @@ ROLE_SCOPE_BY_SOURCE = {
     # Inspector is blocked in SQL prefilter — a blocked shipment's
     # reasons are a dock/quality surface, not inspector corpus.
     "DISPATCH_SCAN": ("STORE_RECEIVER",) + QE_QM_ADMIN,
+    # Operator skill certification (Module 2 ILUO): quality roles;
+    # inspector owner-only via the retriever SQL owner clause
+    # (own certs only), QE/QM/Admin all, store blocked.
+    "SKILL_CERT": QUALITY_ROLES,
 }
 
 SOURCE_TYPES = tuple(ROLE_SCOPE_BY_SOURCE)
@@ -91,7 +95,7 @@ class AiDocument(Base, TimestampMixin):
         Index("ix_ai_doc_machine_part", "machine_id", "part_id"),
         CheckConstraint(
             "source_type IN ('TEMPLATE','GOLDEN','GAUGE','INSPECTION',"
-            "'NCR','SCAR','GRN','SOP','DISPATCH_SCAN')",
+            "'NCR','SCAR','GRN','SOP','DISPATCH_SCAN','SKILL_CERT')",
             name="ck_ai_doc_source_type"),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True,

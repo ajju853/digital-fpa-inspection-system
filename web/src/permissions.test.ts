@@ -26,6 +26,7 @@ const inspector = mk(['INSPECTOR'], [
   'ncr:read', 'ncr:update_own',
   'patrol:read', 'patrol:run', 'changeover:read', 'changeover:create',
   'sqm:read', 'iqc:inspect', 'dispatch:read',
+  'sqm:read', 'iqc:inspect', 'skills:read', 'skills:check',
 ]);
 const qe = mk(['QUALITY_ENGINEER'], [
   'machines:read', 'parts:read', 'templates:read', 'checkpoints:read',
@@ -46,6 +47,7 @@ const qe = mk(['QUALITY_ENGINEER'], [
   'sqm:read', 'sqm:manage', 'iqc:receive', 'iqc:inspect',
   'iqc:release', 'sqm:reports', 'sqm:scar_manage',
   'dispatch:read', 'dispatch:verify',
+  'skills:read', 'skills:check', 'skills:manage',
 ]);
 const qm = mk(['QUALITY_MANAGER'], [
   'users:read', 'machines:read', 'parts:read', 'templates:read',
@@ -69,6 +71,7 @@ const qm = mk(['QUALITY_MANAGER'], [
   'iqc:inspect', 'iqc:release', 'sqm:reports',
   'sqm:scorecard_config', 'sqm:scar_manage', 'sqm:scar_close',
   'dispatch:read', 'dispatch:verify', 'dispatch:waive',
+  'skills:read', 'skills:check', 'skills:manage',
 ]);
 const admin = mk(['ADMINISTRATOR'], [
   'users:read', 'users:manage', 'machines:read', 'machines:manage',
@@ -82,6 +85,7 @@ const admin = mk(['ADMINISTRATOR'], [
   'release_gate:read', 'containment:read', 'ncr:read',
   'patrol:read', 'changeover:read', 'sqm:read', 'sqm:reports',
   'dispatch:read',
+  'skills:read',
 ]);
 const visible = (u: User) => NAV.filter((n) => n.visible(u)).map((n) => n.to);
 
