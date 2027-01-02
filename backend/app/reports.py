@@ -30,14 +30,24 @@ HEADERS = ["Inspection No", "Status", "Submitted", "Area", "Machine", "Part Numb
            "Bin Card Barcode", "NG Checkpoints", "Revision No"]
 
 
+# Characters stripped before the formula check: C0 controls other
+# than tab/LF/CR, DEL, and BOM. str.translate with a deletion table
+# runs in C; the old per-char Python generator loop cost 723ms for
+# 70k cells and scaled with cell length (measured ~15-90x slower
+# than translate on long cells). Semantics are identical: exactly
+# these codepoints are removed, everything else is untouched.
+_SAFE_STRIP_TABLE = {ord(ch): None for ch in
+                     "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0b\x0c"
+                     "\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18"
+                     "\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f\ufeff"}
+
+
 def _safe(value):
     if isinstance(value, str):
         # Same guard as bulk_import._safe_cell: strip C0/DEL controls
         # and BOM so "\x7f=cmd" / "\ufeff=cmd" cannot smuggle a
         # formula past the leading-character check.
-        value = "".join(ch for ch in value
-                        if (ch in "\t\n\r" or ord(ch) >= 0x20)
-                        and ord(ch) != 0x7f and ch != "\ufeff")
+        value = value.translate(_SAFE_STRIP_TABLE)
         if value[:1] in ("\t", "\r") or \
                 value.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@",
                                                 "|", "%"):

@@ -715,14 +715,14 @@ def test_ai_migration_up_down_up(tmp_path):
 
     run_alembic_upgrade(url)
     assert ai_tables <= _tables()
-    assert _head() == {"e7f8a9b0c1d2"}
+    assert _head() == {"loadfix_ai_indexes"}
     command.check(alembic_config(url))  # no model/migration drift
     command.downgrade(alembic_config(url), "a9b8c7d6e5f4")
     assert not (ai_tables & _tables())
     assert _head() == {"a9b8c7d6e5f4"}
     run_alembic_upgrade(url)
     assert ai_tables <= _tables()
-    assert _head() == {"e7f8a9b0c1d2"}
+    assert _head() == {"loadfix_ai_indexes"}
 
 
 # ---- citation routes must be real web routes ------------------------

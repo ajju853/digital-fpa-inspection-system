@@ -457,7 +457,7 @@ def test_m11_alembic_env_imports_ai_models():
         .read_text()
     assert "from app.ai import models" in env
     from app.schema_guard import script_heads
-    assert script_heads() == {"e7f8a9b0c1d2"}
+    assert script_heads() == {"loadfix_ai_indexes"}
 
 
 # ---- Lows: feedback 422 / DOWN->UP / 429 Retry-After ----------------

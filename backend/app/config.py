@@ -106,6 +106,15 @@ def _int_setting(env, name, default, malformed: list) -> int:
         return int(default)
 
 
+def _bounded_float(env, name, default, low, high):
+    """Fail-safe numeric setting: malformed/non-finite -> default,
+    finite -> clamped to [low, high] (same contract as _ai_float,
+    for non-AI load/pool knobs that must never crash startup)."""
+    return _ai_float(env, name, default, low, high)
+
+
+def _bounded_int(env, name, default, low, high):
+    return int(_bounded_float(env, name, default, low, high))
 def jwt_secret_problems(secret: Optional[str], *, explicitly_set: bool) -> list:
     """Human-readable reasons ``secret`` is unsafe (never echoes the value)."""
     problems = []
@@ -136,6 +145,21 @@ class Settings:
         self.app_env = str(raw_env).strip().lower()
         self._malformed_numerics: list = []
         self.database_url = env.get("DATABASE_URL", "sqlite:///./fpa.db")
+        # DB connection pool (load-test fix): SQLAlchemy's default
+        # QueuePool (5 + 10 overflow, 30s checkout timeout) is far
+        # below the anyio threadpool (40) serving sync routes, so a
+        # burst of concurrent requests exhausted the pool and queued
+        # 30s into QueuePool TimeoutError 500s. Size the pool to the
+        # threadpool and fail checkout fast (5s) so overload sheds
+        # instead of stacking. Applies to PostgreSQL and SQLite file
+        # DBs; in-memory SQLite keeps its singleton pool (see
+        # app.database). Raise DB_POOL_SIZE/DB_MAX_OVERFLOW together
+        # with the server threadpool / Postgres max_connections.
+        self.db_pool_size = _bounded_int(env, "DB_POOL_SIZE", 20, 1, 200)
+        self.db_max_overflow = _bounded_int(
+            env, "DB_MAX_OVERFLOW", 20, 0, 200)
+        self.db_pool_timeout_seconds = _bounded_float(
+            env, "DB_POOL_TIMEOUT_SECONDS", 5, 0.1, 60.0)
         self.jwt_secret_explicitly_set = "JWT_SECRET" in env
         self.jwt_secret = env.get("JWT_SECRET", DEV_JWT_SECRET)
         self.jwt_algorithm = "HS256"
@@ -181,6 +205,31 @@ class Settings:
         # rotating usernames never trips a per-username bucket).
         # Generous vs the per-user bucket: plant NAT/tablets share IPs.
         self.login_ip_rate_limit = _int_setting(env, "LOGIN_IP_RATE_LIMIT", "100", self._malformed_numerics)
+        # Per-IP login attempt bucket (load-test fix): the
+        # IP+username bucket alone never trips under credential
+        # stuffing with rotating usernames. This second bucket caps
+        # total login attempts from one IP per minute. Default 100
+        # is NAT-aware (a whole plant behind one egress IP at shift
+        # start) while still bounding stuffing; <= 0 disables it
+        # for trusted-NAT sites. Kept alongside login_ip_rate_limit
+        # above: that one bounds per-IP *failures* (branch fix,
+        # LOGIN_IP_RATE_LIMIT, production-validated 1..10000), this
+        # one bounds per-IP *attempts* (load fix,
+        # LOGIN_RATE_LIMIT_PER_IP, clamped 0..100000).
+        self.login_rate_limit_per_ip = _bounded_int(
+            env, "LOGIN_RATE_LIMIT_PER_IP", 100, 0, 100_000)
+        # Argon2 concurrency bound (load-test fix): each verify/hash
+        # allocates ~64MiB with parallelism 4, and unauthenticated
+        # unknown-user logins pay a full dummy verify, so unbounded
+        # concurrency is an OOM lever (25 concurrent killed the
+        # server in load testing). At most this many password
+        # verify/hash operations run at once; excess requests wait
+        # up to the wait budget, then shed with 429. Hashing
+        # parameters and timing equalization are unchanged.
+        self.password_verify_max_concurrent = _bounded_int(
+            env, "PASSWORD_VERIFY_MAX_CONCURRENT", 4, 1, 64)
+        self.password_verify_wait_seconds = _bounded_float(
+            env, "PASSWORD_VERIFY_WAIT_SECONDS", 2, 0.0, 30.0)
         # API rate limiting (audit finding 4): in-memory sliding window,
         # per process (see app/rate_limit.py — multi-instance deploys
         # need a shared limiter such as Redis). Defaults are demo/UAT

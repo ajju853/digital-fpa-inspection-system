@@ -17,6 +17,24 @@ from app.qr_labels import render_labels_pdf, render_single_label_pdf
 from app.security import qr_payload
 from tests.conftest import auth
 
+
+def _pdf_text(pdf: bytes) -> bytes:
+    """Raw PDF bytes + decoded content streams (bulk labels are
+    pageCompression=1: ASCII85+Flate; single labels uncompressed)."""
+    import base64 as _b64
+    import re as _re
+    import zlib as _zlib
+    out = [pdf]
+    for m in _re.finditer(rb"stream\r?\n(.*?)endstream", pdf, _re.S):
+        raw = m.group(1).strip()
+        if not raw:
+            continue
+        try:
+            out.append(_zlib.decompress(_b64.a85decode(raw, adobe=True)))
+        except Exception:
+            pass
+    return b"\n".join(out)
+
 MIN_QR_RECTS = 150  # a 46-char payload QR has ~230 filled modules
 
 
@@ -42,9 +60,10 @@ def test_bulk_labels_pdf_contains_qr_graphic_per_label():
               for i in range(1, 9)]
     pdf = render_labels_pdf(labels)
     assert pdf.startswith(b"%PDF")
+    text = _pdf_text(pdf)
     for _m, payload in labels:
-        assert payload.encode() in pdf
-    assert pdf.count(b" re") >= MIN_QR_RECTS * len(labels)
+        assert payload.encode() in text
+    assert text.count(b" re") >= MIN_QR_RECTS * len(labels)
 
 
 def test_qr_label_endpoint_pdf_contains_qr_graphic(client, tokens):

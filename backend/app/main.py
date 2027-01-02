@@ -1,3 +1,4 @@
+import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -5,8 +6,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
+
+logger = logging.getLogger(__name__)
 
 from . import schemas
 from .config import get_settings, validate_production_settings
@@ -200,6 +204,32 @@ app.add_middleware(
     max_bytes=settings.max_request_body_bytes,
     sop_upload_max_bytes=settings.max_sop_upload_body_bytes)
 
+# GZip (load-test fix): reference-data responses are 365KB-5.2MB of
+# JSON and were served uncompressed. Registered here so it sits
+# inside request_context (registered last, outermost: security
+# headers / X-Request-Id / response-time still wrap the compressed
+# response) and outside body-size/rate-limit/CORS (their small error
+# bodies pass through below minimum_size anyway). compresslevel 6
+# instead of Starlette's 9: near-identical ratio on JSON at a
+# fraction of the CPU on multi-MB payloads.
+# SSE safety: text/event-stream is explicitly excluded — Starlette's
+# GZipResponder sends excluded content types through immediately
+# (no buffering, no Content-Encoding), so AI chat streaming is
+# untouched. The rest of the tuple mirrors Starlette's defaults
+# (already-compressed media/archives must not be re-gzipped); it is
+# spelled out so an upstream default change cannot silently start
+# compressing/buffering the event stream.
+_GZIP_EXCLUDED_CONTENT_TYPES = (
+    "text/event-stream",
+    "application/grpc", "application/gzip", "application/x-gzip",
+    "application/zip", "audio/*", "font/woff", "font/woff2",
+    "image/avif", "image/gif", "image/jpeg", "image/png",
+    "image/webp", "video/*",
+)
+app.add_middleware(
+    GZipMiddleware, minimum_size=1024, compresslevel=6,
+    exclude_content_types=_GZIP_EXCLUDED_CONTENT_TYPES)
+
 
 @app.middleware("http")
 async def request_context(request: Request, call_next):
@@ -301,6 +331,23 @@ async def unhandled_handler(request: Request, exc: Exception):
         return _with_security_headers(request, error_response(
             request, 409, "CONFLICT",
             "Concurrent duplicate write; retry the request"))
+    # Load-test fix: this handler used to return 500 and log nothing,
+    # so the request_id quoted to support matched no server log line.
+    # Pin the id on request.state first so the logged id is exactly
+    # the one error_response puts in the body (and the one
+    # _with_security_headers echoes in X-Request-Id), then log the
+    # full traceback with method/path for triage.
+    request_id = getattr(request.state, "request_id", None) \
+        or str(uuid.uuid4())
+    request.state.request_id = request_id
+    # exc_info=exc explicitly: logger.exception relies on being
+    # inside an except block, which the handler invocation is not
+    # guaranteed to be.
+    logger.error(
+        "Unhandled exception request_id=%s method=%s path=%s",
+        request_id, getattr(request, "method", "?"),
+        getattr(getattr(request, "url", None), "path", "?"),
+        exc_info=exc)
     return _with_security_headers(request, error_response(
         request, 500, "INTERNAL_ERROR",
         "Internal server error; quote request_id for support"))

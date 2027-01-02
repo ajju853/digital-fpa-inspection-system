@@ -2744,6 +2744,7 @@ def test_gauge_reports_reminders_delete_shape(client, tokens):
                                 headers=auth(tokens, "qm01"),
                                 json={"within_days": 30})).json()
     assert_keys(run, {"within_days", "gauges_flagged",
+                      "gauges_flagged_count", "gauges_flagged_truncated",
                       "notifications_created", "recipients"}, "reminders run")
     assert run["within_days"] == 30
     assert_int(run["notifications_created"], "notifications_created")
@@ -3457,7 +3458,12 @@ def test_qr_labels_shape(client, tokens):
     assert pdf.content.startswith(b"%PDF")
     assert len(pdf.content) > 1000
     assert pdf.headers.get("x-label-count") == "1"
-    assert machine["code"].encode() in pdf.content
+    # PDF streams are compressed (load fix); extract text to verify
+    # the machine code is rendered on the label.
+    from pypdf import PdfReader
+    _text = "\n".join((pg.extract_text() or "")
+                        for pg in PdfReader(io.BytesIO(pdf.content)).pages)
+    assert machine["code"] in _text
 
     label = assert_ok(client.get(
         f"/api/v1/qr-labels/machines/{machine['id']}/label.pdf",
@@ -3465,7 +3471,9 @@ def test_qr_labels_shape(client, tokens):
     assert label.headers["content-type"].startswith("application/pdf")
     assert label.content.startswith(b"%PDF")
     assert label.headers.get("x-label-count") == "1"
-    assert machine["code"].encode() in label.content
+    _ltext = "\n".join((pg.extract_text() or "")
+                         for pg in PdfReader(io.BytesIO(label.content)).pages)
+    assert machine["code"] in _ltext
 
     history = assert_ok(client.get("/api/v1/qr-labels/history",
                                    headers=auth(tokens, "admin"))).json()
@@ -3926,7 +3934,8 @@ def test_patrol_shape(client, tokens):
                         "machines", "summary", "due_count",
                         "missed_count", "compliance_rate",
                         "scope_start", "scope_end",
-                        "disclaimer", "generated_at"}, "patrol board")
+                        "disclaimer", "generated_at", "truncated",
+                        "slots_total", "slots_returned"}, "patrol board")
     assert board["scope_start"] < board["scope_end"]
     row = next(m for m in board["machines"]
                if m["machine_id"] == machines[0]["id"])

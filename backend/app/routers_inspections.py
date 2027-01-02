@@ -1065,6 +1065,7 @@ def put_checkpoints(inspection_id: uuid.UUID, body: schemas.CheckpointResultsReq
     if not planned:
         return inspection_out(db, insp)  # no-op: no version bump
     _claim_draft_mutation(db, user, insp)  # SEC-FPA-016 atomic claim
+    clear_usage_ids = []
     for item, row, gauge, clear_usage in planned:
         row.result_value = item.result_value
         row.numeric_value = item.numeric_value
@@ -1085,9 +1086,18 @@ def put_checkpoints(inspection_id: uuid.UUID, body: schemas.CheckpointResultsReq
                              inspection_checkpoint_id=row.id,
                              measurement_value=item.numeric_value,
                              measurement_unit=unit, used_by=user.id)
-        elif clear_usage:
-            db.query(GaugeUsage).filter_by(
-                inspection_checkpoint_id=row.id).delete()
+        elif clear_usage and row.id in existing_usage:
+            clear_usage_ids.append(row.id)
+    # One batched DELETE for every cleared gauge selection, not one
+    # per checkpoint (mobile re-sends gauge_id:null for all 20 rows on
+    # every save: 20 DELETEs, almost all matching nothing). Rows with
+    # no existing usage need no DELETE at all; the claim above
+    # serialises draft writers, so existing_usage cannot gain a row
+    # for this draft between the load and here.
+    if clear_usage_ids:
+        db.query(GaugeUsage).filter(
+            GaugeUsage.inspection_checkpoint_id.in_(clear_usage_ids)
+        ).delete(synchronize_session=False)
     audit(db, user, "INSPECTION_CHECKPOINTS_UPDATED", "inspection", insp.id,
           after={"count": len(body.results)})
     db.commit()
@@ -1153,6 +1163,23 @@ def put_barcodes(inspection_id: uuid.UUID, body: schemas.BarcodesRequest,
     if not body.barcodes:
         return inspection_out(db, insp)  # no-op: no version bump
     _claim_draft_mutation(db, user, insp)  # SEC-FPA-016 atomic claim
+    # Duplicate detection for the whole payload in ONE query: the
+    # revision-chain walk + one normalized_value probe per barcode
+    # used to repeat inside the loop below. Same semantics: a value
+    # is a duplicate iff some barcode row outside this record's
+    # revision chain carries it (own-chain rows, including ones this
+    # payload replaces/clears, never count; payload-internal repeats
+    # were already rejected above).
+    duplicate_values: set[str] = set()
+    if seen_values:
+        chain_ids = _revision_chain_ids(db, insp.id)
+        duplicate_values = {
+            value for (value,) in db.query(
+                models.InspectionBarcode.normalized_value)
+            .filter(models.InspectionBarcode.normalized_value.in_(
+                        seen_values),
+                    models.InspectionBarcode.inspection_id.notin_(
+                        chain_ids)).distinct().all()}
     cleared_types = []
     for item in body.barcodes:
         if item.value is None:
@@ -1163,10 +1190,7 @@ def put_barcodes(inspection_id: uuid.UUID, body: schemas.BarcodesRequest,
             continue
         normalized = normalize_barcode(item.value)
         valid_format = validate_barcode_format(normalized, patterns.get(item.barcode_type))
-        duplicate = (db.query(models.InspectionBarcode)
-                     .filter(models.InspectionBarcode.normalized_value == normalized,
-                             models.InspectionBarcode.inspection_id.notin_(
-                                 _revision_chain_ids(db, insp.id))).first())
+        duplicate = normalized in duplicate_values
         validation = ("INVALID_FORMAT" if not valid_format
                       else "DUPLICATE_WARNING" if duplicate else "VALID")
         row = existing.get(item.barcode_type)
@@ -1598,25 +1622,41 @@ def list_revisions(inspection_id: uuid.UUID,
              "status": r.status, "created_at": utc_iso(r.created_at)} for r in rows]
 
 
+# Full-detail barcode-lookup pages are capped well below the summary
+# cap: one detail row (20 checkpoints + barcodes + photos + reviews)
+# is ~15KB, so limit=100 detail was a 1.55MB response.
+_BARCODE_LOOKUP_DETAIL_MAX = 20
+
+
 @router.post("/inspections/barcode-lookup", response_model=schemas.CursorPageOut)
 def barcode_lookup(value: str = Query(..., max_length=128),
                    limit: int = Query(50, ge=1, le=100),
                    cursor: str | None = None,
+                   detail: bool = True,
                    user: models.User = Depends(require_permission("review_queue:read")),
                    db: Session = Depends(get_db)):
     # Real keyset cursor (GAP-C6), newest first like GET /inspections.
     # Same barcode value on several inspections (DUPLICATE_WARNING
     # traceability) pages instead of silently truncating at 50.
+    # Contract: detail defaults True (the established traceability
+    # shape existing tests/callers assert: barcodes+checkpoints+
+    # photos per row; no web/mobile caller uses this route), but a
+    # detail page is capped at _BARCODE_LOOKUP_DETAIL_MAX rows —
+    # asking limit=100&detail=true returns 20 rows + next_cursor to
+    # page with, never 100 detail rows. ?detail=false returns the
+    # list-summary shape (counts, empty nested arrays) for up to the
+    # full limit=100 when only ids/status are needed.
     normalized = normalize_barcode(value)
     if not normalized:
         raise ApiError(422, "VALIDATION_ERROR", "Barcode value is empty",
                        {"fields": {"value": ["empty"]}})
+    effective_limit = min(limit, _BARCODE_LOOKUP_DETAIL_MAX) if detail else limit
     query = (db.query(models.Inspection)
              .join(models.InspectionBarcode)
              .filter(models.InspectionBarcode.normalized_value == normalized)
              .distinct()
              .options(*_list_load_options(),
-                      *_detail_collection_options()))
+                      *(_detail_collection_options() if detail else ())))
     if cursor:
         cursor_created, cursor_id = decode_created_id_cursor(cursor)
         query = query.filter(or_(models.Inspection.created_at < cursor_created,
@@ -1624,14 +1664,16 @@ def barcode_lookup(value: str = Query(..., max_length=128),
                                  (models.Inspection.id < cursor_id)))
     rows = (query.order_by(models.Inspection.created_at.desc(),
                            models.Inspection.id.desc())
-            .limit(limit + 1).all())
-    page = cursor_page(rows, limit,
+            .limit(effective_limit + 1).all())
+    page = cursor_page(rows, effective_limit,
                        lambda r: created_id_cursor(r.created_at, r.id))
-    # Traceability lookup returns the full record: barcodes, checkpoints
-    # and photos included (detail=True), not the list summary shape.
-    # Batch reviews + gauge usages for the page (2 queries, not 2/row).
-    prefetch_inspection_details(db, [r.id for r in page["data"]])
-    page["data"] = [inspection_out(db, r, detail=True) for r in page["data"]]
+    if detail:
+        # Batch reviews + gauge usages for the page (2 queries, not 2/row).
+        prefetch_inspection_details(db, [r.id for r in page["data"]])
+    else:
+        prefetch_inspection_counts(db, [r.id for r in page["data"]])
+    page["data"] = [inspection_out(db, r, detail=detail)
+                    for r in page["data"]]
     return page
 
 

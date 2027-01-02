@@ -24,7 +24,7 @@ import uuid
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -434,12 +434,24 @@ def get_action(db: Session, action_id) -> nm.CapaAction:
 
 
 def summary(db: Session, *, exclude_scar=False) -> dict:
-    open_query = (db.query(nm.NcrRecord)
-                  .filter(nm.NcrRecord.status == "OPEN"))
+    # SQL aggregates only: loading every open+closed NCR ORM row
+    # cost ~424ms at 5200 rows (load test). _requires_full in SQL:
+    # MAJOR/CRITICAL severity, or a SCAR with FULL_8D discipline.
+    # exclude_scar scopes the open counts only (closed TAT always
+    # includes SCARs), exactly as before.
+    requires_full = or_(
+        nm.NcrRecord.severity.in_(nm.FULL_8D_SEVERITIES),
+        and_(nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
+             nm.NcrRecord.scar_discipline == "FULL_8D"))
+    open_query = (
+        db.query(func.count(nm.NcrRecord.id),
+                 func.coalesce(func.sum(case(
+                     (requires_full, 1), else_=0)), 0))
+        .filter(nm.NcrRecord.status == "OPEN"))
     if exclude_scar:
         open_query = open_query.filter(
             nm.NcrRecord.ncr_kind != "SUPPLIER_SCAR")
-    open_rows = open_query.all()
+    open_ncrs, open_major_critical = open_query.one()
     today = today_ist()
     overdue_actions = (db.query(func.count(nm.CapaAction.id))
                        .filter(nm.CapaAction.status.in_(
@@ -447,30 +459,30 @@ def summary(db: Session, *, exclude_scar=False) -> dict:
                                nm.CapaAction.due_date.isnot(None),
                                nm.CapaAction.due_date < today)
                        .scalar() or 0)
-    closed = (db.query(nm.NcrRecord)
-              .filter(nm.NcrRecord.status == "CLOSED",
-                      nm.NcrRecord.closed_at.isnot(None)).all())
-    tat = None
-    if closed:
-        days = []
-        for r in closed:
-            created = r.created_at
-            closed_at = r.closed_at
-            if created.tzinfo is None:
-                created = created.replace(tzinfo=timezone.utc)
-            if closed_at.tzinfo is None:
-                closed_at = closed_at.replace(tzinfo=timezone.utc)
-            days.append((closed_at - created).total_seconds() / 86400)
-        tat = round(sum(days) / len(days), 2)
+    # Average closure days in SQL; epoch extraction is the one
+    # dialect-specific piece (PostgreSQL interval vs SQLite
+    # julianday). Stored timestamps are UTC on both.
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        avg_days = func.avg(func.extract(
+            "epoch", nm.NcrRecord.closed_at
+            - nm.NcrRecord.created_at)) / 86400
+    else:
+        avg_days = func.avg(
+            func.julianday(nm.NcrRecord.closed_at)
+            - func.julianday(nm.NcrRecord.created_at))
+    tat_value = (db.query(avg_days)
+                 .filter(nm.NcrRecord.status == "CLOSED",
+                         nm.NcrRecord.closed_at.isnot(None))
+                 .scalar())
+    tat = (round(float(tat_value), 2)
+           if tat_value is not None else None)
     root_causes = (db.query(func.count(nm.NcrFiveWhy.id))
                    .filter(nm.NcrFiveWhy.is_root_cause.is_(True))
                    .scalar() or 0)
     return {
-        "open_ncrs": len(open_rows),
-        "open_major_critical": sum(
-            1 for r in open_rows if _requires_full(r)),
-        "open_minor": sum(1 for r in open_rows
-                          if not _requires_full(r)),
+        "open_ncrs": int(open_ncrs),
+        "open_major_critical": int(open_major_critical),
+        "open_minor": int(open_ncrs) - int(open_major_critical),
         "overdue_capas": int(overdue_actions),
         "avg_closure_days": tat,
         "repeat_root_causes": int(root_causes),

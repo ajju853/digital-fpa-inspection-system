@@ -15,7 +15,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, inspect as sa_inspect
+from sqlalchemy import case, func, inspect as sa_inspect, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -338,24 +338,30 @@ def list_records(db: Session, *, status=None, area_id=None,
 
 
 def summary(db: Session) -> dict:
+    # SQL aggregates only: loading every open hold ORM row to
+    # count/sum in Python cost ~277ms CPU at 3000 holds (load test).
+    # created_at is NOT NULL and stored UTC, so the aging cutoff
+    # compares in SQL exactly as the old aware-datetime check did
+    # (same pattern as list_records' aging_over_24h filter).
     now = datetime.now(timezone.utc)
-    open_rows = (db.query(cm.QuarantineRecord)
-                 .filter(cm.QuarantineRecord.status.in_(
-                     cm.OPEN_QUARANTINE_STATUSES)).all())
+    open_holds, qty_held, aging = (
+        db.query(
+            func.count(cm.QuarantineRecord.id),
+            func.coalesce(
+                func.sum(cm.QuarantineRecord.qty_remaining), 0),
+            func.coalesce(func.sum(case(
+                (cm.QuarantineRecord.created_at
+                 < now - timedelta(hours=24), 1), else_=0)), 0))
+        .filter(cm.QuarantineRecord.status.in_(
+            cm.OPEN_QUARANTINE_STATUSES)).one())
     released_7d = (db.query(func.count(cm.QuarantineRecord.id))
                    .filter(cm.QuarantineRecord.released_at.isnot(None),
                            cm.QuarantineRecord.released_at
                            >= now - timedelta(days=7)).scalar() or 0)
     return {
-        "open_holds": len(open_rows),
-        "qty_held": _num(sum((Decimal(str(r.qty_remaining))
-                               for r in open_rows), Decimal("0"))),
-        "aging_over_24h": sum(
-            1 for r in open_rows
-            if r.created_at is not None
-            and (r.created_at.replace(tzinfo=timezone.utc)
-                 if r.created_at.tzinfo is None else r.created_at)
-            < now - timedelta(hours=24)),
+        "open_holds": int(open_holds),
+        "qty_held": _num(qty_held),
+        "aging_over_24h": int(aging),
         "released_7d": int(released_7d),
     }
 
@@ -730,6 +736,31 @@ def _check_movement_replay(db, user, record, client_event_id, action,
     return True
 
 
+def _claim(db: Session, record, expected, values) -> bool:
+    """Atomic conditional-UPDATE claim (load-test P0 race fix,
+    mirroring the review claim in routers_inspections.py).
+
+    The status/version checks above are check-then-act: 10
+    concurrent RELEASE-all with the same expected_version produced
+    up to 9 winners and destroyed the custody ledger. This UPDATE
+    only lands while the row is still open at the expected
+    version, so exactly one concurrent move/dispose wins; the
+    movement insert and audit then happen in the same transaction
+    after the claim. Returns False when another transaction won —
+    the caller rolls back, re-checks same-event replay, and
+    otherwise answers the audited 409 stale-version denial."""
+    claimed = db.execute(
+        update(cm.QuarantineRecord)
+        .where(cm.QuarantineRecord.id == record.id,
+               cm.QuarantineRecord.version == expected,
+               cm.QuarantineRecord.status.in_(
+                   cm.OPEN_QUARANTINE_STATUSES))
+        .values(version=expected + 1,
+                updated_at=datetime.now(timezone.utc), **values)
+        .execution_options(synchronize_session=False))
+    return claimed.rowcount == 1
+
+
 def move_hold(db: Session, user, record_id, payload: dict):
     record = get_record(db, record_id)
     client_event_id, expected = _require_event_version(payload)
@@ -761,11 +792,26 @@ def move_hold(db: Session, user, record_id, payload: dict):
                        "to_location is the current location",
                        {"fields": {"to_location": ["unchanged"]}})
     from_location = record.current_location
-    record.current_location = to_location
-    record.version += 1
+    remaining = Decimal(str(record.qty_remaining))
+    if not _claim(db, record, expected,
+                  {"current_location": to_location}):
+        db.rollback()
+        record = get_record(db, record_id)
+        if _check_movement_replay(
+                db, user, record, client_event_id, "MOVE",
+                "MOVE_LOCATION",
+                lambda m: m.to_location == to_location
+                and m.remarks == remarks and m.photo_key == photo_key):
+            return record, True
+        deny(db, user, "MOVE", record.id, "version_conflict", 409,
+             "CONFLICT", "Record changed since it was loaded; reload",
+             {"current_version": record.version})
+    # The claim updated the row behind the ORM object; expire so
+    # the response/audit read the claimed state, never stale attrs.
+    db.expire(record)
     db.add(cm.QuarantineMovement(
         quarantine_id=record.id, movement_type="MOVE_LOCATION",
-        qty_delta=Decimal("0"), qty_after=Decimal(str(record.qty_remaining)),
+        qty_delta=Decimal("0"), qty_after=remaining,
         from_location=from_location, to_location=to_location,
         remarks=remarks, photo_key=photo_key,
         client_event_id=client_event_id, performed_by=user.id))
@@ -986,28 +1032,55 @@ def dispose_hold(db: Session, user, record_id, payload: dict,
 
     before = {"status": record.status,
               "qty_remaining": _num(remaining)}
-    record.qty_remaining = remaining - qty
-    record.disposition = disposition
-    record.release_remarks = remarks
-    record.version += 1
-    if record.qty_remaining == 0:
-        record.status = _TERMINAL[disposition]
-        record.released_by = user.id
-        record.released_at = datetime.now(timezone.utc)
+    new_remaining = remaining - qty
+    claim_values = {"qty_remaining": new_remaining,
+                    "disposition": disposition,
+                    "release_remarks": remarks}
+    if new_remaining == 0:
+        new_status = _TERMINAL[disposition]
+        claim_values["released_by"] = user.id
+        claim_values["released_at"] = datetime.now(timezone.utc)
     elif disposition in ("RELEASE", "PARTIAL_RELEASE"):
-        record.status = "PARTIAL_RELEASE"
+        new_status = "PARTIAL_RELEASE"
     else:
         # Partial SCRAP/REWORK: the remainder is still quarantined
         # material on hold — never PARTIAL_RELEASE (nothing was
         # released). HOLD is the existing open enum, so no
         # migration is needed.
-        record.status = "HOLD"
+        new_status = "HOLD"
+    claim_values["status"] = new_status
+    from_location = record.current_location
+    if not _claim(db, record, expected, claim_values):
+        db.rollback()
+        record = get_record(db, record_id)
+        if record.held_by == user.id:
+            deny(db, user, disposition, record.id, "four_eyes_holder",
+                 403, "FORBIDDEN",
+                 "Four-eyes: the person who created this hold cannot "
+                 "release, rework or scrap it")
+        if _check_movement_replay(
+                db, user, record, client_event_id, disposition,
+                _MOVEMENT_FOR[disposition], _payload_matches):
+            return record, True
+        deny(db, user, disposition, record.id, "version_conflict",
+             409, "CONFLICT",
+             "Record changed since it was loaded; reload",
+             {"current_version": record.version})
+    # The claim updated the row behind the ORM object; expire so
+    # the response/audit read the claimed state, never stale attrs.
+    db.expire(record)
+    # Branch (407) material-batch bucket sync, kept AFTER the
+    # atomic claim: only the claim winner syncs the buckets, and
+    # the expired record reloads qty_remaining=new_remaining, so
+    # _sync_material_batch's drained-to-zero terminal batch-status
+    # flip (RELEASED/CONSUMED/RETURNED) still fires. Same
+    # transaction as the movement/audit below.
     _sync_material_batch(db, record, disposition, qty)
     db.add(cm.QuarantineMovement(
         quarantine_id=record.id,
         movement_type=_MOVEMENT_FOR[disposition],
-        qty_delta=-qty, qty_after=record.qty_remaining,
-        from_location=record.current_location,
+        qty_delta=-qty, qty_after=new_remaining,
+        from_location=from_location,
         to_location=to_location,
         remarks=remarks, photo_key=photo_key,
         client_event_id=client_event_id, performed_by=user.id,
@@ -1035,8 +1108,8 @@ def dispose_hold(db: Session, user, record_id, payload: dict,
           before=before,
           after={"hold_tag_no": record.hold_tag_no,
                  "disposition": disposition, "qty": _num(qty),
-                 "qty_remaining": _num(record.qty_remaining),
-                 "status": record.status, "remarks": remarks})
+                 "qty_remaining": _num(new_remaining),
+                 "status": new_status, "remarks": remarks})
     return _load(db, record.id), False
 
 def open_holds_for_gate(db: Session, machine_id, part_id=None,

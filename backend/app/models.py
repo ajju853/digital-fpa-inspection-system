@@ -363,6 +363,7 @@ class Inspection(Base, TimestampMixin):
         # instead of joining every checkpoint row to inspections.
         Index("ix_insp_updated_at", "updated_at"),
         Index("ix_insp_kind_id", "inspection_kind", "id"),
+        Index("ix_insp_kind_status", "inspection_kind", "status"),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_uuid)
     inspection_number: Mapped[str | None] = mapped_column(String(32), unique=True, index=True, nullable=True)

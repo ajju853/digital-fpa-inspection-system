@@ -23,7 +23,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from pydantic import Field, field_validator
 from sqlalchemy import func, or_, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from . import models, schemas
 from .config import get_settings
@@ -45,6 +45,11 @@ settings = get_settings()
 
 CERTIFICATE_TYPES = {"application/pdf": "pdf", "image/jpeg": "jpg",
                      "image/png": "png"}
+
+# Cap on the gauges_flagged list echoed in the reminders response
+# (the web caller only reads its length); the true total rides in
+# gauges_flagged_count so nothing is silently under-reported.
+REMINDERS_FLAGGED_CAP = 200
 
 
 class GaugeCreate(schemas.RequestModel):
@@ -279,23 +284,61 @@ def run_expiry_reminders(body: ReminderRun,
                 {"fields": {"within_days": ["required"]}})
     today = today_ist()
     horizon = today + timedelta(days=within)
+    # Column-only load: the reminder loop reads six fields, not the
+    # whole gauge row (notes/range/... for thousands of gauges).
     gauges = (db.query(Gauge)
+              .options(load_only(Gauge.id, Gauge.code, Gauge.name,
+                                 Gauge.is_active,
+                                 Gauge.calibration_due_date,
+                                 Gauge.certificate_number))
               .filter(Gauge.is_active.is_(True),
                       Gauge.calibration_due_date.is_not(None),
                       Gauge.calibration_due_date <= horizon)
               .order_by(Gauge.calibration_due_date, Gauge.code).all())
     recipients = (db.query(models.User)
+                  .options(load_only(models.User.id))
                   .join(models.UserRole, models.UserRole.user_id == models.User.id)
                   .join(models.Role, models.Role.id == models.UserRole.role_id)
                   .filter(models.Role.code.in_(
                       ("QUALITY_MANAGER", "ADMINISTRATOR")),
                       models.User.is_active.is_(True))
                   .distinct().all())
+
+    def dedupe_key(gauge, kind, recipient_id):
+        return (f"gauge-expiry:{gauge.id}:"
+                f"{gauge.calibration_due_date.isoformat()}:"
+                f"{kind}:{recipient_id}")
+
+    # Prefetch already-notified dedupe keys in chunked IN queries
+    # (one per 500 gauges) and skip notify() entirely for them:
+    # a dedupe rerun previously paid a SELECT per gauge x recipient
+    # inside notify (4007 queries @2000 gauges). New notifications
+    # still go through notify() (its own dedupe SELECT + INSERT +
+    # dispatch device SELECT/UPDATE per recipient remain — that is
+    # services.notify internals, outside this router).
+    existing_keys = set()
+    gauge_ids = [g.id for g in gauges]
+    for i in range(0, len(gauge_ids), 500):
+        existing_keys.update(
+            key for (key,) in db.query(models.Notification.dedupe_key)
+            .filter(models.Notification.entity_type == "gauge",
+                    models.Notification.entity_id.in_(
+                        gauge_ids[i:i + 500]),
+                    models.Notification.dedupe_key.isnot(None)).all())
     created = 0
     flagged = []
     for gauge in gauges:
         expired = gauge.calibration_due_date < today
         kind = "GAUGE_CALIBRATION_EXPIRED" if expired else "GAUGE_CALIBRATION_DUE"
+        if len(flagged) < REMINDERS_FLAGGED_CAP:
+            flagged.append({"gauge_id": str(gauge.id), "code": gauge.code,
+                            "calibration_status": calibration_status(gauge),
+                            "calibration_due_date":
+                                gauge.calibration_due_date.isoformat()})
+        pending = [r for r in recipients
+                   if dedupe_key(gauge, kind, r.id) not in existing_keys]
+        if not pending:
+            continue
         title = (f"Gauge {gauge.code} calibration expired" if expired
                  else f"Gauge {gauge.code} calibration due soon")
         body_text = (f"Gauge {gauge.code} ({gauge.name}) calibration "
@@ -304,24 +347,21 @@ def run_expiry_reminders(body: ReminderRun,
                      f"(certificate {gauge.certificate_number or '—'}). "
                      + ("It cannot be used for inspections until renewed."
                         if expired else "Plan recalibration."))
-        flagged.append({"gauge_id": str(gauge.id), "code": gauge.code,
-                        "calibration_status": calibration_status(gauge),
-                        "calibration_due_date":
-                            gauge.calibration_due_date.isoformat()})
-        for recipient in recipients:
-            dedupe = (f"gauge-expiry:{gauge.id}:"
-                      f"{gauge.calibration_due_date.isoformat()}:"
-                      f"{kind}:{recipient.id}")
+        for recipient in pending:
+            dedupe = dedupe_key(gauge, kind, recipient.id)
             if notify(db, recipient.id, kind, title, body_text,
                       entity_type="gauge", entity_id=gauge.id,
                       dedupe_key=dedupe) is None:
                 continue  # dedupe: already notified for this event
+            existing_keys.add(dedupe)
             created += 1
     audit(db, user, "GAUGE_REMINDERS_RUN", "gauge", None,
-          after={"within_days": within, "gauges_flagged": len(flagged),
+          after={"within_days": within, "gauges_flagged": len(gauges),
                  "notifications_created": created})
     db.commit()
     return {"within_days": within, "gauges_flagged": flagged,
+            "gauges_flagged_count": len(gauges),
+            "gauges_flagged_truncated": len(gauges) > len(flagged),
             "notifications_created": created,
             "recipients": len(recipients)}
 

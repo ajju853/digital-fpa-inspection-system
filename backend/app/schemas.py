@@ -548,7 +548,9 @@ class InspectionPatch(RequestModel):
     batch_lot: str | None = Field(default=None, max_length=128)
     material_batch_id: uuid.UUID | None = None
     surface_grade_id: uuid.UUID | None = None
-    grade_note: str | None = None
+    # Bounded like every other free-text note (web remarks cap at
+    # 2000): an unbounded note was echoed in every detail payload.
+    grade_note: str | None = Field(default=None, max_length=2000)
     # SEC-FPA-003: required by the handler before any mutation —
     # omitting it used to bypass optimistic locking entirely (stale
     # overwrite). Kept optional in the schema so state/ownership/
@@ -559,9 +561,14 @@ class InspectionPatch(RequestModel):
 
 class CheckpointResultItem(RequestModel):
     checkpoint_id: uuid.UUID
-    result_value: str | None = None
+    # OK/NG or a short select value in every client; 255 is generous
+    # headroom, not a factory limit. Unbounded, a 200KB value was
+    # stored and echoed in every detail/list payload.
+    result_value: str | None = Field(default=None, max_length=255)
     numeric_value: float | None = Field(default=None, allow_inf_nan=False)
-    remark: str | None = None
+    # Matches the web remark inputs' maxLength=2000; a voice-transcript
+    # remark longer than this now 422s instead of bloating payloads.
+    remark: str | None = Field(default=None, max_length=2000)
     # Gauge Calibration Tracker: gauge used for this measurement, by id
     # (selected) or code/serial (scanned). Presence in the payload is
     # significant (model_fields_set): sending null explicitly clears a
@@ -611,7 +618,7 @@ class BarcodeItem(RequestModel):
     # the PUT leaves any existing row unchanged (partial clients).
     value: str | None = None
     scan_source: str = "SCAN"
-    manual_reason: str | None = None
+    manual_reason: str | None = Field(default=None, max_length=500)
     scanned_at: datetime | None = None
     # Accepted for client round-trip compatibility only; ignored —
     # validation_status is always recomputed server-side.

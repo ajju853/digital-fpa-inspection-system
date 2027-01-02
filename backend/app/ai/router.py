@@ -77,18 +77,55 @@ def _acquire_generation(settings):
     return sem
 
 
+# Corpus-fingerprint TTL cache (load-test fix): the fingerprint is
+# 3 linear count scans and ran on EVERY cache-eligible chat,
+# including exact-cache hits (9.5ms @2k docs -> 40ms @10k). It is
+# now memoised in-process for 5s. Staleness bound: a corpus change
+# (reindex/supersession/outbox) may keep serving the previous
+# fingerprint — and therefore previous exact-cache answers — for
+# at most 5 seconds; after that the fingerprint is recomputed and
+# cache keys change exactly as before. Cache-key semantics are
+# unchanged (same string format, same inputs). Keyed by database
+# bind so a second DB (tests/tools) never inherits another DB's
+# fingerprint. Thread-safe: the lock is held across the recount,
+# so concurrent chats share one recount instead of stampeding.
+_FP_TTL_SECONDS = 5.0
+_fp_lock = threading.Lock()
+_fp_cache = None  # (db_key, stored_at_monotonic, fingerprint)
+
+
+def _reset_corpus_fingerprint_cache():
+    global _fp_cache
+    with _fp_lock:
+        _fp_cache = None
+
+
 def _corpus_fingerprint(db):
-    """Cheap index version for exact-cache invalidation."""
-    docs, latest = db.query(
-        func.count(AiDocument.id),
-        func.max(AiDocument.updated_at)).filter(
-            AiDocument.is_current.is_(True)).first() or (0, None)
-    chunks = db.query(func.count(AiChunk.id)).join(
-        AiDocument, AiChunk.document_id == AiDocument.id).filter(
-            AiDocument.is_current.is_(True)).scalar() or 0
-    pending = db.query(func.count(AiIndexOutbox.id)).filter(
-        AiIndexOutbox.status.in_(("PENDING", "PROCESSING"))).scalar() or 0
-    return f"{docs}:{chunks}:{latest}:{pending}"
+    """Cheap index version for exact-cache invalidation (5s TTL)."""
+    global _fp_cache
+    try:
+        bind = db.get_bind()
+        db_key = str(getattr(bind, "url", None) or id(bind))
+    except Exception:
+        db_key = f"session:{id(db)}"
+    with _fp_lock:
+        now = time.monotonic()
+        if _fp_cache is not None and _fp_cache[0] == db_key \
+                and now - _fp_cache[1] < _FP_TTL_SECONDS:
+            return _fp_cache[2]
+        docs, latest = db.query(
+            func.count(AiDocument.id),
+            func.max(AiDocument.updated_at)).filter(
+                AiDocument.is_current.is_(True)).first() or (0, None)
+        chunks = db.query(func.count(AiChunk.id)).join(
+            AiDocument, AiChunk.document_id == AiDocument.id).filter(
+                AiDocument.is_current.is_(True)).scalar() or 0
+        pending = db.query(func.count(AiIndexOutbox.id)).filter(
+            AiIndexOutbox.status.in_(
+                ("PENDING", "PROCESSING"))).scalar() or 0
+        fingerprint = f"{docs}:{chunks}:{latest}:{pending}"
+        _fp_cache = (db_key, time.monotonic(), fingerprint)
+        return fingerprint
 
 
 def _percentile(values, pct):

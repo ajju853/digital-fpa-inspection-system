@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, Query, Response
 from fastapi.responses import FileResponse
-from sqlalchemy import and_, case, exists, func, or_
+from sqlalchemy import and_, case, exists, func, literal, or_, select, union_all
 from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 
 from . import models, reports, schemas
@@ -162,7 +162,7 @@ def unregister_push_token(body: schemas.PushTokenUnregisterRequest,
 # Dashboard summary cache (docs/PERFORMANCE.md): aggregation over full
 # history costs ~445ms p95 @50k on SQLite (budget 400ms). Short-TTL
 # in-process cache keyed by date range; fingerprint (inspection count +
-# max updated_at + checkpoint count + the small label tables the payload
+# max updated_at + checkpoint max updated_at + the small label tables
 # embeds: area/machine codes+names, inspector names) invalidates on any
 # write that changes figures OR labels, so responses never serve stale
 # totals/names after a change. Bounded: date ranges are caller-chosen
@@ -184,24 +184,40 @@ def _count_max_updated(db: Session, model):
     return count, str(latest)
 
 
+def _max_updated(db: Session, model):
+    # Index-end lookup on ix_insp_cp_updated_at; no count() scan.
+    return str(db.query(func.max(model.updated_at)).scalar())
+
+
 def _dashboard_fingerprint(db: Session):
     # Slice F scale probe (200 machines/1000 parts/10k inspections,
     # 200k checkpoint rows): this runs on EVERY dashboard request,
     # cache hit included. It used to also fetch every area/machine/
     # user label row (200+ machines) just to hash them, and
     # max(updated_at) led no index, so a warm hit scanned the whole
-    # checkpoint table. Now: count+max(updated_at) per table (the
-    # updated_at indexes in models/migration a9b8c7d6e5f4 make max()
-    # an index-end lookup) and labels are fetched only on a cache
-    # miss. A label edit through the ORM bumps updated_at
+    # checkpoint table. Now: count+max(updated_at) for the smaller
+    # tables (the updated_at indexes in models/migration a9b8c7d6e5f4
+    # make max() an index-end lookup) and labels are fetched only on
+    # a cache miss. A label edit through the ORM bumps updated_at
     # (TimestampMixin onupdate), an insert/delete changes count, so
     # renames still invalidate exactly as the label hash did.
     # First-pass rate reads QualityReview (APPROVE/CLOSE rows), so a
     # review write must invalidate the cache even if it somehow lands
     # without bumping the inspection's updated_at.
+    # InspectionCheckpoint (the 200k-row table) drops its count():
+    # even index-only it walked 200k index entries per request.
+    # max(updated_at) alone still invalidates on every in-app write
+    # that can move dashboard figures — checkpoint rows are only
+    # created/deleted together with their Inspection (whose count
+    # is still probed: draft create/delete), and checkpoint edits
+    # through the ORM bump updated_at. Trade-off: a checkpoint row
+    # inserted/deleted directly in the DB with a backdated
+    # updated_at (no app path does this) is not detected until the
+    # cache TTL expires. max(id) is NOT a substitute: ids are random
+    # UUIDs, so a new row almost never raises the max.
     return (
         _count_max_updated(db, models.Inspection),
-        _count_max_updated(db, models.InspectionCheckpoint),
+        _max_updated(db, models.InspectionCheckpoint),
         _count_max_updated(db, models.QualityReview),
         _count_max_updated(db, models.ProductionArea),
         _count_max_updated(db, models.Machine),
@@ -1442,15 +1458,76 @@ def patch_setting(key: str, body: schemas.SettingPatch,
             "description": row.description}
 
 
+# Every table whose rows reach the reference-data payload (directly
+# or nested: QR payloads, grade reference photos, checkpoint codes).
+_REFERENCE_DATA_MODELS = (
+    models.ProductionArea, models.Machine, models.MachineQrCode,
+    models.Part, models.PartRevision, models.SurfaceGrade,
+    models.ReferencePhoto, models.InspectionTemplate,
+    models.InspectionTemplateVersion, models.Checkpoint,
+    models.CheckpointVersion,
+)
+
+
+def _reference_data_etag(db: Session, user: models.User) -> str:
+    """Cheap validator for the reference-data bundle: one UNION ALL
+    of count+max(updated_at) per master table (all small), hashed —
+    no payload serialization on a 304. Any in-app master-data write
+    moves it: insert/delete changes a count, an ORM edit/soft-delete
+    bumps updated_at (TimestampMixin onupdate). Trade-off, same as
+    the dashboard fingerprint: a direct-DB edit that leaves
+    updated_at untouched is not detected. The QR-visibility bit is
+    part of the validator because machine_out strips qr_payload for
+    viewers without qr_labels:read/manage (SEC-FPA-021) — two
+    viewers must never share an ETag across that boundary.
+    synced_at is deliberately excluded: it changes every request
+    and would make the ETag useless."""
+    probe = union_all(*[
+        select(literal(model.__tablename__).label("t"),
+               func.count(model.id).label("n"),
+               func.max(model.updated_at).label("u"))
+        for model in _REFERENCE_DATA_MODELS])
+    rows = db.execute(probe).all()
+    qr_visible = bool({"qr_labels:read", "qr_labels:manage"}
+                      & user_permissions(user))
+    fingerprint = repr((qr_visible,
+                        sorted((t, n, str(u)) for t, n, u in rows)))
+    return '"' + hashlib.sha256(fingerprint.encode()).hexdigest() + '"'
+
+
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    if not if_none_match:
+        return False
+    for candidate in if_none_match.split(","):
+        candidate = candidate.strip()
+        if candidate == "*" or candidate.removeprefix("W/") == etag:
+            return True
+    return False
+
+
 # FPA offline bundle (machines/parts/grades/templates): gated on
 # inspections:read like the operational reads it mirrors — a Store
 # Receiver (sqm:read/iqc:receive/parts:read only) must not receive
 # the full FPA master/template bundle. Inspector/QE/QM/Admin all
 # hold inspections:read, so mobile sync is unaffected.
 @router.get("/sync/reference-data", response_model=dict)
-def reference_data(user: models.User = Depends(
+def reference_data(response: Response,
+                   if_none_match: str | None = Header(
+                       default=None, alias="If-None-Match"),
+                   user: models.User = Depends(
                        require_permission("inspections:read")),
                    db: Session = Depends(get_db)):
+    # 365KB-5.2MB bundle, re-fetched on every mobile sync: ETag +
+    # If-None-Match -> 304 skips both serialization and bandwidth
+    # when master data is unchanged. private/no-cache: the payload
+    # is authenticated (and may carry QR scan credentials), so it
+    # must revalidate and never sit in a shared cache.
+    etag = _reference_data_etag(db, user)
+    cache_headers = {"ETag": etag,
+                     "Cache-Control": "private, no-cache"}
+    if _etag_matches(if_none_match, etag):
+        return Response(status_code=304, headers=cache_headers)
+    response.headers.update(cache_headers)
     areas = db.query(models.ProductionArea).order_by(models.ProductionArea.sort_order).all()
     counts = dict(db.query(models.Machine.area_id, func.count(models.Machine.id))
                   .filter(models.Machine.deleted_at.is_(None),

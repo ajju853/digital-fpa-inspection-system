@@ -80,6 +80,8 @@ class AiDocument(Base, TimestampMixin):
         UniqueConstraint("source_type", "source_id", "sha256",
                          name="uq_ai_doc_source_sha"),
         Index("ix_ai_doc_current_source", "is_current", "source_type"),
+        Index("ix_ai_doc_current_source_updated", "is_current",
+              "source_type", "updated_at"),
         Index("ix_ai_doc_source_current", "source_type", "source_id",
               "is_current"),
         Index("ix_ai_doc_machine_part", "machine_id", "part_id"),

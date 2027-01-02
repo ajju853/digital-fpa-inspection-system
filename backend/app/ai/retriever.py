@@ -10,11 +10,12 @@ top-20 fused -> keep top-6. The min-score gate uses the best
 chunk's relevance; below AI_MIN_SCORE the router refuses without
 calling the LLM.
 """
-import hashlib
 import math
 import re
 import threading
+from array import array
 from collections import Counter, OrderedDict
+from functools import lru_cache
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -30,21 +31,32 @@ KEEP_TOP = 6
 FUSE_TOP = 20
 
 # Derived per-chunk cache: token counter + L2-normalised vector.
-# Chunk rows are immutable in practice (reindex deletes/recreates
-# rows with new ids); key includes embed model + text length +
-# token_count so an in-place vector swap cannot silently reuse a
-# stale derivation. Bounded: 4096 chunks.
-_DERIVED_MAX = 4096
+# Load-test fix: the old key sha256'd the chunk text AND
+# repr(embedding) for every candidate on every query, so a cache
+# "hit" cost as much as a cold derivation at 1024-d (hit 858ms ~
+# cold 829ms / 2000 candidates). The key is now O(1) fields only.
+# Correctness under mutation: reindex deletes/recreates chunk rows
+# (new ids), but vector_store.upsert/delete DO mutate
+# embedding/embed_model in place under the same id — those writes
+# go through the ORM, so TimestampMixin.updated_at (onupdate)
+# changes, and updated_at is in the key. embed_model/token_count
+# plus the header fields (title/rev/section/source_type, which
+# feed BM25 tokens) stay in the key as cheap strings. A bulk SQL
+# UPDATE that bypasses the ORM onupdate would not be seen; no such
+# path exists for ai_chunks (checked outbox_worker/vector_store).
+# Bounded: 2048 chunks; unit vectors are array('f') (4 bytes/dim,
+# ~4KB @1024-d vs ~35.6KB for a tuple of Python floats), so the
+# vector payload at cap is ~8MB, not ~146MB.
+_DERIVED_MAX = 2048
 _derived = OrderedDict()
 _derived_lock = threading.Lock()
 
 
 def _derived_for(chunk, doc):
-    key = (str(chunk.id), chunk.embed_model,
-           hashlib.sha256((chunk.text or "").encode()).hexdigest(),
-           hashlib.sha256(repr(chunk.embedding).encode()).hexdigest(),
-           chunk.token_count, doc.title, doc.rev_code,
-           chunk.section_ref)
+    key = (str(chunk.id), chunk.embed_model, chunk.token_count,
+           getattr(chunk, "updated_at", None),
+           doc.title, doc.rev_code, chunk.section_ref,
+           doc.source_type)
     with _derived_lock:
         hit = _derived.get(key)
         if hit is not None:
@@ -63,9 +75,14 @@ def _derived_for(chunk, doc):
                          if isinstance(x, (int, float))
                          and not isinstance(x, bool)
                          and math.isfinite(x))) or 1.0
-    unit = tuple((float(x) / norm) if isinstance(x, (int, float))
-                 and not isinstance(x, bool) and math.isfinite(x)
-                 else 0.0 for x in vec)
+    # array('f'): float32 storage. Cosine below is a dot product of
+    # unit vectors; float32 rounding (~1e-7 relative) cannot move a
+    # score across the min-score gate in any material way, and the
+    # exact-code boosts are applied separately.
+    unit = array("f", ((float(x) / norm)
+                       if isinstance(x, (int, float))
+                       and not isinstance(x, bool)
+                       and math.isfinite(x) else 0.0 for x in vec))
     value = (Counter(tokens), len(tokens), unit)
     with _derived_lock:
         _derived[key] = value
@@ -247,10 +264,17 @@ _STOPWORDS = frozenset({
 _SINGLE_TERM_BM25_CAP = 0.2
 
 
-def _code_in(code, *haystacks):
-    pattern = re.compile(
+@lru_cache(maxsize=128)
+def _code_pattern(code):
+    """Compiled once per code (load-test fix: _code_in used to
+    recompile the regex for every candidate row)."""
+    return re.compile(
         r"(?<![A-Za-z0-9-])" + re.escape(code)
         + r"(?![A-Za-z0-9-])", re.I)
+
+
+def _code_in(code, *haystacks):
+    pattern = _code_pattern(code)
     return any(h and pattern.search(str(h)) for h in haystacks)
 
 
@@ -305,7 +329,7 @@ def retrieve(db, user, query_text, client, machine_id=None,
     projected = query.with_entities(
         AiChunk.id, AiChunk.document_id, AiChunk.chunk_idx,
         AiChunk.text, AiChunk.section_ref, AiChunk.token_count,
-        AiChunk.embed_model, AiChunk.embedding,
+        AiChunk.embed_model, AiChunk.embedding, AiChunk.updated_at,
         AiDocument.id, AiDocument.source_type, AiDocument.source_id,
         AiDocument.title, AiDocument.rev_code,
         AiDocument.internal_route, AiDocument.machine_id,
@@ -347,11 +371,11 @@ def retrieve(db, user, query_text, client, machine_id=None,
         chunk = SimpleNamespace(
             id=r[0], document_id=r[1], chunk_idx=r[2], text=r[3],
             section_ref=r[4], token_count=r[5], embed_model=r[6],
-            embedding=r[7])
+            embedding=r[7], updated_at=r[8])
         doc = SimpleNamespace(
-            id=r[8], source_type=r[9], source_id=r[10], title=r[11],
-            rev_code=r[12], internal_route=r[13], machine_id=r[14],
-            part_id=r[15], owner_id=r[16])
+            id=r[9], source_type=r[10], source_id=r[11], title=r[12],
+            rev_code=r[13], internal_route=r[14], machine_id=r[15],
+            part_id=r[16], owner_id=r[17])
         rows.append((chunk, doc))
     if not rows:
         return [], 0.0
@@ -393,6 +417,35 @@ def retrieve(db, user, query_text, client, machine_id=None,
         r"\b[A-Za-z]{2,}(?:-[A-Za-z0-9]+){1,4}\b",
         str(query_text or ""))
         if any(ch.isdigit() for ch in m.group(0))]
+    # Exact-code pre-pass (load-test fix): compile each pattern
+    # once and scan only the short title/rev identity fields for
+    # every row first. The expensive full-text scan (59ms/2000
+    # rows) then runs ONLY for codes with no identity match
+    # anywhere in the RBAC-prefiltered candidate set: once a
+    # record's own title/rev carries the code, a mere mention of
+    # that code in another chunk's body no longer earns the 0.9
+    # text boost (identity row still ranks first at 0.95/+2.0, so
+    # the gate and top rank are unchanged). When NO identity match
+    # exists the text scan runs exactly as before, so text-only
+    # matches still clear at 0.9 and a fake code still gets no
+    # boost at all. All rows here already passed the SQL RBAC
+    # prefilter; nothing outside it is ever scanned or leaked.
+    _identity = [False] * len(rows)
+    _text_patterns = []
+    if _query_codes:
+        _patterns = [(code, _code_pattern(code))
+                     for code in _query_codes]
+        _identity_codes = set()
+        for i, (_chunk, _doc) in enumerate(rows):
+            for code, pattern in _patterns:
+                if ((_doc.title
+                     and pattern.search(str(_doc.title)))
+                        or (_doc.rev_code
+                            and pattern.search(str(_doc.rev_code)))):
+                    _identity[i] = True
+                    _identity_codes.add(code)
+        _text_patterns = [pattern for code, pattern in _patterns
+                          if code not in _identity_codes]
     fused = []
     for i, (chunk, doc) in enumerate(rows):
         rrf = (1.0 / (RRF_K + bm25_rank[i])
@@ -413,14 +466,12 @@ def retrieve(db, user, query_text, client, machine_id=None,
         # containing the asked code (FPA-2026-000001) in title or
         # text ranks ahead of merely-similar GRN-2026-* chunks
         # and clears the gate on identity, not cosine luck.
-        if _query_codes and any(
-                _code_in(code, doc.title, doc.rev_code)
-                for code in _query_codes):
+        if _identity[i]:
             relevance = max(relevance, 0.95)
             rrf += 2.0
-        elif _query_codes and any(
-                _code_in(code, chunk.text)
-                for code in _query_codes):
+        elif _text_patterns and chunk.text and any(
+                pattern.search(str(chunk.text))
+                for pattern in _text_patterns):
             relevance = max(relevance, 0.9)
             rrf += 1.0
         fused.append(Retrieved(doc, chunk, relevance, rrf,

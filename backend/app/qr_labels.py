@@ -24,6 +24,11 @@ from .security import parse_qr_payload, qr_payload
 from .services import audit
 
 LABELS_PER_PAGE = 8  # 2 columns x 4 rows on A4
+# Hard cap on labels per PDF, enforced on BOTH the explicit-id path
+# (routers_bulk QrPdfRequest max_length) and the omit-ids "all
+# machines" path, which previously bypassed it (1000 labels = 24s
+# CPU / 18MB). Plant has 41 machines; 500 is generous.
+MAX_LABELS_PER_PDF = 500
 
 
 def _now():
@@ -233,9 +238,10 @@ def _draw_label(c, x, y, width, height, machine, payload):
 def render_labels_pdf(labels: list[tuple]) -> bytes:
     """labels: [(machine, payload)] -> A4 PDF bytes, 2x4 labels/page."""
     buf = io.BytesIO()
-    # pageCompression=0 keeps text (machine codes/payloads) extractable
-    # for verification; file size stays small for vector QR labels.
-    c = canvas.Canvas(buf, pagesize=A4, pageCompression=0)
+    # pageCompression=1: vector QR modules are hundreds of rect ops
+    # per label; uncompressed that was ~18.2KB/label (18MB @1000).
+    # Compressed streams are still standard PDF text/graphics.
+    c = canvas.Canvas(buf, pagesize=A4, pageCompression=1)
     c.setTitle("FPA Machine QR Labels")
     page_w, page_h = A4
     margin = 12 * mm
@@ -267,6 +273,13 @@ def _select_machines(db, machine_ids, include_inactive):
             raise ApiError(422, "VALIDATION_ERROR",
                            "No machines selected",
                            {"fields": {"machine_ids": ["empty selection"]}})
+        if len(machine_ids) > MAX_LABELS_PER_PDF:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                f"Too many machines selected: max "
+                f"{MAX_LABELS_PER_PDF} labels per PDF",
+                {"fields": {"machine_ids": [
+                    f"exceeds {MAX_LABELS_PER_PDF} label limit"]}})
         wanted = []
         seen = set()
         for raw in machine_ids:
@@ -296,7 +309,19 @@ def _select_machines(db, machine_ids, include_inactive):
         return machines
     if not include_inactive:
         query = query.filter(models.Machine.is_active.is_(True))
-    machines = query.order_by(models.Machine.code).limit(501).all()
+    # Same 500 cap as the explicit-id path (branch 407 capped this
+    # omit-ids path at limit(501) + the >500 check below; load fix
+    # expresses it via MAX_LABELS_PER_PDF): fetch one extra row to
+    # detect overflow without loading/rendering an unbounded set.
+    machines = (query.order_by(models.Machine.code)
+                .limit(MAX_LABELS_PER_PDF + 1).all())
+    if len(machines) > MAX_LABELS_PER_PDF:
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            f"Too many machines to label: max {MAX_LABELS_PER_PDF} "
+            "labels per PDF; select machines explicitly",
+            {"fields": {"machine_ids": [
+                f"exceeds {MAX_LABELS_PER_PDF} label limit"]}})
     if not machines:
         raise ApiError(422, "VALIDATION_ERROR", "No machines to label",
                        {"fields": {"machine_ids": ["empty"]}})
@@ -308,15 +333,86 @@ def _select_machines(db, machine_ids, include_inactive):
     return machines
 
 
+def _batch_ensure_active_qrs(db: Session, machines, user,
+                             regenerate: bool) -> dict:
+    """machine_id -> ACTIVE MachineQrCode for every machine, with ONE
+    batched SELECT (was _ensure_active_qr per machine: 2 SELECTs per
+    label incl. verify, 407 queries @200 / 2007 @1000). Semantics
+    identical to _ensure_active_qr: regenerate replaces EVERY active
+    row, duplicates are healed keeping the newest, missing rows are
+    created. All writes flush once."""
+    actives_by_machine: dict = {m.id: [] for m in machines}
+    if machines:
+        rows = (db.query(models.MachineQrCode)
+                .filter(models.MachineQrCode.machine_id.in_(
+                    [m.id for m in machines]),
+                    models.MachineQrCode.status == "ACTIVE")
+                .order_by(models.MachineQrCode.issued_at.desc(),
+                          models.MachineQrCode.created_at.desc(),
+                          models.MachineQrCode.id.desc()).all())
+        for qr in rows:
+            actives_by_machine[qr.machine_id].append(qr)
+    chosen = {}
+    dirty = False
+    for machine in machines:
+        actives = actives_by_machine[machine.id]
+        if regenerate:
+            for qr in actives:
+                qr.status = "REPLACED"
+                qr.revoked_at = _now()
+                qr.revoke_reason = "replaced via QR label regeneration"
+            dirty = dirty or bool(actives)
+            actives = []
+        elif len(actives) > 1:
+            for qr in actives[1:]:
+                qr.status = "REPLACED"
+                qr.revoked_at = _now()
+                qr.revoke_reason = "duplicate active QR superseded"
+            dirty = True
+            actives = actives[:1]
+        if actives:
+            chosen[machine.id] = actives[0]
+        else:
+            qr = models.MachineQrCode(machine_id=machine.id,
+                                      payload_token=uuid.uuid4(),
+                                      status="ACTIVE", issued_by=user.id)
+            db.add(qr)
+            chosen[machine.id] = qr
+            dirty = True
+    if dirty:
+        db.flush()
+    return chosen
+
+
+def _verify_payload_batched(machine, qr, token_owner: dict) -> str:
+    """_verify_payload without its per-label SELECT: the token ->
+    machine map comes from the same batched ACTIVE query (plus rows
+    just created above), and payload_token is unique, so resolution
+    semantics are identical."""
+    payload = qr_payload(qr.payload_token)
+    token = parse_qr_payload(payload)
+    if token != qr.payload_token:
+        raise ApiError(500, "QR_VERIFICATION_FAILED",
+                       f"QR payload for {machine.code} does not parse")
+    if token_owner.get(token) != machine.id:
+        raise ApiError(500, "QR_VERIFICATION_FAILED",
+                       f"QR payload for {machine.code} does not resolve "
+                       "to that machine")
+    return payload
+
+
 def generate_labels_pdf(db: Session, user, machine_ids=None,
                         include_inactive=False, regenerate=False):
     """Returns (pdf_bytes, machines). Creates/replaces QR rows as needed,
     verifies every payload, records download history + audit, commits."""
     machines = _select_machines(db, machine_ids, include_inactive)
-    labels = []
-    for machine in machines:
-        qr = _ensure_active_qr(db, machine, user, regenerate)
-        labels.append((machine, _verify_payload(db, machine, qr)))
+    qr_by_machine = _batch_ensure_active_qrs(db, machines, user,
+                                             regenerate)
+    token_owner = {qr.payload_token: mid
+                   for mid, qr in qr_by_machine.items()}
+    labels = [(machine, _verify_payload_batched(
+        machine, qr_by_machine[machine.id], token_owner))
+        for machine in machines]
     pdf = render_labels_pdf(labels)
     download = QrLabelDownload(
         generated_by=user.id,
