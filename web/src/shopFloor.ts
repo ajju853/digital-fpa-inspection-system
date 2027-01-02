@@ -106,6 +106,15 @@ export function statusTone(status: string): 'ok' | 'ng' | 'warn' | 'info' | 'mut
   }
 }
 
+/** Tile tone for a machine: an active quarantine HOLD overrides the
+ *  latest-inspection tone — a held machine must read red (NG/hold),
+ *  never green just because its latest FPA was APPROVED. */
+export function machineTone(
+  m: Pick<TvMachine, 'display_status' | 'quarantine_holds_count'>,
+): ReturnType<typeof statusTone> {
+  return (m.quarantine_holds_count ?? 0) > 0 ? 'ng' : statusTone(m.display_status);
+}
+
 export function statusLabel(status: string): string {
   switch (status) {
     case 'APPROVED': return 'Approved';

@@ -215,8 +215,8 @@ def _approval_missing(db: Session, insp: models.Inspection) -> list[str]:
     # barcode.duplicate_policy=BLOCK: a duplicate label can never be
     # approved while the block policy is in force (fresh check, not
     # the stale validation_status frozen at PUT/submit time).
-    if str(get_setting(db, "barcode.duplicate_policy", "WARN")
-           or "WARN").strip().upper() == "BLOCK":
+    if str(get_setting(db, "barcode.duplicate_policy", "REVIEW")
+           or "REVIEW").strip().upper() == "BLOCK":
         chain_ids = _revision_chain_ids(db, insp.id)
         for b in insp.barcodes:
             if db.query(models.InspectionBarcode).filter(
@@ -1303,8 +1303,8 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
     # stricter of the two wins.
     duplicate_types = [b.barcode_type for b in insp.barcodes
                        if b.validation_status == "DUPLICATE_WARNING"]
-    dup_setting = str(get_setting(db, "barcode.duplicate_policy", "WARN")
-                      or "WARN").strip().upper()
+    dup_setting = str(get_setting(db, "barcode.duplicate_policy", "REVIEW")
+                      or "REVIEW").strip().upper()
     if duplicate_types and dup_setting == "BLOCK":
         missing.extend(f"barcode_duplicate:{t}" for t in duplicate_types)
     elif duplicate_types and dup_setting == "REVIEW" \
@@ -1472,6 +1472,13 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
     audit(db, user, "INSPECTION_SUBMITTED", "inspection", insp.id,
           after={"status": insp.status, "inspection_number": insp.inspection_number,
                  "reasons": [r["code"] for r in result["reasons"]]})
+    if insp.status == "REJECTED":
+        # PDF 11.1: NG/Reject -> batch auto-hold (idempotent; same
+        # transaction, so a rejected submit never lands hold-less).
+        # Patrol inspections submit through this same path.
+        from .containment_service import (
+            auto_hold_for_rejected_inspection)
+        auto_hold_for_rejected_inspection(db, user, insp, "submit")
     # A submitted correction revision completes its InspectionRevision
     # row; otherwise it stays IN_PROGRESS forever and the original can
     # never receive another correction (409 for life).
@@ -2400,6 +2407,14 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
                        entity_type="inspection", entity_id=insp.id,
                        dedupe_key=f"escalate:{insp.id}:{insp.version}:{qm.id}")
 
+    if action == "REJECT_CONFIRM" and to_status == "REJECTED":
+        # PDF 11.1: QE/QM reject -> batch auto-hold. Idempotent:
+        # an auto-rejected record already held at submit (or a
+        # manual hold) is never double-held on confirm/re-reject.
+        from .containment_service import (
+            auto_hold_for_rejected_inspection)
+        auto_hold_for_rejected_inspection(
+            db, user, insp, "review_reject_confirm")
     review = models.QualityReview(
         inspection_id=insp.id, reviewer_id=user.id, action=action,
         from_status=from_status, to_status=to_status,

@@ -2,10 +2,13 @@
 
 Guards (all denied attempts audit-logged BEFORE the 403/409):
 - GRN only from an APPROVED/CONDITIONAL supplier; PROBATION /
-  BLOCKED / INACTIVE -> 409 unless the actor is QM
-  (sqm:approve_vendor) with an explicit waiver_reason (>= 10 chars,
-  only accepted when a guard actually tripped; audited
-  GRN_WAIVER_GRANTED). A store receiver can never self-waive.
+  INACTIVE -> 409 unless the actor is QM (sqm:approve_vendor)
+  with an explicit waiver_reason (>= 10 chars, only accepted
+  when a guard actually tripped; audited GRN_WAIVER_GRANTED).
+  BLOCKED supplier (PDF 9.1/9.3: band supplier se material
+  receive nahi hoga) -> 409 SUPPLIER_BLOCKED always: a waiver
+  can never override BLOCKED; QM must unblock the supplier
+  first. A store receiver can never self-waive.
 - Every GRN line needs an active ASL mapping (supplier+part+
   category, approval_status APPROVED/PROBATION, not past
   valid_until, part revision matching the ASL revision when the
@@ -1084,6 +1087,19 @@ def create_grn(db, user, payload):
             "material": material,
         })
 
+    if supplier.approval_status == "BLOCKED":
+        # PDF 9.1/9.3 hard stop: waiver may bypass PROBATION /
+        # ASL-not-approved (incl. SUSPENDED ASL), never a BLOCKED
+        # supplier. Denied + audited even for QM with a reason.
+        deny(db, user, "CREATE_GRN", "supplier", supplier.id,
+             "supplier_blocked", 409, "SUPPLIER_BLOCKED",
+             "GRN blocked: supplier is BLOCKED; material cannot "
+             "be received from a blocked supplier and a QM "
+             "waiver cannot override this. Quality Manager must "
+             "unblock the supplier first.",
+             {"problems": problems,
+              "supplier_status": supplier.approval_status,
+              "waiver_not_permitted": True})
     # A waiver is only meaningful when a guard tripped. Recording
     # one on a clean GRN would fabricate a QM override that never
     # happened, so it is refused instead of stored.
@@ -1878,16 +1894,20 @@ def _coa_present(iqc) -> bool:
 
 def _supplier_accept_block(batch, supplier):
     """Supplier status that blocks IQC-accept / release, or None.
-    A supplier blocked (or dropped to PROBATION/INACTIVE) after
-    GRN must not have its lot accepted/released — unless this
-    very GRN was received under a QM waiver, which already
-    decided that receipt explicitly."""
+    A supplier dropped to PROBATION/INACTIVE after GRN must not
+    have its lot accepted/released — unless this very GRN was
+    received under a QM waiver, which already decided that
+    receipt explicitly. BLOCKED is never waived (PDF 9.1/9.3):
+    a waiver GRN whose supplier is later BLOCKED stays blocked
+    until QM unblocks the supplier."""
     if supplier is None:
         return None
     if getattr(supplier, "deleted_at", None) is not None:
         return "DELETED"
     if supplier.approval_status in ("APPROVED", "CONDITIONAL"):
         return None
+    if supplier.approval_status == "BLOCKED":
+        return "BLOCKED"
     grn = getattr(batch, "grn", None) if batch is not None else None
     if grn is not None and grn.waiver_by and grn.waiver_reason:
         return None

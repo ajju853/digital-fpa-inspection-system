@@ -5,7 +5,7 @@ import { fmtDateTimeIST, fmtTimeIST } from '../dates';
 import {
   connectionState, effectiveView, isStale,
   nextPollDelayMs, nextRotationView,
-  parseRefreshSeconds, parseRotateSeconds, statusLabel, statusTone,
+  machineTone, parseRefreshSeconds, parseRotateSeconds, statusLabel,
   visibleAreas, type FirstPass, type ShopFloorPayload, type TvArea,
 } from '../shopFloor';
 import { Icon, Logo, areaIcon } from '../ui';
@@ -232,8 +232,8 @@ export default function ShopFloorTv() {
           style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))` }}>
           {area.machines.map((m) => (
             <div key={m.machine_code}
-              title={`${m.machine_code} — ${statusLabel(m.display_status)}`}
-              className={`tv-machine tone-${statusTone(m.display_status)}`}>
+              title={`${m.machine_code} — ${statusLabel(m.display_status)}${(m.quarantine_holds_count ?? 0) > 0 ? ` · HOLD ×${m.quarantine_holds_count}` : ''}`}
+              className={`tv-machine tone-${machineTone(m)}`}>
               <div className="tv-machine-top">
                 <b>{m.machine_code}</b>
                 <Icon name={statusIcon(m.display_status)} size={17} />

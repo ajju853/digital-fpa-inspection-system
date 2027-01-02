@@ -771,6 +771,31 @@ def _report_inspections(db: Session, code: str, params: dict, user: models.User)
                        {"fields": {"parameters": ["invalid value"]}})
 
 
+# Multi-row inspection reports that accept the optional status
+# filter (mirrors REPORT_CATALOG params; R1/R5/R8 reject it as an
+# unknown parameter at the export endpoint).
+_REPORT_STATUS_CODES = ("R2", "R3", "R4", "R6", "R7", "R9", "R10")
+
+
+def _report_status(params: dict) -> str | None:
+    """Validated optional status filter, or None when absent/blank.
+
+    Case-insensitive on input, exact INSPECTION_STATUSES enum after
+    normalization; anything else (incl. non-strings from the
+    free-form parameters dict) is a 422, never a silent no-match.
+    """
+    raw = params.get("status")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    if not isinstance(raw, str) or \
+            raw.strip().upper() not in models.INSPECTION_STATUSES:
+        raise ApiError(
+            422, "VALIDATION_ERROR", "Invalid status filter",
+            {"fields": {"status": [
+                f"must be one of {list(models.INSPECTION_STATUSES)}"]}})
+    return raw.strip().upper()
+
+
 def _report_query(db, code, params, user, query):
     month_window = None  # (start, end) for R10, range-cap checked below
     if code == "R1":
@@ -842,6 +867,12 @@ def _report_query(db, code, params, user, query):
         query = query.filter(models.Inspection.created_at >= start,
                              models.Inspection.created_at < end)
         month_window = (start, end)
+    if code in _REPORT_STATUS_CODES:
+        status = _report_status(params)
+        if status:
+            # Filtered in SQL, so rows, the row-cap COUNT pre-check
+            # and export row_count all reflect the status filter.
+            query = query.filter(models.Inspection.status == status)
     parsed_dates = {}
     parsed_exclusive = {}
     for key in ("date_from", "date_to"):
@@ -1030,7 +1061,9 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
             # joining only for a date range let PATROL/CHANGEOVER NG
             # verdicts inflate this summary so it never reconciled with
             # the inspections listed in the same export.
-            if body.parameters.get("date_from") or body.parameters.get("date_to"):
+            if (body.parameters.get("date_from")
+                    or body.parameters.get("date_to")
+                    or _report_status(body.parameters)):
                 ng_query = (db.query(models.InspectionCheckpoint.checkpoint_id,
                                      func.count())
                             .join(models.Inspection,
@@ -1039,6 +1072,10 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
                             .filter(models.InspectionCheckpoint.verdict == "NG",
                                     models.Inspection.inspection_kind == "FPA",
                                     models.Inspection.status != "DRAFT"))
+                _r9_status = _report_status(body.parameters)
+                if _r9_status:
+                    ng_query = ng_query.filter(
+                        models.Inspection.status == _r9_status)
                 for _k in ("date_from", "date_to"):
                     if body.parameters.get(_k):
                         _dt, _exclusive = _report_date_bound(

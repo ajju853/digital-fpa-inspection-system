@@ -219,7 +219,7 @@ class InspectionTemplate(Base, TimestampMixin):
 DEFAULT_RULE_SET = {
     "ng_policy": "REVIEW",
     "grade_policy": {"A": "REVIEW", "B": "REVIEW", "C": "REVIEW"},
-    "barcode_policy": {"invalid_format": "BLOCK", "duplicate": "WARN"},
+    "barcode_policy": {"invalid_format": "BLOCK", "duplicate": "REVIEW"},
     "required_photo_policy": "BLOCK",
     "auto_close_approved": False,
     "rules_configured": False,

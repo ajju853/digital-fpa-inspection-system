@@ -7,7 +7,14 @@ export const PARAM_LABELS: Record<string, string> = {
   inspection_id: 'Inspection ID', machine_id: 'Machine', area_id: 'Area',
   part_number: 'Part number', barcode: 'Barcode value', inspector_id: 'Inspector',
   date_from: 'Date from', date_to: 'Date to', month: 'Month',
+  status: 'Status',
 };
+
+/** Inspection statuses the backend report `status` filter accepts. */
+export const REPORT_STATUS_OPTIONS: { value: string; label: string }[] = [
+  'DRAFT', 'PENDING', 'SUBMITTED', 'APPROVED', 'REJECTED',
+  'UNDER_REVIEW', 'CLOSED',
+].map((s) => ({ value: s, label: s.replace(/_/g, ' ') }));
 
 /** Params the backend rejects the export without (422), per report code. */
 export const REQUIRED_PARAMS: Record<string, string[]> = {
@@ -34,6 +41,7 @@ export function requiredParamsMissing(
  */
 export function blankOptionLabel(param: string): string {
   if (param === 'inspector_id') return 'Me (default) — my inspections only';
+  if (param === 'status') return 'All statuses — no filter';
   return `All ${(PARAM_LABELS[param] ?? param).toLowerCase()}s — no filter`;
 }
 

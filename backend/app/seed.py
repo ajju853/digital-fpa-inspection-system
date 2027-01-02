@@ -45,7 +45,7 @@ SETTINGS = {
     "review.four_eyes": (True, "BOOL", "Reviewer must differ from submitter"),
     "barcode.patterns": ({"INTERNAL": None, "EXTERNAL": None, "BIN_CARD": None}, "JSON",
                          "Per-type barcode regex; null = format check off (Quality configures)"),
-    "barcode.duplicate_policy": ("WARN", "STRING", "WARN | REVIEW | BLOCK"),
+    "barcode.duplicate_policy": ("REVIEW", "STRING", "WARN | REVIEW | BLOCK (WARN still floors at UNDER_REVIEW; duplicate never auto-approves)"),
     "auth.lockout_threshold": (5, "INT", "Failed logins before lockout"),
     "auth.lockout_minutes": (15, "INT", "Lockout duration minutes"),
     "reports.retention_days": (90, "INT", "Report export retention days"),

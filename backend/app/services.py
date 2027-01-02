@@ -193,13 +193,19 @@ def calculate_status(checkpoints: list[dict], barcodes: list[dict],
                         "message": f"Surface grade {grade_code} policy outcome: {grade_outcome}"})
 
     if duplicates:
-        dup_policy = barcode_policy.get("duplicate", "WARN")
-        if dup_policy not in ("WARN", "REVIEW", "REJECT"):
+        # PDF Ch5.4 safety floor: a duplicate barcode can NEVER
+        # auto-approve. WARN (or any bogus policy) floors at REVIEW;
+        # only a stricter REJECT policy goes further. This applies
+        # regardless of QM-configured WARN — duplicate identity must
+        # be dispositioned by Quality, not waved through.
+        dup_policy = barcode_policy.get("duplicate", "REVIEW")
+        if dup_policy not in ("REVIEW", "REJECT"):
             dup_policy = "REVIEW"
-        if dup_policy != "WARN":
-            decision = _max_severity(decision, dup_policy)
+        decision = _max_severity(decision, dup_policy)
         reasons.append({"code": "BARCODE_DUPLICATE_WARNING",
-                        "message": "A barcode value already exists on another inspection"})
+                        "message": "A barcode value already exists on another inspection; "
+                                   "routed to Quality Engineer (duplicate barcode "
+                                   "never auto-approves)"})
 
     if not required_photos_ready and rule_set.get(
             "required_photo_policy", "BLOCK") == "REVIEW":
@@ -207,7 +213,10 @@ def calculate_status(checkpoints: list[dict], barcodes: list[dict],
         reasons.append({"code": "REQUIRED_PHOTO_PENDING",
                         "message": "Required photo evidence is not READY; routed to Quality Engineer"})
 
-    if invalid and barcode_policy.get("invalid_format") == "REVIEW":
+    if invalid:
+        # Same floor for invalid format: BLOCK already returned as
+        # missing above; REVIEW (or any non-BLOCK/bogus policy) must
+        # still never auto-approve an invalid-format barcode.
         decision = _max_severity(decision, "REVIEW")
         reasons.append({"code": "BARCODE_INVALID_FORMAT",
                         "message": "Barcode format invalid; routed to Quality Engineer"})

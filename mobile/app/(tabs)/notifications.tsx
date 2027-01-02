@@ -16,6 +16,7 @@ import { C, FONT, S } from '../../src/theme';
 import { useTheme } from '../../src/lib/themeContext';
 import { useApp } from '../../src/lib/store';
 import { canViewIntelligence, canViewReviewQueue } from '../../src/lib/roles';
+import { notificationTarget } from '../../src/lib/notificationTarget';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTabBarInset } from '../../src/lib/layout';
 import { stripDuplicateFpaPrefix } from '../../src/lib/format';
@@ -63,13 +64,13 @@ const FOCUS_REFETCH_TTL_MS = 5000;
 /** Memoized so marking one read re-renders only that row. useTheme()
  * subscription is load-bearing: C.* is a mutated global palette, so
  * without it a theme switch would leave memoized rows in old colours. */
-const NotificationRow = React.memo(function NotificationRow({ item, onMarkRead, t }:
-  { item: AppNotification; onMarkRead: (id: string, alreadyRead: boolean) => void; t: Translator }) {
+const NotificationRow = React.memo(function NotificationRow({ item, onOpen, t }:
+  { item: AppNotification; onOpen: (item: AppNotification) => void; t: Translator }) {
   useTheme();
   const visual = notificationVisual(item);
   const title = cleanNotificationText(item.title);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={item.is_read ? title : t('notif.unreadPrefix', { title })} onPress={() => onMarkRead(item.id, item.is_read)}
+    <Pressable accessibilityRole="button" accessibilityLabel={item.is_read ? title : t('notif.unreadPrefix', { title })} onPress={() => onOpen(item)}
       style={({ pressed }) => ({ minHeight: 48, opacity: pressed ? 0.9 : 1 })}>
       <View style={{
         marginBottom: S.sm, borderRadius: 20, padding: S.md, minHeight: 48, flexDirection: 'row', gap: 10,
@@ -140,6 +141,14 @@ export default function Notifications() {
     setItems((p) => p.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
     try { await api(`/notifications/${id}/read`, { method: 'POST' }); } catch { load(true); }
   }, [load]);
+  // PDF Ch12: tap marks read AND goes straight to the record.
+  // Unknown/unmapped entity (or a role that cannot open the target)
+  // is mark-read only — never a crash or a "not enabled" wall.
+  const openNotification = useCallback((item: AppNotification) => {
+    markRead(item.id, item.is_read);
+    const target = notificationTarget(item, user);
+    if (target) router.push(target as any);
+  }, [markRead, router, user]);
   const markAll = useCallback(async () => {
     // Identity-preserving: already-read rows keep their object so
     // memoized rows don't all re-render for a mark-all.
@@ -256,8 +265,8 @@ export default function Notifications() {
   ), [filter, isDaylight, onRefresh, t]);
 
   const renderItem = useCallback(({ item }: { item: AppNotification }) => (
-    <NotificationRow item={item} onMarkRead={markRead} t={t} />
-  ), [markRead, t]);
+    <NotificationRow item={item} onOpen={openNotification} t={t} />
+  ), [openNotification, t]);
   const contentContainerStyle = useMemo(() => ({
     padding: S.md, paddingTop: insets.top + 8, paddingBottom: tabBarInset, width: '100%' as const, maxWidth: 760, alignSelf: 'center' as const,
   }), [insets.top, tabBarInset]);

@@ -704,6 +704,141 @@ def create_hold(db: Session, user, payload: dict):
     return _load(db, record.id), False
 
 
+def auto_hold_for_rejected_inspection(db: Session, user, inspection,
+                                      trigger: str):
+    """PDF 11.1: NG/Reject -> sambandhit batch hold par.
+
+    Idempotent auto-containment when an inspection becomes
+    REJECTED (submit auto-reject or QE/QM REJECT_CONFIRM; patrol
+    inspections share the submit path). Returns the hold, or None
+    when not REJECTED / a hold already exists for this inspection
+    (manual hold, earlier auto-hold, replay, re-reject after
+    escalate — never a second hold for the same inspection).
+    Caller commits (same transaction as the status change).
+
+    Quantity: Inspection carries no quantity field and
+    quarantine_records CHECKs qty_initial > 0, so an honest 0 is
+    impossible in the current schema. The hold is created at the
+    1 PCS minimum with the unknown-quantity caveat spelled out in
+    the reason/ledger/audit — QE must confirm the actual held
+    quantity; the hold's job is to block the batch/lot, not to
+    invent a count.
+    """
+    if inspection is None or inspection.status != "REJECTED":
+        return None
+    existing = (db.query(cm.QuarantineRecord)
+                .filter_by(inspection_id=inspection.id).first())
+    if existing is not None:
+        return None
+    client_event_id = f"auto-ng:{inspection.id}"
+    existing = (db.query(cm.QuarantineRecord)
+                .filter_by(client_event_id=client_event_id).first())
+    if existing is not None:
+        return None
+    revision = inspection.part_revision or db.get(
+        models.PartRevision, inspection.part_revision_id)
+    if revision is None:
+        return None
+    batch_lot = (inspection.batch_lot or "").strip()
+    material_lot = None
+    if inspection.material_batch_id:
+        from . import sqm_models as sm
+        batch = db.get(sm.MaterialBatch, inspection.material_batch_id)
+        if batch is not None:
+            material_lot = batch.internal_lot_code
+            batch_lot = batch_lot or batch.internal_lot_code
+    if not batch_lot:
+        # Patrol/changeover records may carry no batch/lot; scope
+        # the hold to the inspection itself rather than skipping
+        # containment (batch_lot is NOT NULL by design).
+        batch_lot = (f"INSPECTION-{inspection.inspection_number}"
+                     if inspection.inspection_number
+                     else f"INSPECTION-{inspection.id}")
+    barcodes = {row.barcode_type: row.value
+                for row in (inspection.barcodes or [])}
+    machine = inspection.machine or db.get(
+        models.Machine, inspection.machine_id)
+    location = ("Quarantine hold area (auto-hold on NG/Reject; "
+                "confirm physical location)")
+    reason = (
+        f"Auto-hold (PDF 11.1): inspection "
+        f"{inspection.inspection_number or inspection.id} REJECTED "
+        f"via {trigger}; batch/lot {batch_lot} held pending Quality "
+        "disposition. Held quantity is NOT recorded on the "
+        "inspection, so qty is the 1 PCS schema minimum "
+        "(qty_initial > 0) — QE to confirm actual held quantity "
+        "before disposition.")
+    qty = Decimal("1")
+    record = None
+    for _attempt in range(5):
+        record = cm.QuarantineRecord(
+            hold_tag_no=_next_hold_tag(db),
+            client_event_id=client_event_id,
+            inspection_id=inspection.id,
+            material_batch_id=inspection.material_batch_id,
+            machine_id=inspection.machine_id,
+            area_id=inspection.area_id,
+            part_id=revision.part_id,
+            part_revision_id=revision.id,
+            batch_lot=batch_lot[:128],
+            material_lot=material_lot,
+            internal_barcode=barcodes.get("INTERNAL"),
+            external_barcode=barcodes.get("EXTERNAL"),
+            bin_card_barcode=barcodes.get("BIN_CARD"),
+            qty_initial=qty, qty_remaining=qty, qty_unit="PCS",
+            status="HOLD", current_location=location, reason=reason,
+            held_by=user.id, version=1)
+        try:
+            with db.begin_nested():
+                db.add(record)
+                db.flush()
+            break
+        except IntegrityError:
+            db.expunge(record)
+            winner = (db.query(cm.QuarantineRecord)
+                      .filter_by(client_event_id=client_event_id).first())
+            if winner is not None:
+                return None  # concurrent auto/manual hold won
+            record = None  # hold-tag collision: retry
+    if record is None:
+        raise ApiError(409, "CONFLICT",
+                       "Could not allocate a hold tag; retry")
+    db.add(cm.QuarantineMovement(
+        quarantine_id=record.id, movement_type="HOLD_IN",
+        qty_delta=qty, qty_after=qty, from_location=None,
+        to_location=location, remarks=reason,
+        client_event_id=_hold_in_event_id(client_event_id),
+        performed_by=user.id))
+    db.flush()
+    audit(db, user, "QUARANTINE_CREATED", "quarantine_record",
+          record.id,
+          after={"hold_tag_no": record.hold_tag_no, "auto": True,
+                 "trigger": trigger,
+                 "inspection_id": str(inspection.id),
+                 "inspection_number": inspection.inspection_number,
+                 "machine_id": str(inspection.machine_id),
+                 "part_id": str(revision.part_id),
+                 "batch_lot": batch_lot,
+                 "material_batch_id": (
+                     str(inspection.material_batch_id)
+                     if inspection.material_batch_id else None),
+                 "qty_initial": _num(qty), "qty_unit": "PCS",
+                 "qty_unknown": True})
+    for role in ("QUALITY_ENGINEER", "QUALITY_MANAGER"):
+        notify_role(
+            db, role, "QUARANTINE_CREATED",
+            f"Auto-hold {record.hold_tag_no} (NG/Reject)",
+            f"Inspection {inspection.inspection_number or ''} "
+            f"REJECTED; batch/lot {batch_lot} auto-held"
+            f"{' at ' + machine.code if machine else ''}. "
+            "Confirm held quantity; release needs a different "
+            "QE/QM (four-eyes).",
+            entity_type="quarantine_record", entity_id=record.id,
+            dedupe_prefix=f"quarantine-auto:{record.id}:{role}",
+            exclude_user_id=user.id)
+    return record
+
+
 def _movement_replay(db: Session, client_event_id):
     if not client_event_id:
         return None

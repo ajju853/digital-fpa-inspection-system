@@ -12,17 +12,21 @@ from reportlab.pdfgen import canvas
 
 from .schemas import utc_iso
 
+# Optional "status" filter (PDF Ch12: date/machine/part/status) on the
+# multi-row inspection reports. R1 is one named record, R5 is barcode
+# traceability, R8 is by definition REJECTED-only — status stays an
+# unknown parameter there and is rejected, not silently ignored.
 REPORT_CATALOG = [
     {"code": "R1", "name": "Individual FPA Inspection Report", "params": ["inspection_id"]},
-    {"code": "R2", "name": "Machine-wise Inspection Report", "params": ["machine_id", "date_from", "date_to"]},
-    {"code": "R3", "name": "Production Area Report", "params": ["area_id", "date_from", "date_to"]},
-    {"code": "R4", "name": "Part Number-wise Report", "params": ["part_number", "date_from", "date_to"]},
+    {"code": "R2", "name": "Machine-wise Inspection Report", "params": ["machine_id", "date_from", "date_to", "status"]},
+    {"code": "R3", "name": "Production Area Report", "params": ["area_id", "date_from", "date_to", "status"]},
+    {"code": "R4", "name": "Part Number-wise Report", "params": ["part_number", "date_from", "date_to", "status"]},
     {"code": "R5", "name": "Barcode-wise Traceability Report", "params": ["barcode"]},
-    {"code": "R6", "name": "Inspector-wise Report", "params": ["inspector_id", "date_from", "date_to"]},
-    {"code": "R7", "name": "Date-wise Inspection Report", "params": ["date_from", "date_to"]},
+    {"code": "R6", "name": "Inspector-wise Report", "params": ["inspector_id", "date_from", "date_to", "status"]},
+    {"code": "R7", "name": "Date-wise Inspection Report", "params": ["date_from", "date_to", "status"]},
     {"code": "R8", "name": "Rejection Report", "params": ["date_from", "date_to"]},
-    {"code": "R9", "name": "Checkpoint-wise NG Report", "params": ["date_from", "date_to"]},
-    {"code": "R10", "name": "Monthly Quality Summary", "params": ["month"]},
+    {"code": "R9", "name": "Checkpoint-wise NG Report", "params": ["date_from", "date_to", "status"]},
+    {"code": "R10", "name": "Monthly Quality Summary", "params": ["month", "status"]},
 ]
 
 HEADERS = ["Inspection No", "Status", "Submitted", "Area", "Machine", "Part Number",

@@ -14,8 +14,8 @@ import {
   type SelectOption,
 } from '../listFilters';
 import {
-  PARAM_LABELS, blankOptionLabel, formatExportSize, isParamRequired,
-  paramInputType, reportParamSummary, requiredParamsMissing,
+  PARAM_LABELS, REPORT_STATUS_OPTIONS, blankOptionLabel, formatExportSize,
+  isParamRequired, paramInputType, reportParamSummary, requiredParamsMissing,
 } from '../reportsUi';
 import AuditDossierTab from '../ai/AuditDossierTab';
 import { useAiHealth } from '../ai/aiApi';
@@ -32,7 +32,7 @@ const PARAM_HINTS: Record<string, string> = {
 };
 
 /** Params chosen by name from a dropdown; the submitted value stays the id. */
-const DROPDOWN_PARAMS = new Set(['machine_id', 'area_id', 'inspector_id']);
+const DROPDOWN_PARAMS = new Set(['machine_id', 'area_id', 'inspector_id', 'status']);
 
 export default function Reports() {
   const { user } = useAuth();
@@ -89,6 +89,7 @@ export default function Reports() {
 
   const dropdownFor = (p: string): { options: SelectOption[]; loading: boolean; failed: boolean } | null => {
     if (!DROPDOWN_PARAMS.has(p)) return null;
+    if (p === 'status') return { options: REPORT_STATUS_OPTIONS, loading: false, failed: false };
     if (p === 'machine_id') return { options: machineOptions(machinesQ.data?.data ?? []), loading: machinesQ.isLoading, failed: machinesQ.isError };
     if (p === 'area_id') return { options: areaOptions(areasQ.data ?? []), loading: areasQ.isLoading, failed: areasQ.isError };
     if (canReadUsers) return { options: inspectorOptionsFromUsers(usersQ.data?.data ?? []), loading: usersQ.isLoading, failed: usersQ.isError };
