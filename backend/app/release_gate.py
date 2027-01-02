@@ -423,6 +423,25 @@ def _open_changeovers_for_gate(db: Session, machine_id, part_id=None):
     return query.order_by(cm.ChangeoverClearance.created_at).all()
 
 
+def _overdue_blocked_molds_for_gate(db: Session, machine_id):
+    """Module 5: mounted mold with pm_lock_mode=BLOCK at/over its PM
+    interval blocks release (MOLD_PM_OVERDUE). Guarded import + table
+    check so the gate stays standalone when Module 5 tables are absent
+    (partial/legacy schema); a present-but-unreadable mold table fails
+    closed via _lookup_fail_closed at the call site."""
+    try:
+        from .mold_service import overdue_blocked_molds
+    except Exception:
+        return []
+    from sqlalchemy import inspect as _inspect
+    try:
+        if not _inspect(db.bind).has_table("molds"):
+            return []
+    except Exception:
+        return []
+    return overdue_blocked_molds(db, machine_id)
+
+
 def _lookup_fail_closed(db: Session, fn):
     """Run a gate lookup inside a savepoint. Returns (rows, failed):
     any failure rolls back to the savepoint (session stays usable)
@@ -550,6 +569,8 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
     approved = None
     open_quarantine = []
     open_changeovers = []
+    overdue_molds = []
+    mold_failed = False
     valid_until = None
     valid_until_source = None
     open_requirement = None
@@ -578,6 +599,8 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
         open_changeovers, changeover_failed = _lookup_fail_closed(
             db, lambda: _open_changeovers_for_gate(
                 db, machine_id, part_id=effective_part_id))
+        overdue_molds, mold_failed = _lookup_fail_closed(
+            db, lambda: _overdue_blocked_molds_for_gate(db, machine_id))
         open_requirement = _open_requirement(
             db, machine_id, effective_part_id, part_revision_id)
         candidates = _approved_candidates(
@@ -673,6 +696,17 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
                    active_changeover_id=str(open_changeovers[0].id),
                    clearance_numbers=[r.clearance_number
                                       for r in open_changeovers])
+        if mold_failed:
+            reason("MOLD_PM_LOOKUP_FAILED",
+                   "Mold PM state could not be verified; production "
+                   "release blocked (fail-closed)", True)
+        elif overdue_molds:
+            reason("MOLD_PM_OVERDUE",
+                   "Mounted mold PM overdue with BLOCK lock mode "
+                   f"({', '.join(m.mold_code for m in overdue_molds)}); "
+                   "complete and verify mold PM before release", True,
+                   mold_codes=[m.mold_code for m in overdue_molds],
+                   mold_pm_overdue_count=len(overdue_molds))
         if open_requirement:
             reason("FPA_REQUIREMENT_OPEN",
                    "An open FPA requirement must be fulfilled or waived "
@@ -744,7 +778,8 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
         if part_blocked or codes & {
                 "RAW_MATERIAL_NOT_APPROVED", "RAW_MATERIAL_EXPIRED",
                 "MATERIAL_BATCH_MISMATCH", "QUARANTINE_LOOKUP_FAILED",
-                "CHANGEOVER_LOOKUP_FAILED", "SUPPLIER_NOT_APPROVED",
+                "CHANGEOVER_LOOKUP_FAILED", "MOLD_PM_OVERDUE",
+                "MOLD_PM_LOOKUP_FAILED", "SUPPLIER_NOT_APPROVED",
                 "ASL_NOT_APPROVED"}:
             state = "BLOCKED"
         elif codes & {"QUARANTINED", "QUARANTINE_HOLD_OPEN"}:
@@ -804,6 +839,8 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
         "active_changeover_id": (str(open_changeovers[0].id)
                                  if open_changeovers else None),
         "open_changeover_count": len(open_changeovers),
+        "mold_pm_overdue_count": len(overdue_molds),
+        "mold_pm_overdue_codes": [m.mold_code for m in overdue_molds],
         "policy_version": policy.version,
         "policy_is_demo": bool(policy.is_demo),
         "disclaimer": DISCLAIMER if policy.is_demo else None,

@@ -50,6 +50,8 @@ from . import copq_models as _copq_models  # noqa: F401 (register tables)
 from .routers_copq import router as copq_router
 from . import complaint_models as _complaint_models  # noqa: F401 (register tables)
 from .routers_complaints import router as complaints_router
+from . import mold_models as _mold_models  # noqa: F401 (register tables)
+from .routers_molds import router as molds_router
 # AI RAG Copilot: isolated package, AI_ENABLED=0 default (503 when off).
 from .ai import models as _ai_models  # noqa: F401 (register tables)
 from .ai.router import router as ai_router
@@ -112,7 +114,7 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
                    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE",
                                   "OPTIONS"],
                    allow_headers=["Authorization", "Content-Type",
-                                  "X-Request-Id", "Idempotency-Key"],
+                                  "X-Request-Id", "Idempotency-Key", "X-Mold-Plc-Signature"],
                    expose_headers=["X-Request-Id", "Location",
                                    "Retry-After", "Content-Disposition"])
 # Rate limiting (audit finding 4). Registered before request_context
@@ -386,7 +388,7 @@ for r in (auth_router, master_router, inspections_router, platform_router,
           i18n_voice_router, gauges_router, fpa_triggers_router,
           containment_router, ncr_router, patrol_router,
           changeover_router, sqm_router, dispatch_router, skills_router,
-          copq_router, complaints_router, ai_router):
+          copq_router, complaints_router, molds_router, ai_router):
     app.include_router(r, prefix=settings.api_prefix)
 
 

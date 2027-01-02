@@ -52,8 +52,9 @@ def _register_source_models():
     mapper configuration (KeyError/InvalidRequestError) and kills
     the drain. Importing the set up front makes standalone and
     in-process behaviour identical."""
-    from .. import (containment_models, dispatch_models,  # noqa: F401
-                    gauge_models, golden_sample_models, ncr_models,
+    from .. import (complaint_models, containment_models,  # noqa: F401
+                    copq_models, dispatch_models, gauge_models,
+                    golden_sample_models, mold_models, ncr_models,
                     skill_models, sqm_models)
 
 

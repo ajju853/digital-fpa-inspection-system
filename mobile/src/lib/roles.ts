@@ -282,4 +282,10 @@ export function canWaiveDispatch(u: User | null | undefined): boolean {
  * copq:read grant. Configure is QM web-only. */
 export function canViewCopq(u: User | null | undefined): boolean {
   return can(u, 'copq:read') && hasAnyRole(u, [QE, QM, ADMIN]);
+/** Module 5 mold shots: Inspector/QE/QM log; Admin/Store never. */
+export function canLogMoldShots(u: User | null | undefined): boolean {
+  return can(u, 'molds:log_shots') && hasAnyRole(u, INSPECT_ROLES);
+}
+export function canViewMolds(u: User | null | undefined): boolean {
+  return can(u, 'molds:read') && hasAnyRole(u, [...INSPECT_ROLES, ADMIN]);
 }

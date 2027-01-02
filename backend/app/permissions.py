@@ -132,6 +132,11 @@ PERMISSIONS = [
     # server-side. Admin never approves financial notes; Store
     # Receiver gets no complaint access at all.
     "complaints:read", "complaints:manage", "debit_note:approve",
+    # Module 5 Mold Life & Shot-Count PM: read Inspector/QE/QM/Admin;
+    # log_shots Inspector/QE/QM; manage QE (PM work) + QM/Admin
+    # (master data), QM-only lock mode, QE/QM 4-eyes PM verify
+    # (role checks in routers_molds; Admin never PM-verifies).
+    "molds:read", "molds:log_shots", "molds:manage",
 ]
 
 _QI_READ = ["quality_alerts:read", "machine_health:read",
@@ -158,6 +163,7 @@ ROLES = {
         "dispatch:read",  # own/view only; never verify or waive
         "skills:read", "skills:check",  # own verdict + backups; never certify
         "complaints:read",  # assigned complaints only (object scope)
+        "molds:read", "molds:log_shots",
         "ai:use",
     ]),
     "QUALITY_ENGINEER": ("Quality Engineer", [
@@ -181,6 +187,8 @@ ROLES = {
         "skills:read", "skills:check", "skills:manage",  # certify; policy QM only
         "copq:read",  # view costs; QM configures
         "complaints:read", "complaints:manage",  # debit draft only; QM approves
+        "iqc:release", "sqm:reports", "sqm:scar_manage",
+        "molds:read", "molds:log_shots", "molds:manage", "ai:use",
         # no sqm:approve_vendor / scorecard_config / scar_close:
         # QE views vendor status + reports, QM decides/closes
     ]),
@@ -209,6 +217,7 @@ ROLES = {
         "dispatch:read", "dispatch:verify", "dispatch:waive",
         "skills:read", "skills:check", "skills:manage",  # certify + policy
         "complaints:read", "complaints:manage", "debit_note:approve",
+        "molds:read", "molds:log_shots", "molds:manage",
         "ai:use", "ai:admin",
         "copq:read", "copq:configure",  # QM owns cost master/rates
     ]),
@@ -240,6 +249,7 @@ ROLES = {
         "dispatch:read",  # view-only: never verify/waive a shipment
         "skills:read",  # skill matrix view only; never certify/override/policy
         "complaints:read",  # view-only: never manage/approve debit notes
+        "molds:read", "molds:manage",  # master data; no log/PM verify
         "ai:use", "ai:admin",  # AI index admin; still no quality approval
         "copq:read",  # view-only financial; never configure costs
     ]),

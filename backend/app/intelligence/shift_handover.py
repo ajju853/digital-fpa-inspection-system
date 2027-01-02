@@ -90,6 +90,14 @@ def _summary_for_period(db: Session, area_id, start, end, health_cache: dict | N
     closed_approved = base.filter(
         models.Inspection.status == "CLOSED",
         closed_from_approved).count()
+    # Module 5: active MLD- machines with a mounted mold but no shot
+    # log this shift -> handover reminder (guarded; absent mold
+    # tables simply yield no reminder).
+    try:
+        from ..mold_service import unlogged_mld_machines
+        unlogged_molds = unlogged_mld_machines(db, area_id, start, end)
+    except Exception:
+        unlogged_molds = []
     summary = {
         "total_inspections": sum(by_status.values()),
         "approved": by_status.get("APPROVED", 0) + closed_approved,
@@ -106,6 +114,9 @@ def _summary_for_period(db: Session, area_id, start, end, health_cache: dict | N
         "unresolved_quality_issues": len(open_alerts),
         "pending_quality_reviews": pending_count,
         "open_escalations": sum(1 for a in open_alerts if a.status == "ESCALATED"),
+        "mold_shots_unlogged": [
+            {"machine_code": u["machine_code"],
+             "mold_code": u["mold_code"]} for u in unlogged_molds],
     }
     items = []
     for a in open_alerts:
@@ -116,6 +127,12 @@ def _summary_for_period(db: Session, area_id, start, end, health_cache: dict | N
                       f"{a.checkpoint.code if a.checkpoint else ''} NG x{a.repeat_count})",
                       {"severity": a.severity, "status": a.status,
                        "repeat_count": a.repeat_count}))
+    for u in unlogged_molds:
+        items.append(("MOLD_SHOTS_UNLOGGED", "machine", u["machine_id"],
+                      f"Mold shots not logged this shift: "
+                      f"{u['machine_code']} / mold {u['mold_code']}",
+                      {"machine_code": u["machine_code"],
+                       "mold_code": u["mold_code"]}))
     for h in attention:
         items.append(("MACHINE_ATTENTION", "machine", h.machine_id,
                       f"Machine {h.machine.code if h.machine else ''} health "

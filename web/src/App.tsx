@@ -3,7 +3,7 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
 import { api } from './api';
-import { can, canAny, canBulkImport, canQrLabels, canViewContainment, canViewGauges, canViewNcr, canViewPatrol, canViewChangeover, canViewSuppliers, canViewIqc, canViewSqmReports, canViewGoldenSamples, canViewGrades, canViewIntelligence, canViewReports, canViewReviewQueue, canViewSopVault, canViewDispatch, homePath, isInspectorOnly, isStoreReceiverOnly, navGroupsFor, primaryRoleLabel, canViewSkillMatrix, canViewCopq, canViewComplaints } from './permissions';
+import { can, canAny, canBulkImport, canQrLabels, canViewContainment, canViewGauges, canViewNcr, canViewPatrol, canViewChangeover, canViewSuppliers, canViewIqc, canViewSqmReports, canViewGoldenSamples, canViewGrades, canViewIntelligence, canViewReports, canViewReviewQueue, canViewSopVault, canViewDispatch, homePath, isInspectorOnly, isStoreReceiverOnly, navGroupsFor, primaryRoleLabel, canViewSkillMatrix, canViewCopq, canViewComplaints, canViewMolds } from './permissions';
 import { Icon, Logo, Modal, initials } from './ui';
 import CommandSearch from './CommandSearch';
 import CopilotDrawer, { AiCopilotTrigger } from './ai/CopilotDrawer';
@@ -31,6 +31,7 @@ const Notifications = lazy(() => import('./pages/Notifications'));
 const BulkImport = lazy(() => import('./pages/BulkImport'));
 const QrLabels = lazy(() => import('./pages/QrLabels'));
 const Gauges = lazy(() => import('./pages/Gauges'));
+const Molds = lazy(() => import('./pages/Molds'));
 const ShopFloorTv = lazy(() => import('./pages/ShopFloorTv'));
 const Containment = lazy(() => import('./pages/Containment'));
 const NcrCapa = lazy(() => import('./pages/NcrCapa'));
@@ -124,6 +125,7 @@ const TITLES: [string, string, string][] = [
   ['/bulk-import', 'Bulk Import', 'Machines · Parts · Checkpoints from Excel'],
   ['/qr-labels', 'QR Labels', 'Print-ready machine QR labels'],
   ['/gauges', 'Gauge Calibration', 'Gauge master · Calibration validity · Expiry reports'],
+  ['/molds', 'Mold Life & PM', 'Shot-count PM · Lifetime wear · Release lock'],
   ['/notifications', 'Notifications', 'Your quality inbox'],
   ['/sop-vault', 'SOP Vault', 'Controlled SOP PDFs · QM approve & swap rev'],
   ['/dispatch-gate', 'Dispatch Gate', 'Label verification · Fail-closed · QM waiver'],
@@ -415,6 +417,7 @@ export default function App() {
         <Route path="/bulk-import" element={<Shell><Guard allow={(u) => canBulkImport(u)}><BulkImport /></Guard></Shell>} />
         <Route path="/qr-labels" element={<Shell><Guard allow={(u) => canQrLabels(u)}><QrLabels /></Guard></Shell>} />
         <Route path="/gauges" element={<Shell><Guard allow={(u) => canViewGauges(u)}><Gauges /></Guard></Shell>} />
+        <Route path="/molds" element={<Shell><Guard allow={(u) => canViewMolds(u)}><Molds /></Guard></Shell>} />
         <Route path="/notifications" element={<Shell><Guard allow={() => true}><Notifications /></Guard></Shell>} />
         <Route path="/sop-vault" element={<Shell><Guard allow={(u) => canViewSopVault(u)}><SopVault /></Guard></Shell>} />
         <Route path="/dispatch-gate" element={<Shell><Guard allow={(u) => canViewDispatch(u)}><DispatchGate /></Guard></Shell>} />

@@ -167,6 +167,22 @@ export function canManageGauges(user: User | null): boolean {
   return can(user, 'gauges:manage') && hasRole(user, QE, QM, ADMIN);
 }
 
+/* ---- Module 5 Mold Life & PM: read QE/QM/Admin web, master QM/Admin,
+   lock mode QM-only (backend), PM work/verify QE/QM 4-eyes ---- */
+export function canViewMolds(user: User | null): boolean {
+  return (can(user, 'molds:read') && !isInspectorOnly(user))
+    || hasRole(user, QE, QM, ADMIN);
+}
+export function canManageMolds(user: User | null): boolean {
+  return can(user, 'molds:manage') && hasRole(user, QE, QM, ADMIN);
+}
+export function canMoldMaster(user: User | null): boolean {
+  return can(user, 'molds:manage') && hasRole(user, QM, ADMIN);
+}
+export function canMoldPm(user: User | null): boolean {
+  return can(user, 'molds:manage') && hasRole(user, QE, QM);
+}
+
 /* ---------------- Quality Intelligence: Inspector No, QE/QM act, Admin view ---------------- */
 
 export function canViewIntelligence(user: User | null): boolean {
@@ -468,6 +484,7 @@ export const NAV: NavItem[] = [
   { to: '/bulk-import', label: 'Bulk Import', icon: 'upload', group: 'Setup', visible: (u) => canBulkImport(u) },
   { to: '/qr-labels', label: 'QR Labels', icon: 'qr', group: 'Setup', visible: (u) => canQrLabels(u) },
   { to: '/gauges', label: 'Gauge Calibration', icon: 'gauge', group: 'Setup', visible: (u) => canViewGauges(u) },
+  { to: '/molds', label: 'Mold Life & PM', icon: 'machine', group: 'Setup', visible: (u) => canViewMolds(u) },
   { to: '/sop-vault', label: 'SOP Vault', icon: 'file', group: 'Setup', visible: (u) => canViewSopVault(u) },
   { to: '/skill-matrix', label: 'Skill Matrix', icon: 'users', group: 'Setup', visible: (u) => canViewSkillMatrix(u) },
   { to: '/intelligence', label: 'Quality Intelligence', icon: 'intelligence', group: 'Operations', visible: (u) => canViewIntelligence(u) },

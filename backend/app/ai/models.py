@@ -78,6 +78,9 @@ ROLE_SCOPE_BY_SOURCE = {
     # Inspector/Store/QE retrieval.
     "CUSTOMER_COMPLAINT": QE_QM_ADMIN,
     "DEBIT_NOTE": ("QUALITY_MANAGER", "ADMINISTRATOR"),
+    # Module 5 mold life/PM: quality roles, store blocked. Retrieval
+    # SQL-prefilters on the stamped role_scope before ranking.
+    "MOLD_PM": QUALITY_ROLES,
 }
 
 SOURCE_TYPES = tuple(ROLE_SCOPE_BY_SOURCE)
@@ -101,7 +104,7 @@ class AiDocument(Base, TimestampMixin):
         CheckConstraint(
             "source_type IN ('TEMPLATE','GOLDEN','GAUGE','INSPECTION',"
             "'NCR','SCAR','GRN','SOP','DISPATCH_SCAN','SKILL_CERT',"
-            "'CUSTOMER_COMPLAINT','DEBIT_NOTE')",
+            "'CUSTOMER_COMPLAINT','DEBIT_NOTE','MOLD_PM')",
             name="ck_ai_doc_source_type"),
     )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True,

@@ -29,6 +29,7 @@ import { dispatchEn, dispatchHi, dispatchMr } from './fragments/dispatch';
 import { skillsEn, skillsHi, skillsMr } from './fragments/skills';
 import { copqEn, copqHi, copqMr } from './fragments/copq';
 import { complaintsEn, complaintsHi, complaintsMr } from './fragments/complaints';
+import { moldsEn, moldsHi, moldsMr } from './fragments/molds';
 
 /** Every UI string key: base locale file + per-screen-group fragments.
  * Full-app coverage: every screen reads through t() so switching
@@ -39,15 +40,19 @@ export type TranslationKey =
   | keyof typeof dispatchEn
   | keyof typeof skillsEn
   | keyof typeof copqEn
-  | keyof typeof complaintsEn;
+  | keyof typeof complaintsEn
+  | keyof typeof moldsEn;
 export type AnyLocaleStrings = Partial<Record<TranslationKey, string>>;
 
 export type Locale = 'en' | 'hi' | 'mr';
 export const DEFAULT_LOCALE: Locale = 'en';
 export const LOCALES: Record<Locale, AnyLocaleStrings> = {
-  en: { ...en, ...coreEn, ...flowEn, ...qmsEn, ...sqmEn, ...aiEn, ...dispatchEn, ...skillsEn, ...copqEn, ...complaintsEn },
-  hi: { ...hi, ...coreHi, ...flowHi, ...qmsHi, ...sqmHi, ...aiHi, ...dispatchHi, ...skillsHi, ...copqHi, ...complaintsHi },
-  mr: { ...mr, ...coreMr, ...flowMr, ...qmsMr, ...sqmMr, ...aiMr, ...dispatchMr, ...skillsMr, ...copqMr, ...complaintsMr },
+
+
+
+  en: { ...en, ...coreEn, ...flowEn, ...qmsEn, ...sqmEn, ...aiEn, ...dispatchEn, ...skillsEn, ...copqEn, ...complaintsEn, ...moldsEn },
+  hi: { ...hi, ...coreHi, ...flowHi, ...qmsHi, ...sqmHi, ...aiHi, ...dispatchHi, ...skillsHi, ...copqHi, ...complaintsHi, ...moldsHi },
+  mr: { ...mr, ...coreMr, ...flowMr, ...qmsMr, ...sqmMr, ...aiMr, ...dispatchMr, ...skillsMr, ...copqMr, ...complaintsMr, ...moldsMr },
 };
 export const LOCALE_OPTIONS: { code: Locale; labelKey: TranslationKey }[] = [
   { code: 'en', labelKey: 'language.en' },

@@ -400,6 +400,36 @@ def extract_debit_note(db, entity_id):
     return _doc("DEBIT_NOTE", note.id, note.dn_number, note.status,
                 lines, internal_route="/complaints",
                 part_id=complaint.part_id if complaint else None)
+def extract_mold_pm(db, entity_id):
+    """Module 5: mold life/PM summary. entity_id = mold id.
+
+    Honest data: an UNINITIALIZED lifetime counter is stated as
+    No Data, never as 0 shots. Only allowlisted fields are indexed;
+    role_scope (QUALITY_ROLES, store blocked) is stamped by _doc and
+    SQL-prefiltered at retrieval."""
+    from ..mold_models import Mold, MoldPmRecord
+    mid = _uuid_or_none(entity_id)
+    mold = db.query(Mold).filter_by(id=mid).first() if mid else None
+    if mold is None or mold.status == "RETIRED":
+        return None
+    total = ("No Data (UNINITIALIZED)" if mold.total_shots is None
+             else f"{mold.total_shots} shots")
+    lines = [f"# Mold {mold.mold_code} life and PM status {mold.status}",
+             f"Cavities: {mold.cavity_count}. PM interval: "
+             f"{mold.pm_interval_shots or 'not configured'} shots. "
+             f"Rated life: {mold.rated_life_shots or 'not configured'} "
+             f"shots.",
+             f"Total shots: {total}. Shots since PM: "
+             f"{mold.shots_since_pm if mold.shots_since_pm is not None else 'No Data'}. "
+             f"PM lock mode: {mold.pm_lock_mode}."]
+    for rec in (db.query(MoldPmRecord).filter_by(mold_id=mold.id)
+                .order_by(MoldPmRecord.created_at.desc()).limit(10).all()):
+        lines.append(
+            f"PM {rec.pm_type} at {rec.shots_at_pm} shots since PM, "
+            f"{'verified' if rec.verified_by else 'pending verification'}.")
+    return _doc("MOLD_PM", mold.id, f"Mold {mold.mold_code} PM",
+                mold.status, lines, internal_route="/molds",
+                part_id=mold.part_id)
 
 
 # entity_type (outbox) -> extractor. Anything else is rejected.
@@ -416,6 +446,7 @@ EXTRACTORS = {
     "skill_cert": extract_skill_cert,
     "customer_complaint": extract_customer_complaint,
     "debit_note": extract_debit_note,
+    "mold_pm": extract_mold_pm,
 }
 
 # entity_type -> source_type, for archiving when extractor returns None.
@@ -427,4 +458,5 @@ ENTITY_SOURCE_TYPE = {
     "skill_cert": "SKILL_CERT",
     "customer_complaint": "CUSTOMER_COMPLAINT",
     "debit_note": "DEBIT_NOTE",
+    "mold_pm": "MOLD_PM",
 }

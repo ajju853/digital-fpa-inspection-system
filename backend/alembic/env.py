@@ -17,6 +17,7 @@ from app import ncr_models  # noqa: F401  (NCR/8D/CAPA tables)
 from app import patrol_models  # noqa: F401  (patrol tables)
 from app import changeover_models  # noqa: F401  (changeover tables)
 from app import sqm_models  # noqa: F401  (SQM supplier/GRN/lot tables)
+from app import mold_models  # noqa: F401  (Module 5 mold life/PM tables)
 from app.ai import models as ai_models  # noqa: F401  (AI RAG/SOP/feedback tables)
 from app import skill_models  # noqa: F401 (Module 2 skill matrix tables)
 
