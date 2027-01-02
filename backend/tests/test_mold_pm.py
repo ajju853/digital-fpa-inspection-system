@@ -163,7 +163,7 @@ def test_plc_webhook_hmac_fail_closed(client, tokens, monkeypatch):
             "client_event_id": evt}
     monkeypatch.delenv("MOLD_PLC_HMAC_KEY", raising=False)
     r = client.post(f"/api/v1/molds/{mold['id']}/shots", json=body)
-    assert r.status_code == 403  # fail closed, key unset
+    assert r.status_code == 401  # no JWT/signature header at all
     monkeypatch.setenv("MOLD_PLC_HMAC_KEY", "test-plc-key")
     r = client.post(f"/api/v1/molds/{mold['id']}/shots", json=body,
                     headers={"X-Mold-Plc-Signature": "deadbeef"})

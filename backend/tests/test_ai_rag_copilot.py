@@ -715,14 +715,14 @@ def test_ai_migration_up_down_up(tmp_path):
 
     run_alembic_upgrade(url)
     assert ai_tables <= _tables()
-    assert _head() == {"loadfix_ai_indexes"}
+    assert _head() == {"mod5_mold_life_pm"}
     command.check(alembic_config(url))  # no model/migration drift
     command.downgrade(alembic_config(url), "a9b8c7d6e5f4")
     assert not (ai_tables & _tables())
     assert _head() == {"a9b8c7d6e5f4"}
     run_alembic_upgrade(url)
     assert ai_tables <= _tables()
-    assert _head() == {"loadfix_ai_indexes"}
+    assert _head() == {"mod5_mold_life_pm"}
 
 
 # ---- citation routes must be real web routes ------------------------
@@ -768,6 +768,7 @@ def test_every_extractor_internal_route_matches_app_tsx_route():
         "/golden-samples", "/inspections/sample-id",
         "/suppliers?grn=sample-id", "/sop-vault?doc=sample-id",
         "/complaints?id=sample-id", "/complaints",
+        "/dispatch-gate", "/skill-matrix", "/molds",
     ])
 
     def matches(route, pattern):

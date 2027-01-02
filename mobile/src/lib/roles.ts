@@ -277,11 +277,13 @@ export function canVerifyDispatch(u: User | null | undefined): boolean {
 /** Waive a BLOCK scan: QM only (four-eyes in backend). */
 export function canWaiveDispatch(u: User | null | undefined): boolean {
   return can(u, 'dispatch:waive') && hasRole(u, QM);
+}
 /** Module 3 COPQ Cockpit: QE/QM/Admin view (Admin view-only
  * financial). Inspector/Store never see costs, even with a stray
  * copq:read grant. Configure is QM web-only. */
 export function canViewCopq(u: User | null | undefined): boolean {
   return can(u, 'copq:read') && hasAnyRole(u, [QE, QM, ADMIN]);
+}
 /** Module 5 mold shots: Inspector/QE/QM log; Admin/Store never. */
 export function canLogMoldShots(u: User | null | undefined): boolean {
   return can(u, 'molds:log_shots') && hasAnyRole(u, INSPECT_ROLES);

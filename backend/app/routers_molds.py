@@ -181,7 +181,7 @@ def _mount(db, mold, machine_id, user):
                                  mounted_at=now, assigned_by=user.id))
 
 
-@router.get("/molds")
+@router.get("/molds", response_model=dict)
 def list_molds(q: str | None = Query(default=None),
                status: str | None = Query(default=None),
                machine_id: uuid.UUID | None = Query(default=None),
@@ -208,7 +208,7 @@ def list_molds(q: str | None = Query(default=None),
             "page": page, "page_size": page_size}
 
 
-@router.post("/molds", status_code=201)
+@router.post("/molds", status_code=201, response_model=dict)
 def create_mold(body: MoldCreate,
                 user: models.User = Depends(
                     require_permission("molds:manage")),
@@ -249,7 +249,7 @@ def create_mold(body: MoldCreate,
     return mold_out(db, mold)
 
 
-@router.put("/molds/{mold_id}")
+@router.put("/molds/{mold_id}", response_model=dict)
 def update_mold(mold_id: uuid.UUID, body: MoldUpdate,
                 user: models.User = Depends(
                     require_permission("molds:manage")),
@@ -285,7 +285,7 @@ def update_mold(mold_id: uuid.UUID, body: MoldUpdate,
     return mold_out(db, mold)
 
 
-@router.post("/molds/{mold_id}/assign")
+@router.post("/molds/{mold_id}/assign", response_model=dict)
 def assign_mold(mold_id: uuid.UUID, body: AssignCreate,
                 user: models.User = Depends(
                     require_permission("molds:manage")),
@@ -299,7 +299,7 @@ def assign_mold(mold_id: uuid.UUID, body: AssignCreate,
     return mold_out(db, mold)
 
 
-@router.post("/molds/{mold_id}/unassign")
+@router.post("/molds/{mold_id}/unassign", response_model=dict)
 def unassign_mold(mold_id: uuid.UUID,
                   user: models.User = Depends(
                       require_permission("molds:manage")),
@@ -315,7 +315,18 @@ def unassign_mold(mold_id: uuid.UUID,
     return mold_out(db, mold)
 
 
-@router.post("/molds/{mold_id}/shots", status_code=201)
+def _require_auth_or_plc(request: Request):
+    """401 before body validation when neither JWT nor PLC HMAC
+    signature header is present (contract: protected route)."""
+    if not (request.headers.get("authorization")
+            or request.headers.get("x-mold-plc-signature")):
+        raise ApiError(401, "UNAUTHENTICATED",
+                       "Authentication required")
+
+
+@router.post("/molds/{mold_id}/shots", status_code=201,
+             response_model=dict,
+             dependencies=[Depends(_require_auth_or_plc)])
 def create_shot_log(mold_id: uuid.UUID, body: ShotLogCreate, request: Request,
                     x_mold_plc_signature: str | None = Header(default=None),
                     user: models.User | None = Depends(
@@ -357,7 +368,7 @@ def create_shot_log(mold_id: uuid.UUID, body: ShotLogCreate, request: Request,
     return out
 
 
-@router.post("/molds/{mold_id}/shot-photo", status_code=201)
+@router.post("/molds/{mold_id}/shot-photo", status_code=201, response_model=dict)
 def upload_shot_photo(mold_id: uuid.UUID,
                       file: UploadFile = File(...),
                       user: models.User = Depends(
@@ -389,7 +400,7 @@ def upload_shot_photo(mold_id: uuid.UUID,
     return {"photo_storage_key": key}
 
 
-@router.post("/molds/import-shots-csv")
+@router.post("/molds/import-shots-csv", response_model=dict)
 def import_shots_csv(file: UploadFile = File(...),
                      user: models.User = Depends(
                          require_permission("molds:manage")),
@@ -466,7 +477,7 @@ def import_shots_csv(file: UploadFile = File(...),
             "errors": errors}
 
 
-@router.post("/molds/{mold_id}/pm", status_code=201)
+@router.post("/molds/{mold_id}/pm", status_code=201, response_model=dict)
 def create_pm(mold_id: uuid.UUID, body: PmCreate,
               user: models.User = Depends(
                   require_permission("molds:manage")),
@@ -497,7 +508,7 @@ def create_pm(mold_id: uuid.UUID, body: PmCreate,
     return out
 
 
-@router.post("/molds/{mold_id}/pm/{pm_id}/verify")
+@router.post("/molds/{mold_id}/pm/{pm_id}/verify", response_model=dict)
 def verify_pm(mold_id: uuid.UUID, pm_id: uuid.UUID,
               user: models.User = Depends(
                   require_permission("molds:manage")),
@@ -532,7 +543,7 @@ def verify_pm(mold_id: uuid.UUID, pm_id: uuid.UUID,
     return out
 
 
-@router.get("/molds/{mold_id}")
+@router.get("/molds/{mold_id}", response_model=dict)
 def get_mold(mold_id: uuid.UUID,
              user: models.User = Depends(require_permission("molds:read")),
              db: Session = Depends(get_db)):

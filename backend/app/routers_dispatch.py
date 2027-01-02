@@ -148,7 +148,7 @@ def close_session(session_id: uuid.UUID,
     return out
 
 
-@router.get("/sessions/{session_id}/pdf")
+@router.get("/sessions/{session_id}/pdf", responses={200: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}}})
 def session_pdf(session_id: uuid.UUID,
                 user: models.User = Depends(
                     require_permission("dispatch:read")),

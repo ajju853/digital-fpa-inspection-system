@@ -271,7 +271,7 @@ EXPECTED_GRANTS = {
         "sqm:read", "iqc:inspect", "ai:use",
         # Module 2 ILUO: own verdict/backups, never certify.
         "skills:read", "skills:check", "dispatch:read",
-        "complaints:read"},
+        "complaints:read", "molds:read", "molds:log_shots"},
     "QUALITY_ENGINEER": {
         "machines:read", "parts:read", "templates:read", "checkpoints:read",
         "grades:read", "golden_samples:read",
@@ -294,7 +294,8 @@ EXPECTED_GRANTS = {
         # Module 2 ILUO: certify/override; policy QM only.
         "skills:read", "skills:check", "skills:manage", "copq:read",
         "dispatch:read", "dispatch:verify",
-        "complaints:read", "complaints:manage"},
+        "complaints:read", "complaints:manage",
+        "molds:read", "molds:log_shots", "molds:manage"},
     "QUALITY_MANAGER": {
         "users:read", "machines:read", "parts:read",
         "templates:read", "templates:manage", "templates:publish",
@@ -325,7 +326,8 @@ EXPECTED_GRANTS = {
         "skills:read", "skills:check", "skills:manage",
         "copq:read", "copq:configure",
         "dispatch:read", "dispatch:verify", "dispatch:waive",
-        "complaints:read", "complaints:manage", "debit_note:approve"},
+        "complaints:read", "complaints:manage", "debit_note:approve",
+        "molds:read", "molds:log_shots", "molds:manage"},
     "ADMINISTRATOR": {
         "users:read", "users:manage", "machines:read", "machines:manage",
         "parts:read", "parts:manage", "templates:read", "checkpoints:read",
@@ -342,7 +344,7 @@ EXPECTED_GRANTS = {
         "sqm:reports", "ai:use", "ai:admin",
         # Module 2 ILUO: matrix view only.
         "skills:read", "copq:read", "dispatch:read",
-        "complaints:read"},
+        "complaints:read", "molds:read", "molds:manage"},
     # SQM store receiving: GRN/lots + release ACCEPTED only;
     # no IQC inspect, no vendor approval.
     "STORE_RECEIVER": {"sqm:read", "iqc:receive", "iqc:release",

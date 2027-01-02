@@ -187,8 +187,7 @@ ROLES = {
         "skills:read", "skills:check", "skills:manage",  # certify; policy QM only
         "copq:read",  # view costs; QM configures
         "complaints:read", "complaints:manage",  # debit draft only; QM approves
-        "iqc:release", "sqm:reports", "sqm:scar_manage",
-        "molds:read", "molds:log_shots", "molds:manage", "ai:use",
+        "molds:read", "molds:log_shots", "molds:manage",
         # no sqm:approve_vendor / scorecard_config / scar_close:
         # QE views vendor status + reports, QM decides/closes
     ]),

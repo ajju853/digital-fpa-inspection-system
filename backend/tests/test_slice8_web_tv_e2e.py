@@ -98,6 +98,18 @@ ROUTE_APIS = {
     "/gauges": [("/gauges", NO_STORE)],
     "/notifications": [("/notifications", OK),
                        ("/notifications/unread-count", OK)],
+    # 5-module expansion (feat/five-modules-expansion)
+    "/dispatch-gate": [("/dispatch/sessions", OK)],
+    "/skill-matrix": [("/skills/matrix",
+                       {"admin": 200, "inspector01": 200, "qe01": 200,
+                        "qm01": 200, "store01": 403})],
+    "/copq": [("/copq/summary", QE_QM_ADMIN)],
+    "/complaints": [("/complaints",
+                     {"admin": 200, "inspector01": 200, "qe01": 200,
+                      "qm01": 200, "store01": 403})],
+    "/molds": [("/molds",
+                {"admin": 200, "inspector01": 200, "qe01": 200,
+                 "qm01": 200, "store01": 403})],
 }
 
 

@@ -924,6 +924,13 @@ def emit_copq_debit(db, note):
         "source_id": str(note.id),
         "cost_category": "DEBIT_NOTE",
         "bucket": "EXTERNAL",
+        "failure_bucket": "EXTERNAL",
+        "qty": 1,
+        "cost_status": "PRICED",
+        "defect_label": f"Debit note {note.dn_number}",
+        "event_date": (note.approved_at
+                       or datetime.now(timezone.utc))
+        .astimezone(IST).date(),
         "amount_inr": note.total_inr,
         "amount": note.total_inr,
         "total_inr": note.total_inr,

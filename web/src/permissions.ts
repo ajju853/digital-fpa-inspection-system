@@ -373,6 +373,8 @@ export function canVerifyDispatch(user: User | null): boolean {
 /** Waive a BLOCK scan: QM only (four-eyes in backend). */
 export function canWaiveDispatch(user: User | null): boolean {
   return can(user, 'dispatch:waive') && hasRole(user, QM);
+}
+
 /* ---------------- Skill Matrix / ILUO (Module 2) ---------------- */
 
 /** Matrix page visibility: QE/QM/Admin view (Admin view-only).
@@ -389,6 +391,8 @@ export function canManageSkills(user: User | null): boolean {
 /** WARN/BLOCK policy toggle: QM only. */
 export function canManageSkillPolicy(user: User | null): boolean {
   return can(user, 'skills:manage') && hasRole(user, QM);
+}
+
 /* ---------------- Module 4 Complaints & Debit Notes ---------------- */
 
 /** Complaints desk: complaints:read (Inspector assigned-only via

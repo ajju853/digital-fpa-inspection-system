@@ -111,7 +111,7 @@ def create_rate(body: RateCreate, response: Response,
     return out
 
 
-@router.get("/export")
+@router.get("/export", responses={200: {"content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {"schema": {"type": "string", "format": "binary"}}}}})
 def copq_export(format: str = Query("xlsx", max_length=8),
                 period: str = Query("30d", max_length=16),
                 user: models.User = Depends(

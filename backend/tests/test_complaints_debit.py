@@ -197,12 +197,11 @@ def test_debit_four_eyes_qm_only_and_lock(client, tokens):
     r = client.get(f"/api/v1/debit-notes/{note['id']}/pdf",
                    headers=auth(tokens, "qm01"))
     assert r.status_code == 409, r.text
-    # QM approves QE's note; COPQ guard no-ops standalone.
+    # QM approves QE's note; integrated Module 3 ledger emits.
     r = client.post(url, headers=auth(tokens, "qm01"))
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "APPROVED"
-    assert r.json()["copq_emitted"] is False
-    assert r.json()["copq_reason"] == "module3_ledger_absent"
+    assert r.json()["copq_emitted"] is True, r.json()["copq_reason"]
     # Approved lines immutable.
     r = client.put(f"/api/v1/debit-notes/{note['id']}/lines",
                    headers=auth(tokens, "qe01"), json={"lines": [
@@ -237,9 +236,11 @@ def test_copq_emit_via_reflected_table_idempotent(client, tokens):
         sa.Column("source_type", sa.String(64), nullable=False),
         sa.Column("source_id", sa.String(128), nullable=False),
         sa.Column("cost_category", sa.String(64), nullable=False),
-        sa.Column("bucket", sa.String(32), nullable=False),
-        sa.Column("amount_inr", sa.Numeric(14, 2), nullable=False),
-        sa.Column("currency", sa.String(3), nullable=False),
+        sa.Column("failure_bucket", sa.String(32), nullable=False),
+        sa.Column("total_inr", sa.Numeric(14, 2), nullable=False),
+        sa.Column("qty", sa.Numeric(14, 3), nullable=False),
+        sa.Column("cost_status", sa.String(32), nullable=False),
+        sa.Column("event_date", sa.Date(), nullable=False),
         sa.UniqueConstraint("source_type", "source_id",
                             "cost_category",
                             name="uq_copq_source"))
@@ -251,22 +252,24 @@ def test_copq_emit_via_reflected_table_idempotent(client, tokens):
         assert r.json()["copq_emitted"] is True, r.json()["copq_reason"]
         db = SessionLocal()
         try:
-            rows = db.execute(table.select()).mappings().all()
+            rows = db.execute(table.select().where(
+                table.c.source_id == note["id"])).mappings().all()
             assert len(rows) == 1
-            assert rows[0]["bucket"] == "EXTERNAL"
+            assert rows[0]["failure_bucket"] == "EXTERNAL"
             assert rows[0]["cost_category"] == "DEBIT_NOTE"
-            assert float(rows[0]["amount_inr"]) == 2999.99
+            assert float(rows[0]["total_inr"]) == 2999.99
             # Re-emit is a no-op (unique source guard).
             loaded = svc._load_debit(db, uuid.UUID(note["id"]))
             again = svc.emit_copq_debit(db, loaded)
             db.commit()
             assert again == {"emitted": True,
                              "reason": "already_emitted"}
-            assert len(db.execute(table.select()).all()) == 1
+            assert len(db.execute(table.select().where(
+                table.c.source_id == note["id"])).all()) == 1
         finally:
             db.close()
     finally:
-        table.drop(bind=engine, checkfirst=True)
+        pass  # integrated: real Module 3 table, never drop it
 
 
 def test_sla_notifications_deduped(client, tokens):
