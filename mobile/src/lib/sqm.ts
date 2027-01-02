@@ -475,6 +475,7 @@ export interface Scorecard {
   composite_score: number | null; tier: QualityTier;
   score_label: string; open_scars: number; overdue_scars: number;
   config_is_demo: boolean; disclaimer: string;
+  min_lots?: number; approval_status?: string;
 }
 
 export interface Scar {
@@ -494,6 +495,38 @@ export interface Scar {
 export function fmtMetric(v: number | null | undefined,
                           suffix = '%'): string {
   return v === null || v === undefined ? 'No Data' : `${v}${suffix}`;
+}
+
+/** Singular/plural i18n keys — clean keys, no fragile string
+ * replace on a "(s)" template. */
+export function decidedLotsKey(count: number):
+  'scorecard.decidedLotOne' | 'scorecard.decidedLotMany' {
+  return count === 1
+    ? 'scorecard.decidedLotOne' : 'scorecard.decidedLotMany';
+}
+export function openScarsKey(count: number):
+  'scorecard.openScarsZero' | 'scorecard.openScarsOne'
+  | 'scorecard.openScarsMany' {
+  if (count === 0) return 'scorecard.openScarsZero';
+  return count === 1
+    ? 'scorecard.openScarsOne' : 'scorecard.openScarsMany';
+}
+export function moreLotsToRateKey(count: number):
+  'scorecard.moreLotToRateOne' | 'scorecard.moreLotToRateMany' {
+  return count === 1
+    ? 'scorecard.moreLotToRateOne' : 'scorecard.moreLotToRateMany';
+}
+/** Honest rating progress from the backend's real min_lots.
+ * Missing/invalid min_lots -> null (caller shows decided lots
+ * only, never an invented denominator or score). */
+export function ratingProgress(
+  decidedLots: number, minLots: number | undefined,
+): { ratio: number; remaining: number } | null {
+  if (typeof minLots !== 'number' || !(minLots > 0)) return null;
+  return {
+    ratio: Math.min(1, decidedLots / minLots),
+    remaining: Math.max(0, minLots - decidedLots),
+  };
 }
 
 export function tierLabel(tier: QualityTier): string {

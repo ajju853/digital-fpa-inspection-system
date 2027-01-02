@@ -13,13 +13,14 @@ import { canViewSqmReports } from '../src/lib/roles';
 import { goBackOrHome } from '../src/lib/navigation';
 import { useTheme } from '../src/lib/themeContext';
 import {
-  Card, ErrorBox, GhostButton, Screen, SectionTitle, Skeleton,
+  Card, ErrorBox, GhostButton, Screen, Skeleton,
 } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
-  fetchScars, fetchScorecards, fmtMetric,
+  decidedLotsKey, fetchScars, fetchScorecards, fmtMetric,
+  moreLotsToRateKey, openScarsKey, ratingProgress,
   type QualityTier, type Scar, type Scorecard,
 } from '../src/lib/sqm';
 
@@ -105,6 +106,32 @@ function Header({ subtitle }: { subtitle: string }) {
           color: C.muted, fontFamily: FONT.mono, letterSpacing: 0.8,
           ...text(10.5, 14),
         }}>{t('scorecard.viewPill')}</Text>
+      </View>
+    </View>
+  );
+}
+
+/** Section header + tabular count pill so totals scan instantly. */
+function SectionHeader({ title, count, marginTop }: {
+  title: string; count: number | string; marginTop?: number;
+}) {
+  return (
+    <View style={{
+      flexDirection: 'row', alignItems: 'center', gap: 8,
+      marginTop: marginTop ?? 16, marginBottom: 2,
+    }}>
+      <Text accessibilityRole="header" style={{
+        color: C.text, fontFamily: FONT.heading, ...text(16, 21),
+      }}>{title}</Text>
+      <View style={{
+        borderRadius: 999, borderWidth: 1, borderColor: C.border,
+        backgroundColor: C.surfaceMuted,
+        paddingHorizontal: 8, paddingVertical: 1,
+      }}>
+        <Text style={{
+          color: C.muted, fontFamily: FONT.mono,
+          fontVariant: ['tabular-nums'], ...text(11, 15),
+        }}>{count}</Text>
       </View>
     </View>
   );
@@ -300,7 +327,9 @@ export default function SupplierScorecard() {
                 <Text numberOfLines={disclaimerExpanded ? undefined : 1}
                   ellipsizeMode="tail"
                   style={{ flex: 1, minWidth: 0, color: C.amberDark, ...text(11.5, 16) }}>
-                  {`${t('scorecard.demoThresholds')} · ${t('scorecard.noDataStrip')}${disclaimer ? ` · ${disclaimer}` : ''}`}
+                  {disclaimerExpanded
+                    ? `${t('scorecard.demoThresholds')} · ${t('scorecard.noDataStrip')}${disclaimer ? ` · ${disclaimer}` : ''}`
+                    : `${t('scorecard.demoThresholds')} · ${t('scorecard.noDataStripShort')}`}
                 </Text>
                 <View style={{
                   flexShrink: 0,
@@ -331,7 +360,7 @@ export default function SupplierScorecard() {
               </View>
             )}
 
-            <SectionTitle>{t('scorecard.scorecards')}</SectionTitle>
+            <SectionHeader title={t('scorecard.scorecards')} count={rows.length} />
             {rows.length === 0 ? (
               <FramedEmpty icon="analytics" title={t('scorecard.noSuppliers')}
                 hint={t('scorecard.noSuppliersHint')} />
@@ -347,8 +376,13 @@ export default function SupplierScorecard() {
                   tone: undefined as string | undefined,
                 },
               ];
-              const scarLabel = t('scorecard.openScars', { count: c.open_scars })
-                .replace('SCAR(s)', c.open_scars === 1 ? 'SCAR' : 'SCARs');
+              const scarLabel = t(openScarsKey(c.open_scars),
+                { count: c.open_scars });
+              const progress = ratingProgress(c.decided_lots, c.min_lots);
+              const decidedLabel = t(decidedLotsKey(c.decided_lots),
+                { count: c.decided_lots });
+              const scoreText = c.score_label === 'No Data'
+                ? t('scorecard.noData') : c.score_label;
               return (
                 <Card key={c.supplier_id}
                   style={{
@@ -356,14 +390,43 @@ export default function SupplierScorecard() {
                     borderColor: c.tier === 'CRITICAL' ? C.ng : C.border,
                   }}>
                   <View style={{
-                    flexDirection: 'row', alignItems: 'center', gap: 8,
+                    flexDirection: 'row', alignItems: 'flex-start', gap: 8,
                   }}>
-                    <Text numberOfLines={2} style={{
-                      flex: 1, minWidth: 0, color: C.text, fontFamily: FONT.heading,
-                      fontWeight: '700', ...text(16, 21),
-                    }}>
-                      {c.supplier_code} · {c.supplier_name}
-                    </Text>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <View style={{
+                        flexDirection: 'row', alignItems: 'center',
+                        flexWrap: 'wrap', gap: 6,
+                      }}>
+                        <View style={{
+                          borderRadius: 999, borderWidth: 1,
+                          borderColor: C.border,
+                          backgroundColor: C.surfaceMuted,
+                          paddingHorizontal: 8, paddingVertical: 2,
+                        }}>
+                          <Text numberOfLines={1} style={{
+                            color: C.muted, fontFamily: FONT.mono,
+                            letterSpacing: 0.4, ...text(10.5, 14),
+                          }}>{c.supplier_code}</Text>
+                        </View>
+                        {c.config_is_demo ? (
+                          <View style={{
+                            borderRadius: 999, borderWidth: 1,
+                            borderColor: C.amber,
+                            backgroundColor: C.amberBg,
+                            paddingHorizontal: 7, paddingVertical: 2,
+                          }}>
+                            <Text numberOfLines={1} style={{
+                              color: C.amberDark, fontFamily: FONT.mono,
+                              letterSpacing: 0.6, ...text(9.5, 13),
+                            }}>{t('scorecard.demoTag')}</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      <Text numberOfLines={2} style={{
+                        color: C.text, fontFamily: FONT.heading,
+                        fontWeight: '700', marginTop: 6, ...text(16, 21),
+                      }}>{c.supplier_name}</Text>
+                    </View>
                     <View accessible
                       accessibilityLabel={c.tier === 'UNRATED'
                         ? t('scorecard.tierUnrated')
@@ -388,22 +451,75 @@ export default function SupplierScorecard() {
                           : t('scorecard.unrated')}</Text>
                     </View>
                   </View>
-                  <Text style={{
-                    color: C.muted, marginTop: 4, ...text(13, 18),
-                  }}>
-                    {t('scorecard.scoreLine',
-                      { score: c.score_label, lots: c.decided_lots })}
-                    {c.config_is_demo
-                      ? ` · ${t('scorecard.demoThresholds')}` : ''}
-                  </Text>
+                  {/* Real min_lots rating progress — honest No Data
+                      below the minimum, never a fake score. */}
+                  <View accessible
+                    accessibilityLabel={`${t('scorecard.ratingProgress', { score: scoreText })}. ${decidedLabel}${progress && progress.remaining > 0 ? `. ${t(moreLotsToRateKey(progress.remaining), { count: progress.remaining })}` : ''}`}
+                    style={{
+                      backgroundColor: C.surfaceMuted, borderWidth: 1,
+                      borderColor: C.border, borderRadius: 10,
+                      paddingHorizontal: 11, paddingVertical: 9,
+                      marginTop: 10,
+                    }}>
+                    <View style={{
+                      flexDirection: 'row', alignItems: 'center', gap: 8,
+                    }}>
+                      <Text numberOfLines={1} style={{
+                        flex: 1, minWidth: 0, color: C.text,
+                        ...text(12.5, 17),
+                      }}>{t('scorecard.ratingProgress',
+                        { score: scoreText })}</Text>
+                      <Text numberOfLines={1} style={{
+                        flexShrink: 0, color: C.muted,
+                        fontFamily: FONT.mono,
+                        fontVariant: ['tabular-nums'], ...text(11.5, 16),
+                      }}>{progress && c.min_lots
+                        ? t('scorecard.minLotsProgress',
+                            { done: c.decided_lots, min: c.min_lots })
+                        : decidedLabel}</Text>
+                    </View>
+                    {progress ? (
+                      <View style={{
+                        height: 5, borderRadius: 999, marginTop: 7,
+                        backgroundColor: C.border, overflow: 'hidden',
+                      }}>
+                        <View style={{
+                          height: 5, borderRadius: 999,
+                          width: `${Math.round(progress.ratio * 100)}%`,
+                          backgroundColor: c.tier === 'UNRATED'
+                            || progress.remaining > 0
+                            ? C.muted : pill.fg,
+                        }} />
+                      </View>
+                    ) : null}
+                    <View style={{
+                      flexDirection: 'row', alignItems: 'center',
+                      gap: 8, marginTop: 6,
+                    }}>
+                      <Text numberOfLines={1} style={{
+                        flex: 1, minWidth: 0, color: C.muted,
+                        fontVariant: ['tabular-nums'], ...text(11.5, 16),
+                      }}>{decidedLabel}</Text>
+                      {progress && progress.remaining > 0 ? (
+                        <Text numberOfLines={1} style={{
+                          flexShrink: 0, color: C.muted,
+                          fontVariant: ['tabular-nums'],
+                          ...text(11.5, 16),
+                        }}>{t(moreLotsToRateKey(progress.remaining),
+                          { count: progress.remaining })}</Text>
+                      ) : null}
+                    </View>
+                  </View>
                   <View style={{
-                    flexDirection: 'row', gap: 8, marginTop: 10,
+                    flexDirection: 'row', flexWrap: 'wrap',
+                    gap: 8, marginTop: 10,
                   }}>
                     {metrics.map((m) => (
                       <View key={m.label} accessible
                         accessibilityLabel={`${m.label} ${m.value === 'No Data' ? t('scorecard.noData') : m.value}`}
                         style={{
-                          flex: 1, minWidth: 0, borderRadius: 10, borderWidth: 1,
+                          flexBasis: '47%', flexGrow: 1, minWidth: 0,
+                          borderRadius: 10, borderWidth: 1,
                           borderColor: C.border,
                           backgroundColor: C.surfaceMuted,
                           paddingHorizontal: 8, paddingVertical: 7,
@@ -425,7 +541,9 @@ export default function SupplierScorecard() {
                   </View>
                   <View style={{
                     flexDirection: 'row', alignItems: 'center',
-                    flexWrap: 'wrap', gap: 8, marginTop: 8,
+                    flexWrap: 'wrap', gap: 8, marginTop: 10,
+                    borderTopWidth: 1, borderTopColor: C.border,
+                    paddingTop: 10,
                   }}>
                     {c.open_scars > 0 ? (
                       <View accessible accessibilityLabel={scarLabel} style={{
@@ -442,9 +560,18 @@ export default function SupplierScorecard() {
                         }}>{scarLabel}</Text>
                       </View>
                     ) : (
-                      <Text style={{ color: C.muted, ...text(13, 18) }}>
-                        {scarLabel}
-                      </Text>
+                      <View style={{
+                        flexDirection: 'row', alignItems: 'center', gap: 6,
+                      }}>
+                        <View style={{
+                          width: 7, height: 7, borderRadius: 999,
+                          backgroundColor: C.ok,
+                        }} />
+                        <Text style={{
+                          color: C.muted,
+                          fontVariant: ['tabular-nums'], ...text(13, 18),
+                        }}>{scarLabel}</Text>
+                      </View>
                     )}
                     {c.overdue_scars > 0 ? (
                       <Text style={{ color: C.ngDark, ...text(13, 18) }}>
@@ -452,12 +579,21 @@ export default function SupplierScorecard() {
                           { count: c.overdue_scars }).trim()}
                       </Text>
                     ) : null}
+                    {progress && c.min_lots ? (
+                      <Text numberOfLines={1} style={{
+                        marginLeft: 'auto', color: C.muted,
+                        fontFamily: FONT.mono,
+                        fontVariant: ['tabular-nums'], ...text(10.5, 15),
+                      }}>{t('scorecard.minDecidedLots',
+                        { min: c.min_lots })}</Text>
+                    ) : null}
                   </View>
                 </Card>
               );
             })}
 
-            <SectionTitle>{t('scorecard.scars')}</SectionTitle>
+            <SectionHeader title={t('scorecard.scars')} marginTop={16}
+              count={scars ? scars.length : '—'} />
             {scars === null ? <Skeleton /> : scars.length === 0 ? (
               <FramedEmpty icon="clipboard" title={t('scorecard.noScars')}
                 hint={t('scorecard.noScarsHint')} />

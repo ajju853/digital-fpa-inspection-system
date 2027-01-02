@@ -68,7 +68,8 @@ describe('UAT6 scorecard', () => {
   });
 
   it('SCAR plural + amber pill only when open > 0, overdue stays red', () => {
-    expect(scorecard).toContain(".replace('SCAR(s)', c.open_scars === 1 ? 'SCAR' : 'SCARs')");
+    expect(scorecard).toContain('t(openScarsKey(c.open_scars)');
+    expect(scorecard).not.toContain(".replace('SCAR(s)'");
     expect(scorecard).toContain('{c.open_scars > 0 ? (');
     expect(scorecard).toContain('borderColor: C.amber, backgroundColor: C.amberBg,');
     expect(scorecard).toContain('<Icon name="alertTriangle" size={12} color={C.amberDark} />');
