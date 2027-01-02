@@ -222,7 +222,9 @@ describe('AuthImage 401 refresh retry', () => {
   it('AuthImage retries once with the new token', () => {
     const s = src('src/components/AuthImage.tsx');
     expect(s).toContain('refreshAccessToken()');
-    expect(s).toContain('retriedRef');
+    expect(s).toContain('if (attempt >= 1)');
+    expect(s).toContain('key={attempt}');
+    expect(s).toContain('refreshedImageSource(');
     expect(s).toContain('tokens.getAccess()');
   });
 });

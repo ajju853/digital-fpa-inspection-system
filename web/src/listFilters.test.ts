@@ -73,7 +73,7 @@ describe('report dropdown options (value = id, label = name)', () => {
     expect(reportsSrc).not.toContain('/inspections?limit=100');
   });
   it('reports page renders selects for machine/area/inspector, not typed IDs', () => {
-    expect(reportsSrc).toContain("DROPDOWN_PARAMS = new Set(['machine_id', 'area_id', 'inspector_id'])");
+    expect(reportsSrc).toContain("DROPDOWN_PARAMS = new Set(['machine_id', 'area_id', 'inspector_id', 'status'])");
     expect(reportsSrc).toContain('<select id={`report-param-${p}`}');
     expect(reportsSrc).not.toContain("'Machine ID'");
     expect(reportsSrc).not.toContain("'Inspector ID'");
