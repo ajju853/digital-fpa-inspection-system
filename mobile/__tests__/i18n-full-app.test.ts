@@ -13,6 +13,7 @@ const SAME_OK = new Set([
   'language.en', 'language.hi', 'language.mr', 'result.ok', 'result.ng',
   'home.adminBadge', 'alerts.qi', 'changeover.rev', 'camera.vaultBadge', 'nav.ncr',
   'profile.menuGradeHint', 'profile.versionFooter',
+  'copq.viewPill', 'copq.demoCosts',
 ]);
 
 describe('full-app i18n coverage', () => {

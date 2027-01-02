@@ -122,6 +122,10 @@ PERMISSIONS = [
     # (policy PUT additionally QM-role-checked; Admin view-only,
     # Store Receiver no skill surface).
     "skills:read", "skills:check", "skills:manage",
+    # Module 3 COPQ Cockpit (financial): copq:read QE/QM/Admin view
+    # (Admin view-only financial; Inspector/Store never see costs);
+    # copq:configure QM only (cost master + rates).
+    "copq:read", "copq:configure",
 ]
 
 _QI_READ = ["quality_alerts:read", "machine_health:read",
@@ -168,6 +172,7 @@ ROLES = {
         "iqc:release", "sqm:reports", "sqm:scar_manage", "ai:use",
         "dispatch:read", "dispatch:verify",  # scan gate; waiver QM only
         "skills:read", "skills:check", "skills:manage",  # certify; policy QM only
+        "copq:read",  # view costs; QM configures
         # no sqm:approve_vendor / scorecard_config / scar_close:
         # QE views vendor status + reports, QM decides/closes
     ]),
@@ -196,6 +201,7 @@ ROLES = {
         "dispatch:read", "dispatch:verify", "dispatch:waive",
         "skills:read", "skills:check", "skills:manage",  # certify + policy
         "ai:use", "ai:admin",
+        "copq:read", "copq:configure",  # QM owns cost master/rates
     ]),
     # Explicit list (never all-permissions): system administration +
     # view-only quality surfaces. No quality approval/create/submit,
@@ -225,6 +231,7 @@ ROLES = {
         "dispatch:read",  # view-only: never verify/waive a shipment
         "skills:read",  # skill matrix view only; never certify/override/policy
         "ai:use", "ai:admin",  # AI index admin; still no quality approval
+        "copq:read",  # view-only financial; never configure costs
     ]),
     # SQM Phase 1 store receiving: a lightweight dedicated role
     # (architecture supports it cleanly — roles are seeded data).

@@ -1093,6 +1093,16 @@ def dispose_hold(db: Session, user, record_id, payload: dict,
              "release, rework or scrap it")
     # qty/qty_released alias: either name, both must agree (422).
     raw_qty = _resolve_qty_alias(payload, "qty", "qty_released")
+    # COPQ rework hours: optional, but when supplied must be a real
+    # positive number — a bogus hours value must never price a
+    # REWORK ledger entry. Absent hours stays honestly UNPRICED.
+    rework_hours = payload.get("rework_hours")
+    if rework_hours is not None:
+        rework_hours = _qty(rework_hours, "rework_hours")
+        if rework_hours <= 0:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "rework_hours must be greater than zero",
+                           {"fields": {"rework_hours": ["> 0"]}})
     remarks = str(payload.get("remarks") or "").strip()
     to_location = _clean(payload.get("to_location"), "to_location",
                          required=False, max_length=255)
@@ -1239,12 +1249,25 @@ def dispose_hold(db: Session, user, record_id, payload: dict,
         raise ApiError(409, "CONFLICT",
                        "Concurrent disposition conflict; reload "
                        "and retry")
+    # COPQ hook (Module 3), same transaction as the movement: SCRAP
+    # prices qty x (standard - salvage), REWORK prices hours x rate,
+    # missing cost/hours records an UNPRICED entry (never Rs.0).
+    # Idempotent on client_event_id via the ledger UNIQUE source
+    # triple, so a disposition replay cannot double-count.
+    from .copq_service import record_containment_disposal
+    copq_entry = record_containment_disposal(
+        db, user, record, disposition, qty, client_event_id,
+        rework_hours=rework_hours)
     audit(db, user, "QUARANTINE_DISPOSED", "quarantine_record", record.id,
           before=before,
           after={"hold_tag_no": record.hold_tag_no,
                  "disposition": disposition, "qty": _num(qty),
                  "qty_remaining": _num(new_remaining),
-                 "status": new_status, "remarks": remarks})
+                 "status": new_status, "remarks": remarks,
+                 "copq_entry_id": (str(copq_entry.id)
+                                   if copq_entry else None),
+                 "copq_cost_status": (copq_entry.cost_status
+                                      if copq_entry else None)})
     return _load(db, record.id), False
 
 def open_holds_for_gate(db: Session, machine_id, part_id=None,

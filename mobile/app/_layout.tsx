@@ -131,6 +131,7 @@ function AppStack({ screenOptions }: { screenOptions: any }) {
           <Stack.Screen name="supplier-scorecard" options={{ title: t('nav.scorecard'), headerShown: false }} />
           <Stack.Screen name="dispatch-gate" options={{ title: t('nav.dispatchGate'), headerShown: false }} />
           <Stack.Screen name="skill-check" options={{ title: t('skills.title') }} />
+          <Stack.Screen name="copq-summary" options={{ title: t('nav.copq'), headerShown: false }} />
     </Stack>
   );
 }

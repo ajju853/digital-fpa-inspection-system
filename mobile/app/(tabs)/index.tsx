@@ -21,7 +21,7 @@ import { pendingCount } from '../../src/lib/outbox';
 import { safeErrorMessage } from '../../src/lib/validate';
 import { formatDateIST, formatDateShortIST } from '../../src/lib/dates';
 import { formatDateWithYearIST, formatRoles, greetingDisplayName, greetingIST } from '../../src/lib/format';
-import { can, canInspectIqc, canReceiveGrn, canViewContainment, canViewSqmReports, canViewChangeover, canViewNcr, canViewPatrol, canViewReviewQueue, isAdminOnly } from '../../src/lib/roles';
+import { can, canInspectIqc, canReceiveGrn, canViewContainment, canViewSqmReports, canViewCopq, canViewChangeover, canViewNcr, canViewPatrol, canViewReviewQueue, isAdminOnly } from '../../src/lib/roles';
 import { KEYS, getJSON, setJSON } from '../../src/lib/storage';
 import { cleanMachineName, compactDraftLabel, draftLabel } from '../../src/lib/draftLabel';
 import { useTheme } from '../../src/lib/themeContext';
@@ -493,6 +493,18 @@ export default function Home() {
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21, includeFontPadding: false }}>{t('home.scorecard')}</Text>
                 <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18, includeFontPadding: false }}>{t('home.scorecardSub')}</Text>
+              </View>
+              <Icon name="chevronRight" size={20} color={C.faint} />
+            </Card>
+          ) : null}
+          {canViewCopq(user) ? (
+            <Card accessibilityLabel={t('home.copqA11y')}
+              onPress={() => router.push('/copq-summary')}
+              style={{ marginTop: S.sm, flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 48, backgroundColor: C.card, borderColor: C.border }}>
+              <IconTile name="analytics" size={44} iconSize={22} radius={12} bg={C.surfaceMuted} color={C.neutralIcon} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: -0.2, lineHeight: 21, includeFontPadding: false }}>{t('home.copq')}</Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2, lineHeight: 18, includeFontPadding: false }}>{t('home.copqSub')}</Text>
               </View>
               <Icon name="chevronRight" size={20} color={C.faint} />
             </Card>

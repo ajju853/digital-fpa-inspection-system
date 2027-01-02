@@ -80,6 +80,9 @@ class ContainmentDispose(RequestModel):
     remarks: str | None = Field(default=None, max_length=2000)
     to_location: str | None = Field(default=None, max_length=255)
     photo_key: str | None = Field(default=None, max_length=512)
+    # COPQ: labour hours behind a REWORK disposition (hours x rate).
+    # Absent hours -> the COPQ entry stays honestly UNPRICED.
+    rework_hours: Qty | None = None
     # Mandatory: idempotency identity + optimistic-lock token.
     client_event_id: str = Field(min_length=1, max_length=128)
     expected_version: StrictVersion

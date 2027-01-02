@@ -47,7 +47,7 @@ const QE = mk(['QUALITY_ENGINEER'], [
   'patrol:read', 'patrol:run', 'patrol:skip',
   'changeover:read', 'changeover:create', 'changeover:clear',
   'sqm:read', 'sqm:manage', 'iqc:receive', 'iqc:inspect',
-  'iqc:release', 'sqm:reports', 'sqm:scar_manage',
+  'iqc:release', 'sqm:reports', 'sqm:scar_manage', 'copq:read',
 ]);
 const QM = mk(['QUALITY_MANAGER'], [
   'users:read', 'machines:read', 'parts:read', 'templates:read',
@@ -70,6 +70,7 @@ const QM = mk(['QUALITY_MANAGER'], [
   'sqm:read', 'sqm:manage', 'sqm:approve_vendor', 'iqc:receive',
   'iqc:inspect', 'iqc:release', 'sqm:reports',
   'sqm:scorecard_config', 'sqm:scar_manage', 'sqm:scar_close',
+  'copq:read', 'copq:configure',
 ]);
 // Administrator: explicit list — system admin + view-only quality surfaces.
 // No inspection create/review, no standards manage/publish, no QI manage.
@@ -84,6 +85,7 @@ const ADMIN = mk(['ADMINISTRATOR'], [
   'repeat_defect_warning:read', 'gauges:read', 'gauges:manage',
   'release_gate:read', 'containment:read', 'ncr:read',
   'patrol:read', 'changeover:read', 'sqm:read', 'sqm:reports',
+  'copq:read',
 ]);
 
 const visible = (u: User) => NAV.filter((n) => n.visible(u)).map((n) => n.to);

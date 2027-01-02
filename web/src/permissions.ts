@@ -385,6 +385,19 @@ export function canViewSopVault(user: User | null): boolean {
   return hasRole(user, 'INSPECTOR', QE, QM, ADMIN, STORE);
 }
 
+/* ---------------- COPQ Cockpit (Module 3, financial) ---------------- */
+
+/** COPQ page: QE/QM/Admin view (Admin view-only financial).
+ * Inspector/Store never see costs — permission AND matrix role, so a
+ * stray copq:read grant on those roles still hides the page. */
+export function canViewCopq(user: User | null): boolean {
+  return can(user, 'copq:read') && hasRole(user, QE, QM, ADMIN);
+}
+/** Cost Master / rates configure: QM only. QE/Admin view-only. */
+export function canConfigureCopq(user: User | null): boolean {
+  return can(user, 'copq:configure') && hasRole(user, QM);
+}
+
 /* ---------------- Reports / Users / Audit / Settings ---------------- */
 
 /** Reports page + generate: QE/QM/Admin. Inspector reports:read (legacy)
@@ -436,6 +449,7 @@ export const NAV: NavItem[] = [
   { to: '/templates', label: 'Templates & Checkpoints', icon: 'template', group: 'Setup', visible: (u) => can(u, 'templates:read') && !isInspectorOnly(u) },
   { to: '/grades', label: 'Surface Grades', icon: 'grade', group: 'Setup', visible: (u) => canViewGrades(u) },
   { to: '/reports', label: 'Reports', icon: 'report', group: 'Operations', visible: (u) => canViewReports(u) },
+  { to: '/copq', label: 'COPQ Cockpit', icon: 'copq', group: 'Operations', visible: (u) => canViewCopq(u) },
   { to: '/bulk-import', label: 'Bulk Import', icon: 'upload', group: 'Setup', visible: (u) => canBulkImport(u) },
   { to: '/qr-labels', label: 'QR Labels', icon: 'qr', group: 'Setup', visible: (u) => canQrLabels(u) },
   { to: '/gauges', label: 'Gauge Calibration', icon: 'gauge', group: 'Setup', visible: (u) => canViewGauges(u) },
