@@ -8,7 +8,7 @@ const mockNativeAlert = jest.fn();
 const mockLogout = jest.fn();
 const mockSyncNow = jest.fn();
 const mockReplace = jest.fn();
-let mockPending: any = { drafts: 0, outbox: 0, voice: 0, total: 0, hasPending: false };
+let mockPending: any = { drafts: 0, outbox: 0, voice: 0, ncr: 0, iqc: 0, total: 0, hasPending: false };
 
 jest.mock('react-native', () => ({
   Platform: mockPlatform,
@@ -48,7 +48,7 @@ const flush = () => new Promise((r) => setImmediate(r));
 beforeEach(() => {
   jest.clearAllMocks();
   mockPlatform.OS = 'web';
-  mockPending = { drafts: 0, outbox: 0, voice: 0, total: 0, hasPending: false };
+  mockPending = { drafts: 0, outbox: 0, voice: 0, ncr: 0, iqc: 0, total: 0, hasPending: false };
   mockLogout.mockResolvedValue(undefined);
   mockSyncNow.mockResolvedValue({ message: 'All synced.' });
   body = new FakeEl('body');
@@ -164,7 +164,7 @@ describe('useLogoutFlow on web', () => {
   });
 
   it('pending: modal offers Sync / Discard / Cancel; Cancel keeps everything', async () => {
-    mockPending = { drafts: 1, outbox: 1, voice: 0, total: 2, hasPending: true };
+    mockPending = { drafts: 1, outbox: 1, voice: 0, ncr: 0, iqc: 0, total: 2, hasPending: true };
     useLogoutFlow()();
     expect(modalButtons().map((b) => b.textContent)).toEqual(['Cancel', 'Sync now', 'Discard & log out']);
     clickModal('Cancel');
@@ -174,7 +174,7 @@ describe('useLogoutFlow on web', () => {
   });
 
   it('pending: Discard & log out is explicit force:true', async () => {
-    mockPending = { drafts: 1, outbox: 0, voice: 0, total: 1, hasPending: true };
+    mockPending = { drafts: 1, outbox: 0, voice: 0, ncr: 0, iqc: 0, total: 1, hasPending: true };
     useLogoutFlow()();
     clickModal('Discard & log out');
     await flush();
@@ -183,7 +183,7 @@ describe('useLogoutFlow on web', () => {
   });
 
   it('pending: Sync now syncs, then modal logs out without force', async () => {
-    mockPending = { drafts: 1, outbox: 0, voice: 0, total: 1, hasPending: true };
+    mockPending = { drafts: 1, outbox: 0, voice: 0, ncr: 0, iqc: 0, total: 1, hasPending: true };
     useLogoutFlow()();
     clickModal('Sync now');
     await flush(); await flush();
@@ -195,7 +195,7 @@ describe('useLogoutFlow on web', () => {
   });
 
   it('PendingSyncError mid-logout re-asks; never bypassed silently', async () => {
-    const summary = { drafts: 1, outbox: 0, voice: 0, total: 1, hasPending: true };
+    const summary = { drafts: 1, outbox: 0, voice: 0, ncr: 0, iqc: 0, total: 1, hasPending: true };
     mockLogout
       .mockRejectedValueOnce(new PendingSyncError(summary as any))
       .mockResolvedValueOnce(undefined);

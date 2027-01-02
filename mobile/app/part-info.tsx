@@ -15,7 +15,7 @@ import { KEYS, getJSON, setJSON } from '../src/lib/storage';
 import { createIdempotencyKey, ensureClientIds } from '../src/lib/offlineSync';
 import { fetchAllPages } from '../src/lib/pagination';
 import { cleanMachineDisplayName } from '../src/lib/machines';
-import { cleanPartDisplayName, formatRevisionLabel } from '../src/lib/parts';
+import { cleanPartDisplayName, currentRevision, formatRevisionLabel } from '../src/lib/parts';
 import { WEB_NO_OUTLINE, keyboardBehavior } from '../src/lib/layout';
 import { useTheme } from '../src/lib/themeContext';
 import { ReleaseGate, fetchReleaseGate } from '../src/lib/fpaTriggers';
@@ -67,11 +67,11 @@ const PartRow = memo(function PartRow({ item, first, last, selected, clean, sele
                 {revisions.map((r) => {
                   const revSelected = selectedRevisionId === r.id;
                   return (
-                    <Pressable key={r.id} accessibilityRole="button" hitSlop={8}
+                    <Pressable key={r.id} accessibilityRole="button" hitSlop={6}
                       accessibilityLabel={t('partInfo.selectRevisionA11y', { revision: formatRevisionLabel(r.revision_code), current: r.is_current ? t('partInfo.currentSuffix') : '', number: item.part_number })}
                       accessibilityState={{ selected: revSelected }}
                       onPress={() => onPickRevision(item, r)}
-                      style={{ height: 26, justifyContent: 'center', paddingHorizontal: 10, borderRadius: R.pill, borderWidth: 1,
+                      style={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, borderRadius: R.pill, borderWidth: 1,
                         backgroundColor: revSelected ? C.obsidian : C.surfaceMuted,
                         borderColor: revSelected ? C.obsidian : C.border }}>
                       <Text style={{ color: revSelected ? C.lime : C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 11, includeFontPadding: false }} numberOfLines={1}>
@@ -85,11 +85,11 @@ const PartRow = memo(function PartRow({ item, first, last, selected, clean, sele
             const r = revisions[0];
             const revSelected = selectedRevisionId === r.id;
             return (
-              <Pressable accessibilityRole="button" hitSlop={8}
+              <Pressable accessibilityRole="button" hitSlop={6}
                 accessibilityLabel={t('partInfo.selectRevisionA11y', { revision: formatRevisionLabel(r.revision_code), current: r.is_current ? t('partInfo.currentSuffix') : '', number: item.part_number })}
                 accessibilityState={{ selected: revSelected }}
                 onPress={() => onPickRevision(item, r)}
-                style={{ height: 26, justifyContent: 'center', paddingHorizontal: 10, borderRadius: R.pill, borderWidth: 1, flexShrink: 0,
+                style={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, borderRadius: R.pill, borderWidth: 1, flexShrink: 0,
                   backgroundColor: revSelected ? C.obsidian : C.surfaceMuted,
                   borderColor: revSelected ? C.obsidian : C.border }}>
                 <Text style={{ color: revSelected ? C.lime : C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 11, includeFontPadding: false }} numberOfLines={1}>
@@ -165,7 +165,7 @@ export default function PartInfo() {
   const pickPart = useCallback((p: Part) => {
     const base = draftRef.current;
     if (!base) return;
-    const rev = p.revisions?.find((r) => r.is_current) ?? p.revisions?.[0];
+    const rev = currentRevision(p);
     setDraft({ ...base, part: p, revision: rev, updatedAt: Date.now() });
   }, [setDraft]);
   const pickRevision = useCallback((p: Part, r: PartRevision) => {
@@ -363,15 +363,15 @@ export default function PartInfo() {
           <SectionTitle>{t('partInfo.selectPart')}</SectionTitle>
           <Text style={{ color: C.muted, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600', fontVariant: ['tabular-nums'], flexShrink: 0 }} numberOfLines={1}>{t('partInfo.activeParts', { count: filtered.length })}</Text>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 12, paddingHorizontal: 12, minHeight: 44, marginBottom: S.sm }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.card, borderWidth: 1, borderColor: C.border, borderRadius: 12, paddingHorizontal: 12, minHeight: 48, marginBottom: S.sm }}>
           <Icon name="search" size={18} color={C.muted} />
           <TextInput accessibilityLabel={t('partInfo.searchA11y')} value={q} onChangeText={setQ}
             placeholder={t('partInfo.searchPlaceholder')} placeholderTextColor={C.faint}
             autoCapitalize="none" autoCorrect={false} returnKeyType="search"
-            style={[{ flex: 1, color: C.text, fontSize: 14.5, minHeight: 44, paddingVertical: 0 }, WEB_NO_OUTLINE]} />
+            style={[{ flex: 1, color: C.text, fontSize: 14.5, minHeight: 48, paddingVertical: 0 }, WEB_NO_OUTLINE]} />
           {q ? (
             <Pressable accessibilityRole="button" accessibilityLabel={t('flow.clearSearch')} onPress={() => setQ('')} hitSlop={6}
-              style={({ pressed }) => ({ minHeight: 44, minWidth: 36, alignItems: 'center', justifyContent: 'center', marginRight: -6, opacity: pressed ? 0.8 : 1 })}>
+              style={({ pressed }) => ({ minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center', marginRight: -6, opacity: pressed ? 0.8 : 1 })}>
               <Icon name="x" size={17} color={C.muted} />
             </Pressable>) : null}
         </View>
@@ -396,13 +396,13 @@ export default function PartInfo() {
         onChangeText={(v: string) => setDraft({ ...draft, batchLot: v })}
         onFocus={() => setFocusedField('batch')} onBlur={() => setFocusedField(null)}
         placeholder={t('partInfo.batchLotPlaceholder')} placeholderTextColor={C.faint} autoCapitalize="characters" autoCorrect={false}
-        style={[{ backgroundColor: C.inputBg, borderWidth: focusedField === 'batch' && !lotError ? 1.5 : 1, borderColor: lotError ? C.ng : focusedField === 'batch' ? C.text : C.border, borderRadius: 12, color: C.text, fontSize: 15, paddingHorizontal: 14, minHeight: 44, marginBottom: 6 }, WEB_NO_OUTLINE]} />
+        style={[{ backgroundColor: C.inputBg, borderWidth: focusedField === 'batch' && !lotError ? 1.5 : 1, borderColor: lotError ? C.ng : focusedField === 'batch' ? C.text : C.border, borderRadius: 12, color: C.text, fontSize: 15, paddingHorizontal: 14, minHeight: 48, marginBottom: 6 }, WEB_NO_OUTLINE]} />
       <Text maxFontSizeMultiplier={1.3} style={{ color: C.muted, fontSize: 10.5, fontFamily: FONT.semibold, fontWeight: '600', letterSpacing: 1, marginBottom: 4 }}>{t('partInfo.materialLotLabel')}</Text>
       <TextInput accessibilityLabel={t('partInfo.materialLotA11y')} value={lotCode}
         onChangeText={setLotCode}
         onFocus={() => setFocusedField('material')} onBlur={() => setFocusedField(null)}
         placeholder={t('partInfo.materialLotPlaceholder')} placeholderTextColor={C.faint} autoCapitalize="characters" autoCorrect={false}
-        style={[{ backgroundColor: C.inputBg, borderWidth: focusedField === 'material' ? 1.5 : 1, borderColor: focusedField === 'material' ? C.text : C.border, borderRadius: 12, color: C.text, fontSize: 15, paddingHorizontal: 14, minHeight: 44, marginBottom: 6 }, WEB_NO_OUTLINE]} />
+        style={[{ backgroundColor: C.inputBg, borderWidth: focusedField === 'material' ? 1.5 : 1, borderColor: focusedField === 'material' ? C.text : C.border, borderRadius: 12, color: C.text, fontSize: 15, paddingHorizontal: 14, minHeight: 48, marginBottom: 6 }, WEB_NO_OUTLINE]} />
       {lotError ? <Text accessibilityLiveRegion="polite" style={{ color: C.ngDark, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13, marginBottom: 8 }}>{lotError}</Text> : null}
       <PrimaryButton title={t('partInfo.continueBarcode')} icon="barcode" onPress={proceed} loading={busy} disabled={!draft.part || !draft.revision} />
     </StickyFooter>

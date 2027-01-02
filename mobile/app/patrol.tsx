@@ -5,22 +5,26 @@
  * reason; Inspector can never skip. */
 import React, { useCallback, useState } from 'react';
 import {
-  ActivityIndicator, Pressable, ScrollView, Text, View,
+  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable,
+  ScrollView, Text, View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { showAlert } from '../src/lib/alert';
 import { useApp } from '../src/lib/store';
-import { canRunPatrol, canSkipPatrol } from '../src/lib/roles';
+import {
+  canRunPatrol, canSkipPatrol, canViewPatrol,
+} from '../src/lib/roles';
 import { goBackOrHome } from '../src/lib/navigation';
 import { useTheme } from '../src/lib/themeContext';
 import {
-  ErrorBox, Field, GhostButton, PrimaryButton, Screen, SectionTitle,
-  Skeleton,
+  EmptyState, ErrorBox, Field, GhostButton, PrimaryButton, Screen,
+  ScreenHeader, SectionTitle, Skeleton,
 } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
+import { keyboardBehavior } from '../src/lib/layout';
 import {
   MyDue, PatrolSlot, fetchMyDue, fetchPatrolDraft, minutesToClose,
   skipPatrol, sortMyDue, startPatrol,
@@ -95,13 +99,14 @@ export default function Patrol() {
   const [skipReason, setSkipReason] = useState('');
 
   const load = useCallback(async () => {
+    if (!canViewPatrol(user)) return;
     try {
       setData(await fetchMyDue());
       setLoadError(null);
     } catch (e: any) {
       setLoadError(safeErrorMessage(e));
     }
-  }, []);
+  }, [user]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const refresh = async () => {
@@ -124,7 +129,7 @@ export default function Patrol() {
   };
 
   const start = async (slot: PatrolSlot) => {
-    if (busyId) return;
+    if (busyId || !canRunPatrol(user)) return;
     setBusyId(slot.id);
     try {
       const started = await startPatrol(slot.id);
@@ -141,7 +146,7 @@ export default function Patrol() {
   };
 
   const open = async (slot: PatrolSlot) => {
-    if (!slot.inspection_id || busyId) return;
+    if (!slot.inspection_id || busyId || !canRunPatrol(user)) return;
     setBusyId(slot.id);
     try {
       await openChecklist(slot.inspection_id);
@@ -175,6 +180,12 @@ export default function Patrol() {
     { label: t('patrol.kpiUpcoming'), value: data.upcoming_count,
       color: '#FFFFFF' },
   ] : [];
+
+  // Deep-link role gate (home already hides the entry): a role
+  // without read permission (e.g. Store Receiver) gets a blocked
+  // state with a way home, not a 403 error + retry loop. Backend
+  // RBAC remains authoritative.
+  if (!canViewPatrol(user)) return <Screen><ScreenHeader title={t('nav.patrol')} /><EmptyState icon="lock" title={t('shared.notEnabledTitle')} hint={t('shared.notEnabledHint')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
 
   return (
     <Screen>
@@ -220,7 +231,11 @@ export default function Patrol() {
           </Text>
         </View>
       </View>
+      <KeyboardAvoidingView style={{ flex: 1 }}
+        behavior={keyboardBehavior(Platform.OS)}>
       <ScrollView showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={{ paddingHorizontal: S.md,
           paddingTop: S.sm, paddingBottom: insets.bottom + 24, gap: S.sm }}>
         {loadError ? (
@@ -417,11 +432,12 @@ export default function Patrol() {
                     onPress={() => start(slot)} />
                   {canSkipPatrol(user) ? (
                     <GhostButton size="small" title={t('patrol.skipWindow')}
-                      onPress={() => setSkipFor(slot)} />
+                      onPress={() => { setSkipReason(''); setSkipFor(slot); }} />
                   ) : null}
                 </View>
               ) : null}
-              {slot.status === 'IN_PROGRESS' && slot.inspection_id ? (
+              {slot.status === 'IN_PROGRESS' && slot.inspection_id
+                && canRunPatrol(user) ? (
                 <View style={{ marginTop: 12 }}>
                   <GhostButton size="small"
                     title={busyId === slot.id
@@ -448,7 +464,7 @@ export default function Patrol() {
               loading={busyId === skipFor.id} onPress={skip} />
             <View style={{ marginTop: 8 }}>
               <GhostButton size="small" title={t('common.cancel')}
-                onPress={() => setSkipFor(null)} />
+                onPress={() => { setSkipFor(null); setSkipReason(''); }} />
             </View>
           </View>
         ) : null}
@@ -472,6 +488,7 @@ export default function Patrol() {
           </Pressable>
         ) : null}
       </ScrollView>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }

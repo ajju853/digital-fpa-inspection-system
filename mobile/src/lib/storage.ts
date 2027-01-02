@@ -49,6 +49,13 @@ const OFFLINE_KEY = 'fpa_offline_key_v2';
 // ordering otherwise resurrects the previous user's ciphertext, key or
 // token after the wipe on a shared device.
 let wipeInProgress = false;
+// Monotonic wipe epoch: a queue flush that started before a logout
+// wipe must not write its merged queue back AFTER the wipe finishes
+// (wipeInProgress only blocks writes DURING the wipe). Flushes
+// capture currentWipeEpoch() at start and abort their final write
+// if it changed.
+let wipeEpoch = 0;
+export const currentWipeEpoch = (): number => wipeEpoch;
 const inFlightWrites = new Set<Promise<unknown>>();
 async function secureSet(k: string, v: string | null) {
   if (wipeInProgress && v) {
@@ -284,6 +291,7 @@ export async function wipeLocalData() {
   // already started land BEFORE the deletes below — otherwise a late
   // setJSON/secureSet resurrects ciphertext/key/token after the wipe.
   wipeInProgress = true;
+  wipeEpoch += 1;
   try {
     await Promise.allSettled([...inFlightWrites]);
     if (keyPromise) await keyPromise.catch(() => {});

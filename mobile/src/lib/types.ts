@@ -52,4 +52,4 @@ export interface Draft {
   /** Surfaced sync conflict (409) — draft is kept until resolved/discarded. */
   syncConflict?: string;
 }
-export interface AppNotification { id: string; title: string; body?: string; is_read: boolean; created_at?: string; }
+export interface AppNotification { id: string; type?: string; title: string; body?: string; entity_type?: string | null; entity_id?: string | null; is_read: boolean; created_at?: string; }

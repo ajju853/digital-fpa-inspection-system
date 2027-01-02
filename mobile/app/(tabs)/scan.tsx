@@ -28,7 +28,7 @@ export default function ScanQr() {
   const onCode = useCallback(async (raw: string) => {
     if (busyRef.current) return;
     const v = validateQrPayload(raw);
-    if (!v.ok) return showAlert(t('scan.invalidQr'), v.error);
+    if (!v.ok) return showAlert(t('scan.invalidQr'), v.errorKey ? t(v.errorKey as any) : v.error);
     busyRef.current = true; setBusy(true);
     try {
       const d = await api<any>('/machines/qr/validate', { method: 'POST', body: { qr_payload: v.value } });
@@ -53,7 +53,7 @@ export default function ScanQr() {
       </View>
       {/* Scrollable with tab-bar clearance (this screen is also the
           centre Scan tab): content never hides under the floating pill. */}
-      <ScrollView contentContainerStyle={{ paddingBottom: tabBarInset }}>
+      <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingBottom: tabBarInset }}>
       {/* One compact fallback card inside the scanner: Type code |
           Pick machine side by side — never two stacked sections
           clipping under the floating tab bar. */}

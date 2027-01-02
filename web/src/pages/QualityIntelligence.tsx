@@ -12,7 +12,7 @@ import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonCards, SkeletonRows,
   errText, fmtDate, fmtDay, timeAgo, titleCase, useToast, IconTile, areaIcon } from '../ui';
 import {
-  ALERT_STATUSES, HEALTH_DISCLAIMER, SEVERITIES, alertActions, alertStatusPill,
+  ALERT_STATUSES, OPEN_ALERT_STATUSES, HEALTH_DISCLAIMER, SEVERITIES, alertActions, alertStatusPill,
   formatScore, handoverStatusPill, healthCategoryLabel, healthCategoryPill,
   intelligenceApi, isInsufficient, remarksRequired, scoreBarWidth, scoreColor,
   canAckHandover, severityPill, summaryNumber, trendPoints,
@@ -96,7 +96,7 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
   const toast = useToast();
   const qc = useQueryClient();
   const [days, setDays] = useState(7);
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState('OPEN_STATUSES');
   const [severity, setSeverity] = useState('');
   const [acting, setActing] = useState<{ alert: QualityAlert; action: AlertAction } | null>(null);
   const [remarks, setRemarks] = useState('');
@@ -129,8 +129,13 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
   const dash = useQuery({ queryKey: ['qi-dashboard', days], queryFn: () => intelligenceApi.dashboard(days) });
   const alerts = useQuery({
     queryKey: ['qi-alerts', status, severity],
-    queryFn: () => intelligenceApi.alerts(status || undefined, severity || undefined),
+    queryFn: () => intelligenceApi.alerts(
+      status && status !== 'OPEN_STATUSES' ? status : undefined,
+      severity || undefined),
   });
+  const visibleAlerts = (alerts.data ?? []).filter((a) =>
+    status !== 'OPEN_STATUSES'
+    || (OPEN_ALERT_STATUSES as string[]).includes(a.status));
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['qi-dashboard'] });
     qc.invalidateQueries({ queryKey: ['qi-alerts'] });
@@ -204,6 +209,7 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
             <div className="toolbar">
               <select className="input" style={{ width: 180, maxWidth: '100%' }} aria-label="Filter by status"
                 value={status} onChange={(e) => { setStatus(e.target.value); setMenu(null); }}>
+                <option value="OPEN_STATUSES">Open statuses</option>
                 <option value="">All statuses</option>
                 {ALERT_STATUSES.map((s) => <option key={s} value={s}>{titleCase(s)}</option>)}
               </select>
@@ -215,7 +221,7 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
             </div>
             {alerts.isLoading ? <SkeletonRows rows={4} />
               : alerts.isError ? <ErrorState error={alerts.error} onRetry={() => alerts.refetch()} />
-              : (alerts.data ?? []).length === 0
+              : visibleAlerts.length === 0
                 ? <EmptyState icon="check" title="No alerts match"
                     hint="No repeat-defect alerts for this filter. Detection also runs automatically on inspection submission." />
                 : (
@@ -226,7 +232,7 @@ function AlertsTab({ canManage }: { canManage: boolean }) {
                         <th>Status</th><th>Raised</th>{canManage && <th aria-label="Actions" />}
                       </tr></thead>
                       <tbody>
-                        {(alerts.data ?? []).map((a) => (
+                        {visibleAlerts.map((a) => (
                           <tr key={a.id}>
                             <td><Pill cls={severityPill(a.severity)}>{titleCase(a.severity)}</Pill></td>
                             <td>

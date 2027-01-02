@@ -228,8 +228,18 @@ def test_store_receiver_sqm_full_chain(client, tokens, store):
             rej_lot["internal_lot_code"]
         assert tree["supplier"]["id"] == supplier["id"]
         assert len(tree["quarantine"]) == 1
-        assert len(tree["scars"]) == 1
+        # SCAR read scope: Store gets SCARs redacted (see QE below).
+        assert tree["scars"] == []
+        assert r.json()["impact"]["open_scars"] is None
         assert r.json()["impact"]["open_holds"] == 1
+    r = client.get("/api/v1/sqm/traceability",
+                   headers=auth(tokens, "qe01"),
+                   params={"batch_no": rej_lot["internal_lot_code"]})
+    assert r.status_code == 200, r.text
+    tree = r.json()["trees"][0]
+    assert len(tree["quarantine"]) == 1
+    assert len(tree["scars"]) == 1
+    assert r.json()["impact"]["open_holds"] == 1
     r = client.get("/api/v1/sqm/traceability", headers=sh(store),
                    params={"batch_no": "U5-NOPE-404"})
     assert r.status_code == 404, r.text

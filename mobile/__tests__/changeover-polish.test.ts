@@ -12,13 +12,17 @@ describe('changeover register polish', () => {
     expect(s).toContain('hitSlop={6}');
     expect(s).toContain('goBackOrHome(router)');
     expect(s).toContain("t('changeover.title')");
-    expect(qms).toContain('Changeover clearance');
+    expect(qms).toContain("'changeover.title': 'Changeover'");
     expect(s).toContain("t('changeover.subtitle')");
-    expect(qms).toContain('Barcode guard · four-eyes sign-off');
+    expect(qms).toContain('Barcode guard · 4-eyes sign-off');
     expect(s).toContain('canCreate && !creating');
     expect(s).toContain("accessibilityLabel={t('changeover.startA11y')}");
     expect(qms).toContain('Start changeover');
-    expect(s).not.toContain('ScreenHeader');
+    // ScreenHeader only in the deep-link role gate; the register
+    // itself keeps the custom industrial header above.
+    expect(s).toContain(
+      "canViewChangeover(user)) return <Screen><ScreenHeader");
+    expect(s.split('ScreenHeader').length - 1).toBe(2); // import+gate
   });
 
   it('KPI + segmented counts are real, from loaded records', () => {

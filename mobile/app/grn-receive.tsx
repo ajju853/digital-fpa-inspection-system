@@ -5,24 +5,24 @@
  * submit — only a QM waiver on the web/QM account can override.
  * Industrial 3-card layout (Supplier → Material → Batch) matching
  * part-info.tsx; API payload, RBAC and idempotency unchanged. */
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView, Platform, Pressable, ScrollView, Text,
-  TextInput, View,
+  KeyboardAvoidingView, Platform, Pressable, RefreshControl,
+  ScrollView, Text, TextInput, View,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { showAlert } from '../src/lib/alert';
 import { useApp } from '../src/lib/store';
 import { canReceiveGrn } from '../src/lib/roles';
 import {
-  Card, EmptyState, ErrorBox, Field, PrimaryButton, Screen,
-  ScreenHeader, Skeleton, StickyFooter,
+  Card, EmptyState, ErrorBox, Field, GhostButton, IconTile,
+  PrimaryButton, Screen, ScreenHeader, Skeleton, StickyFooter,
 } from '../src/components/ui';
 import { Icon } from '../src/components/icons';
 import { C, FONT, R, S } from '../src/theme';
 import { useTheme } from '../src/lib/themeContext';
 import { WEB_NO_OUTLINE, keyboardBehavior } from '../src/lib/layout';
-import { cleanPartDisplayName, formatRevisionLabel } from '../src/lib/parts';
+import { cleanPartDisplayName, currentRevision, formatRevisionLabel } from '../src/lib/parts';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
   MATERIAL_CATEGORIES,
@@ -30,7 +30,7 @@ import {
   receivingBlocked,
   type MaterialCategory, type PartOption, type SupplierOption,
 } from '../src/lib/sqm';
-import type { TranslationKey } from '../src/i18n';
+import { enumLabel } from '../src/i18n';
 
 const text = (fontSize: number, lineHeight: number) => ({
   fontSize, lineHeight, includeFontPadding: false as const,
@@ -134,6 +134,8 @@ function CardHead({ step, title, right }: {
 
 export default function GrnReceive() {
   const { user, t } = useApp();
+  const router = useRouter();
+  const [refreshing, setRefreshing] = useState(false);
   const { isDaylight } = useTheme();
   const [suppliers, setSuppliers] = useState<SupplierOption[] | null>(null);
   const [parts, setParts] = useState<PartOption[]>([]);
@@ -151,14 +153,19 @@ export default function GrnReceive() {
   });
 
   const load = useCallback(async () => {
+    if (!canReceiveGrn(user)) return; // role gate before any fetch
     try {
       const [s, p] = await Promise.all([fetchSuppliers(), fetchParts()]);
       setSuppliers(s); setParts(p); setLoadError(null);
     } catch (e: any) {
       setLoadError(safeErrorMessage(e));
     }
-  }, []);
+  }, [user]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try { await load(); } finally { setRefreshing(false); }
+  }, [load]);
 
   const supplier = suppliers?.find((s) => s.id === form.supplier_id);
   const part = parts.find((p) => p.id === form.part_id);
@@ -181,17 +188,31 @@ export default function GrnReceive() {
   const steps = [t('grn.stepSupplier'), t('grn.stepMaterial'),
     t('grn.stepBatch')];
 
+  // Stable per form payload: retry after a lost response replays
+  // server-side instead of registering the delivery twice; editing
+  // the form is a new intent and gets a fresh id.
+  const grnEventRef = useRef<{ key: string; id: string } | null>(null);
   const submit = async () => {
+    if (busy || blocked || !grnFormValid(form)) return;
     setBusy(true);
     try {
+      const payloadKey = JSON.stringify(form);
+      if (grnEventRef.current?.key !== payloadKey) {
+        grnEventRef.current = {
+          key: payloadKey,
+          id: `mobile-${Date.now()}-${Math.random()
+            .toString(36).slice(2, 10)}`,
+        };
+      }
       const grn = await createGrn({
-        client_event_id: `mobile-${Date.now()}-${Math.random()
-          .toString(36).slice(2, 10)}`,
+        client_event_id: grnEventRef.current.id,
         supplier_id: form.supplier_id,
         invoice_no: form.invoice_no.trim() || undefined,
         po_no: form.po_no.trim() || undefined,
         lines: [{
           part_id: form.part_id,
+          // Current revision of the selected part (never oldest).
+          part_revision_id: currentRevision(part)?.id,
           material_category: form.material_category,
           supplier_batch_no: form.supplier_batch_no.trim(),
           qty_received: Number(form.qty_received),
@@ -200,6 +221,7 @@ export default function GrnReceive() {
           expiry_date: form.expiry_date.trim() || undefined,
         }],
       });
+      grnEventRef.current = null;
       const lot = grn.batches?.[0];
       setDone(t('grn.doneReceived', { grn: grn.grn_number })
         + (lot ? t('grn.doneLot', { lot: lot.internal_lot_code }) : ''));
@@ -231,6 +253,10 @@ export default function GrnReceive() {
         style={{ flex: 1 }}>
         <ScrollView keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
+          refreshControl={(
+            <RefreshControl refreshing={refreshing}
+              onRefresh={onRefresh} tintColor={C.muted} />
+          )}
           contentContainerStyle={{ padding: S.md, paddingBottom: 24,
             gap: S.sm }}>
           {!canReceiveGrn(user) ? (
@@ -252,8 +278,60 @@ export default function GrnReceive() {
                 </Card>
               ) : null}
               {suppliers !== null && suppliers.length === 0 ? (
-                <EmptyState icon="part" title={t('grn.noSuppliers')}
-                  hint={t('grn.noSuppliersHint')} />
+                <Card style={{ borderRadius: 16, padding: 16 }}>
+                  <IconTile name="part" size={52} iconSize={26} />
+                  <Text style={{ color: C.text, marginTop: 12,
+                    fontFamily: FONT.heading, fontWeight: '700',
+                    ...text(17, 22) }}>{t('grn.noSuppliers')}</Text>
+                  <Text style={{ color: C.muted, marginTop: 5,
+                    ...text(13, 18) }}>{t('grn.noSuppliersHint')}</Text>
+                  <View style={{ marginTop: 14, borderRadius: 12,
+                    borderWidth: 1, borderColor: C.border,
+                    backgroundColor: C.surfaceMuted, padding: 12,
+                    gap: 10 }}>
+                    {[t('grn.setupStep1'), t('grn.setupStep2')]
+                      .map((step, i) => (
+                        <View key={step} style={{
+                          flexDirection: 'row', gap: 10,
+                          alignItems: 'flex-start' }}>
+                          <View style={{ width: 24, height: 24,
+                            borderRadius: 12, flexShrink: 0,
+                            backgroundColor: C.obsidian,
+                            alignItems: 'center',
+                            justifyContent: 'center' }}>
+                            <Text style={{ color: C.lime,
+                              fontFamily: FONT.heading,
+                              fontWeight: '700',
+                              ...text(12, 15) }}>{i + 1}</Text>
+                          </View>
+                          <Text style={{ flex: 1, minWidth: 0,
+                            color: C.text, fontFamily: FONT.semibold,
+                            fontWeight: '600',
+                            ...text(13.5, 18) }}>{step}</Text>
+                        </View>
+                      ))}
+                  </View>
+                  <View style={{ marginTop: 16 }}>
+                    <PrimaryButton title={t('grn.refreshSuppliers')}
+                      icon="sync" loading={refreshing}
+                      onPress={onRefresh} />
+                  </View>
+                  <View style={{ marginTop: 8 }}>
+                    <GhostButton title={t('grn.backHome')} icon="home"
+                      onPress={() => router.replace('/(tabs)')} />
+                  </View>
+                  <View style={{ flexDirection: 'row', gap: 8,
+                    alignItems: 'flex-start', marginTop: 14,
+                    borderRadius: 12, borderWidth: 1,
+                    borderColor: C.amber, backgroundColor: C.amberBg,
+                    paddingHorizontal: 11, paddingVertical: 9 }}>
+                    <Icon name="info" size={15} color={C.amberDark} />
+                    <Text style={{ flex: 1, minWidth: 0,
+                      color: C.amberDark, ...text(12, 16) }}>
+                      {t('grn.receiverOnlyStrip')}
+                    </Text>
+                  </View>
+                </Card>
               ) : suppliers !== null ? (
                 <>
                   {/* Step strip */}
@@ -274,6 +352,7 @@ export default function GrnReceive() {
                         }}>
                           <Text maxFontSizeMultiplier={1.2} numberOfLines={1}
                             style={{
+                              flexShrink: 1, minWidth: 0,
                               color: isActive ? C.obsidian
                                 : isDone ? C.lime : C.muted,
                               fontFamily: FONT.semibold, fontWeight: '600',
@@ -333,7 +412,7 @@ export default function GrnReceive() {
                           }}>{supplier.legal_name}</Text>
                         </View>
                         <Pill
-                          label={t(`grn.supplierStatus.${supplier.approval_status}` as TranslationKey)}
+                          label={enumLabel(t, 'grn.supplierStatus', supplier.approval_status)}
                           {...supplierPill(supplier.approval_status)} />
                       </View>
                     ) : (
@@ -388,7 +467,7 @@ export default function GrnReceive() {
                                     }}>{s.legal_name}</Text>
                                   </View>
                                   <Pill
-                                    label={t(`grn.supplierStatus.${s.approval_status}` as TranslationKey)}
+                                    label={enumLabel(t, 'grn.supplierStatus', s.approval_status)}
                                     {...supplierPill(s.approval_status)} />
                                 </View>
                               </Pressable>
@@ -445,8 +524,7 @@ export default function GrnReceive() {
                         const selected = form.part_id === p.id;
                         const clean = cleanPartDisplayName(p.name);
                         const rev = formatRevisionLabel(
-                          (p as any).revision_code
-                          ?? (p as any).current_revision_code);
+                          currentRevision(p)?.revision_code);
                         return (
                           <Pressable key={p.id} accessibilityRole="button"
                             accessibilityLabel={`${t('grn.part')} ${p.part_number} — ${clean.name}`}
@@ -524,7 +602,7 @@ export default function GrnReceive() {
                         return (
                           <Pressable key={c} accessibilityRole="button"
                             accessibilityLabel={t('grn.categoryA11y',
-                              { label: t(`grn.category.${c}` as TranslationKey) })}
+                              { label: enumLabel(t, 'grn.category', c) })}
                             accessibilityState={{ selected }}
                             onPress={() => setForm(
                               { ...form, material_category: c })}
@@ -543,7 +621,7 @@ export default function GrnReceive() {
                                 fontFamily: FONT.semibold,
                                 fontWeight: '600', ...text(13, 17),
                               }}>
-                              {t(`grn.category.${c}` as TranslationKey)}
+                              {enumLabel(t, 'grn.category', c)}
                             </Text>
                           </Pressable>
                         );
@@ -623,7 +701,7 @@ export default function GrnReceive() {
             }}>{t('grn.pendingIqc')}</Text>
           </View>
           <PrimaryButton title={t('grn.title')} loading={busy}
-            disabled={!grnFormValid(form)} onPress={submit} />
+            disabled={!grnFormValid(form) || blocked} onPress={submit} />
         </StickyFooter>
       ) : null}
     </Screen>

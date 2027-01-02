@@ -52,6 +52,16 @@ def evaluate_checkpoint(snapshot: dict, result_value, numeric_value) -> str:
     if result_value is None and numeric_value is None:
         return "UNSET"
     value = str(result_value).strip().upper() if result_value is not None else None
+    if value == "" and numeric_value is None:
+        # An empty/whitespace answer is no answer: TEXT/GRADE used to
+        # fall through to PASS, so a required checkpoint could
+        # auto-approve on a blank result.
+        return "UNSET"
+    if value in ("NG", "FAIL"):
+        # Explicit NG/FAIL is NG for every result type (a NUMERIC
+        # checkpoint with an in-range number but an NG verdict, or a
+        # TEXT "NG" with no configured ng_values, must never PASS).
+        return "NG"
     if value == "NA":
         return "NA" if snapshot.get("config", {}).get("allows_na") else "NG"
     ng_values = [str(v).strip().upper() for v in (snapshot.get("ng_values") or [])]
@@ -147,6 +157,8 @@ def calculate_status(checkpoints: list[dict], barcodes: list[dict],
 
     if not required_photos_ready and rule_set.get("required_photo_policy", "BLOCK") == "BLOCK":
         missing.append("photo:required")
+    # REVIEW policy: submit is allowed but the record can never
+    # auto-approve without its required photos (handled below).
 
     if missing:
         return {"status": None, "reasons": reasons, "verdicts": verdicts, "missing": missing}
@@ -181,15 +193,30 @@ def calculate_status(checkpoints: list[dict], barcodes: list[dict],
                         "message": f"Surface grade {grade_code} policy outcome: {grade_outcome}"})
 
     if duplicates:
-        dup_policy = barcode_policy.get("duplicate", "WARN")
-        if dup_policy not in ("WARN", "REVIEW", "REJECT"):
+        # PDF Ch5.4 safety floor: a duplicate barcode can NEVER
+        # auto-approve. WARN (or any bogus policy) floors at REVIEW;
+        # only a stricter REJECT policy goes further. This applies
+        # regardless of QM-configured WARN — duplicate identity must
+        # be dispositioned by Quality, not waved through.
+        dup_policy = barcode_policy.get("duplicate", "REVIEW")
+        if dup_policy not in ("REVIEW", "REJECT"):
             dup_policy = "REVIEW"
-        if dup_policy != "WARN":
-            decision = _max_severity(decision, dup_policy)
+        decision = _max_severity(decision, dup_policy)
         reasons.append({"code": "BARCODE_DUPLICATE_WARNING",
-                        "message": "A barcode value already exists on another inspection"})
+                        "message": "A barcode value already exists on another inspection; "
+                                   "routed to Quality Engineer (duplicate barcode "
+                                   "never auto-approves)"})
 
-    if invalid and barcode_policy.get("invalid_format") == "REVIEW":
+    if not required_photos_ready and rule_set.get(
+            "required_photo_policy", "BLOCK") == "REVIEW":
+        decision = _max_severity(decision, "REVIEW")
+        reasons.append({"code": "REQUIRED_PHOTO_PENDING",
+                        "message": "Required photo evidence is not READY; routed to Quality Engineer"})
+
+    if invalid:
+        # Same floor for invalid format: BLOCK already returned as
+        # missing above; REVIEW (or any non-BLOCK/bogus policy) must
+        # still never auto-approve an invalid-format barcode.
         decision = _max_severity(decision, "REVIEW")
         reasons.append({"code": "BARCODE_INVALID_FORMAT",
                         "message": "Barcode format invalid; routed to Quality Engineer"})

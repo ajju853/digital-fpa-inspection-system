@@ -322,23 +322,17 @@ def test_blocked_supplier_grn_and_qm_waiver(client, tokens, store):
     assert denied.status_code == 409, denied.text
     assert denied.json()["error"]["code"] == "SUPPLIER_BLOCKED"
 
-    # Receiver cannot self-waive; QE cannot waive either.
-    for headers in (sh(store), auth(tokens, "qe01")):
+    # PDF-flow fix: BLOCKED supplier cannot be waived by anyone, QM
+    # included — QM must unblock first. (Probation/ASL waiver still
+    # works; covered in test_pdf_flow_fixes_backend.py.)
+    for headers in (sh(store), auth(tokens, "qe01"), auth(tokens, "qm01")):
         r = client.post("/api/v1/sqm/grn", headers=headers,
                         json=grn_body(supplier, part,
                                       waiver_reason="urgent line stop"))
-        assert r.status_code == 403, r.text
-
-    waived = client.post(
-        "/api/v1/sqm/grn", headers=auth(tokens, "qm01"),
-        json=grn_body(supplier, part,
-                      waiver_reason="QM waiver: sole-source resin, "
-                                    "100% IQC (test)"))
-    assert waived.status_code == 201, waived.text
-    assert waived.json()["waiver_reason"]
-    assert waived.json()["waiver_by"] == tokens["qm01"]["user"]["id"]
+        assert r.status_code == 409, r.text
+        assert r.json()["error"]["code"] == "SUPPLIER_BLOCKED"
     actions = audit_actions()
-    assert "GRN_WAIVER_GRANTED" in actions
+    assert "GRN_WAIVER_GRANTED" not in actions
     assert "SQM_DENIED" in actions
 
 
@@ -446,9 +440,10 @@ def test_rbac_matrix(client, tokens, store):
 def test_store_receiver_has_no_other_access(client, tokens, store):
     perms = set(store["user"]["permissions"])
     # SQM-2 adds iqc:release (ACCEPTED lots only, blueprint p.7);
-    # Store still cannot IQC (no iqc:inspect).
+    # Store still cannot IQC (no iqc:inspect). AI Copilot adds
+    # ai:use (GRN/material corpus only, SQL RBAC prefilter).
     assert perms == {"sqm:read", "iqc:receive", "iqc:release",
-                     "parts:read"}
+                     "parts:read", "ai:use"}
     assert store["user"]["roles"] == ["STORE_RECEIVER"]
     assert client.get("/api/v1/dashboard/summary",
                       headers=sh(store)).status_code == 403

@@ -53,9 +53,13 @@ class UnavailableRecognizer implements SpeechRecognizer {
   stop(): void { /* nothing running */ }
 }
 
-class WebSpeechRecognizer implements SpeechRecognizer {
+export class WebSpeechRecognizer implements SpeechRecognizer {
   readonly kind = 'web' as const;
   private recognition: any = null;
+  /** Session generation: stop()/start() bump it, so a stale
+   * onend/onresult/onerror from a stopped session (the browser
+   * fires them asynchronously) can never corrupt the next one. */
+  private generation = 0;
 
   private ctor(): any {
     const g: any = globalThis as any;
@@ -71,6 +75,7 @@ class WebSpeechRecognizer implements SpeechRecognizer {
       return;
     }
     this.stop();
+    const gen = ++this.generation;
     const rec = new Ctor();
     this.recognition = rec;
     rec.lang = SPEECH_LOCALE[language];
@@ -78,6 +83,7 @@ class WebSpeechRecognizer implements SpeechRecognizer {
     rec.continuous = false;
     rec.maxAlternatives = 1;
     rec.onresult = (event: any) => {
+      if (gen !== this.generation) return; // stale session
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
         const result = event.results[i];
@@ -88,6 +94,7 @@ class WebSpeechRecognizer implements SpeechRecognizer {
       if (interim) handlers.onInterim(interim);
     };
     rec.onerror = (event: any) => {
+      if (gen !== this.generation) return; // stale session
       const err = String(event?.error ?? '');
       handlers.onError(
         err === 'not-allowed' || err === 'service-not-allowed'
@@ -96,20 +103,35 @@ class WebSpeechRecognizer implements SpeechRecognizer {
           : 'recognition');
     };
     rec.onend = () => {
+      if (gen !== this.generation) return; // stale session
+      // Session over: invalidate it so a late onresult/onerror
+      // from this same recognizer is dropped too.
+      this.generation += 1;
       if (this.recognition === rec) this.recognition = null;
       handlers.onEnd();
     };
     try {
       rec.start();
     } catch {
+      if (gen !== this.generation) return;
+      if (this.recognition === rec) this.recognition = null;
       handlers.onError('recognition');
       handlers.onEnd();
     }
   }
 
   stop(): void {
-    try { this.recognition?.stop(); } catch { /* already stopped */ }
+    // Invalidate the session first, then detach its handlers: the
+    // browser may still deliver onend/onresult after stop(), and
+    // none of it may reach the (possibly already restarted) UI.
+    this.generation += 1;
+    const rec = this.recognition;
     this.recognition = null;
+    if (!rec) return;
+    rec.onresult = null;
+    rec.onerror = null;
+    rec.onend = null;
+    try { rec.stop(); } catch { /* already stopped */ }
   }
 }
 

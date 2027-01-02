@@ -36,6 +36,7 @@ from .deps import (ApiError, get_current_user, require_permission,
 from .qr_labels import render_lot_label_pdf
 from .routers_master import storage_path
 from .schemas import RequestModel
+from .security import safe_download_filename
 from .services import audit
 from .upload_validation import (InvalidUploadError,
                                 sanitize_image_bytes,
@@ -341,6 +342,9 @@ def create_grn(body: GrnIn, response: Response,
              entity_type="grn_receipt")
     grn, batches, replayed = svc.create_grn(db, user,
                                             body.model_dump())
+    if not replayed:
+        from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+        _ai_enqueue(db, "GRN_CREATED", "grn", grn.id)
     db.commit()
     if replayed:
         response.status_code = 200
@@ -378,12 +382,27 @@ def upload_coa(grn_id: uuid.UUID, file: UploadFile = File(...),
     """COA upload: PDF/JPEG/PNG, magic/structure validated via
     upload_validation (never trust declared type), UUID object key,
     sha256 recorded; download is auth-gated + integrity-checked."""
-    _require(db, user, "iqc:receive", "UPLOAD_COA",
-             entity_type="grn_receipt", entity_id=grn_id)
     from . import sqm_models as sm
     grn = db.query(sm.GrnReceipt).filter_by(id=grn_id).first()
     if grn is None:
         raise ApiError(404, "NOT_FOUND", "GRN not found")
+    # COA provenance: only the original receiver, an IQC inspector
+    # of a lot on this GRN, or QM (sqm:approve_vendor) may attach
+    # the supplier COA — another receiver/inspector cannot swap in
+    # a certificate for someone else's receipt.
+    is_iqc_inspector = db.query(sm.IqcInspection.id).join(
+        sm.MaterialBatch,
+        sm.MaterialBatch.id == sm.IqcInspection.batch_id).filter(
+        sm.MaterialBatch.grn_id == grn.id,
+        sm.IqcInspection.inspector_id == user.id).first() is not None
+    if not (grn.received_by == user.id or is_iqc_inspector
+            or "sqm:approve_vendor" in user_permissions(user)):
+        svc.deny(db, user, "UPLOAD_COA", "grn_receipt", grn.id,
+                 "coa_uploader_not_receiver_inspector_or_qm", 403,
+                 "FORBIDDEN",
+                 "COA can only be uploaded by the original "
+                 "receiver, the IQC inspector, or the Quality "
+                 "Manager")
     content = file.file.read(settings.max_photo_bytes + 1)
     if len(content) > settings.max_photo_bytes:
         raise ApiError(422, "VALIDATION_ERROR",
@@ -457,7 +476,10 @@ def download_coa(grn_id: uuid.UUID,
     grn = db.query(sm.GrnReceipt).filter_by(id=grn_id).first()
     if grn is None or not grn.coa_object_key:
         raise ApiError(404, "NOT_FOUND", "No COA attached to this GRN")
-    path = os.path.join(settings.storage_dir, grn.coa_object_key)
+    try:
+        path = storage_path(grn.coa_object_key)
+    except ValueError:
+        raise ApiError(404, "NOT_FOUND", "COA file missing")
     if not os.path.exists(path):
         raise ApiError(404, "NOT_FOUND", "COA file missing")
     with open(path, "rb") as fh:
@@ -470,7 +492,8 @@ def download_coa(grn_id: uuid.UUID,
     return Response(
         content=content, media_type=grn.coa_content_type,
         headers={"Content-Disposition":
-                 f'attachment; filename="{grn.coa_file_name}"',
+                 f'attachment; filename="'
+                 f'{safe_download_filename(grn.coa_file_name, "coa")}"',
                  "X-Content-Type-Options": "nosniff"})
 
 
@@ -703,7 +726,10 @@ def download_iqc_photo(iqc_id: uuid.UUID, photo_id: uuid.UUID,
              .filter_by(id=photo_id, iqc_id=iqc_id).first())
     if photo is None:
         raise ApiError(404, "NOT_FOUND", "IQC photo not found")
-    path = os.path.join(settings.storage_dir, photo.object_key)
+    try:
+        path = storage_path(photo.object_key)
+    except ValueError:
+        raise ApiError(404, "NOT_FOUND", "IQC photo file missing")
     if not os.path.exists(path):
         raise ApiError(404, "NOT_FOUND", "IQC photo file missing")
     with open(path, "rb") as fh:
@@ -715,7 +741,8 @@ def download_iqc_photo(iqc_id: uuid.UUID, photo_id: uuid.UUID,
     return Response(
         content=content, media_type=photo.content_type,
         headers={"Content-Disposition":
-                 f'inline; filename="{photo.file_name}"',
+                 f'inline; filename="'
+                 f'{safe_download_filename(photo.file_name, "iqc-photo")}"',
                  "X-Content-Type-Options": "nosniff"})
 
 
@@ -730,6 +757,12 @@ def submit_iqc(iqc_id: uuid.UUID, body: IqcSubmitIn | None = None,
              entity_type="iqc_inspection", entity_id=iqc_id)
     iqc, replayed = svc.submit_iqc(
         db, user, iqc_id, body.model_dump() if body else {})
+    if not replayed:
+        # IQC verdict refreshes the parent GRN status; reindex it
+        # (no GRN cancel route exists — extractor archives
+        # CANCELLED GRNs when an event/reindex reaches them).
+        from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+        _ai_enqueue(db, "GRN_IQC_STATUS", "grn", iqc.batch.grn_id)
     db.commit()
     out = svc.iqc_out(iqc)
     out["duplicate"] = replayed
@@ -748,6 +781,9 @@ def release_batch(batch_id: uuid.UUID,
              entity_type="material_batch", entity_id=batch_id)
     batch, replayed = svc.release_batch(
         db, user, batch_id, body.model_dump() if body else {})
+    if not replayed:
+        from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+        _ai_enqueue(db, "GRN_IQC_STATUS", "grn", batch.grn_id)
     db.commit()
     out = svc.batch_out(batch)
     out["duplicate"] = replayed
@@ -1005,6 +1041,8 @@ def log_scar_response(scar_id: uuid.UUID, body: ScarResponseIn,
              entity_type="ncr_record", entity_id=scar_id)
     record = svc.log_supplier_response(db, user, scar_id,
                                        body.model_dump())
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "SCAR_RESPONSE", "scar", record.id)
     db.commit()
     return svc.scar_out(db, record)
 
@@ -1033,6 +1071,8 @@ def close_scar(scar_id: uuid.UUID,
              entity_type="ncr_record", entity_id=scar_id)
     record = svc.close_scar(db, user, scar_id,
                             body.model_dump() if body else {})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "SCAR_CLOSED", "scar", record.id)
     db.commit()
     return svc.scar_out(db, record)
 
@@ -1171,7 +1211,12 @@ def sqm_traceability(batch_no: str | None = Query(
     IQC -> quarantine/SCAR -> machines -> FPA tree."""
     _require(db, user, "sqm:read", "SQM_TRACEABILITY",
              entity_type="material_batch")
-    return svc.traceability(db, batch_no or q)
+    # SCAR fields follow SCAR read scope (sqm:reports /
+    # sqm:scar_manage); sqm:read alone gets them redacted.
+    include_scars = bool({"sqm:reports", "sqm:scar_manage"}
+                         & user_permissions(user))
+    return svc.traceability(db, batch_no or q,
+                            include_scars=include_scars)
 
 
 @router.get("/dashboard-summary", response_model=dict)

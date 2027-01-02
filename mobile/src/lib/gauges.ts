@@ -8,6 +8,16 @@
 export const CALIBRATION_EXPIRED_MESSAGE =
   'Calibration Expired — This gauge cannot be used for this inspection.';
 
+/** Optional translator (i18n t) so status/block text localizes;
+ * omitted in unit tests / non-UI callers, English defaults apply. */
+export type GaugeTranslator = (
+  key: 'flow.gauge.blockSelect' | 'flow.gauge.blockExpired'
+    | 'flow.gauge.blockInactive' | 'flow.gauge.blockNoRecord'
+    | 'flow.gauge.statusValid' | 'flow.gauge.statusValidDue'
+    | 'flow.gauge.statusExpired' | 'flow.gauge.statusExpiredDue'
+    | 'flow.gauge.statusInactive' | 'flow.gauge.statusNoRecord',
+  vars?: Record<string, string | number>) => string;
+
 export type CalibrationStatus = 'VALID' | 'EXPIRED' | 'INACTIVE' | 'NO_CALIBRATION';
 
 export interface Gauge {
@@ -45,26 +55,47 @@ export function isGaugeUsable(g: Gauge | null | undefined): boolean {
 }
 
 /** Blocking message for an unusable gauge, or null when usable. */
-export function gaugeBlockMessage(g: Gauge | null | undefined): string | null {
-  if (!g) return 'Select or scan a calibrated gauge for this checkpoint.';
-  if (g.calibration_status === 'EXPIRED') return CALIBRATION_EXPIRED_MESSAGE;
+export function gaugeBlockMessage(
+  g: Gauge | null | undefined, t?: GaugeTranslator,
+): string | null {
+  if (!g) return t ? t('flow.gauge.blockSelect')
+    : 'Select or scan a calibrated gauge for this checkpoint.';
+  if (g.calibration_status === 'EXPIRED') {
+    return t ? t('flow.gauge.blockExpired')
+      : CALIBRATION_EXPIRED_MESSAGE;
+  }
   if (g.calibration_status === 'INACTIVE' || !g.is_active)
-    return `Gauge ${g.code} is inactive and cannot be used for this inspection.`;
+    return t ? t('flow.gauge.blockInactive', { code: g.code })
+      : `Gauge ${g.code} is inactive and cannot be used for this inspection.`;
   if (g.calibration_status === 'NO_CALIBRATION')
-    return `Gauge ${g.code} has no calibration record and cannot be used for this inspection.`;
+    return t ? t('flow.gauge.blockNoRecord', { code: g.code })
+      : `Gauge ${g.code} has no calibration record and cannot be used for this inspection.`;
   return null;
 }
 
-export function gaugeStatusLabel(g: Gauge): string {
+export function gaugeStatusLabel(
+  g: Gauge, t?: GaugeTranslator,
+): string {
   switch (g.calibration_status) {
     case 'VALID':
-      return g.calibration_due_date ? `Valid · due ${g.calibration_due_date}` : 'Valid';
+      if (g.calibration_due_date) {
+        return t ? t('flow.gauge.statusValidDue',
+          { date: g.calibration_due_date })
+          : `Valid · due ${g.calibration_due_date}`;
+      }
+      return t ? t('flow.gauge.statusValid') : 'Valid';
     case 'EXPIRED':
-      return g.calibration_due_date ? `Expired · was due ${g.calibration_due_date}` : 'Expired';
+      if (g.calibration_due_date) {
+        return t ? t('flow.gauge.statusExpiredDue',
+          { date: g.calibration_due_date })
+          : `Expired · was due ${g.calibration_due_date}`;
+      }
+      return t ? t('flow.gauge.statusExpired') : 'Expired';
     case 'INACTIVE':
-      return 'Inactive';
+      return t ? t('flow.gauge.statusInactive') : 'Inactive';
     default:
-      return 'No calibration record';
+      return t ? t('flow.gauge.statusNoRecord')
+        : 'No calibration record';
   }
 }
 

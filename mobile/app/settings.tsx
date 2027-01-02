@@ -3,7 +3,7 @@
  * incl. pre-login where a swapped server would harvest the next
  * sign-in), language, change password. Dark grouped sections;
  * security logic unchanged. */
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { showAlert } from '../src/lib/alert';
 import { useRouter } from 'expo-router';
@@ -235,18 +235,26 @@ export default function Settings() {
   const [url, setUrl] = useState(''); const [urlError, setUrlError] = useState('');
   const [devHelpOpen, setDevHelpOpen] = useState(false);
   const [cur, setCur] = useState(''); const [next, setNext] = useState(''); const [busy, setBusy] = useState(false);
+  const [urlBusy, setUrlBusy] = useState(false);
+  const busyRef = useRef(false); const urlBusyRef = useRef(false);
   useEffect(() => { let live = true; getBase().then((b) => { if (live) setUrl(b); }); return () => { live = false; }; }, []);
   const onSelectTheme = useCallback((m: 'obsidian' | 'daylight') => setThemeMode(m), [setThemeMode]);
   const onNavigate = useCallback((href: string) => { router.push(href as any); }, [router]);
   const saveUrl = useCallback(async () => {
+    if (urlBusyRef.current) return; // double-tap / submit-editing
+    urlBusyRef.current = true; setUrlBusy(true);
+    const release = () => {
+      urlBusyRef.current = false; setUrlBusy(false);
+    };
     const v = validateServerUrl(url);
-    if (!v.ok) return setUrlError(v.error!);
+    if (!v.ok) { release(); return setUrlError(v.error!); }
     setUrlError('');
     const previous = await getBase();
     if (previous !== v.value && pendingSync.hasPending) {
       // Changing server forces a logout that wipes local data (and, when
       // logged out, would strand a previous session's unsynced work on
       // the wrong server) — never destroy/orphan it via a settings edit.
+      release();
       return showAlert(t('settings.unsyncedTitle'),
         t('settings.unsyncedBody', { message: pendingSyncMessage(pendingSync) }));
     }
@@ -266,7 +274,7 @@ export default function Settings() {
         showAlert(t('settings.serverNotChanged'), e instanceof PendingSyncError
           ? t('settings.stillSignedIn', { message: e.message })
           : safeErrorMessage(e, t('settings.serverChangeFailed')));
-      }
+      } finally { urlBusyRef.current = false; setUrlBusy(false); }
     };
     if (previous === v.value) return apply();
     // SEC-FPA-001 gate: repointing the app at another host is a
@@ -280,15 +288,18 @@ export default function Settings() {
         ? t('settings.changeServerBodyUser', { current: hostOf(previous), next: hostOf(v.value) })
         : t('settings.changeServerBodyGuest', { current: hostOf(previous), next: hostOf(v.value) }),
       [
-        { text: t('common.cancel'), style: 'cancel' },
-        { text: t('settings.changeServer'), style: 'destructive', onPress: () => { void apply(); } },
+        { text: t('common.cancel'), style: 'cancel',
+          onPress: release },
+        { text: t('settings.changeServer'), style: 'destructive',
+          onPress: () => { void apply(); } },
       ]);
   }, [url, user, pendingSync, logout, router, t]);
   const changePassword = useCallback(async () => {
+    if (busyRef.current) return;
     if (!cur) return showAlert(t('settings.currentPasswordRequiredTitle'), t('settings.currentPasswordRequiredBody'));
     if (next.length < PASSWORD_MIN_LENGTH || next.length > 128) return showAlert(t('settings.weakPassword'), t('shared.newPasswordLength', { min: PASSWORD_MIN_LENGTH }));
     if (next === cur) return showAlert(t('settings.weakPassword'), t('shared.newPasswordDifferent'));
-    setBusy(true);
+    busyRef.current = true; setBusy(true);
     try {
       await api('/auth/change-password', { method: 'POST', body: { current_password: cur, new_password: next } });
       const changedTo = next; setCur(''); setNext('');
@@ -309,7 +320,7 @@ export default function Settings() {
         : e?.status === 401 || e?.status === 403 || e?.status === 422 ? t('shared.currentPasswordIncorrect')
         : safeErrorMessage(e));
     }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   }, [cur, next, user, login, t]);
   const rules = useMemo(() => passwordRules(next, cur), [next, cur]);
   return (
@@ -339,7 +350,7 @@ export default function Settings() {
           {t('settings.devHelp', { base: DEFAULT_BASE })}
         </Text>
         ) : null}
-        <LimeCta title={t('settings.saveServerUrl')} icon="check" onPress={saveUrl} isDaylight={isDaylight} />
+        <LimeCta title={t('settings.saveServerUrl')} icon="check" onPress={saveUrl} loading={urlBusy} disabled={urlBusy} isDaylight={isDaylight} />
       </Group>
 
       {/* Grouped navigation rows (signed-in only: both need auth) */}

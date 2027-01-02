@@ -3,9 +3,11 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from './auth';
 import { api } from './api';
-import { can, canAny, canBulkImport, canQrLabels, canViewContainment, canViewGauges, canViewNcr, canViewPatrol, canViewChangeover, canViewSuppliers, canViewIqc, canViewSqmReports, canViewGoldenSamples, canViewGrades, canViewIntelligence, canViewReports, canViewReviewQueue, homePath, isInspectorOnly, isStoreReceiverOnly, navGroupsFor, primaryRoleLabel } from './permissions';
-import { Icon, Logo, initials } from './ui';
+import { can, canAny, canBulkImport, canQrLabels, canViewContainment, canViewGauges, canViewNcr, canViewPatrol, canViewChangeover, canViewSuppliers, canViewIqc, canViewSqmReports, canViewGoldenSamples, canViewGrades, canViewIntelligence, canViewReports, canViewReviewQueue, canViewSopVault, homePath, isInspectorOnly, isStoreReceiverOnly, navGroupsFor, primaryRoleLabel } from './permissions';
+import { Icon, Logo, Modal, initials } from './ui';
 import CommandSearch from './CommandSearch';
+import CopilotDrawer, { AiCopilotTrigger } from './ai/CopilotDrawer';
+import { useAiHealth } from './ai/aiApi';
 import type { User } from './types';
 import { useReviewCounts } from './reviewCount';
 import { applyTheme, effectiveTheme, saveTheme, storedTheme, useThemeName } from './theme';
@@ -37,6 +39,7 @@ const Changeover = lazy(() => import('./pages/Changeover'));
 const Suppliers = lazy(() => import('./pages/Suppliers'));
 const IncomingInspection = lazy(() => import('./pages/IncomingInspection'));
 const SupplierReports = lazy(() => import('./pages/SupplierReports'));
+const SopVault = lazy(() => import('./pages/SopVault'));
 
 /** Last-resort render-error fallback: a crashed page must never
  * white-screen the portal. Keyed by pathname in App so navigating
@@ -117,6 +120,7 @@ const TITLES: [string, string, string][] = [
   ['/qr-labels', 'QR Labels', 'Print-ready machine QR labels'],
   ['/gauges', 'Gauge Calibration', 'Gauge master · Calibration validity · Expiry reports'],
   ['/notifications', 'Notifications', 'Your quality inbox'],
+  ['/sop-vault', 'SOP Vault', 'Controlled SOP PDFs · QM approve & swap rev'],
 ];
 
 // Last shell route, module-level: Shell remounts per route, so a ref
@@ -134,6 +138,17 @@ function Shell({ children }: { children: ReactNode }) {
   // Sign-out confirm modal (PDF p.16) — UI state only; the logout
   // call itself is unchanged and runs only on explicit confirm.
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  // AI Copilot drawer (draft-only). Health gate hides every trigger
+  // when AI_ENABLED is off; mounted in Shell only, so /tv makes zero
+  // AI calls.
+  const { aiEnabled, health: aiHealth } = useAiHealth(!!user);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiQuery, setAiQuery] = useState('');
+  const [aiQueryKey, setAiQueryKey] = useState(0);
+  const openAi = (query = '') => {
+    if (query) { setAiQuery(query); setAiQueryKey((k) => k + 1); }
+    setAiOpen(true);
+  };
   const [navOpen, setNavOpen] = useState(false);
   const navToggleRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -244,6 +259,11 @@ function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="sidebar-foot">
+          {aiEnabled && (
+            <div style={{ marginBottom: 12 }}>
+              <AiCopilotTrigger onOpen={() => openAi()} />
+            </div>
+          )}
           <div className="quality-card">
             <b><Icon name="review" size={16} /> Quality First, Always</b>
             <p>Digital First Piece Approval — zero defects reach production.</p>
@@ -264,7 +284,10 @@ function Shell({ children }: { children: ReactNode }) {
             title={unreadQ.isError ? 'Connection to the server is interrupted' : 'Connected — data refreshes automatically'}>
             <i aria-hidden="true" />{unreadQ.isError ? 'Reconnecting' : 'Live'}
           </span>
-          <div className="topbar-search"><CommandSearch user={user} /></div>
+          <div className="topbar-search">
+            <CommandSearch user={user} aiEnabled={aiEnabled}
+              onAskAi={(q) => openAi(q)} />
+          </div>
           <div className="topbar-right">
             <button type="button" className="icon-btn theme-btn"
               aria-label={theme === 'daylight' ? 'Switch to Obsidian (dark)' : 'Switch to Daylight (bright areas)'}
@@ -289,27 +312,41 @@ function Shell({ children }: { children: ReactNode }) {
         <main id="main-content" ref={mainRef} tabIndex={-1} className="content" key={location.pathname}>{children}</main>
       </div>
 
+      {/* Drawer stays mounted even if health flips off mid-question:
+          unmounting on !aiEnabled destroyed the typed question and
+          answer. Triggers/cmdk above hide on !aiEnabled (flag +
+          healthy); the closed drawer makes no AI calls. */}
+      <CopilotDrawer open={aiOpen} onClose={() => setAiOpen(false)}
+          health={aiHealth}
+          scopeLabel={`Grounded: ${title?.[1] ?? 'Digital FPA'} · role-scoped${
+            aiHealth?.scopeDocs != null ? ` · ${aiHealth.scopeDocs} current docs` : ' current docs'}`}
+          context={{
+            route: location.pathname,
+            inspection_id: location.pathname.startsWith('/inspections/')
+              ? location.pathname.split('/')[2] : null,
+            ncr_id: new URLSearchParams(location.search).get('id')
+              && location.pathname.startsWith('/ncr')
+              ? new URLSearchParams(location.search).get('id') : null,
+            machine_code: new URLSearchParams(location.search).get('machine'),
+            part_number: new URLSearchParams(location.search).get('part'),
+          }}
+        initialQuery={aiQuery} initialQueryKey={aiQueryKey} />
+
       {confirmSignOut && (
-        <div className="modal-backdrop" role="presentation"
-          onClick={() => setConfirmSignOut(false)}
-          onKeyDown={(e) => { if (e.key === 'Escape') setConfirmSignOut(false); }}>
-          <div className="modal signout-modal" role="dialog" aria-modal="true"
-            aria-labelledby="signout-title" onClick={(e) => e.stopPropagation()}>
-            <div className="signout-eyebrow">Session</div>
-            <h2 id="signout-title">Sign out of Digital FPA?</h2>
-            <p>Your session on this device will end. Unsaved work in open forms may be lost.</p>
-            <div className="signout-actions">
-              <button type="button" className="btn btn-signout-confirm"
-                onClick={async () => { await logout(); navigate('/login', { replace: true }); }}>
-                Sign out
-              </button>
-              <button type="button" className="btn btn-stay" autoFocus
-                onClick={() => setConfirmSignOut(false)}>
-                Stay signed in
-              </button>
-            </div>
+        <Modal title="Sign out of Digital FPA?" onClose={() => setConfirmSignOut(false)}>
+          <div className="signout-eyebrow">Session</div>
+          <p>Your session on this device will end. Unsaved work in open forms may be lost.</p>
+          <div className="signout-actions">
+            <button type="button" className="btn btn-stay"
+              onClick={() => setConfirmSignOut(false)}>
+              Stay signed in
+            </button>
+            <button type="button" className="btn btn-signout-confirm"
+              onClick={async () => { await logout(); navigate('/login', { replace: true }); }}>
+              Sign out
+            </button>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );
@@ -370,6 +407,7 @@ export default function App() {
         <Route path="/qr-labels" element={<Shell><Guard allow={(u) => canQrLabels(u)}><QrLabels /></Guard></Shell>} />
         <Route path="/gauges" element={<Shell><Guard allow={(u) => canViewGauges(u)}><Gauges /></Guard></Shell>} />
         <Route path="/notifications" element={<Shell><Guard allow={() => true}><Notifications /></Guard></Shell>} />
+        <Route path="/sop-vault" element={<Shell><Guard allow={(u) => canViewSopVault(u)}><SopVault /></Guard></Shell>} />
         <Route path="*" element={<Navigate to={user ? homePath(user) : '/login'} replace />} />
       </Routes>
     </Suspense>

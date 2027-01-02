@@ -207,6 +207,9 @@ export default function DecisionRuleSetCard({ ruleSetText, onChange, editable, r
 }) {
   const parsed = parseRuleSet(ruleSetText);
   const [mode, setMode] = useState<'visual' | 'json'>(() => (parsed.ok ? 'visual' : 'json'));
+  // Invalid/unknown-key text blocks Visual even if it arrives after mount
+  // (e.g. switching template version while in Visual mode).
+  const effectiveMode = parsed.ok ? mode : 'json';
   const value = parsed.ok ? parsed.value : {};
   const configured = fieldValue(value, ['rules_configured']) === true;
   const patch = (path: [string] | [string, string], next: unknown) => {
@@ -215,7 +218,7 @@ export default function DecisionRuleSetCard({ ruleSetText, onChange, editable, r
   const str = (path: [string] | [string, string]) => String(fieldValue(value, path) ?? '');
 
   const modeBtn = (m: 'visual' | 'json', label: string) => {
-    const active = mode === m;
+    const active = effectiveMode === m;
     const blocked = m === 'visual' && !parsed.ok;
     return (
       <button type="button" aria-pressed={active} disabled={blocked}
@@ -275,7 +278,7 @@ export default function DecisionRuleSetCard({ ruleSetText, onChange, editable, r
         </div>
       </div>
 
-      {mode === 'json' ? (
+      {effectiveMode === 'json' ? (
         <>
           <textarea className="input mono" disabled={!editable} spellCheck={false}
             aria-label="Rule set JSON" value={ruleSetText}
@@ -362,7 +365,7 @@ export default function DecisionRuleSetCard({ ruleSetText, onChange, editable, r
       )}
 
       {editable && (
-        <button type="button" className="btn btn-primary" style={{ marginTop: 14 }}
+        <button type="button" className="btn btn-primary" style={{ marginTop: 14, minHeight: 44 }}
           disabled={saving || !parsed.ok} onClick={onSave}>
           {saving ? 'Saving…' : 'Save Rule Set'}
         </button>

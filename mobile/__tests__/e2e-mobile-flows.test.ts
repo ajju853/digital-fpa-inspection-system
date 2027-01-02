@@ -55,7 +55,11 @@ describe('duplicate submit idempotency (outbox)', () => {
     expect(q[0].state).toBe('conflict');
     expect(enqueue(q, op('k'), 10)).toHaveLength(1);
     let f: OutboxOp[] = enqueue([], op('f'), 0);
+    // Network failures (status 0) never burn MAX_ATTEMPTS.
     for (let i = 0; i < 8; i++) f = markFailed(f, 'id_f', 'net', 0, i * 100000);
+    expect(f[0].state).toBe('queued');
+    expect(f[0].attempts).toBe(0);
+    for (let i = 0; i < 8; i++) f = markFailed(f, 'id_f', 'srv', 503, i * 100000);
     expect(f[0].state).toBe('failed');
     expect(enqueue(f, op('f'), 10)).toHaveLength(1);
   });

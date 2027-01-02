@@ -25,9 +25,9 @@ import threading
 import uuid
 from datetime import datetime, time, timedelta, timezone
 
-from sqlalchemy import func
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, aliased, joinedload
 
 from . import models
 from . import patrol_models as pm
@@ -35,7 +35,28 @@ from .deps import ApiError
 from .gauge_service import PLANT_TZ, today_ist
 from .intelligence.common import aware
 from .schemas import utc_iso
-from .services import audit, notify_role
+from .services import audit, notify
+from .services import notify_role as _notify_role_querying
+
+
+def notify_role(db: Session, role_code: str, type_: str, title: str,
+                body: str, entity_type=None, entity_id=None,
+                dedupe_prefix=None, recipients=None):
+    """services.notify_role, optionally with preloaded recipient
+    user ids (dispatch_outbox loads them once per batch instead
+    of re-querying the role's users for every outbox row).
+    Dedupe keys are identical either way:
+    f"{dedupe_prefix}:{user_id}"."""
+    if recipients is None:
+        return _notify_role_querying(
+            db, role_code, type_, title, body,
+            entity_type=entity_type, entity_id=entity_id,
+            dedupe_prefix=dedupe_prefix)
+    for user_id in recipients:
+        notify(db, user_id, type_, title, body, entity_type,
+               entity_id,
+               dedupe_key=(f"{dedupe_prefix}:{user_id}"
+                           if dedupe_prefix else None))
 
 LAZY_SYNC_THROTTLE_SECONDS = 60
 # Outbox poison guard: a row that keeps failing (or whose target role
@@ -326,18 +347,72 @@ def _role_recipient_count(db: Session, role_code: str) -> int:
                     models.User.is_active.is_(True)).count())
 
 
-def _outbox_still_relevant(db: Session, row) -> str | None:
+def _outbox_still_relevant(db: Session, row,
+                           slot_statuses: dict | None = None
+                           ) -> str | None:
     """Reason string when the alert no longer applies (slot was
-    auto-cancelled / completed / already started), else None."""
-    slot = db.get(pm.PatrolSchedule, row.slot_id)
-    if slot is None:
-        return "slot_missing"
+    auto-cancelled / completed / already started), else None.
+    slot_statuses is dispatch_outbox's one-query preload of
+    {slot_id: status} for the batch; without it the slot is
+    fetched per row (single-row callers)."""
+    if slot_statuses is not None:
+        status = slot_statuses.get(row.slot_id)
+        if status is None:
+            return "slot_missing"
+    else:
+        slot = db.get(pm.PatrolSchedule, row.slot_id)
+        if slot is None:
+            return "slot_missing"
+        status = slot.status
     if row.kind in ("DUE", "REMINDER"):
-        if slot.status not in ("UPCOMING", "DUE"):
-            return f"slot_no_longer_open:{slot.status}"
-    elif row.kind == "MISSED" and slot.status != "MISSED":
-        return f"slot_no_longer_missed:{slot.status}"
+        if status not in ("UPCOMING", "DUE"):
+            return f"slot_no_longer_open:{status}"
+    elif row.kind == "MISSED" and status != "MISSED":
+        return f"slot_no_longer_missed:{status}"
     return None
+
+
+def _preload_recipients(db: Session, roles) -> tuple[dict, dict]:
+    """({role: [user_id, ...]}, {role: exception}) for a dispatch
+    batch: recipient counts via _role_recipient_count once per
+    DISTINCT role (not per row) plus one query for all roles'
+    active user ids. A role whose count lookup raises is not
+    fatal to the batch: the exception is returned and re-raised
+    inside that role's rows' savepoints, so it counts as a
+    capped attempt per row exactly as the old per-row pre-check
+    did, and never blocks other roles' rows."""
+    recipients: dict = {role: [] for role in roles}
+    errors: dict = {}
+    for role in roles:
+        try:
+            with db.begin_nested():
+                _role_recipient_count(db, role)
+        except Exception as exc:  # poison pre-check, per role
+            errors[role] = exc
+    live_roles = [r for r in roles if r not in errors]
+    if live_roles:
+        try:
+            with db.begin_nested():
+                pairs = (db.query(models.Role.code, models.User.id)
+                         .join(models.UserRole,
+                               models.UserRole.user_id
+                               == models.User.id)
+                         .join(models.Role,
+                               models.Role.id
+                               == models.UserRole.role_id)
+                         .filter(models.Role.code.in_(live_roles),
+                                 models.User.is_active.is_(True))
+                         .all())
+            for role, user_id in pairs:
+                # Duplicate UserRole rows would notify twice in
+                # services.notify_role, but the dedupe key makes
+                # the second a no-op; dedupe ids up front.
+                if user_id not in recipients[role]:
+                    recipients[role].append(user_id)
+        except Exception as exc:
+            for role in live_roles:
+                errors[role] = exc
+    return recipients, errors
 
 
 def dispatch_outbox(db: Session, limit: int = 200) -> int:
@@ -360,6 +435,20 @@ def dispatch_outbox(db: Session, limit: int = 200) -> int:
             .order_by(pm.PatrolNotificationOutbox.created_at,
                       pm.PatrolNotificationOutbox.id)
             .limit(limit).all())
+    # Batch preloads (was: recipient-count + slot fetch + role
+    # user query PER ROW): slot statuses in one query, recipient
+    # counts/users once per distinct target role. Notification
+    # creation itself stays per row/recipient (dedupe-checked).
+    slot_statuses = {}
+    recipients: dict = {}
+    recipient_errors: dict = {}
+    if rows:
+        slot_statuses = dict(
+            db.query(pm.PatrolSchedule.id, pm.PatrolSchedule.status)
+            .filter(pm.PatrolSchedule.id.in_(
+                {row.slot_id for row in rows})).all())
+        recipients, recipient_errors = _preload_recipients(
+            db, sorted({row.target_role for row in rows}))
     sent = 0
     for row in rows:
         row_id = row.id
@@ -377,14 +466,20 @@ def dispatch_outbox(db: Session, limit: int = 200) -> int:
                                       or "max_attempts_exceeded")[:500]
                     db.flush()
                     continue
-                stale = _outbox_still_relevant(db, row)
+                stale = _outbox_still_relevant(
+                    db, row, slot_statuses=slot_statuses)
                 if stale is not None:
                     row.status = "FAILED"
                     row.attempts = (row.attempts or 0) + 1
                     row.last_error = stale[:500]
                     db.flush()
                     continue
-                if _role_recipient_count(db, row.target_role) == 0:
+                if row.target_role in recipient_errors:
+                    # Pre-check poison for this role: raise inside
+                    # the row savepoint so it is one capped
+                    # attempt, never a batch abort.
+                    raise recipient_errors[row.target_role]
+                if not recipients.get(row.target_role):
                     # Nobody to alert: never claim SENT. Retry on
                     # later sweeps (a user may be activated) up to
                     # the cap.
@@ -399,7 +494,8 @@ def dispatch_outbox(db: Session, limit: int = 200) -> int:
                             row.title, row.body,
                             entity_type="patrol_schedule",
                             entity_id=row.slot_id,
-                            dedupe_prefix=row.dedupe_key)
+                            dedupe_prefix=row.dedupe_key,
+                            recipients=recipients[row.target_role])
                 row.status = "SENT"
                 row.attempts = (row.attempts or 0) + 1
                 row.sent_at = datetime.now(timezone.utc)
@@ -654,20 +750,79 @@ def sync_patrol_slots(db: Session, now_utc: datetime | None = None,
     enabled_areas = {str(x) for x in (config.enabled_area_ids or [])}
     excluded = {str(x) for x in (config.excluded_machine_ids or [])}
 
-    # Bounded candidate scan (reconcile + transition), oldest first.
+    # Bounded candidate scans (reconcile + transition), in TWO
+    # separately-capped sets so neither starvation mode returns:
+    # - OPEN slots (UPCOMING/DUE, IN_PROGRESS unsubmitted) have
+    #   their own cap that terminal history can never consume
+    #   (load fix: 5000 old alerted MISSED filled the old single
+    #   oldest-1000 scan and current DUE slots never
+    #   transitioned), ordered recent-first within the cap (407:
+    #   current/recent slots before old open backlog, so a stale
+    #   backlog cannot starve today's DUE either), then oldest.
+    # - HEAL slots (terminal/review-pending rows where a heal is
+    #   still possible) have their own cap, healable rows first,
+    #   then oldest, so the backlog drains over successive syncs:
+    #   IN_PROGRESS with a submitted inspection (awaiting final
+    #   verdict; kept out of the open set so a review backlog
+    #   cannot starve DUE transitions), MISSED unalerted or with
+    #   a submitted inspection, and COMPLETED_OK/NG whose
+    #   inspection is not already the matching final verdict
+    #   (premature-completion heal; COMPLETED_OK + APPROVED is
+    #   provably final and excluded; recent COMPLETED with no
+    #   inspection at all also heals, per 407's recent-completed
+    #   fill, bounded to the last day so ancient rows cannot
+    #   mass-heal). Remaining already-alerted MISSED rows fill
+    #   only leftover heal-cap space (407 kept MISSED scannable
+    #   for late reconcile auto-cancel when the machine provably
+    #   became un-owed before its deadline); they can never
+    #   displace a healable row or an open slot.
     lower = now - timedelta(days=SYNC_LOOKBACK_DAYS)
     upper = now + timedelta(days=SYNC_LOOKAHEAD_DAYS)
-    candidates = (db.query(pm.PatrolSchedule)
-                  .options(joinedload(pm.PatrolSchedule.machine),
-                           joinedload(pm.PatrolSchedule.inspection))
-                  .filter(pm.PatrolSchedule.status.in_(
-                      ("UPCOMING", "DUE", "IN_PROGRESS", "MISSED",
-                       "COMPLETED_OK", "COMPLETED_NG")),
-                      pm.PatrolSchedule.window_start >= lower,
-                      pm.PatrolSchedule.window_start <= upper)
-                  .order_by(pm.PatrolSchedule.window_start,
-                            pm.PatrolSchedule.id)
-                  .limit(SYNC_SLOT_LIMIT).all())
+    recent = now - timedelta(days=1)
+    insp = aliased(models.Inspection)
+
+    def _candidates(condition, order):
+        return (db.query(pm.PatrolSchedule)
+                .options(joinedload(pm.PatrolSchedule.machine),
+                         joinedload(pm.PatrolSchedule.inspection))
+                .outerjoin(insp,
+                           insp.id == pm.PatrolSchedule.inspection_id)
+                .filter(condition,
+                        pm.PatrolSchedule.window_start >= lower,
+                        pm.PatrolSchedule.window_start <= upper)
+                .order_by(*order)
+                .limit(SYNC_SLOT_LIMIT).all())
+
+    open_candidates = _candidates(
+        or_(pm.PatrolSchedule.status.in_(("UPCOMING", "DUE")),
+            and_(pm.PatrolSchedule.status == "IN_PROGRESS",
+                 or_(pm.PatrolSchedule.inspection_id.is_(None),
+                     insp.submitted_at.is_(None)))),
+        (case((pm.PatrolSchedule.window_start >= recent, 0),
+              else_=1),
+         pm.PatrolSchedule.window_start,
+         pm.PatrolSchedule.id))
+    healable = or_(
+        and_(pm.PatrolSchedule.status == "IN_PROGRESS",
+             insp.submitted_at.isnot(None)),
+        and_(pm.PatrolSchedule.status == "MISSED",
+             or_(pm.PatrolSchedule.missed_alerted_at.is_(None),
+                 insp.submitted_at.isnot(None))),
+        and_(pm.PatrolSchedule.status.in_(
+                 ("COMPLETED_OK", "COMPLETED_NG")),
+             or_(and_(pm.PatrolSchedule.inspection_id.is_(None),
+                      pm.PatrolSchedule.window_start >= recent),
+                 and_(pm.PatrolSchedule.inspection_id.isnot(None),
+                      or_(pm.PatrolSchedule.status
+                          != "COMPLETED_OK",
+                          insp.status != "APPROVED")))))
+    heal_candidates = _candidates(
+        or_(healable, pm.PatrolSchedule.status == "MISSED"),
+        (case((healable, 0), else_=1),
+         pm.PatrolSchedule.window_start,
+         pm.PatrolSchedule.id))
+    candidates = list({slot.id: slot for slot in
+                       open_candidates + heal_candidates}.values())
 
     run_states = {row.machine_id: row for row in
                   db.query(pm.MachineRunningState)
@@ -981,13 +1136,20 @@ def _refresh_completions(db: Session) -> None:
     now = datetime.now(timezone.utc)
     stats = {"generated": 0, "due": 0, "missed": 0, "completed": 0,
              "cancelled": 0}
+    insp = aliased(models.Inspection)
     slots = (db.query(pm.PatrolSchedule)
              .options(joinedload(pm.PatrolSchedule.machine),
                       joinedload(pm.PatrolSchedule.inspection))
+             .outerjoin(insp,
+                        insp.id == pm.PatrolSchedule.inspection_id)
              .filter(pm.PatrolSchedule.status.in_(
                  ("IN_PROGRESS", "MISSED", "COMPLETED_OK",
                   "COMPLETED_NG")),
                  pm.PatrolSchedule.inspection_id.isnot(None),
+                 # Provably-final completions need no refresh and
+                 # must not fill the cap ahead of heal cases.
+                 or_(pm.PatrolSchedule.status != "COMPLETED_OK",
+                     insp.status != "APPROVED"),
                  pm.PatrolSchedule.window_start
                  >= now - timedelta(days=SYNC_LOOKBACK_DAYS),
                  pm.PatrolSchedule.window_start
@@ -1046,6 +1208,17 @@ def board(db: Session, now_utc: datetime | None = None) -> dict:
                 f"{w_start.astimezone(PLANT_TZ):%H:%M}–"
                 f"{w_end.astimezone(PLANT_TZ):%H:%M}"),
         } for w_start, w_end in windows]
+    # Slot-list bound sized to the matrix itself (machines x
+    # windows in the active shift) instead of a flat 1000 that
+    # silently dropped cells at 200 machines / short intervals.
+    # One extra row is fetched so any remaining overflow (stale
+    # tiling slots, no-active-shift day scope) is reported via
+    # the additive truncated/slots_total/slots_returned keys —
+    # existing web/mobile consumers ignore unknown keys, and
+    # summary counts below were already exact aggregates.
+    slot_limit = SYNC_SLOT_LIMIT
+    if active is not None:
+        slot_limit = max(slot_limit, len(machines) * len(columns))
     slots = (db.query(pm.PatrolSchedule)
              .options(joinedload(pm.PatrolSchedule.machine),
                       joinedload(pm.PatrolSchedule.area))
@@ -1053,7 +1226,9 @@ def board(db: Session, now_utc: datetime | None = None) -> dict:
                      pm.PatrolSchedule.window_start < scope_end)
              .order_by(pm.PatrolSchedule.window_start,
                        pm.PatrolSchedule.id)
-             .limit(SYNC_SLOT_LIMIT).all())
+             .limit(slot_limit + 1).all())
+    truncated = len(slots) > slot_limit
+    slots = slots[:slot_limit]
     for slot in slots:
         slots_by_machine.setdefault(slot.machine_id, []).append(slot)
     # Summary from an aggregate over the whole scope, not the
@@ -1096,6 +1271,9 @@ def board(db: Session, now_utc: datetime | None = None) -> dict:
         "scope_start": utc_iso(scope_start),
         "scope_end": utc_iso(scope_end),
         "columns": columns, "machines": rows, "summary": summary,
+        "truncated": truncated,
+        "slots_total": sum(summary.values()),
+        "slots_returned": len(slots),
         "due_count": summary["DUE"] + summary["IN_PROGRESS"],
         "missed_count": summary["MISSED"],
         "compliance_rate": compliance,

@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../api';
+import { api, apiBlob } from '../api';
 import { useAuth } from '../auth';
 import { canManageGrades } from '../permissions';
 import { EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, errText, useToast } from '../ui';
@@ -23,9 +23,25 @@ export default function Grades() {
   const [form, setForm] = useState({ label: '', description: '' });
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploadFor, setUploadFor] = useState<Grade | null>(null);
-
+  const [preview, setPreview] = useState<{title:string;url:string}|null>(null);
+  const [thumbs, setThumbs] = useState<Record<string,string>>({});
   const q = useQuery({ queryKey: ['grades'], queryFn: () => api<Grade[]>('/surface-grades') });
   const invalidate = () => qc.invalidateQueries({ queryKey: ['grades'] });
+  // Authenticated thumbnails: download_url needs the bearer token, so
+  // fetch blobs (plain <img src> would 401); revoke URLs on unmount.
+  const thumbsRef = useRef<Record<string,string>>({});
+  useEffect(() => { thumbsRef.current = thumbs; }, [thumbs]);
+  useEffect(() => () => { Object.values(thumbsRef.current).forEach((u)=>URL.revokeObjectURL(u)); }, []);
+  useEffect(() => {
+    let live = true;
+    for (const g of q.data ?? []) for (const ph of g.reference_photos) {
+      if (thumbsRef.current[ph.id]) continue;
+      apiBlob(ph.download_url.replace(/^\/api\/v1/, ''))
+        .then(({blob})=>{ if(live) setThumbs((t)=>t[ph.id]?t:{...t,[ph.id]:URL.createObjectURL(blob)}); })
+        .catch(()=>{ /* keep camera icon */ });
+    }
+    return () => { live = false; };
+  }, [q.data]);
 
   const save = useMutation({
     mutationFn: () => api(`/surface-grades/${editing!.id}`, { method: 'PATCH', body: { label: form.label.trim(), description: form.description || null } }),
@@ -89,7 +105,13 @@ export default function Grades() {
                           </div>
                         : g.reference_photos.map((p) => (
                           <div className="mini-row" key={p.id}>
-                            <span className="feed-dot info" style={{ width: 32, height: 32 }}><Icon name="camera" size={15} /></span>
+                            {thumbs[p.id]
+                              ? <button type="button" aria-label={`View Grade ${g.code} reference photo`}
+                                  onClick={() => setPreview({ title: `Grade ${g.code} reference photo`, url: thumbs[p.id] })}
+                                  style={{ padding: 0, border: 0, background: 'none', cursor: 'pointer', flex: '0 0 auto' }}>
+                                  <img alt="" src={thumbs[p.id]} style={{ width: 56, height: 42, objectFit: 'cover', borderRadius: 8, display: 'block' }} />
+                                </button>
+                              : <span className="feed-dot info" style={{ width: 32, height: 32 }}><Icon name="camera" size={15} /></span>}
                             <span className="small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: 1 }}>{p.caption ?? `Grade ${g.code} reference photo`}</span>
                             {manage && (
                               <button type="button" className="btn btn-sm btn-ghost" style={{ marginLeft: 'auto', minWidth: 40, minHeight: 36, justifyContent: 'center' }} aria-label={`Remove Grade ${g.code} reference photo`}
@@ -116,6 +138,11 @@ export default function Grades() {
             </div>
           )}
 
+      {preview && (
+        <Modal title={preview.title} wide onClose={() => setPreview(null)}>
+          <img alt={preview.title} src={preview.url} style={{ maxWidth: '100%', display: 'block', margin: '0 auto' }} />
+        </Modal>
+      )}
       {editing && (
         <Modal title={`Edit Grade ${editing.code}`} onClose={() => setEditing(null)}>
           <form onSubmit={(e) => { e.preventDefault(); if (!form.label.trim()) { toast('error', 'Label is required.'); return; } save.mutate(); }}>

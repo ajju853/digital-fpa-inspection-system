@@ -4,6 +4,7 @@
  * inspector (SQM-2). Backend RBAC authoritative. */
 import { api } from './api';
 import { fetchAllPages } from './pagination';
+import { isValidDateOnlyString } from './dates';
 
 export type SupplierStatus = 'PROBATION' | 'APPROVED' | 'CONDITIONAL'
   | 'BLOCKED' | 'INACTIVE';
@@ -30,6 +31,8 @@ export interface SupplierOption {
 }
 export interface PartOption {
   id: string; part_number: string; name: string;
+  revisions?: { id: string; revision_code: string;
+    is_current?: boolean }[];
 }
 export interface GrnResult {
   id: string; grn_number: string; duplicate?: boolean;
@@ -54,10 +57,50 @@ export function receivingBlocked(
 export function grnFormValid(form: {
   supplier_id: string; part_id: string;
   supplier_batch_no: string; qty_received: string;
+  expiry_date?: string;
 }): boolean {
+  const qty = Number(form.qty_received);
+  const expiry = (form.expiry_date ?? '').trim();
   return !!form.supplier_id && !!form.part_id
     && !!form.supplier_batch_no.trim()
-    && Number(form.qty_received) > 0;
+    // Finite: 'Infinity' / '1e999' pass a bare > 0 check, then JSON
+    // sends null and the server rejects the whole GRN.
+    && Number.isFinite(qty) && qty > 0
+    && (!expiry || isValidDateOnlyString(expiry));
+}
+
+/** IQC sample/inspected/rejected quantities, mirroring the server
+ * rules (ge=0, rejected <= inspected, sample/inspected <= lot qty)
+ * so an offline-queued submission can never be dropped at flush
+ * for a quantity the form could have caught. Empty = invalid
+ * (never silently submitted as 0). */
+export function iqcQtysValid(
+  qtys: { sample: string; inspected: string; rejected: string },
+  qtyReceived?: number | null,
+  mode?: InspectionMode | string | null,
+): boolean {
+  const parse = (v: string) => {
+    const n = Number(v);
+    return v.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  const sample = parse(qtys.sample);
+  const inspected = parse(qtys.inspected);
+  const rejected = parse(qtys.rejected);
+  if (sample === null || inspected === null || rejected === null) {
+    return false;
+  }
+  if (rejected > inspected) return false;
+  // Server submit rules (sqm_service): outside SKIP_LOT, sample and
+  // inspected must both be > 0; TIGHTENED inspected must cover the
+  // full sample. Catching these here keeps an offline-queued IQC
+  // from being dropped at flush for a form-visible quantity.
+  if (mode !== 'SKIP_LOT' && (sample <= 0 || inspected <= 0)) {
+    return false;
+  }
+  if (mode === 'TIGHTENED' && inspected < sample) return false;
+  if (qtyReceived != null && Number.isFinite(qtyReceived)
+    && (sample > qtyReceived || inspected > qtyReceived)) return false;
+  return true;
 }
 
 /** Page-walked: a single page_size=200 fetch silently hid every
@@ -76,7 +119,8 @@ export const createGrn = (body: {
   client_event_id: string; supplier_id: string;
   invoice_no?: string; po_no?: string;
   lines: {
-    part_id: string; material_category: MaterialCategory;
+    part_id: string; part_revision_id?: string;
+    material_category: MaterialCategory;
     supplier_batch_no: string; qty_received: number;
     unit?: string; storage_bin?: string; expiry_date?: string;
   }[];
@@ -84,7 +128,7 @@ export const createGrn = (body: {
 
 /* ---------------- SQM Phase 2: IQC ---------------- */
 import { ApiError, apiMultipart } from './api';
-import { KEYS, getJSON, setJSON } from './storage';
+import { KEYS, currentWipeEpoch, getJSON, setJSON } from './storage';
 import {
   deleteVaultPhoto, persistCapturedPhoto, resolvePhotoForUse,
 } from './photoVault';
@@ -344,6 +388,7 @@ export function flushIqcQueue(
 }> {
   if (flushIqcInFlight) return flushIqcInFlight;
   const run = (async () => {
+    const epoch = currentWipeEpoch();
     const queue = await loadIqcQueue();
     const done: IqcRecord[] = [];
     const dropped: { lot: string; reason: string }[] = [];
@@ -354,7 +399,7 @@ export function flushIqcQueue(
       return !!opts.includeLegacy;
     };
     for (const item of queue) {
-      if (!eligible(item)
+      if (!eligible(item) || currentWipeEpoch() !== epoch
         || (opts.isCurrent && !opts.isCurrent())) {
         keep.push(item);
         continue;
@@ -403,6 +448,11 @@ export function flushIqcQueue(
     const seen = new Set(queue.map((q) => q.client_event_id));
     const merged = [...keep,
       ...fresh.filter((q) => !seen.has(q.client_event_id))];
+    // Logout wipe landed mid-flush: writing merged back would
+    // resurrect the previous user's queued IQCs after the wipe.
+    if (currentWipeEpoch() !== epoch) {
+      return { done, dropped, remaining: 0 };
+    }
     await setJSON(KEYS.iqcQueue, merged);
     return { done, dropped, remaining: merged.length };
   })();
@@ -425,6 +475,7 @@ export interface Scorecard {
   composite_score: number | null; tier: QualityTier;
   score_label: string; open_scars: number; overdue_scars: number;
   config_is_demo: boolean; disclaimer: string;
+  min_lots?: number; approval_status?: string;
 }
 
 export interface Scar {
@@ -444,6 +495,38 @@ export interface Scar {
 export function fmtMetric(v: number | null | undefined,
                           suffix = '%'): string {
   return v === null || v === undefined ? 'No Data' : `${v}${suffix}`;
+}
+
+/** Singular/plural i18n keys — clean keys, no fragile string
+ * replace on a "(s)" template. */
+export function decidedLotsKey(count: number):
+  'scorecard.decidedLotOne' | 'scorecard.decidedLotMany' {
+  return count === 1
+    ? 'scorecard.decidedLotOne' : 'scorecard.decidedLotMany';
+}
+export function openScarsKey(count: number):
+  'scorecard.openScarsZero' | 'scorecard.openScarsOne'
+  | 'scorecard.openScarsMany' {
+  if (count === 0) return 'scorecard.openScarsZero';
+  return count === 1
+    ? 'scorecard.openScarsOne' : 'scorecard.openScarsMany';
+}
+export function moreLotsToRateKey(count: number):
+  'scorecard.moreLotToRateOne' | 'scorecard.moreLotToRateMany' {
+  return count === 1
+    ? 'scorecard.moreLotToRateOne' : 'scorecard.moreLotToRateMany';
+}
+/** Honest rating progress from the backend's real min_lots.
+ * Missing/invalid min_lots -> null (caller shows decided lots
+ * only, never an invented denominator or score). */
+export function ratingProgress(
+  decidedLots: number, minLots: number | undefined,
+): { ratio: number; remaining: number } | null {
+  if (typeof minLots !== 'number' || !(minLots > 0)) return null;
+  return {
+    ratio: Math.min(1, decidedLots / minLots),
+    remaining: Math.max(0, minLots - decidedLots),
+  };
 }
 
 export function tierLabel(tier: QualityTier): string {

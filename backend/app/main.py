@@ -1,11 +1,16 @@
+import logging
 import time
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
+
+logger = logging.getLogger(__name__)
 
 from . import schemas
 from .config import get_settings, validate_production_settings
@@ -37,15 +42,53 @@ from . import changeover_models as _changeover_models  # noqa: F401
 from .routers_changeover import router as changeover_router
 from . import sqm_models as _sqm_models  # noqa: F401 (register tables)
 from .routers_sqm import router as sqm_router
+# AI RAG Copilot: isolated package, AI_ENABLED=0 default (503 when off).
+from .ai import models as _ai_models  # noqa: F401 (register tables)
+from .ai.router import router as ai_router
 
 settings = get_settings()
+
+
+def _startup():
+    # Fail fast in production on a missing/default/short JWT_SECRET
+    # (and on AUTO_CREATE_SCHEMA); warn-only outside production.
+    validate_production_settings(settings)
+    # Alembic-only schema: verify the DB is at the migration head and
+    # create nothing implicitly. AUTO_CREATE_SCHEMA=1 (dev/test only,
+    # refused in production) is the explicit escape hatch.
+    from .schema_guard import ensure_schema
+    ensure_schema(engine, settings, Base.metadata)
+    from .seed import seed
+    db = SessionLocal()
+    try:
+        seed(db)
+        from .intelligence.common import ensure_defaults
+        ensure_defaults(db)
+        db.commit()
+        # Phase 4: optional DB-backed patrol sweep (default OFF;
+        # lazy-on-read sync covers board/my-due/TV without it).
+        from .patrol_service import start_background_sweep
+        start_background_sweep()
+        # AI Copilot outbox worker: when AI_ENABLED=1, publish/retire
+        # events index themselves — no admin reindex, no cron.
+        # No-op while AI_ENABLED=0 (default).
+        from .ai.outbox_worker import start_background_worker
+        start_background_worker()
+    finally:
+        db.close()
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    _startup()
+    yield
 # SEC-FPA-024: interactive docs / OpenAPI schema are public by default
 # in FastAPI and enumerate the whole API surface; disable in production
 # (UAT/demo keep them). The schema remains available to tests via
 # app.openapi() — only the public routes are removed.
 _docs_enabled = not settings.is_production
 app = FastAPI(title="Digital FPA Inspection Management System API",
-              version="1.0.0",
+              version="1.0.0", lifespan=lifespan,
               docs_url="/docs" if _docs_enabled else None,
               redoc_url="/redoc" if _docs_enabled else None,
               openapi_url="/openapi.json" if _docs_enabled else None,
@@ -73,51 +116,77 @@ class BodySizeLimitMiddleware:
     routing/body parsing. Counts streamed bytes too (chunked bodies
     carry no Content-Length to trust)."""
 
-    def __init__(self, app, max_bytes: int):
+    def __init__(self, app, max_bytes: int,
+                 sop_upload_max_bytes: int = 0):
         self.app = app
         self.max_bytes = max_bytes
+        # SOP Vault upload only: 15MB PDF cap + multipart overhead
+        # (config.max_sop_upload_body_bytes); never below global.
+        self.sop_upload_max_bytes = max(
+            max_bytes, sop_upload_max_bytes or 0)
+
+    def _limit_for(self, scope) -> int:
+        path = scope.get("path") or ""
+        if path.endswith("/ai/sop-vault/upload"):
+            return self.sop_upload_max_bytes
+        return self.max_bytes
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or self.max_bytes <= 0:
             await self.app(scope, receive, send)
             return
+        limit = self._limit_for(scope)
         declared = dict(scope.get("headers") or []).get(b"content-length")
         if declared is not None:
             try:
-                if int(declared) > self.max_bytes:
-                    await self._reject(scope, send)
+                if int(declared) > limit:
+                    await self._reject(scope, send, limit)
                     return
             except ValueError:
                 pass
+        # Buffer the body BEFORE dispatch, bounded by the limit.
+        # The previous count-while-passing-through design only
+        # swapped the response for a 413 after the handler ran, so a
+        # chunked (no Content-Length) oversized request still
+        # executed its side effects (creates/uploads/audit rows)
+        # while telling the client it was rejected. Buffering is
+        # bounded by limit + one chunk, which the parser would have
+        # materialised anyway.
+        chunks = []
         received = 0
-        exceeded = False
-
-        async def counting_receive():
-            nonlocal received, exceeded
+        while True:
             message = await receive()
-            if message["type"] == "http.request":
-                received += len(message.get("body") or b"")
-                if received > self.max_bytes:
-                    exceeded = True
-            return message
+            if message["type"] == "http.disconnect":
+                return  # client gone; never dispatch a partial body
+            if message["type"] != "http.request":
+                continue
+            chunk = message.get("body") or b""
+            received += len(chunk)
+            if received > limit:
+                await self._reject(scope, send, limit)
+                return
+            chunks.append(chunk)
+            if not message.get("more_body"):
+                break
+        body = b"".join(chunks)
+        replayed = False
 
-        async def guarded_send(message):
-            if exceeded and message["type"] == "http.response.start":
-                await self._reject(scope, send)
-                raise _BodyTooLarge
-            await send(message)
+        async def replay_receive():
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": body,
+                        "more_body": False}
+            return await receive()
 
-        try:
-            await self.app(scope, counting_receive, guarded_send)
-        except _BodyTooLarge:
-            pass
+        await self.app(scope, replay_receive, send)
 
-    async def _reject(self, scope, send):
+    async def _reject(self, scope, send, limit=None):
         import json as _json
         body = _json.dumps({"error": {
             "code": "PAYLOAD_TOO_LARGE",
             "message": "Request body too large",
-            "details": {"max_bytes": self.max_bytes},
+            "details": {"max_bytes": limit or self.max_bytes},
             "request_id": str(uuid.uuid4())}}).encode()
         await send({"type": "http.response.start", "status": 413,
                     "headers": [(b"content-type", b"application/json"),
@@ -130,8 +199,36 @@ class _BodyTooLarge(Exception):
     pass
 
 
-app.add_middleware(BodySizeLimitMiddleware,
-                   max_bytes=settings.max_request_body_bytes)
+app.add_middleware(
+    BodySizeLimitMiddleware,
+    max_bytes=settings.max_request_body_bytes,
+    sop_upload_max_bytes=settings.max_sop_upload_body_bytes)
+
+# GZip (load-test fix): reference-data responses are 365KB-5.2MB of
+# JSON and were served uncompressed. Registered here so it sits
+# inside request_context (registered last, outermost: security
+# headers / X-Request-Id / response-time still wrap the compressed
+# response) and outside body-size/rate-limit/CORS (their small error
+# bodies pass through below minimum_size anyway). compresslevel 6
+# instead of Starlette's 9: near-identical ratio on JSON at a
+# fraction of the CPU on multi-MB payloads.
+# SSE safety: text/event-stream is explicitly excluded — Starlette's
+# GZipResponder sends excluded content types through immediately
+# (no buffering, no Content-Encoding), so AI chat streaming is
+# untouched. The rest of the tuple mirrors Starlette's defaults
+# (already-compressed media/archives must not be re-gzipped); it is
+# spelled out so an upstream default change cannot silently start
+# compressing/buffering the event stream.
+_GZIP_EXCLUDED_CONTENT_TYPES = (
+    "text/event-stream",
+    "application/grpc", "application/gzip", "application/x-gzip",
+    "application/zip", "audio/*", "font/woff", "font/woff2",
+    "image/avif", "image/gif", "image/jpeg", "image/png",
+    "image/webp", "video/*",
+)
+app.add_middleware(
+    GZipMiddleware, minimum_size=1024, compresslevel=6,
+    exclude_content_types=_GZIP_EXCLUDED_CONTENT_TYPES)
 
 
 @app.middleware("http")
@@ -170,7 +267,15 @@ async def request_context(request: Request, call_next):
 
 @app.exception_handler(ApiError)
 async def api_error_handler(request: Request, exc: ApiError):
-    return error_response(request, exc.status_code, exc.code, exc.message, exc.details)
+    resp = error_response(request, exc.status_code, exc.code,
+                          exc.message, exc.details)
+    # 429s must carry Retry-After (clients already read it); the AI
+    # limiter puts retry_after_seconds in details.
+    if exc.status_code == 429:
+        retry = (exc.details or {}).get("retry_after_seconds")
+        if retry is not None:
+            resp.headers["Retry-After"] = str(max(1, int(retry)))
+    return resp
 
 
 @app.exception_handler(RequestValidationError)
@@ -183,22 +288,69 @@ async def validation_handler(request: Request, exc: RequestValidationError):
                           {"fields": fields})
 
 
+def _with_security_headers(request: Request, resp):
+    """Security headers for exception-handler responses.
+
+    Unhandled 500s render in ServerErrorMiddleware, OUTSIDE
+    request_context, so they carried none of the security
+    headers or X-Request-Id."""
+    rid = getattr(request.state, "request_id", None) \
+        or request.headers.get("X-Request-Id", "")
+    if not (0 < len(rid) <= 128 and rid.isprintable()
+            and " " not in rid):
+        rid = str(uuid.uuid4())
+    resp.headers.setdefault("X-Request-Id", rid)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'none'; frame-ancestors 'none'")
+    resp.headers.setdefault(
+        "Permissions-Policy",
+        "camera=(), microphone=(), geolocation=()")
+    resp.headers.setdefault(
+        "Strict-Transport-Security",
+        "max-age=31536000; includeSubDomains")
+    return resp
+
+
 @app.exception_handler(Exception)
 async def unhandled_handler(request: Request, exc: Exception):
     # Out-of-range integers (e.g. ?page=99999999999999999999 reaching the
     # DB offset) are a client error, never a 500.
     if isinstance(exc, OverflowError):
-        return error_response(request, 422, "VALIDATION_ERROR",
-                              "Numeric value out of range",
-                              {"fields": {"query": ["out of range"]}})
+        return _with_security_headers(request, error_response(
+            request, 422, "VALIDATION_ERROR",
+            "Numeric value out of range",
+            {"fields": {"query": ["out of range"]}}))
     # Concurrent duplicate writes (e.g. parallel idempotent creates racing
     # the unique key) conflict; the client retries and gets the replay.
     from sqlalchemy.exc import IntegrityError
     if isinstance(exc, IntegrityError):
-        return error_response(request, 409, "CONFLICT",
-                              "Concurrent duplicate write; retry the request")
-    return error_response(request, 500, "INTERNAL_ERROR",
-                          "Internal server error; quote request_id for support")
+        return _with_security_headers(request, error_response(
+            request, 409, "CONFLICT",
+            "Concurrent duplicate write; retry the request"))
+    # Load-test fix: this handler used to return 500 and log nothing,
+    # so the request_id quoted to support matched no server log line.
+    # Pin the id on request.state first so the logged id is exactly
+    # the one error_response puts in the body (and the one
+    # _with_security_headers echoes in X-Request-Id), then log the
+    # full traceback with method/path for triage.
+    request_id = getattr(request.state, "request_id", None) \
+        or str(uuid.uuid4())
+    request.state.request_id = request_id
+    # exc_info=exc explicitly: logger.exception relies on being
+    # inside an except block, which the handler invocation is not
+    # guaranteed to be.
+    logger.error(
+        "Unhandled exception request_id=%s method=%s path=%s",
+        request_id, getattr(request, "method", "?"),
+        getattr(getattr(request, "url", None), "path", "?"),
+        exc_info=exc)
+    return _with_security_headers(request, error_response(
+        request, 500, "INTERNAL_ERROR",
+        "Internal server error; quote request_id for support"))
 
 
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -222,33 +374,8 @@ for r in (auth_router, master_router, inspections_router, platform_router,
           intelligence_router, bulk_router, golden_router,
           i18n_voice_router, gauges_router, fpa_triggers_router,
           containment_router, ncr_router, patrol_router,
-          changeover_router, sqm_router):
+          changeover_router, sqm_router, ai_router):
     app.include_router(r, prefix=settings.api_prefix)
-
-
-@app.on_event("startup")
-def startup():
-    # Fail fast in production on a missing/default/short JWT_SECRET
-    # (and on AUTO_CREATE_SCHEMA); warn-only outside production.
-    validate_production_settings(settings)
-    # Alembic-only schema: verify the DB is at the migration head and
-    # create nothing implicitly. AUTO_CREATE_SCHEMA=1 (dev/test only,
-    # refused in production) is the explicit escape hatch.
-    from .schema_guard import ensure_schema
-    ensure_schema(engine, settings, Base.metadata)
-    from .seed import seed
-    db = SessionLocal()
-    try:
-        seed(db)
-        from .intelligence.common import ensure_defaults
-        ensure_defaults(db)
-        db.commit()
-        # Phase 4: optional DB-backed patrol sweep (default OFF;
-        # lazy-on-read sync covers board/my-due/TV without it).
-        from .patrol_service import start_background_sweep
-        start_background_sweep()
-    finally:
-        db.close()
 
 
 # ---- OpenAPI error contract (GAP-C1) ----

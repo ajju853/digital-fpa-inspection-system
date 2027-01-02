@@ -22,3 +22,11 @@ storage-demo/
 
 # UAT sandbox runtime (DB + uploaded files, never commit)
 backend/uat_sandbox/
+
+# AI RAG / Ollama local artifacts (never commit models or indexes)
+ai_index/
+backend/ai_index/
+*.gguf
+*.faiss
+*.qdrant/
+ollama_models/

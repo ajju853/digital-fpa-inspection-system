@@ -270,6 +270,7 @@ def test_voice_remark_manual_fallback_and_submitted_immutable(
     grade_id = next(g["id"] for g in grades if g["code"] == "A")
     r = client.patch(f"/api/v1/inspections/{insp['id']}", headers=headers,
                      json={"surface_grade_id": grade_id,
+                           "batch_lot": "LOT-I18N-1",
                            "expected_version": insp["version"]})
     assert r.status_code == 200, r.text
     version = r.json()["version"]
@@ -323,6 +324,7 @@ def test_voice_remark_replay_after_submit_returns_original(client, tokens):
     version = client.patch(f"/api/v1/inspections/{insp['id']}",
                            headers=headers,
                            json={"surface_grade_id": grade_id,
+                                 "batch_lot": "LOT-I18N-2",
                                  "expected_version": insp["version"]}
                            ).json()["version"]
     suffix = uuid.uuid4().hex[:6]

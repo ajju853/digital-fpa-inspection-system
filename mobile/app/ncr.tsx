@@ -12,9 +12,12 @@ import * as ImagePicker from 'expo-image-picker';
 import { showAlert } from '../src/lib/alert';
 import { compressEvidencePhoto } from '../src/lib/photoCompress';
 import { useApp } from '../src/lib/store';
-import { canUpdateOwnCapa, canVerifyNcr } from '../src/lib/roles';
 import {
-  Card, ErrorBox, Field, GhostButton, PrimaryButton, Screen, Skeleton,
+  canUpdateOwnCapa, canVerifyNcr, canViewNcr,
+} from '../src/lib/roles';
+import {
+  Card, EmptyState, ErrorBox, Field, GhostButton, PrimaryButton,
+  Screen, ScreenHeader, Skeleton,
 } from '../src/components/ui';
 import { goBackOrHome } from '../src/lib/navigation';
 import { useTheme } from '../src/lib/themeContext';
@@ -71,7 +74,7 @@ export default function Ncr() {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<'actions' | 'ncrs'>('actions');
   const [actions, setActions] = useState<CapaAction[] | null>(null);
-  const [ncrs, setNcrs] = useState<NcrRecord[]>([]);
+  const [ncrs, setNcrs] = useState<NcrRecord[] | null>(null);
   const [queued, setQueued] = useState<QueuedCompletion[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [target, setTarget] = useState<CapaAction | null>(null);
@@ -80,6 +83,7 @@ export default function Ncr() {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
+    if (!canViewNcr(user)) return;
     // Replay any offline completions first (idempotent server-side).
     // Explicit screen flush: own items + legacy unstamped ones;
     // another user's stamped items stay quarantined (global
@@ -97,10 +101,11 @@ export default function Ncr() {
       setLoadError(null);
     } catch (e: any) {
       setLoadError(safeErrorMessage(e));
-      if (actions === null) setActions([]);
+      // Keep actions/ncrs null on failed first load: KPI zeros and
+      // empty states would claim 'nothing assigned' for an error.
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+  }, [user]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const pickPhoto = async () => {
@@ -156,7 +161,7 @@ export default function Ncr() {
   const kpis = [
     { label: t('ncr.kpiMyActions'), value: actions === null ? '—' : String(myCount),
       amber: false },
-    { label: t('ncr.kpiOpenNcrs'), value: String(ncrs.length), amber: false },
+    { label: t('ncr.kpiOpenNcrs'), value: ncrs === null ? '—' : String(ncrs.length), amber: false },
     { label: t('ncr.kpiQueued'), value: String(queued.length),
       amber: queued.length > 0 },
   ];
@@ -177,6 +182,12 @@ export default function Ncr() {
         ...text(12.5, 18) }}>{hint}</Text>
     </View>
   );
+
+  // Deep-link role gate (home already hides the entry): a role
+  // without read permission (e.g. Store Receiver) gets a blocked
+  // state with a way home, not a 403 error + retry loop. Backend
+  // RBAC remains authoritative.
+  if (!canViewNcr(user)) return <Screen><ScreenHeader title={t('nav.ncr')} /><EmptyState icon="lock" title={t('shared.notEnabledTitle')} hint={t('shared.notEnabledHint')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
 
   return (
     <Screen>
@@ -319,7 +330,7 @@ export default function Ncr() {
             { key: 'actions', label: t('ncr.tabMyActions'),
               count: actions === null ? '—' : String(myCount) },
             { key: 'ncrs', label: t('ncr.tabOpenNcrs'),
-              count: String(ncrs.length) },
+              count: ncrs === null ? '—' : String(ncrs.length) },
           ] as const).map((tabItem) => {
             const active = tab === tabItem.key;
             return (
@@ -360,7 +371,7 @@ export default function Ncr() {
         </View>
 
         {tab === 'actions' ? (<>
-        {loadError && actions !== null && actions.length === 0 ? (
+        {loadError && actions === null ? (
           <ErrorBox message={loadError} onRetry={load} />
         ) : actions === null ? <Skeleton height={96} />
         : actions.length === 0
@@ -458,9 +469,10 @@ export default function Ncr() {
           </Card>
         ) : null}
         </>) : (<>
-        {loadError && ncrs.length === 0 ? (
+        {loadError && ncrs === null ? (
           <ErrorBox message={loadError} onRetry={load} />
-        ) : ncrs.length === 0
+        ) : ncrs === null ? <Skeleton height={96} />
+        : ncrs.length === 0
           ? framedEmpty(t('ncr.emptyNcrsTitle'),
               t('ncr.emptyNcrsHint'))
         : ncrs.map((n) => (

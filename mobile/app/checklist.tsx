@@ -23,6 +23,7 @@ import { C, FONT, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import { checkpointLabel } from '../src/i18n';
 import { LanguageSelector } from '../src/components/LanguageSelector';
+import { CopilotEntry } from '../src/ai/CopilotSheet';
 import { WEB_NO_OUTLINE } from '../src/lib/layout';
 import { checkpointNeedsGauge } from '../src/lib/gauges';
 import { buildCheckpointResultsPayload } from '../src/lib/offlineSync';
@@ -263,14 +264,27 @@ export default function Checklist() {
         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: S.sm }}>
           {ngCount ? (
             <View accessible accessibilityLabel={t('flow.checklist.ngMarkedA11y', { count: ngCount })} style={{ backgroundColor: C.ng, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Icon name="x" size={13} color={C.onPrimary} />
-              <Text maxFontSizeMultiplier={1.3} style={{ color: C.onPrimary, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12, fontVariant: ['tabular-nums'] }}>{ngCount} NG</Text>
+              <Icon name="x" size={13} color={C.onNg} />
+              <Text maxFontSizeMultiplier={1.3} style={{ color: C.onNg, fontFamily: FONT.heading, fontWeight: '700', fontSize: 12, fontVariant: ['tabular-nums'] }}>{ngCount} NG</Text>
             </View>
           ) : null}
           <View style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 12, paddingVertical: 5, flexShrink: 0 }}><Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700', fontSize: 14, fontVariant: ['tabular-nums'] }}>{t('checklist.done', { done, total: cps.length })}</Text></View>
         </View>
         <View style={{ marginVertical: 6 }}><ProgressBar done={done} total={cps.length} /></View>
-        <View style={{ marginBottom: 6 }}><LanguageSelector compact /></View>
+        <View style={{ marginBottom: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: S.sm, flexWrap: 'wrap' }}>
+          <LanguageSelector compact />
+          {/* AI Copilot quick-ask (blueprint p.06): hidden entirely when
+              AI_ENABLED=0; context locked to this draft's machine/part/rev. */}
+          <CopilotEntry context={{
+            machine_id: draft.machine?.id,
+            part_id: draft.part?.id,
+            machine_code: draft.machine?.code,
+            part_number: draft.part?.part_number,
+            revision_code: draft.revision?.revision_code,
+            checkpoint_code: cps.find((c) => !hasResult(c))?.code ?? cps[0]?.code,
+            inspection_id: draft.serverId,
+          }} />
+        </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: S.sm }}>
           <Icon name={ngCount ? 'alertTriangle' : 'checkCircle'} size={17} color={ngCount ? C.ng : C.muted} />
           <Text style={{ color: ngCount ? C.ngDark : C.muted, fontFamily: FONT.heading, fontWeight: '700', flex: 1, lineHeight: 20 }}>{ngCount ? t('checklist.ngMarked', { count: ngCount }) : t('checklist.instruction')}</Text>

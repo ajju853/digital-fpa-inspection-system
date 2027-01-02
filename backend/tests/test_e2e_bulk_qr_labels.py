@@ -18,6 +18,7 @@ from openpyxl import Workbook, load_workbook
 
 from tests.conftest import auth
 from tests.test_bulk_import_qr import (
+    _pdf_text,
     CHECKPOINT_HEADERS, MACHINE_HEADERS, PART_HEADERS, commit, db_session,
     make_xlsx, preview, suffix,
 )
@@ -571,7 +572,7 @@ def test_qr_41_seeded_machines_a4_pdf(client, tokens):
     assert "fpa-qr-labels.pdf" in r.headers["content-disposition"]
     pdf = r.content
     assert pdf.startswith(b"%PDF")
-    assert pdf.count(b"Scan to Open FPA Inspection") == 41
+    assert _pdf_text(pdf).count(b"Scan to Open FPA Inspection") == 41
     pages = len(re.findall(rb"/Type\s*/Page[^s]", pdf))
     assert pages == 6, pages  # ceil(41 / 8) at 2x4 per A4 page
     boxes = re.findall(rb"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]",
@@ -581,8 +582,8 @@ def test_qr_41_seeded_machines_a4_pdf(client, tokens):
         assert abs(float(width) - 595.28) < 1.0   # A4 width pt
         assert abs(float(height) - 841.89) < 1.0  # A4 height pt
     for code in SEEDED_CODES:
-        assert pdf.count(code.encode()) == 1, code
-    payloads = re.findall(rb"FPA1:[0-9a-f-]{36}:[0-9A-Za-z]+", pdf)
+        assert _pdf_text(pdf).count(code.encode()) == 1, code
+    payloads = re.findall(rb"FPA1:[0-9a-f-]{36}:[0-9A-Za-z]+", _pdf_text(pdf))
     assert len(payloads) == 41
     assert len(set(payloads)) == 41
     db = db_session()
@@ -621,7 +622,7 @@ def test_qr_selected_order_individual_regenerate_deleted(client, tokens):
                                           by_code["MLD-01"]["id"]]})
     assert r.status_code == 200, r.text
     assert r.headers["x-label-count"] == "2"
-    assert r.content.index(b"FWL-02") < r.content.index(b"MLD-01")
+    assert _pdf_text(r.content).index(b"FWL-02") < _pdf_text(r.content).index(b"MLD-01")
 
     # Individual label with regenerate=true replaces the token.
     target = by_code["ASM-03"]
@@ -632,8 +633,8 @@ def test_qr_selected_order_individual_regenerate_deleted(client, tokens):
     assert r.status_code == 200, r.text
     assert r.headers["x-label-count"] == "1"
     assert "qr-label-ASM-03.pdf" in r.headers["content-disposition"]
-    assert old_payload.encode() not in r.content
-    assert r.content.count(b"FPA1:") == 1
+    assert old_payload.encode() not in _pdf_text(r.content)
+    assert _pdf_text(r.content).count(b"FPA1:") == 1
     db = db_session()
     try:
         old = db.query(models.MachineQrCode).filter_by(

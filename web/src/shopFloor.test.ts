@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  areaCountSummary, connectionState, effectiveView, isStale,
+  areaCountSummary, connectionState, effectiveView, isStale, machineTone,
   nextPollDelayMs, nextRotationView,
   parseRefreshSeconds, parseRotateSeconds, statusLabel, statusTone,
   visibleAreas, type ShopFloorPayload,
@@ -19,6 +19,19 @@ describe('colour mapping', () => {
     expect(statusTone('INACTIVE')).toBe('muted');
     expect(statusTone('CLOSED')).toBe('muted');
     expect(statusTone('WHATEVER')).toBe('muted');
+  });
+  it('quarantine HOLD overrides tile tone to red, even when latest is APPROVED', () => {
+    expect(machineTone({ display_status: 'APPROVED', quarantine_holds_count: 1 })).toBe('ng');
+    expect(machineTone({ display_status: 'APPROVED', quarantine_holds_count: 3 })).toBe('ng');
+    expect(machineTone({ display_status: 'UNDER_REVIEW', quarantine_holds_count: 1 })).toBe('ng');
+    expect(machineTone({ display_status: 'NONE', quarantine_holds_count: 1 })).toBe('ng');
+    expect(machineTone({ display_status: 'APPROVED', quarantine_holds_count: 0 })).toBe('ok');
+    expect(machineTone({ display_status: 'APPROVED' })).toBe('ok');
+    expect(machineTone({ display_status: 'REJECTED', quarantine_holds_count: 0 })).toBe('ng');
+    // Tile uses machineTone and keeps the HOLD badge.
+    expect(tvSrc).toContain('tone-${machineTone(m)}');
+    expect(tvSrc).not.toContain('tone-${statusTone(m.display_status)}');
+    expect(tvSrc).toContain('HOLD');
   });
   it('labels are human-readable', () => {
     expect(statusLabel('UNDER_REVIEW')).toBe('Under Review');
@@ -91,7 +104,7 @@ describe('TV view is read-only', () => {
   it('no edit/navigation controls, no mutating API calls', () => {
     expect(tvSrc).not.toMatch(/method:\s*'(POST|PUT|PATCH|DELETE)'/);
     expect(tvSrc).not.toContain('<NavLink');
-    expect(tvSrc).not.toContain('<Link');
+    expect(tvSrc).toContain('Exit TV view');
     expect(tvSrc).not.toContain('<input');
     expect(tvSrc).not.toContain('<form');
     expect(tvSrc).not.toContain('navigate(');

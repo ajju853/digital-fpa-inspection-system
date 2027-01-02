@@ -119,6 +119,9 @@ export function inspectionsPath(status?: string, createdFrom?: string): string {
   // that window into the list so it reconciles with the KPI figure
   // instead of silently widening to all time.
   if (createdFrom) params.push(`created_from=${encodeURIComponent(createdFrom)}`);
+  // Dashboard KPIs are FPA-only; backend /inspections has no kind
+  // param yet, so the register client-filters on inspection_kind.
+  params.push('kind=FPA');
   const qs = params.join('&');
   return qs ? `/inspections?${qs}` : '/inspections';
 }
@@ -151,4 +154,14 @@ export function auditActorLabel(
   const user = usersById.get(log.actor_id);
   if (user) return { name: user.full_name, role: role ?? user.roles.map((r) => ROLE_LABELS[r] ?? r).join(', ') ?? null };
   return { name: `Unknown user (${log.actor_id.slice(0, 8)}…)`, role };
+}
+
+/** Read a valid created_from window start from the URL. Dashboard KPI
+ * deep-links carry an ISO timestamp; anything unparseable is dropped
+ * instead of 422-ing the whole register into an error state. */
+export function createdFromFromSearchParams(params: URLSearchParams): string {
+  const raw = params.get('created_from') ?? '';
+  if (!raw) return '';
+  const t = Date.parse(raw);
+  return Number.isFinite(t) ? raw : '';
 }

@@ -4,10 +4,10 @@ import { AppState, Platform } from 'react-native';
 import { api, isNetworkError, logoutSession, uploadPhoto } from './api';
 import { KEYS, getJSON, setJSON, tokens } from './storage';
 import { Draft, Inspection, User } from './types';
-import { OutboxOp, drain, enqueue, newId, newIdempotencyKey, pendingCount, recoverStuckSending, retryOp, applySyncedSubmitCleanup } from './outbox';
+import { OutboxOp, drain, enqueue, newId, newIdempotencyKey, pendingCount, recoverStuckSending, resetNetworkFailedOps, retryOp, applySyncedSubmitCleanup } from './outbox';
 import {
-  SyncResult, createSyncLock, ensureClientIds, submitIdempotencyKey,
-  syncDraftInspection,
+  SyncResult, createSyncLock, draftFingerprint, ensureClientIds,
+  mergeSyncProgress, submitIdempotencyKey, syncDraftInspection,
 } from './offlineSync';
 import {
   PendingSyncSummary, draftNeedsSync, guardedLogout, pendingSyncSummary,
@@ -29,6 +29,7 @@ import { VoiceSource } from '../voice/transcript';
 import { applyLocaleFonts } from '../theme';
 import { flushQueue as flushNcrQueue } from './ncr';
 import { flushIqcQueue } from './sqm';
+import { wipeAiSession } from '../ai/aiApi';
 
 export interface SaveVoiceRemarkArgs {
   inspectionLocalId: string; inspectionServerId?: string | null;
@@ -77,6 +78,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [outbox, setOutbox] = useState<OutboxOp[]>([]);
   const [online, setOnline] = useState(true);
+  // NCR/IQC offline queues live only in encrypted storage (no React
+  // state); their counts feed the logout guard + pending summary so
+  // logout never wipes them silently. Refreshed on boot, on the
+  // auto-sync tick, and read fresh inside logout().
+  const [queueCounts, setQueueCounts] = useState({ ncr: 0, iqc: 0 });
+  const refreshQueueCounts = useCallback(async () => {
+    const [ncr, iqc] = await Promise.all([
+      getJSON<unknown[]>(KEYS.ncrQueue, []).catch(() => []),
+      getJSON<unknown[]>(KEYS.iqcQueue, []).catch(() => []),
+    ]);
+    setQueueCounts({ ncr: ncr.length, iqc: iqc.length });
+    return { ncr, iqc };
+  }, []);
   const [storageError, setStorageError] = useState<string | null>(null);
   const outboxRef = useRef<OutboxOp[]>([]); outboxRef.current = outbox;
   const userRef = useRef<User | null>(null); userRef.current = user;
@@ -208,9 +222,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // failure point that could overwrite it with empty state).
       setStorageError(`Could not finish loading local data on this device: ${e?.message ?? e}`);
     } finally {
+      void refreshQueueCounts();
       setReady(true);
     }
-  })(); }, [persist]);
+  })(); }, [persist, refreshQueueCounts]);
 
   const setDraft = useCallback((d: Draft | null) => {
     // Clearing the active draft (after submit success/rejection) also removes
@@ -227,8 +242,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   /** Replace one draft in the list (sync progress) without touching
    * others. Resolves false when the on-device write failed. */
+  // Fingerprint of the last sync-progress snapshot per draft: if the
+  // stored draft's content moved away from that baseline, the user
+  // edited during sync and those edits must merge over the next
+  // progress snapshot instead of being reverted by it. Server-side
+  // canonicalisation (progress differs from baseline, stored draft
+  // does not) is not a user edit and passes through untouched.
+  const progressBaselineRef = useRef(new Map<string, string>());
   const updateDraft = useCallback(async (d: Draft): Promise<boolean> => {
-    const stamped = !d.ownerId && userRef.current ? { ...d, ownerId: userRef.current.id } : d;
+    const current = draftsRef.current.find((x) => x.localId === d.localId);
+    const baseline = progressBaselineRef.current.get(d.localId);
+    const incomingFp = draftFingerprint(d);
+    const merged = current && baseline !== undefined
+      && draftFingerprint(current) !== baseline
+      && draftFingerprint(current) !== incomingFp
+      ? mergeSyncProgress(current, d) : d;
+    progressBaselineRef.current.set(d.localId, incomingFp);
+    const stamped = !merged.ownerId && userRef.current ? { ...merged, ownerId: userRef.current.id } : merged;
     if (draftRef.current?.localId === stamped.localId) {
       draftRef.current = stamped; setDraftState(stamped);
     }
@@ -334,6 +364,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [applyVoiceQueue]);
 
   const login = useCallback(async (username: string, password: string) => {
+    wipeAiSession(); // a new session never inherits AI chat/health state
     const d = await api<any>('/auth/login', { method: 'POST', auth: false, body: { username: username.trim(), password } });
     await tokens.save(d.access_token, d.refresh_token);
     let me: User;
@@ -390,8 +421,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       drafts: [...drafts, ...q.drafts],
       outbox: [...outbox, ...q.outbox],
       voiceQueue: [...voiceQueue, ...q.voiceQueue],
+      ncrQueue: Array.from({ length: queueCounts.ncr }),
+      iqcQueue: Array.from({ length: queueCounts.iqc }),
     });
-  }, [drafts, outbox, voiceQueue, quarantine]);
+  }, [drafts, outbox, voiceQueue, quarantine, queueCounts]);
 
   // Logout guard: wipeLocalData deletes unsynced drafts/outbox/voice queue
   // and the encryption key, so pending sync blocks logout until the user
@@ -408,10 +441,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       await syncLockRef.current.run(async () => {
     const q = quarantinedWork(quarantineRef.current);
+    // Fresh read: NCR/IQC items queued since the last count refresh
+    // must block (or be named in) the discard confirmation too.
+    const queues = await refreshQueueCounts().catch(
+      () => ({ ncr: [], iqc: [] }));
     const summary = pendingSyncSummary({
       drafts: [...draftsRef.current, ...q.drafts],
       outbox: [...outboxRef.current, ...q.outbox],
       voiceQueue: [...voiceQueueRef.current, ...q.voiceQueue],
+      ncrQueue: queues.ncr, iqcQueue: queues.iqc,
     });
     let wipeError: unknown = null;
     // Throws PendingSyncError before touching the session when unsynced
@@ -420,6 +458,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try { await logoutSession(); } catch (e) { wipeError = e; }
     });
     quarantineRef.current = []; setQuarantine([]);
+    setQueueCounts({ ncr: 0, iqc: 0 });
+    wipeAiSession(); // ephemeral AI chat never survives logout (shared tablet)
     setUser(null); draftRef.current = null; setDraftState(null);
     draftsRef.current = []; setDrafts([]);
     outboxRef.current = []; setOutbox([]);
@@ -430,7 +470,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } finally {
       logoutInProgressRef.current = false;
     }
-  }, []);
+  }, [refreshQueueCounts]);
 
   const queueSubmit = useCallback((input: Draft) => {
     // Prefer the latest stored draft: sync progress (server id, uploaded
@@ -648,6 +688,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const remaining = pendingSyncSummary({
         drafts: draftsRef.current, outbox: outboxRef.current,
         voiceQueue: voiceQueueRef.current,
+        ncrQueue: Array.from({ length: queueCounts.ncr }),
+        iqcQueue: Array.from({ length: queueCounts.iqc }),
       });
       const message = conflicts
         ? `Sync finished with ${conflicts} conflict(s) — affected drafts are kept on this device for review.`
@@ -661,7 +703,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     syncingRef.current = run;
     run.finally(() => { if (syncingRef.current === run) syncingRef.current = null; }).catch(() => {});
     return run;
-  }, [applyDrafts, applyOutbox, applyVoiceQueue, persist, queueSubmit, syncProgress, updateDraft]);
+  }, [applyDrafts, applyOutbox, applyVoiceQueue, persist, queueSubmit, syncProgress, updateDraft, queueCounts]);
 
   // Auto-sync (offline queue): queued submits / voice remarks sync
   // without the inspector hunting for the Sync button — on login/boot
@@ -678,6 +720,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const ownerId = user.id;
     const attempt = () => {
       if (logoutInProgressRef.current) return;
+      void refreshQueueCounts();
+      // Connectivity may be back (foreground / online event / timer):
+      // revive network-parked outbox ops before draining.
+      const revived = resetNetworkFailedOps(outboxRef.current);
+      if (revived.some((op, i) => op !== outboxRef.current[i])) {
+        applyOutbox(revived);
+      }
       if (shouldAutoSync({
         drafts: draftsRef.current, outbox: outboxRef.current,
         voiceQueue: voiceQueueRef.current,
@@ -713,7 +762,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         window.removeEventListener('online', onOnline);
       }
     };
-  }, [ready, user, syncNow]);
+  }, [ready, user, syncNow, refreshQueueCounts, applyOutbox]);
 
   // Separation of duties (QA-01): ADMINISTRATOR cannot review inspections.
   const isReviewer = useMemo(() => canReview(user), [user]);

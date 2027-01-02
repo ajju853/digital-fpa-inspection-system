@@ -134,3 +134,5 @@
   .shell .dash-chart-toggle button{flex:0 0 auto;min-height:36px;padding:6px 14px}
   .dash-trend-tools{justify-content:flex-start}
 }
+
+/* FIX-C */ .dash-subcard-sub{white-space:normal;overflow-wrap:anywhere;line-height:1.35}

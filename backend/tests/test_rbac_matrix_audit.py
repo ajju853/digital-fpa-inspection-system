@@ -234,13 +234,18 @@ MATRIX_PROBES = [
 
 
 def test_rbac_matrix_actual_backend_behaviour(client, tokens):
+    # R2 (machine-wise) requires machine_id; supply a real one so the
+    # probe measures RBAC, not the required-param 422.
+    machine_id = client.get(
+        "/api/v1/machines?page_size=1",
+        headers=auth(tokens, QM)).json()["data"][0]["id"]
     failures = []
     for area, method, path, expected in MATRIX_PROBES:
         for role in ROLES:
             body = None
             if method in ("POST", "PATCH"):
                 body = ({"report_code": "R2", "format": "EXCEL",
-                         "parameters": {}}
+                         "parameters": {"machine_id": machine_id}}
                         if path == "/api/v1/reports/exports" else {})
             r = client.request(method, path, headers=auth(tokens, role),
                                json=body)
@@ -263,7 +268,7 @@ EXPECTED_GRANTS = {
         "ncr:read", "ncr:update_own",
         "patrol:read", "patrol:run",
         "changeover:read", "changeover:create",
-        "sqm:read", "iqc:inspect"},
+        "sqm:read", "iqc:inspect", "ai:use"},
     "QUALITY_ENGINEER": {
         "machines:read", "parts:read", "templates:read", "checkpoints:read",
         "grades:read", "golden_samples:read",
@@ -282,7 +287,7 @@ EXPECTED_GRANTS = {
         "patrol:read", "patrol:run", "patrol:skip",
         "changeover:read", "changeover:create", "changeover:clear",
         "sqm:read", "sqm:manage", "iqc:receive", "iqc:inspect",
-        "iqc:release", "sqm:reports", "sqm:scar_manage"},
+        "iqc:release", "sqm:reports", "sqm:scar_manage", "ai:use"},
     "QUALITY_MANAGER": {
         "users:read", "machines:read", "parts:read",
         "templates:read", "templates:manage", "templates:publish",
@@ -307,7 +312,8 @@ EXPECTED_GRANTS = {
         "changeover:read", "changeover:create", "changeover:clear",
         "sqm:read", "sqm:manage", "sqm:approve_vendor", "iqc:receive",
         "iqc:inspect", "iqc:release", "sqm:reports",
-        "sqm:scorecard_config", "sqm:scar_manage", "sqm:scar_close"},
+        "sqm:scorecard_config", "sqm:scar_manage", "sqm:scar_close",
+        "ai:use", "ai:admin"},
     "ADMINISTRATOR": {
         "users:read", "users:manage", "machines:read", "machines:manage",
         "parts:read", "parts:manage", "templates:read", "checkpoints:read",
@@ -321,11 +327,11 @@ EXPECTED_GRANTS = {
         "repeat_defect_warning:read", "gauges:read", "gauges:manage",
         "release_gate:read", "containment:read", "ncr:read",
         "patrol:read", "changeover:read", "sqm:read",
-        "sqm:reports"},
+        "sqm:reports", "ai:use", "ai:admin"},
     # SQM store receiving: GRN/lots + release ACCEPTED only;
     # no IQC inspect, no vendor approval.
     "STORE_RECEIVER": {"sqm:read", "iqc:receive", "iqc:release",
-                       "parts:read"},
+                       "parts:read", "ai:use"},
 }
 
 

@@ -358,6 +358,8 @@ def close_ncr(record_id: uuid.UUID, body: NcrClose,
               db: Session = Depends(get_db)):
     _require(db, user, "ncr:close", "CLOSE", record_id)
     record = svc.close_ncr(db, user, record_id, body.model_dump())
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "NCR_CLOSED", "ncr", record.id)
     db.commit()
     return svc.record_out(db, svc.get_record(db, record.id),
                           detail=True)

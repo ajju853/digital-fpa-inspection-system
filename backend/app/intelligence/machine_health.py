@@ -267,12 +267,15 @@ def compute_all_health(db: Session, period_type: str = "WEEKLY",
     start, end = period_bounds(period_type, now)
     stats_by_machine = _batch_machine_stats(db, [m.id for m in machines], start, end)
     existing_by_machine = {
-        row.machine_id: row for row in db.query(im.MachineHealthScore).filter(
+        row.machine_id: row for row in db.query(im.MachineHealthScore)
+        .options(joinedload(im.MachineHealthScore.machine),
+                 joinedload(im.MachineHealthScore.area)).filter(
             im.MachineHealthScore.machine_id.in_([m.id for m in machines]),
             im.MachineHealthScore.period_type == period_type,
             im.MachineHealthScore.period_start == start,
             im.MachineHealthScore.config_version == cfg.version).all()}
     rows = []
+    row_machines = []
     audit_prev_hash = None
     for m in machines:
         row = compute_machine_health(
@@ -283,5 +286,22 @@ def compute_all_health(db: Session, period_type: str = "WEEKLY",
             _batch=True)
         audit_prev_hash = row._audit_entry_hash
         rows.append(row)
+        row_machines.append(m)
+    # Flush score rows before history/audit rows: history.score_id
+    # FKs to the score, and unit-of-work ordering alone inserted
+    # history first when existing (joinedloaded) and new score rows
+    # were mixed in one batch -> FK failure.
+    db.flush(rows)
     db.flush()
+    # Populate relationships from the already-loaded machines AFTER
+    # the flush so health_out ranking serialization is O(1) queries,
+    # not one lazy load per machine (was q=226 @200 machines).
+    # Assigning before the flush breaks unit-of-work insert ordering
+    # (history rows then insert before their score rows -> FK
+    # failure). Area only when it still matches the row's area_id:
+    # assigning a moved machine's new area would rewrite the FK.
+    for row, m in zip(rows, row_machines):
+        row.machine = m
+        if m.area_id == row.area_id:
+            row.area = m.area
     return rows

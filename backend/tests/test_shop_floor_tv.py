@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func
 
 from app import models
+from app.gauge_service import today_ist
 from app.database import SessionLocal
 from app.intelligence import models as im
 from tests.conftest import auth
@@ -199,7 +200,7 @@ def test_gauge_and_change_sections(client, tokens):
         if not db.query(Gauge).filter_by(code="SF-TV-GAUGE-1").first():
             db.add(Gauge(code="SF-TV-GAUGE-1", name="TV test gauge",
                          gauge_type="VERNIER", is_active=True,
-                         calibration_due_date=date.today() - td(days=10)))
+                         calibration_due_date=today_ist() - td(days=10)))
         machine = db.query(models.Machine).filter_by(code="MLD-01").first()
         inspector = db.query(models.User).filter_by(
             username="inspector01").first()

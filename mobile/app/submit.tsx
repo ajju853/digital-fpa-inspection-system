@@ -36,6 +36,7 @@ const localizeMissing = (t: Translator, m: string): string => {
   if (m === 'Machine not selected') return t('flow.missing.machineNotSelected');
   if (m === 'Part / revision not selected') return t('flow.missing.partRevisionNotSelected');
   if (m === 'Batch / lot missing') return t('flow.missing.batchLotMissing');
+  if (m === 'Batch / lot has invalid characters') return t('flow.validation.batchLotInvalidChars');
   if ((g = m.match(/^(Internal barcode|External barcode|Bin card barcode) missing$/)))
     return t('flow.missing.barcodeMissing', { title: barcodeTitle(g[1]) });
   if ((g = m.match(/^(Internal barcode|External barcode|Bin card barcode) is invalid — re-scan$/)))

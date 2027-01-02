@@ -35,11 +35,23 @@ def intelligence_dashboard(db: Session, days: int = 7) -> dict:
     since = datetime.combine(first_day, time.min, tzinfo=IST).astimezone(
         timezone.utc)
     window_end = since + timedelta(days=days)
-    open_alerts = (db.query(im.RepeatDefectAlert)
-                   .filter(im.RepeatDefectAlert.status.in_(im.OPEN_ALERT_STATUSES)).all())
+    # SQL GROUP BY instead of loading every open alert ORM row just
+    # to count severities (unbounded as alerts accumulate).
     by_severity = {}
-    for a in open_alerts:
-        by_severity[a.severity] = by_severity.get(a.severity, 0) + 1
+    active_alerts = 0
+    escalated_alerts = 0
+    for severity, status, n in (
+            db.query(im.RepeatDefectAlert.severity,
+                     im.RepeatDefectAlert.status,
+                     func.count(im.RepeatDefectAlert.id))
+            .filter(im.RepeatDefectAlert.status.in_(im.OPEN_ALERT_STATUSES))
+            .group_by(im.RepeatDefectAlert.severity,
+                      im.RepeatDefectAlert.status).all()):
+        n = int(n)
+        by_severity[severity] = by_severity.get(severity, 0) + n
+        active_alerts += n
+        if status == "ESCALATED":
+            escalated_alerts += n
     machine_repeats = (db.query(models.Machine.code,
                                 func.count(im.RepeatDefectAlert.id).label("n"),
                                 func.sum(im.RepeatDefectAlert.repeat_count).label("ng"))
@@ -98,9 +110,9 @@ def intelligence_dashboard(db: Session, days: int = 7) -> dict:
                            .filter_by(status="ACTIVE")
                            .order_by(im.DefectPattern.last_seen_at.desc()).limit(20).all())
     return {
-        "active_alerts": len(open_alerts),
+        "active_alerts": active_alerts,
         "alerts_by_severity": by_severity,
-        "escalated_alerts": sum(1 for a in open_alerts if a.status == "ESCALATED"),
+        "escalated_alerts": escalated_alerts,
         "machine_wise_repeated_defects": [
             {"machine_code": r.code, "open_alerts": int(r.n),
              "repeat_ng_count": int(r.ng or 0)} for r in machine_repeats],

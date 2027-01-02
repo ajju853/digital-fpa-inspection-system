@@ -243,6 +243,8 @@ def qr_label_machines(
 class QrPdfRequest(RequestModel):  # extra=forbid, like every request body
     # Bounded selection: an unbounded id list is an IN-query / PDF
     # rendering DoS vector (plant has 41 machines; 500 is generous).
+    # Omitting machine_ids ("all") is capped at the same 500 in
+    # qr_labels._select_machines (422), so the cap cannot be bypassed.
     machine_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
     include_inactive: bool = False
     regenerate: bool = False

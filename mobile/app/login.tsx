@@ -187,11 +187,11 @@ export default function Login() {
             {t('login.eyebrow')}
           </Text>
         </View>
-        <Text accessibilityRole="header" numberOfLines={1}
+        <Text accessibilityRole="header" numberOfLines={2}
           style={{ color: C.text, fontSize: isNarrow ? 26 : 28, fontFamily: FONT.heading, letterSpacing: -0.7, marginTop: 8, lineHeight: 34, includeFontPadding: false }}>
           {t('login.welcomeBack')}<Text style={{ color: isDaylight ? '#65A30D' : '#DCFF00', lineHeight: 34, includeFontPadding: false }}>.</Text>
         </Text>
-        <Text numberOfLines={1} style={{ color: C.muted, fontSize: 13.5, marginTop: 6, lineHeight: 19, includeFontPadding: false }}>
+        <Text numberOfLines={2} style={{ color: C.muted, fontSize: 13.5, marginTop: 6, lineHeight: 19, includeFontPadding: false }}>
           {t('login.roleFromServer')}
         </Text>
 

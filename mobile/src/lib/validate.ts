@@ -1,25 +1,31 @@
 /** Input validation for scanned/typed codes — never trust camera payloads. */
 export function cleanCode(raw: string): string { return (raw ?? '').trim().slice(0, 256); }
 /** Barcode: printable ASCII, 4–64 chars, no whitespace/control chars. */
-export function validateBarcode(raw: string): { ok: boolean; value: string; error?: string } {
+export type ValidationResult = {
+  ok: boolean; value: string; error?: string;
+  /** i18n key for `error` so screens localize instead of showing
+   * raw English. */
+  errorKey?: string;
+};
+export function validateBarcode(raw: string): ValidationResult {
   const value = cleanCode(raw);
-  if (value.length < 4) return { ok: false, value, error: 'Barcode too short (min 4 characters).' };
-  if (value.length > 64) return { ok: false, value, error: 'Barcode too long (max 64 characters).' };
-  if (!/^[\x21-\x7E]+$/.test(value)) return { ok: false, value, error: 'Barcode contains invalid characters.' };
+  if (value.length < 4) return { ok: false, value, error: 'Barcode too short (min 4 characters).', errorKey: 'flow.validation.barcodeTooShort' };
+  if (value.length > 64) return { ok: false, value, error: 'Barcode too long (max 64 characters).', errorKey: 'flow.validation.barcodeTooLong' };
+  if (!/^[\x21-\x7E]+$/.test(value)) return { ok: false, value, error: 'Barcode contains invalid characters.', errorKey: 'flow.validation.barcodeInvalidChars' };
   return { ok: true, value };
 }
 /** Machine QR payload: bounded length, no control chars; server validates signature/content. */
-export function validateQrPayload(raw: string): { ok: boolean; value: string; error?: string } {
-  if ((raw ?? '').trim().length > 512) return { ok: false, value: '', error: 'QR payload too large.' };
+export function validateQrPayload(raw: string): ValidationResult {
+  if ((raw ?? '').trim().length > 512) return { ok: false, value: '', error: 'QR payload too large.', errorKey: 'flow.validation.qrTooLarge' };
   const value = cleanCode(raw);
-  if (!value) return { ok: false, value, error: 'Empty QR code.' };
-  if (/[\x00-\x1F\x7F]/.test(value)) return { ok: false, value, error: 'QR payload contains invalid characters.' };
+  if (!value) return { ok: false, value, error: 'Empty QR code.', errorKey: 'flow.validation.qrEmpty' };
+  if (/[\x00-\x1F\x7F]/.test(value)) return { ok: false, value, error: 'QR payload contains invalid characters.', errorKey: 'flow.validation.qrInvalidChars' };
   return { ok: true, value };
 }
-export function validateBatchLot(raw: string): { ok: boolean; value: string; error?: string } {
+export function validateBatchLot(raw: string): ValidationResult {
   const value = cleanCode(raw);
-  if (!value) return { ok: false, value, error: 'Batch / lot is required.' };
-  if (!/^[A-Za-z0-9][A-Za-z0-9\-_/. ]{0,63}$/.test(value)) return { ok: false, value, error: 'Batch / lot has invalid characters.' };
+  if (!value) return { ok: false, value, error: 'Batch / lot is required.', errorKey: 'flow.validation.batchLotRequired' };
+  if (!/^[A-Za-z0-9][A-Za-z0-9\-_/. ]{0,63}$/.test(value)) return { ok: false, value, error: 'Batch / lot has invalid characters.', errorKey: 'flow.validation.batchLotInvalidChars' };
   return { ok: true, value };
 }
 /** True in Expo dev builds / Expo Go development mode (__DEV__).

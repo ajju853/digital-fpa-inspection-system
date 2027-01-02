@@ -73,7 +73,7 @@ describe('report dropdown options (value = id, label = name)', () => {
     expect(reportsSrc).not.toContain('/inspections?limit=100');
   });
   it('reports page renders selects for machine/area/inspector, not typed IDs', () => {
-    expect(reportsSrc).toContain("DROPDOWN_PARAMS = new Set(['machine_id', 'area_id', 'inspector_id'])");
+    expect(reportsSrc).toContain("DROPDOWN_PARAMS = new Set(['machine_id', 'area_id', 'inspector_id', 'status'])");
     expect(reportsSrc).toContain('<select id={`report-param-${p}`}');
     expect(reportsSrc).not.toContain("'Machine ID'");
     expect(reportsSrc).not.toContain("'Inspector ID'");
@@ -141,10 +141,10 @@ describe('sticky review decision panel', () => {
 
 describe('dashboard KPI navigation', () => {
   it('builds filtered inspections paths incl. the pending combo', () => {
-    expect(inspectionsPath()).toBe('/inspections');
-    expect(inspectionsPath('APPROVED')).toBe('/inspections?status=APPROVED');
+    expect(inspectionsPath()).toBe('/inspections?kind=FPA');
+    expect(inspectionsPath('APPROVED')).toBe('/inspections?status=APPROVED&kind=FPA');
     expect(inspectionsPath('UNDER_REVIEW,PENDING,SUBMITTED'))
-      .toBe('/inspections?status=UNDER_REVIEW,PENDING,SUBMITTED');
+      .toBe('/inspections?status=UNDER_REVIEW,PENDING,SUBMITTED&kind=FPA');
     expect(dashboardSrc).toContain("navigate(inspectionsPath('REJECTED', kpiCreatedFrom))");
     expect(dashboardSrc).toContain('View filtered inspections');
   });
@@ -155,7 +155,7 @@ describe('dashboard KPI navigation', () => {
     expect(statusFromSearchParams(new URLSearchParams('status=BOGUS'))).toBe('ALL');
     expect(statusFromSearchParams(new URLSearchParams(''))).toBe('ALL');
     expect(statusFromSearchParams(new URLSearchParams('status=APPROVED,APPROVED'))).toBe('APPROVED');
-    expect(inspectionsPath('PENDING,PENDING')).toBe('/inspections?status=PENDING');
+    expect(inspectionsPath('PENDING,PENDING')).toBe('/inspections?status=PENDING&kind=FPA');
   });
 });
 
@@ -175,11 +175,12 @@ describe('sidebar groups', () => {
     expect(groups.find((g) => g.label === 'Admin')!.items.map((i) => i.to))
       .toEqual(['/users', '/audit', '/settings']);
   });
-  it('inspector sees one Operations group, no empty sections', () => {
+  it('inspector sees Operations + SOP Vault Setup group, no empty sections', () => {
     const inspector = { ...user('i', 'Insp', ['INSPECTOR']), permissions: ['inspections:read'] };
     const groups = navGroupsFor(inspector);
-    expect(groups.map((g) => g.label)).toEqual(['Operations']);
+    expect(groups.map((g) => g.label)).toEqual(['Operations', 'Setup']);
     expect(groups[0].items.map((i) => i.to)).toEqual(['/inspections', '/notifications']);
+    expect(groups[1].items.map((i) => i.to)).toEqual(['/sop-vault']);
     expect(appSrc).toContain('navGroupsFor(user)');
   });
 });

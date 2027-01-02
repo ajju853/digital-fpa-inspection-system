@@ -183,8 +183,12 @@ describe('patrol screen polish', () => {
     expect(s).toContain("accessibilityLabel={t('patrol.refreshSlots')}");
     expect(s).toContain("refreshing ? t('qms.refreshing') : t('patrol.refreshSlots')");
     expect(s).toContain('<Icon name="sync" size={16} color="#121412" />');
-    expect(s).not.toContain('EmptyState');
-    expect(s).not.toContain('ScreenHeader');
+    // EmptyState/ScreenHeader only in the deep-link role gate; the
+    // board itself keeps the framed empty + custom header.
+    expect(s).toContain(
+      "canViewPatrol(user)) return <Screen><ScreenHeader");
+    expect(s.split('EmptyState').length - 1).toBe(2);
+    expect(s.split('ScreenHeader').length - 1).toBe(2);
   });
   it('API/RBAC/logic preserved: start, skip gate, checklist route', () => {
     expect(s).toContain('fetchMyDue()');

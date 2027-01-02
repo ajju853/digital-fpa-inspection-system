@@ -4,8 +4,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+// Normalize CRLF/CR to LF: on a Windows checkout (autocrlf) sources
+// arrive with \r\n and multi-line toContain assertions below (which
+// embed \n) would fail on line endings alone, not on real changes.
 const read = (p: string) =>
-  fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
+  fs.readFileSync(path.join(__dirname, '..', p), 'utf8')
+    .replace(/\r\n?/g, '\n');
 const scorecard = read('app/supplier-scorecard.tsx');
 const notif = read('app/(tabs)/notifications.tsx');
 
@@ -64,7 +68,8 @@ describe('UAT6 scorecard', () => {
   });
 
   it('SCAR plural + amber pill only when open > 0, overdue stays red', () => {
-    expect(scorecard).toContain(".replace('SCAR(s)', c.open_scars === 1 ? 'SCAR' : 'SCARs')");
+    expect(scorecard).toContain('t(openScarsKey(c.open_scars)');
+    expect(scorecard).not.toContain(".replace('SCAR(s)'");
     expect(scorecard).toContain('{c.open_scars > 0 ? (');
     expect(scorecard).toContain('borderColor: C.amber, backgroundColor: C.amberBg,');
     expect(scorecard).toContain('<Icon name="alertTriangle" size={12} color={C.amberDark} />');

@@ -43,6 +43,66 @@ BARCODE_PHOTO_TYPES = {t: f"BARCODE_{t}" for t in BARCODE_TYPES}
 PHOTO_TYPES = ("CHECKPOINT", "SURFACE", "GENERAL", *BARCODE_PHOTO_TYPES.values())
 
 
+def _revalidation_missing(db: Session, insp: models.Inspection) -> list[str]:
+    """Submit/approval revalidation (master data may have changed
+    since the draft was created): active machine/part, current part
+    revision, active surface grade, batch/lot present (FPA), and the
+    material-lot IQC gate for the linked/resolved lot."""
+    missing: list[str] = []
+    machine = insp.machine or db.get(models.Machine, insp.machine_id)
+    if machine is None or machine.deleted_at is not None \
+            or not machine.is_active:
+        missing.append("machine_inactive")
+    revision = insp.part_revision or db.get(
+        models.PartRevision, insp.part_revision_id)
+    part = revision.part if revision else None
+    if revision is None or part is None or part.deleted_at is not None \
+            or not part.is_active:
+        missing.append("part_inactive")
+    elif not revision.is_current:
+        missing.append("part_revision_not_current")
+    if insp.surface_grade_id:
+        grade = insp.surface_grade or db.get(
+            models.SurfaceGrade, insp.surface_grade_id)
+        if grade is None or not grade.is_active:
+            missing.append("surface_grade_inactive")
+    if (getattr(insp, "inspection_kind", "FPA") or "FPA") == "FPA" \
+            and not (insp.batch_lot or "").strip() \
+            and not insp.material_batch_id:
+        missing.append("batch_lot")
+    # Material lot: linked id, or free-text batch resolving to a lot.
+    try:
+        from .release_gate import resolve_material_batch
+        from .sqm_service import raw_material_reasons
+        material_id = insp.material_batch_id
+        if not material_id and (insp.batch_lot or "").strip():
+            resolved, candidates = resolve_material_batch(
+                db, insp.batch_lot,
+                part_id=part.id if part else None)
+            if resolved is not None:
+                material_id = resolved.id
+            elif candidates:
+                missing.append("RAW_MATERIAL_NOT_APPROVED")
+        if material_id:
+            _batch, reasons = raw_material_reasons(
+                db, material_id, part_id=part.id if part else None)
+            for r in reasons:
+                if r["code"] not in missing:
+                    missing.append(r["code"])
+    except Exception:
+        missing.append("RAW_MATERIAL_NOT_APPROVED")
+    return missing
+
+
+def _is_superseded(db: Session, insp: models.Inspection) -> bool:
+    """True once a correction revision of this record COMPLETED:
+    the original is superseded and only COMMENT/CLOSE remain."""
+    return db.query(models.InspectionRevision.id).filter_by(
+        inspection_id=insp.id, status="COMPLETED").filter(
+        models.InspectionRevision.superseding_inspection_id
+        .isnot(None)).first() is not None
+
+
 def _approval_missing(db: Session, insp: models.Inspection) -> list[str]:
     """Completeness gate for APPROVE (defense in depth behind submit):
     mirrors the submit completeness gate — every required checkpoint of
@@ -119,9 +179,10 @@ def _approval_missing(db: Session, insp: models.Inspection) -> list[str]:
     # photo_required flag and regardless of those policy switches —
     # NG remark + photo are mandatory, like the remark gate above.
     rule_set = tv.rule_set if tv else dict(models.DEFAULT_RULE_SET)
-    photo_policy_blocks = \
-        rule_set.get("required_photo_policy", "BLOCK") == "BLOCK" \
-        and not get_setting(db, "photos.allow_submit_with_pending", False)
+    # Required-photo evidence is mandatory for APPROVAL under every
+    # policy: REVIEW / allow-submit-with-pending only let the record
+    # reach UNDER_REVIEW, they never make it approvable photo-less.
+    photo_policy_blocks = True
     ready_checkpoint_photos = {
         p.checkpoint_id for p in insp.photos
         if p.upload_status == "READY" and p.photo_type == "CHECKPOINT"}
@@ -150,6 +211,20 @@ def _approval_missing(db: Session, insp: models.Inspection) -> list[str]:
         if usage is None or (usage.snapshot or {}).get(
                 "calibration_status_at_use") != "VALID":
             missing.append(f"gauge:{r.checkpoint.code}")
+    missing.extend(_revalidation_missing(db, insp))
+    # barcode.duplicate_policy=BLOCK: a duplicate label can never be
+    # approved while the block policy is in force (fresh check, not
+    # the stale validation_status frozen at PUT/submit time).
+    if str(get_setting(db, "barcode.duplicate_policy", "REVIEW")
+           or "REVIEW").strip().upper() == "BLOCK":
+        chain_ids = _revision_chain_ids(db, insp.id)
+        for b in insp.barcodes:
+            if db.query(models.InspectionBarcode).filter(
+                    models.InspectionBarcode.normalized_value
+                    == b.normalized_value,
+                    models.InspectionBarcode.inspection_id.notin_(
+                        chain_ids)).first():
+                missing.append(f"barcode_duplicate:{b.barcode_type}")
     return list(dict.fromkeys(missing))
 
 
@@ -581,6 +656,30 @@ def create_inspection(body: schemas.InspectionCreate, response: Response,
             # BH-19: same client UUID, different payload != retry.
             raise ApiError(409, "CONFLICT",
                            "Inspection id already exists with different machine/part")
+        # Same UUID with a different batch/lot, material lot, device
+        # or client timestamp is likewise not a retry: silently
+        # returning the first record dropped the changed batch/lot
+        # traceability. Omitted (None) fields stay a plain retry.
+        # (Batch compare skipped when a material lot is linked: the
+        # stored batch is canonicalised to the lot's internal code,
+        # so an exact retry naming the supplier code would differ.)
+        if body.batch_lot is not None and not existing.material_batch_id \
+                and not body.material_batch_id and \
+                (existing.batch_lot or None) != (body.batch_lot.strip() or None):
+            raise ApiError(409, "CONFLICT",
+                           "Inspection id already exists with different batch_lot")
+        if body.material_batch_id is not None and \
+                existing.material_batch_id != body.material_batch_id:
+            raise ApiError(409, "CONFLICT",
+                           "Inspection id already exists with different material_batch_id")
+        if body.device_id is not None and \
+                existing.device_id != body.device_id:
+            raise ApiError(409, "CONFLICT",
+                           "Inspection id already exists with different device_id")
+        if body.client_created_at is not None and \
+                as_utc(existing.client_created_at) != as_utc(body.client_created_at):
+            raise ApiError(409, "CONFLICT",
+                           "Inspection id already exists with different client_created_at")
         return existing
 
     existing = _existing_or_none()
@@ -677,15 +776,20 @@ def list_inspections(cursor: str | None = None, limit: int = Query(25, ge=1, le=
                      created_from: datetime | None = None,
                      created_to: datetime | None = None,
                      search: str | None = Query(None, max_length=120),
-                     barcode: str | None = None,
+                     barcode: str | None = Query(None, max_length=128),
                      user: models.User = Depends(require_permission("inspections:read")),
                      db: Session = Depends(get_db)):
     query = db.query(models.Inspection).options(*_list_load_options())
     if not ({"inspections:review", "review_queue:read"} & user_permissions(user)):
         query = query.filter(models.Inspection.inspector_id == user.id)
     if status:
-        statuses = [s.strip() for s in status.split(",")]
-        invalid = [s for s in statuses if s not in models.INSPECTION_STATUSES]
+        # Case-insensitive like /reviews/queue: "under_review" from a
+        # client is the same filter, not a 422. Empty segments
+        # (trailing comma) are ignored; all-empty stays invalid.
+        statuses = list(dict.fromkeys(
+            s.strip().upper() for s in status.split(",") if s.strip()))
+        invalid = [s for s in statuses if s not in models.INSPECTION_STATUSES] \
+            or ([] if statuses else [status])
         if invalid:
             raise ApiError(422, "VALIDATION_ERROR", f"Unknown status: {invalid}",
                            {"fields": {"status": ["unknown value"]}})
@@ -834,6 +938,10 @@ def patch_inspection(inspection_id: uuid.UUID, body: schemas.InspectionPatch,
     # Explicit null clears (FPA-QA-006); omitted fields are untouched.
     # _get_editable_draft above guarantees DRAFT-only mutation.
     _require_expected_version(body.expected_version)
+    if not (body.model_fields_set - {"expected_version"}):
+        # No-op PATCH: do not bump the version (offline clients sync
+        # against it; a phantom bump 409s their next real mutation).
+        return inspection_out(db, insp)
     # SQM-2 lot validation BEFORE the atomic claim (a blocked lot
     # must not bump the draft version). The batch/material pair is
     # resolved as a unit: null-clearing one side cannot bypass the
@@ -954,7 +1062,10 @@ def put_checkpoints(inspection_id: uuid.UUID, body: schemas.CheckpointResultsReq
             gauge = kept_gauge
         planned.append((item, row, gauge, clear_usage))
     _require_expected_version(body.expected_version)
+    if not planned:
+        return inspection_out(db, insp)  # no-op: no version bump
     _claim_draft_mutation(db, user, insp)  # SEC-FPA-016 atomic claim
+    clear_usage_ids = []
     for item, row, gauge, clear_usage in planned:
         row.result_value = item.result_value
         row.numeric_value = item.numeric_value
@@ -975,9 +1086,18 @@ def put_checkpoints(inspection_id: uuid.UUID, body: schemas.CheckpointResultsReq
                              inspection_checkpoint_id=row.id,
                              measurement_value=item.numeric_value,
                              measurement_unit=unit, used_by=user.id)
-        elif clear_usage:
-            db.query(GaugeUsage).filter_by(
-                inspection_checkpoint_id=row.id).delete()
+        elif clear_usage and row.id in existing_usage:
+            clear_usage_ids.append(row.id)
+    # One batched DELETE for every cleared gauge selection, not one
+    # per checkpoint (mobile re-sends gauge_id:null for all 20 rows on
+    # every save: 20 DELETEs, almost all matching nothing). Rows with
+    # no existing usage need no DELETE at all; the claim above
+    # serialises draft writers, so existing_usage cannot gain a row
+    # for this draft between the load and here.
+    if clear_usage_ids:
+        db.query(GaugeUsage).filter(
+            GaugeUsage.inspection_checkpoint_id.in_(clear_usage_ids)
+        ).delete(synchronize_session=False)
     audit(db, user, "INSPECTION_CHECKPOINTS_UPDATED", "inspection", insp.id,
           after={"count": len(body.results)})
     db.commit()
@@ -1040,7 +1160,26 @@ def put_barcodes(inspection_id: uuid.UUID, body: schemas.BarcodesRequest,
                            "Same barcode value used for two barcode types",
                            {"fields": {"value": ["duplicate within inspection"]}})
     _require_expected_version(body.expected_version)
+    if not body.barcodes:
+        return inspection_out(db, insp)  # no-op: no version bump
     _claim_draft_mutation(db, user, insp)  # SEC-FPA-016 atomic claim
+    # Duplicate detection for the whole payload in ONE query: the
+    # revision-chain walk + one normalized_value probe per barcode
+    # used to repeat inside the loop below. Same semantics: a value
+    # is a duplicate iff some barcode row outside this record's
+    # revision chain carries it (own-chain rows, including ones this
+    # payload replaces/clears, never count; payload-internal repeats
+    # were already rejected above).
+    duplicate_values: set[str] = set()
+    if seen_values:
+        chain_ids = _revision_chain_ids(db, insp.id)
+        duplicate_values = {
+            value for (value,) in db.query(
+                models.InspectionBarcode.normalized_value)
+            .filter(models.InspectionBarcode.normalized_value.in_(
+                        seen_values),
+                    models.InspectionBarcode.inspection_id.notin_(
+                        chain_ids)).distinct().all()}
     cleared_types = []
     for item in body.barcodes:
         if item.value is None:
@@ -1051,10 +1190,7 @@ def put_barcodes(inspection_id: uuid.UUID, body: schemas.BarcodesRequest,
             continue
         normalized = normalize_barcode(item.value)
         valid_format = validate_barcode_format(normalized, patterns.get(item.barcode_type))
-        duplicate = (db.query(models.InspectionBarcode)
-                     .filter(models.InspectionBarcode.normalized_value == normalized,
-                             models.InspectionBarcode.inspection_id.notin_(
-                                 _revision_chain_ids(db, insp.id))).first())
+        duplicate = normalized in duplicate_values
         validation = ("INVALID_FORMAT" if not valid_format
                       else "DUPLICATE_WARNING" if duplicate else "VALID")
         row = existing.get(item.barcode_type)
@@ -1137,11 +1273,17 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
                       if p.upload_status == "READY"
                       and p.photo_type == "CHECKPOINT"}
     photos_ready = required_photo_cp.issubset(ready_photo_cp)
-    if get_setting(db, "photos.allow_submit_with_pending", False):
-        photos_ready = True
+    # allow-submit-with-pending converts a BLOCK into a REVIEW floor:
+    # the record may submit, but never auto-approves photo-less.
+    effective_rule_set = rule_set
+    if not photos_ready and get_setting(
+            db, "photos.allow_submit_with_pending", False) \
+            and rule_set.get("required_photo_policy", "BLOCK") == "BLOCK":
+        effective_rule_set = {**rule_set,
+                              "required_photo_policy": "REVIEW"}
 
     result = calculate_status(
-        cp_inputs, barcode_inputs, grade_code, rule_set,
+        cp_inputs, barcode_inputs, grade_code, effective_rule_set,
         required_photos_ready=photos_ready,
         # DEMO/UNAPPROVED synthetic checkpoints may drive the demo flow
         # outside production; [QE TO CONFIGURE] placeholders never
@@ -1154,6 +1296,25 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
     # permissive (offline drafts may be half-filled); the submit gate
     # is where both are enforced.
     missing = list(result["missing"])
+    missing.extend(_revalidation_missing(db, insp))
+    # barcode.duplicate_policy setting (global): BLOCK blocks submit,
+    # REVIEW floors the outcome at UNDER_REVIEW. The template
+    # rule_set duplicate policy applies in calculate_status; the
+    # stricter of the two wins.
+    duplicate_types = [b.barcode_type for b in insp.barcodes
+                       if b.validation_status == "DUPLICATE_WARNING"]
+    dup_setting = str(get_setting(db, "barcode.duplicate_policy", "REVIEW")
+                      or "REVIEW").strip().upper()
+    if duplicate_types and dup_setting == "BLOCK":
+        missing.extend(f"barcode_duplicate:{t}" for t in duplicate_types)
+    elif duplicate_types and dup_setting == "REVIEW" \
+            and result["status"] == "APPROVED":
+        result = {**result, "status": "UNDER_REVIEW",
+                  "reasons": [r for r in result["reasons"]
+                              if r["code"] != "ALL_RULES_PASSED"] + [{
+                      "code": "BARCODE_DUPLICATE_WARNING",
+                      "message": "Duplicate barcode routed to Quality "
+                                 "Engineer (barcode.duplicate_policy)"}]}
     # Every required checkpoint of the template version must have a result
     # row (a missing row is as blocking as an UNSET verdict).
     if tv:
@@ -1311,6 +1472,13 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
     audit(db, user, "INSPECTION_SUBMITTED", "inspection", insp.id,
           after={"status": insp.status, "inspection_number": insp.inspection_number,
                  "reasons": [r["code"] for r in result["reasons"]]})
+    if insp.status == "REJECTED":
+        # PDF 11.1: NG/Reject -> batch auto-hold (idempotent; same
+        # transaction, so a rejected submit never lands hold-less).
+        # Patrol inspections submit through this same path.
+        from .containment_service import (
+            auto_hold_for_rejected_inspection)
+        auto_hold_for_rejected_inspection(db, user, insp, "submit")
     # A submitted correction revision completes its InspectionRevision
     # row; otherwise it stays IN_PROGRESS forever and the original can
     # never receive another correction (409 for life).
@@ -1335,6 +1503,8 @@ def submit_inspection(inspection_id: uuid.UUID, body: schemas.SubmitRequest,
                         entity_type="inspection", entity_id=insp.id,
                         dedupe_prefix=f"submit:{insp.id}:{insp.version}",
                         exclude_user_id=user.id)
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "INSPECTION_SUBMITTED", "inspection", insp.id)
     notify(db, user.id, "INSPECTION_SUBMITTED", f"{insp.inspection_number} submitted",
            f"Status calculated by system: {insp.status}",
            entity_type="inspection", entity_id=insp.id,
@@ -1432,6 +1602,9 @@ def delete_inspection(inspection_id: uuid.UUID,
             rev.status = "CANCELLED"
         rev.superseding_inspection_id = None
     db.flush()
+    # AI hook before hard delete: archives any stale current doc.
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "INSPECTION_DELETED", "inspection", insp.id)
     db.query(GaugeUsage).filter_by(inspection_id=insp.id).delete()
     db.query(models.InspectionCheckpoint).filter_by(inspection_id=insp.id).delete()
     db.query(models.InspectionBarcode).filter_by(inspection_id=insp.id).delete()
@@ -1456,25 +1629,41 @@ def list_revisions(inspection_id: uuid.UUID,
              "status": r.status, "created_at": utc_iso(r.created_at)} for r in rows]
 
 
+# Full-detail barcode-lookup pages are capped well below the summary
+# cap: one detail row (20 checkpoints + barcodes + photos + reviews)
+# is ~15KB, so limit=100 detail was a 1.55MB response.
+_BARCODE_LOOKUP_DETAIL_MAX = 20
+
+
 @router.post("/inspections/barcode-lookup", response_model=schemas.CursorPageOut)
-def barcode_lookup(value: str = Query(...),
+def barcode_lookup(value: str = Query(..., max_length=128),
                    limit: int = Query(50, ge=1, le=100),
                    cursor: str | None = None,
+                   detail: bool = True,
                    user: models.User = Depends(require_permission("review_queue:read")),
                    db: Session = Depends(get_db)):
     # Real keyset cursor (GAP-C6), newest first like GET /inspections.
     # Same barcode value on several inspections (DUPLICATE_WARNING
     # traceability) pages instead of silently truncating at 50.
+    # Contract: detail defaults True (the established traceability
+    # shape existing tests/callers assert: barcodes+checkpoints+
+    # photos per row; no web/mobile caller uses this route), but a
+    # detail page is capped at _BARCODE_LOOKUP_DETAIL_MAX rows —
+    # asking limit=100&detail=true returns 20 rows + next_cursor to
+    # page with, never 100 detail rows. ?detail=false returns the
+    # list-summary shape (counts, empty nested arrays) for up to the
+    # full limit=100 when only ids/status are needed.
     normalized = normalize_barcode(value)
     if not normalized:
         raise ApiError(422, "VALIDATION_ERROR", "Barcode value is empty",
                        {"fields": {"value": ["empty"]}})
+    effective_limit = min(limit, _BARCODE_LOOKUP_DETAIL_MAX) if detail else limit
     query = (db.query(models.Inspection)
              .join(models.InspectionBarcode)
              .filter(models.InspectionBarcode.normalized_value == normalized)
              .distinct()
              .options(*_list_load_options(),
-                      *_detail_collection_options()))
+                      *(_detail_collection_options() if detail else ())))
     if cursor:
         cursor_created, cursor_id = decode_created_id_cursor(cursor)
         query = query.filter(or_(models.Inspection.created_at < cursor_created,
@@ -1482,14 +1671,16 @@ def barcode_lookup(value: str = Query(...),
                                  (models.Inspection.id < cursor_id)))
     rows = (query.order_by(models.Inspection.created_at.desc(),
                            models.Inspection.id.desc())
-            .limit(limit + 1).all())
-    page = cursor_page(rows, limit,
+            .limit(effective_limit + 1).all())
+    page = cursor_page(rows, effective_limit,
                        lambda r: created_id_cursor(r.created_at, r.id))
-    # Traceability lookup returns the full record: barcodes, checkpoints
-    # and photos included (detail=True), not the list summary shape.
-    # Batch reviews + gauge usages for the page (2 queries, not 2/row).
-    prefetch_inspection_details(db, [r.id for r in page["data"]])
-    page["data"] = [inspection_out(db, r, detail=True) for r in page["data"]]
+    if detail:
+        # Batch reviews + gauge usages for the page (2 queries, not 2/row).
+        prefetch_inspection_details(db, [r.id for r in page["data"]])
+    else:
+        prefetch_inspection_counts(db, [r.id for r in page["data"]])
+    page["data"] = [inspection_out(db, r, detail=detail)
+                    for r in page["data"]]
     return page
 
 
@@ -1552,7 +1743,30 @@ def create_photo(inspection_id: uuid.UUID, body: schemas.PhotoCreateRequest,
     db.add(photo)
     audit(db, user, "PHOTO_UPLOAD_STARTED", "inspection", insp.id,
           after={"photo_id": str(photo_id), "photo_type": body.photo_type})
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Concurrent identical create won the PK: replay its row
+        # (same evidence) instead of a 500; a different payload
+        # under the same id still conflicts.
+        db.rollback()
+        existing = db.query(models.InspectionPhoto).filter_by(
+            id=photo_id).first()
+        if existing is None:
+            raise ApiError(409, "CONFLICT",
+                           "Photo creation conflicted; retry")
+        if existing.inspection_id != insp.id or \
+                existing.photo_type != body.photo_type or \
+                existing.content_type != body.content_type or \
+                existing.checkpoint_id != body.checkpoint_id:
+            raise ApiError(409, "CONFLICT",
+                           "Photo id already exists with different "
+                           "photo_type/content_type/checkpoint_id")
+        response.headers["Location"] = f"/api/v1/photos/{existing.id}"
+        out = _photo_out(existing)
+        if existing.upload_status != "READY":
+            out["upload_url"] = f"/api/v1/photos/{existing.id}/upload"
+        return out
     db.refresh(photo)
     out = _photo_out(photo)
     out["upload_url"] = f"/api/v1/photos/{photo.id}/upload"
@@ -1655,8 +1869,12 @@ def finalize_photo(photo_id: uuid.UUID,
         # BH-06: submitted evidence is immutable.
         raise ApiError(409, "INVALID_STATE_TRANSITION",
                        "Photos of submitted inspections cannot be finalized")
-    path = os.path.join(settings.storage_dir, photo.object_key)
-    if photo.upload_status == "PENDING_UPLOAD" and os.path.exists(path):
+    try:
+        path = storage_path(photo.object_key)
+    except ValueError:
+        path = None  # tampered key: never read outside storage root
+    if path and photo.upload_status == "PENDING_UPLOAD" \
+            and os.path.exists(path):
         _claim_evidence_change(db, user, insp)  # SEC-FPA-002 atomic claim
         # FPA-QA-011: finalize is not a validation bypass — bytes that
         # reached storage without the upload route (or were corrupted
@@ -1885,6 +2103,12 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
         raise ApiError(403, "FORBIDDEN",
                        "Four-eyes rule: reviewer cannot be the inspector who submitted")
     from_status = insp.status
+    if action not in ("COMMENT", "CLOSE") and _is_superseded(db, insp):
+        _reject_attempt("superseded_by_completed_revision")
+        raise ApiError(
+            409, "INVALID_STATE_TRANSITION",
+            "This inspection was superseded by a completed correction "
+            "revision; only COMMENT or CLOSE remain on the original")
     revision_id = None
     transitions = {
         "APPROVE": ({"UNDER_REVIEW", "REJECTED"}, "APPROVED"),
@@ -2092,15 +2316,39 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
             ext = {"image/jpeg": "jpg", "image/png": "png",
                    "image/webp": "webp"}.get(p.content_type, "jpg")
             new_key = f"inspections/{new_insp.id}/{new_photo_id}.{ext}"
-            source_path = os.path.join(settings.storage_dir, p.object_key)
-            if os.path.exists(source_path):
-                shutil.copyfile(source_path, storage_path(new_key))
+            try:
+                source_path = storage_path(p.object_key)
+            except ValueError:
+                source_path = None
+            # A READY photo is only carried over as READY when its
+            # bytes exist and match the recorded sha256. Missing /
+            # corrupt evidence becomes QUARANTINED on the revision
+            # draft (submit gate then demands a re-upload) — never
+            # READY evidence pointing at nothing.
+            copy_status = p.upload_status
+            copy_sha = p.sha256
+            copy_size = p.size_bytes
+            if source_path and os.path.exists(source_path):
+                with open(source_path, "rb") as fh:
+                    content = fh.read()
+                digest = hashlib.sha256(content).hexdigest()
+                if p.upload_status == "READY" and p.sha256 \
+                        and digest != p.sha256:
+                    copy_status = "QUARANTINED"
+                else:
+                    shutil.copyfile(source_path,
+                                    storage_path(new_key))
+                    if p.upload_status == "READY":
+                        copy_sha = digest
+                        copy_size = len(content)
+            elif p.upload_status == "READY":
+                copy_status = "QUARANTINED"
             db.add(models.InspectionPhoto(
                 id=new_photo_id, inspection_id=new_insp.id,
                 checkpoint_id=p.checkpoint_id, photo_type=p.photo_type,
                 object_key=new_key, content_type=p.content_type,
-                size_bytes=p.size_bytes, width=p.width, height=p.height,
-                sha256=p.sha256, upload_status=p.upload_status,
+                size_bytes=copy_size, width=p.width, height=p.height,
+                sha256=copy_sha, upload_status=copy_status,
                 caption=p.caption, captured_at=p.captured_at,
                 finalized_at=p.finalized_at, uploaded_by=p.uploaded_by))
         db.add(models.InspectionRevision(
@@ -2159,6 +2407,14 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
                        entity_type="inspection", entity_id=insp.id,
                        dedupe_key=f"escalate:{insp.id}:{insp.version}:{qm.id}")
 
+    if action == "REJECT_CONFIRM" and to_status == "REJECTED":
+        # PDF 11.1: QE/QM reject -> batch auto-hold. Idempotent:
+        # an auto-rejected record already held at submit (or a
+        # manual hold) is never double-held on confirm/re-reject.
+        from .containment_service import (
+            auto_hold_for_rejected_inspection)
+        auto_hold_for_rejected_inspection(
+            db, user, insp, "review_reject_confirm")
     review = models.QualityReview(
         inspection_id=insp.id, reviewer_id=user.id, action=action,
         from_status=from_status, to_status=to_status,
@@ -2179,6 +2435,11 @@ def review_inspection(inspection_id: uuid.UUID, body: schemas.ReviewRequest,
                  "review_id": str(review.id),
                  "revision_inspection_id": (str(revision_id)
                                             if revision_id else None)})
+    # AI hook: review/close changes status (extracted rev_code +
+    # text); without this the indexed inspection stayed at its
+    # submit-time status until reindex. Close delegates here.
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "INSPECTION_REVIEWED", "inspection", insp.id)
     out = {"inspection_id": insp.id, "from_status": from_status,
            "to_status": to_status, "review_id": review.id,
            "revision_inspection_id": revision_id}

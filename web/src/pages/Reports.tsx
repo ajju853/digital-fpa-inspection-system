@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiBlob, downloadBlob, qs } from '../api';
 import { useAuth } from '../auth';
-import { can } from '../permissions';
+import { can, hasRole } from '../permissions';
 import {
   EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, StatusPill, errText, fmtDate, useToast,
 } from '../ui';
@@ -13,9 +14,11 @@ import {
   type SelectOption,
 } from '../listFilters';
 import {
-  PARAM_LABELS, blankOptionLabel, formatExportSize, isParamRequired,
-  paramInputType, reportParamSummary, requiredParamsMissing,
+  PARAM_LABELS, REPORT_STATUS_OPTIONS, blankOptionLabel, formatExportSize,
+  isParamRequired, paramInputType, reportParamSummary, requiredParamsMissing,
 } from '../reportsUi';
+import AuditDossierTab from '../ai/AuditDossierTab';
+import { useAiHealth } from '../ai/aiApi';
 
 const PARAM_PLACEHOLDERS: Record<string, string> = {
   inspection_id: 'Paste the inspection ID',
@@ -29,7 +32,7 @@ const PARAM_HINTS: Record<string, string> = {
 };
 
 /** Params chosen by name from a dropdown; the submitted value stays the id. */
-const DROPDOWN_PARAMS = new Set(['machine_id', 'area_id', 'inspector_id']);
+const DROPDOWN_PARAMS = new Set(['machine_id', 'area_id', 'inspector_id', 'status']);
 
 export default function Reports() {
   const { user } = useAuth();
@@ -39,9 +42,21 @@ export default function Reports() {
   const [format, setFormat] = useState<'EXCEL' | 'PDF'>('EXCEL');
   const [params, setParams] = useState<Record<string, string>>({});
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  // V2 audit dossier tab — only when AI is enabled (zero dead UI);
+  // ?tab=dossier deep-links it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { aiEnabled } = useAiHealth();
+  // Backend POST /ai/dossier is QE/QM-only (_require_roles) — an
+  // Administrator-only user would get a guaranteed 403, so the tab
+  // is hidden for them (Admin+QM still qualifies via QM).
+  const canDossier = hasRole(
+    user, 'QUALITY_ENGINEER', 'QUALITY_MANAGER');
+  const view = aiEnabled && canDossier
+    && searchParams.get('tab') === 'dossier'
+    ? 'dossier' : 'reports';
 
-  const catalog = useQuery({ queryKey: ['report-catalog'], queryFn: () => api<ReportCatalogItem[]>('/reports/catalog') });
-  const exportsQ = useQuery({ queryKey: ['report-exports'], queryFn: () => api<ReportExport[]>('/reports/exports'), refetchInterval: 30_000 });
+  const catalog = useQuery({ queryKey: ['report-catalog'], queryFn: () => api<ReportCatalogItem[]>('/reports/catalog'), enabled: view === 'reports' });
+  const exportsQ = useQuery({ queryKey: ['report-exports'], queryFn: () => api<ReportExport[]>('/reports/exports'), refetchInterval: view === 'reports' ? 30_000 : false, enabled: view === 'reports' });
 
   // Name dropdowns for machine/area/inspector params — fetched only when the
   // open report actually takes that filter. Values submitted are still ids,
@@ -74,6 +89,7 @@ export default function Reports() {
 
   const dropdownFor = (p: string): { options: SelectOption[]; loading: boolean; failed: boolean } | null => {
     if (!DROPDOWN_PARAMS.has(p)) return null;
+    if (p === 'status') return { options: REPORT_STATUS_OPTIONS, loading: false, failed: false };
     if (p === 'machine_id') return { options: machineOptions(machinesQ.data?.data ?? []), loading: machinesQ.isLoading, failed: machinesQ.isError };
     if (p === 'area_id') return { options: areaOptions(areasQ.data ?? []), loading: areasQ.isLoading, failed: areasQ.isError };
     if (canReadUsers) return { options: inspectorOptionsFromUsers(usersQ.data?.data ?? []), loading: usersQ.isLoading, failed: usersQ.isError };
@@ -121,6 +137,21 @@ export default function Reports() {
           row fills the full width instead of 4/4/2 with a half row. */}
       <style>{'@media(min-width:768px) and (max-width:1239px){.reports-grid[data-balanced-grid]{grid-template-columns:repeat(6,minmax(0,1fr))} .reports-grid[data-balanced-grid]>*{grid-column:span 2} .reports-grid[data-balanced-grid]>*:nth-child(n+7){grid-column:span 3}}'}</style>
       <PageHead title="Reports Centre" sub="Ten audit-ready quality reports — Excel or PDF, every export logged" />
+
+      {aiEnabled && canDossier && (
+        <div className="chip-row" role="tablist" aria-label="Reports sections"
+          style={{ marginBottom: 18 }}>
+          <button type="button" role="tab" aria-selected={view === 'reports'}
+            className={`chip ${view === 'reports' ? 'active' : ''}`}
+            onClick={() => setSearchParams({})}>R1–R10 Reports</button>
+          <button type="button" role="tab" aria-selected={view === 'dossier'}
+            className={`chip ${view === 'dossier' ? 'active' : ''}`}
+            onClick={() => setSearchParams({ tab: 'dossier' })}>
+            ✦ Audit Dossier
+          </button>
+        </div>
+      )}
+      {view === 'dossier' ? <AuditDossierTab /> : (<>
 
       {catalog.isLoading ? <SkeletonRows rows={4} />
         : catalog.isError ? <ErrorState error={catalog.error} onRetry={() => catalog.refetch()} />
@@ -188,6 +219,7 @@ export default function Reports() {
         </div>
       </div>
 
+      </>)}
       {selected && (
         <Modal title={`${selected.code} — ${selected.name}`}
           onClose={() => { if (!generate.isPending) setSelected(null); }}>

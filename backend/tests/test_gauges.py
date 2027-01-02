@@ -6,12 +6,16 @@ import io
 import uuid
 from datetime import date, timedelta
 
+from app.gauge_service import today_ist
 from tests.conftest import attach_barcode_photos, auth
 from tests.test_api import _machine
 
 EXPIRED_MESSAGE = ("Calibration Expired — This gauge cannot be used "
                    "for this inspection.")
-TODAY = date.today()
+# Backend calibration status is plant-local (Asia/Kolkata); a UTC
+# date.today() is yesterday IST after 18:30 UTC and flips due-today
+# gauges to EXPIRED.
+TODAY = today_ist()
 
 
 def _suffix():

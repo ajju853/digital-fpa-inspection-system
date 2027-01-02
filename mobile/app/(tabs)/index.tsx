@@ -25,6 +25,7 @@ import { can, canInspectIqc, canReceiveGrn, canViewContainment, canViewSqmReport
 import { KEYS, getJSON, setJSON } from '../../src/lib/storage';
 import { cleanMachineName, compactDraftLabel, draftLabel } from '../../src/lib/draftLabel';
 import { useTheme } from '../../src/lib/themeContext';
+import { CopilotEntry } from '../../src/ai/CopilotSheet';
 
 interface ShopFloorArea {
   area_code?: string; area_name?: string; machine_total?: number;
@@ -384,6 +385,12 @@ export default function Home() {
                 <Text maxFontSizeMultiplier={1.25} style={{ color: '#DCFF00', fontSize: 9.5, fontFamily: FONT.heading, fontWeight: '700', letterSpacing: 0.7, lineHeight: 12, includeFontPadding: false }}>{isAdminOnly(user) ? t('home.adminBadge') : t('home.viewOnlyBadge')}</Text>
               </View>
             </View>)}
+          {/* Direct AI Copilot entry (all roles incl. Store Receiver;
+              server SQL pre-filter scopes answers). Self-hides when
+              AI_ENABLED=0 — zero dead buttons. */}
+          <View style={{ marginTop: S.sm }}>
+            <CopilotEntry variant="banner" />
+          </View>
           {queueView ? (
             <Card accessibilityLabel={reviewCount != null ? `${t('shared.reviewQueue')}, ${isReviewer ? t('home.reviewQueueAwaiting', { count: reviewCount }) : t('home.reviewQueueAwaitingReadOnly', { count: reviewCount })}` : t('shared.reviewQueue')}
               onPress={() => router.push('/(tabs)/pending')}

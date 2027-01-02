@@ -3,7 +3,7 @@
  * labelled as not official standards (disclaimer from the API).
  * Obsidian & Acid-Lime: period pills, dark cards with score bars/pills;
  * insufficient data stays honest — no bar, no green. */
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
 import {
@@ -72,26 +72,44 @@ export default function MachineHealthScreen() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
 
+  const loadSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
   const load = useCallback(async (p = period, refresh = false) => {
     if (!qiView) { setLoading(false); return; }
+    const seq = ++loadSeqRef.current;
     if (refresh) setRefreshing(true); else setLoading(true);
     setError('');
     try {
       const d = await fetchMachineHealth(p);
+      if (seq !== loadSeqRef.current) return;
       setRanking(d.ranking ?? []);
       setDisclaimer(d.disclaimer ?? '');
-    } catch (e: any) { setError(safeErrorMessage(e)); }
-    finally { setLoading(false); setRefreshing(false); }
+    } catch (e: any) {
+      if (seq === loadSeqRef.current) setError(safeErrorMessage(e));
+    } finally {
+      if (seq === loadSeqRef.current) {
+        setLoading(false); setRefreshing(false);
+      }
+    }
   }, [period, qiView]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const pickPeriod = (p: PeriodType) => { setPeriod(p); setSelected(null); load(p); };
+  const pickPeriod = (p: PeriodType) => {
+    detailSeqRef.current += 1;
+    setPeriod(p); setSelected(null); load(p);
+  };
 
   const openDetail = async (row: MachineHealth) => {
+    const seq = ++detailSeqRef.current;
     setSelected(row); setDetailError(''); setDetailLoading(true);
-    try { setSelected(await fetchMachineHealthDetail(row.machine_id, period)); }
-    catch (e: any) { setDetailError(safeErrorMessage(e)); }
-    finally { setDetailLoading(false); }
+    try {
+      const detail = await fetchMachineHealthDetail(row.machine_id, period);
+      if (seq === detailSeqRef.current) setSelected(detail);
+    } catch (e: any) {
+      if (seq === detailSeqRef.current) setDetailError(safeErrorMessage(e));
+    } finally {
+      if (seq === detailSeqRef.current) setDetailLoading(false);
+    }
   };
 
   if (!qiView) return <Screen><ScreenHeader title={t('health.title')} /><EmptyState icon="lock" title={t('intel.lockedTitle')} hint={t('intel.lockedHint')} /></Screen>;

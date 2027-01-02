@@ -49,7 +49,7 @@ export const Scanner = React.memo(function Scanner({ title, hint, onCode, manual
   const fallbackBtn = (label: string, icon: IconName, onPress: () => void, a11y: string) => (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={a11y} hitSlop={{ top: 1, bottom: 1 }}
       style={({ pressed }) => ({
-        flex: 1, minHeight: 46, borderRadius: 12, borderWidth: 1, borderColor: C.border,
+        flex: 1, minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: C.border,
         backgroundColor: pressed ? C.surfaceMuted : C.bg,
         flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 8,
       })}>
@@ -77,7 +77,7 @@ export const Scanner = React.memo(function Scanner({ title, hint, onCode, manual
               <Pressable onPress={() => setTorch((v) => !v)} hitSlop={6} accessibilityRole="button"
                 accessibilityLabel={torch ? t('scanner.torchOff') : t('scanner.torchOn')} accessibilityState={{ selected: torch }}
                 style={({ pressed }) => ({
-                  width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center',
+                  width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
                   backgroundColor: pressed ? 'rgba(18,20,18,0.9)' : 'rgba(18,20,18,0.72)',
                   borderWidth: 1, borderColor: torch ? C.primary : 'rgba(255,255,255,0.16)',
                 })}>
@@ -170,7 +170,7 @@ export const Scanner = React.memo(function Scanner({ title, hint, onCode, manual
           </View> : null}
           {onPickFallback && showManual ? (
             <Pressable onPress={onPickFallback.onPress} accessibilityRole="button" accessibilityLabel={onPickFallback.label} hitSlop={6}
-              style={({ pressed }) => ({ alignSelf: 'center', marginTop: S.sm, paddingVertical: 6, paddingHorizontal: 10, opacity: pressed ? 0.7 : 1 })}>
+              style={({ pressed }) => ({ alignSelf: 'center', marginTop: S.sm, minHeight: 48, justifyContent: 'center', paddingHorizontal: 10, opacity: pressed ? 0.7 : 1 })}>
               <Text style={{ color: C.muted, fontFamily: FONT.semibold, fontWeight: '600', fontSize: 13 }}>{t('scanner.instead', { label: onPickFallback.label })}</Text>
             </Pressable>
           ) : null}

@@ -15,6 +15,24 @@ from openpyxl import Workbook, load_workbook
 
 from tests.conftest import auth
 
+def _pdf_text(pdf: bytes) -> bytes:
+    """Raw PDF bytes + decoded content streams (bulk labels are
+    pageCompression=1: ASCII85+Flate; single labels uncompressed)."""
+    import base64 as _b64
+    import re as _re
+    import zlib as _zlib
+    out = [pdf]
+    for m in _re.finditer(rb"stream\r?\n(.*?)endstream", pdf, _re.S):
+        raw = m.group(1).strip()
+        if not raw:
+            continue
+        try:
+            out.append(_zlib.decompress(_b64.a85decode(raw, adobe=True)))
+        except Exception:
+            pass
+    return b"\n".join(out)
+
+
 MACHINE_HEADERS = ["machine_code", "machine_name", "production_area",
                    "machine_type", "location", "description", "active_status"]
 PART_HEADERS = ["part_number", "part_description", "revision",
@@ -473,7 +491,7 @@ def test_import_history_and_error_report(client, tokens):
 
 # ---------------- QR labels ----------------
 def label_count(pdf_bytes):
-    return pdf_bytes.count(b"Scan to Open FPA Inspection")
+    return _pdf_text(pdf_bytes).count(b"Scan to Open FPA Inspection")
 
 
 def page_count(pdf_bytes):
@@ -520,8 +538,8 @@ def test_qr_pdf_all_active_machines(client, tokens):
     # Every seeded machine code + payload printed, payloads parse.
     for machine in data:
         if machine["code"] in ("MLD-01", "ASM-07", "FWL-05"):
-            assert machine["code"].encode() in r.content
-    assert r.content.count(b"FPA1:") == len(data)
+            assert machine["code"].encode() in _pdf_text(r.content)
+    assert _pdf_text(r.content).count(b"FPA1:") == len(data)
 
 
 def test_qr_pdf_selected_and_unknown(client, tokens):
@@ -544,11 +562,11 @@ def test_qr_pdf_regenerate_replaces_token(client, tokens):
     r = client.post("/api/v1/qr-labels/pdf", headers=auth(tokens, "admin"),
                     json={"machine_ids": [target["id"]], "regenerate": True})
     assert r.status_code == 200, r.text
-    assert old_payload.encode() not in r.content
+    assert old_payload.encode() not in _pdf_text(r.content)
     refreshed = next(m for m in qr_machines(client, tokens)
                      if m["code"] == "MLD-03")
     assert refreshed["qr_payload"] != old_payload
-    assert refreshed["qr_payload"].encode() in r.content
+    assert refreshed["qr_payload"].encode() in _pdf_text(r.content)
     db = db_session()
     try:
         from app import models
@@ -582,7 +600,7 @@ def test_qr_pdf_creates_missing_active_qr(client, tokens):
     listed = next(m for m in qr_machines(client, tokens)
                   if m["code"] == "MLD-04")
     assert listed["has_active_qr"] is True
-    assert listed["qr_payload"].encode() in r.content
+    assert listed["qr_payload"].encode() in _pdf_text(r.content)
 
 
 def test_qr_single_label_and_history(client, tokens):
@@ -592,7 +610,7 @@ def test_qr_single_label_and_history(client, tokens):
                    headers=auth(tokens, "admin"))
     assert r.status_code == 200, r.text
     assert label_count(r.content) == 1
-    assert b"FWL-01" in r.content
+    assert b"FWL-01" in _pdf_text(r.content)
     assert client.get(f"/api/v1/qr-labels/machines/{uuid.uuid4()}/label.pdf",
                       headers=auth(tokens, "admin")).status_code == 404
 
@@ -632,7 +650,7 @@ def test_qr_pdf_inactive_machine_handling(client, tokens):
                     json={"machine_ids": [machine_id],
                           "include_inactive": True})
     assert r.status_code == 200, r.text
-    assert code.encode() in r.content
+    assert code.encode() in _pdf_text(r.content)
     r = client.get(f"/api/v1/qr-labels/machines/{machine_id}/label.pdf",
                    headers=auth(tokens, "admin"))
     assert r.status_code == 200
@@ -911,12 +929,12 @@ def test_qr_regenerate_replaces_all_active_qrs(client, tokens):
                 assert statuses[str(parse_qr_payload(
                     extra_payload))] == "REPLACED"
                 assert qr_payload(actives[0].payload_token).encode() \
-                    in r.content
+                    in _pdf_text(r.content)
             else:
                 # Newest (the extra) is kept and printed; original replaced.
                 assert str(actives[0].payload_token) == str(
                     parse_qr_payload(extra_payload))
-                assert extra_payload.encode() in r.content
+                assert extra_payload.encode() in _pdf_text(r.content)
                 assert statuses[str(parse_qr_payload(
                     target["qr_payload"]))] == "REPLACED"
         finally:

@@ -19,6 +19,7 @@ import { fetchAllPages } from '../src/lib/pagination';
 import { useApp } from '../src/lib/store';
 import { canRecordProductionChange, canReviewFpaRequirement } from '../src/lib/roles';
 import { Machine, Part } from '../src/lib/types';
+import { currentRevision } from '../src/lib/parts';
 import {
   Card, EmptyState, ErrorBox, Field, GhostButton, PrimaryButton, Screen,
   ScreenHeader, SectionTitle, Skeleton,
@@ -191,7 +192,7 @@ export default function ProductionChange() {
 
   const submit = async () => {
     if (busy) return;
-    const revision = part?.revisions?.find((r) => r.is_current) ?? part?.revisions?.[0];
+    const revision = currentRevision(part);
     const input: ProductionChangeInput = {
       client_event_id: clientEventId.current,
       machine_id: machine?.id ?? '',

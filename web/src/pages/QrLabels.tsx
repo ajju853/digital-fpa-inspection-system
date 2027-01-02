@@ -56,6 +56,13 @@ export default function QrLabels() {
     });
   }, [machines.data, all]);
 
+  useEffect(() => {
+    if (!previewFor || !machines.data) return;
+    const fresh = all.find((m) => m.id === previewFor.id);
+    if (!fresh) setPreviewFor(null);
+    else if (fresh !== previewFor) setPreviewFor(fresh);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [machines.data]);
   const generate = useMutation({
     mutationFn: (selectedIds: string[] | null) => generateQrPdf(
       buildPdfRequest({ selectedIds, includeInactive, regenerate })),
@@ -77,6 +84,7 @@ export default function QrLabels() {
   });
 
   function confirmGenerate(selectedIds: string[] | null) {
+    if (labelBusy !== null || generate.isPending) return;
     if (regenerate && !window.confirm(
       'Regenerate QR codes? New codes replace the current ones — every previously printed label for these machines becomes invalid and must be reprinted.')) {
       return;
@@ -85,6 +93,7 @@ export default function QrLabels() {
   }
 
   async function singleLabel(m: QrMachine) {
+    if (labelBusy !== null || generate.isPending) return;
     if (regenerate && !window.confirm(
       `Regenerate the QR code for ${m.code}? The new code replaces the current one — every previously printed label for this machine becomes invalid and must be reprinted.`)) {
       return;
@@ -115,13 +124,13 @@ export default function QrLabels() {
           : 'Print-ready machine QR label PDFs'}
         actions={manage ? (
           <>
-            <button type="button" className="btn" disabled={selected.size === 0 || generate.isPending}
+            <button type="button" className="btn" disabled={selected.size === 0 || generate.isPending || labelBusy !== null}
               onClick={() => confirmGenerate([...selected])}>
               <Icon name="qr" size={15} />
               {generate.isPending && Array.isArray(generate.variables)
                 ? 'Generating…' : `Generate Selected (${selected.size})`}
             </button>
-            <button type="button" className="btn btn-primary" disabled={active === 0 || generate.isPending}
+            <button type="button" className="btn btn-primary" disabled={active === 0 || generate.isPending || labelBusy !== null}
               onClick={() => confirmGenerate(null)}>
               <Icon name="download" size={15} />
               {generate.isPending && generate.variables === null
@@ -239,7 +248,7 @@ export default function QrLabels() {
                           </button>
                         )}
                         {manage && (
-                        <button type="button" className="btn btn-sm" disabled={labelBusy === m.id}
+                        <button type="button" className="btn btn-sm" disabled={labelBusy !== null || generate.isPending}
                           aria-label={`Download QR label PDF for ${m.code}`} onClick={() => singleLabel(m)}>
                           <Icon name="download" size={14} /> {labelBusy === m.id ? 'Preparing…' : 'Label PDF'}
                         </button>)}
@@ -310,7 +319,7 @@ export default function QrLabels() {
               </button>
             )}
             {manage && (
-            <button type="button" className="btn btn-primary" disabled={labelBusy === previewFor.id}
+            <button type="button" className="btn btn-primary" disabled={labelBusy !== null || generate.isPending}
               onClick={() => singleLabel(previewFor)}>
               <Icon name="download" size={15} /> {labelBusy === previewFor.id ? 'Preparing…' : 'Download Label PDF'}
             </button>)}

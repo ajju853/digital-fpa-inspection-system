@@ -99,6 +99,11 @@ def test_check2_four_eyes_qe_and_qm_own_inspection(client, tokens):
 
 
 def test_check4_backend_rbac_reports_and_qi(client, tokens):
+    # R2 (machine-wise) requires machine_id; supply a real one so the
+    # probe measures RBAC, not the required-param 422.
+    machine_id = client.get(
+        "/api/v1/machines?page_size=1",
+        headers=auth(tokens, QM)).json()["data"][0]["id"]
     # (label, method, path, body, {user: expected})
     probes = [
         ("Reports catalog", "GET", "/api/v1/reports/catalog", None,
@@ -106,7 +111,8 @@ def test_check4_backend_rbac_reports_and_qi(client, tokens):
         ("Reports exports list", "GET", "/api/v1/reports/exports", None,
          {INSPECTOR: 403, QE: 200, QM: 200, ADMIN: 200}),
         ("Reports generate", "POST", "/api/v1/reports/exports",
-         {"report_code": "R2", "format": "EXCEL", "parameters": {}},
+         {"report_code": "R2", "format": "EXCEL",
+          "parameters": {"machine_id": machine_id}},
          {INSPECTOR: 403, QE: 201, QM: 201, ADMIN: 201}),
         ("QI dashboard", "GET", "/api/v1/intelligence/dashboard", None,
          {INSPECTOR: 403, QE: 200, QM: 200, ADMIN: 200}),

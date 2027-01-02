@@ -13,17 +13,24 @@ import { cleanMachineDisplayName } from './displayLabels';
 
 interface CmdItem {
   key: string;
-  section: 'Pages' | 'Inspections' | 'Machines';
+  section: 'Pages' | 'Inspections' | 'Machines' | 'AI';
   icon: string;
   title: string;
   sub: string;
   to: string;
+  /** Set on the Ask AI row: opens the Copilot drawer with this query. */
+  aiQuery?: string;
 }
 
 const humanStatus = (s: string) =>
   s.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 
-export default function CommandSearch({ user }: { user: User }) {
+export default function CommandSearch({ user, aiEnabled = false, onAskAi }: {
+  user: User;
+  /** Ask AI row shows only when the AI health check passes. */
+  aiEnabled?: boolean;
+  onAskAi?: (query: string) => void;
+}) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -107,7 +114,16 @@ export default function CommandSearch({ user }: { user: User }) {
           key: `page:${n.to}`, section: 'Pages' as const, icon: n.icon,
           title: n.label, sub: g.label, to: n.to,
         })));
-    if (!searching) return pages.slice(0, 9);
+    // Ask AI row (blueprint p.5): bottom row, opens the Copilot
+    // drawer with the typed query. Hidden when AI_ENABLED is off.
+    const askAi: CmdItem[] = aiEnabled && onAskAi && query.trim()
+      ? [{
+        key: 'ai:ask', section: 'AI' as const, icon: 'intelligence',
+        title: `Ask AI about “${query.trim()}”`,
+        sub: 'Copilot · draft only · cited from current approved docs',
+        to: '', aiQuery: query.trim(),
+      }] : [];
+    if (!searching) return [...pages.slice(0, 9), ...askAi];
 
     const inspections: CmdItem[] = (inspQ.data?.data ?? []).map((r) => ({
       key: `insp:${r.id}`, section: 'Inspections' as const, icon: 'inspections',
@@ -127,24 +143,27 @@ export default function CommandSearch({ user }: { user: User }) {
           key: `mach:${m.id}`, section: 'Machines' as const, icon: 'machine',
           title: m.code,
           sub: [d.name, d.needsConfirm ? 'Name to confirm' : null, m.area?.name, m.is_active ? 'Active' : 'Inactive'].filter(Boolean).join(' · '),
-          to: '/machines',
+          to: `/machines?search=${encodeURIComponent(m.code)}`,
         };
       });
-    return [...inspections, ...machines, ...pages.slice(0, 5)];
-  }, [groups, query, searching, inspQ.data, machQ.data, debounced]);
+    return [...inspections, ...machines, ...pages.slice(0, 5), ...askAi];
+  }, [groups, query, searching, inspQ.data, machQ.data, debounced, aiEnabled, onAskAi]);
 
   useEffect(() => { setActive(0); }, [items.length, debounced]);
 
   const go = (item: CmdItem | undefined) => {
     if (!item) return;
     close(false);
+    if (item.aiQuery !== undefined) { onAskAi?.(item.aiQuery); return; }
     navigate(item.to);
   };
 
   // Focus trap: Tab cycles input <-> result buttons inside the
   // dialog instead of escaping to the page behind the backdrop.
   const onDialogKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    // stopPropagation: the Copilot drawer (opened over/under Ctrl+K)
+    // has its own document Esc handler — one Esc must close one layer.
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
     if (e.key !== 'Tab') return;
     const items = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
       'input:not([disabled]), button:not([disabled])') ?? []);
@@ -155,8 +174,10 @@ export default function CommandSearch({ user }: { user: User }) {
   };
 
   const onInputKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') { e.preventDefault(); close(); }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, items.length - 1)); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    // Clamp at 0 on an empty list: Math.min(a+1, -1) drove active to
+    // -1, after which ArrowDown could never recover it.
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => (items.length ? Math.min(a + 1, items.length - 1) : 0)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
     else if (e.key === 'Enter') { e.preventDefault(); go(items[active]); }
   };

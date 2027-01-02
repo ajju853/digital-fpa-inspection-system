@@ -14,6 +14,7 @@ import {
   ageLabel, fmtDate, fmtDay, inspectionRefLabel, pct, IconTile, areaIcon } from '../ui';
 import { fillTrendDays, istWindowStartISO } from '../dates';
 import { inspectionsPath } from '../listFilters';
+import { paretoTop10 } from '../webUi';
 import type { AgingRow, DashboardSummary, ParetoRow } from '../types';
 import { chartPalette, useThemeName, type ChartPalette } from '../theme';
 import './dashboard.css';
@@ -106,7 +107,7 @@ function Kpi({ icon, label, value, sub, color, valueColor, delay, onClick }: {
   valueColor?: string; delay: number; onClick: () => void;
 }) {
   return (
-    <button type="button" className="dash-subcard" onClick={onClick} aria-label={`${label}: ${value}. View filtered inspections`}
+    <button type="button" className="dash-subcard" onClick={onClick} aria-label={`${label}: ${value}${typeof sub === 'string' ? `. ${sub}` : ''}. View filtered inspections`}
       style={{ ['--kpi-color' as string]: color, animationDelay: `${delay}ms` }}>
       <span className="dash-subcard-label"><span className="dash-subcard-icon"><Icon name={icon} size={15} /></span>{label}</span>
       <span className="dash-subcard-value" style={{ color: valueColor ?? '#0A0A0A', ...(value.length > 7 ? { fontSize: 24, overflowWrap: 'anywhere' } : {}) }}>{value}</span>
@@ -174,7 +175,7 @@ export default function Dashboard() {
     Other: (a.by_status.DRAFT ?? 0) + (a.by_status.PENDING ?? 0)
       + (a.by_status.SUBMITTED ?? 0) + (a.by_status.CLOSED ?? 0),
   }));
-  const paretoData = (pareto.data ?? []).map((p) => ({ code: p.checkpoint_code, NG: p.ng_count, Cumulative: Math.round(p.cumulative_share * 100) }));
+  const paretoData = paretoTop10(pareto.data ?? []);
   const okTotal = d.ok_vs_ng.OK + d.ok_vs_ng.NG;
   // Zero-filled trend always has rows in a ranged window, so emptiness is
   // "every day is zero", not length 0 — otherwise the empty state never shows.
@@ -236,12 +237,24 @@ export default function Dashboard() {
         </div>
       </section>
 
+      {can(user, 'sqm:read') && incoming.isLoading && (
+        <section className="card dash-card" aria-label="Incoming Quality" aria-busy="true" style={{ marginBottom: 16 }}>
+          <div className="card-head"><div><h2>Incoming Quality</h2>
+            <div className="sub">Current — not range-filtered</div></div></div>
+          <SkeletonRows rows={2} />
+        </section>)}
+      {can(user, 'sqm:read') && incoming.isError && (
+        <section className="card dash-card" aria-label="Incoming Quality" style={{ marginBottom: 16 }}>
+          <div className="card-head"><div><h2>Incoming Quality</h2>
+            <div className="sub">Current — not range-filtered</div></div></div>
+          <ErrorState error={incoming.error} onRetry={() => incoming.refetch()} />
+        </section>)}
       {can(user, 'sqm:read') && incoming.data && (
         <section className="card dash-card" aria-label="Incoming Quality"
           style={{ marginBottom: 16 }}>
           <div className="card-head">
             <div><h2>Incoming Quality</h2>
-              <div className="sub">Supplier lots at IQC · SCAR accountability</div></div>
+              <div className="sub">Current — not range-filtered · Supplier lots at IQC · SCAR accountability</div></div>
             <div className="right">
               <button type="button" className="btn"
                 onClick={() => navigate(
@@ -288,7 +301,7 @@ export default function Dashboard() {
             {!trendHasData
               ? <EmptyState icon="analytics" title="No inspections yet" hint="Trends appear as soon as inspectors submit First Piece Approvals from the mobile app." />
               : (
-                <div role="img" aria-label={`Inspection trends, ${trendView === 'bars' ? 'stacked daily bars' : 'lines'}: Approved, Rejected and Under Review per day`}>
+                <div role="img" aria-label={`Inspection trends (${trendView}): ${trend.reduce((a,t)=>a+t.Total,0)} total, ${trend.reduce((a,t)=>a+t.Approved,0)} approved, ${trend.reduce((a,t)=>a+t.Rejected,0)} rejected over ${trend.length} days`}>
                 <ResponsiveContainer width="100%" height={290}>
                   {trendView === 'bars' ? (
                     <BarChart data={trend} margin={{ top: 8, right: 12, left: -14, bottom: 0 }} barCategoryGap="30%" maxBarSize={30}>
@@ -328,6 +341,7 @@ export default function Dashboard() {
             {!areaHasData
               ? <EmptyState icon="area" title="No area activity yet" hint="Area outcomes appear once inspections are submitted in Moulding, Assembly or Firewall." />
               : (<>
+            <div role="img" aria-label={`Area performance: ${areaBars.map((a)=>`${a.name} ${a.Approved} approved, ${a.Rejected} rejected, ${a['Under Review']} under review`).join('; ')}`}>
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={areaBars} margin={{ top: 8, right: 12, left: -14, bottom: 0 }} barCategoryGap="32%">
                 <CartesianGrid strokeDasharray="2 6" stroke={GRID} vertical={false} />
@@ -340,6 +354,7 @@ export default function Dashboard() {
                 <Bar dataKey="Rejected" stackId="a" fill={C.ng} radius={[7, 7, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
+            </div>
             <div className="meta-grid" style={{ marginTop: 8 }}>
               {d.by_area.map((a) => (
                 <div key={a.area_id} style={{ minWidth: 0, display: 'flex', gap: 10, alignItems: 'center' }}><IconTile name={areaIcon({ name: a.name })} size={36} iconSize={19} /><div style={{ minWidth: 0 }}><div className="k" style={{ overflowWrap: 'anywhere' }}>{a.name}</div><div className="v num">{num(a.total)} inspections</div></div></div>
@@ -348,7 +363,8 @@ export default function Dashboard() {
             </>)}
           </div>
 
-          <div className="card dash-card">
+          <div className="card dash-card" aria-busy={pareto.isPlaceholderData}
+            style={pareto.isPlaceholderData ? { opacity: 0.55 } : undefined}>
             <div className="card-head">
               <div><h2>NG Pareto — Top Failing Checkpoints</h2><div className="sub">Where defects concentrate; cumulative share line</div></div>
             </div>
@@ -357,6 +373,7 @@ export default function Dashboard() {
               : paretoData.length === 0
                 ? <EmptyState icon="checkCircle" title="Zero NG verdicts" hint="No checkpoint has failed yet. When NGs occur, the Pareto shows exactly where to act first." />
                 : (
+                  <div role="img" aria-label={`NG Pareto: ${paretoData.map((p)=>`${p.code} ${p.NG} NG, cumulative ${p.Cumulative}%`).join('; ')}`}>
                   <ResponsiveContainer width="100%" height={250}>
                     <ComposedChart data={paretoData} margin={{ top: 8, right: 8, left: -14, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="2 6" stroke={GRID} vertical={false} />
@@ -370,6 +387,7 @@ export default function Dashboard() {
                       <Line yAxisId="r" type="monotone" dataKey="Cumulative" stroke={C.primary} strokeWidth={2.6} dot={{ r: 3.5, fill: C.primary }} isAnimationActive={false} />
                     </ComposedChart>
                   </ResponsiveContainer>
+                  </div>
                 )}
           </div>
         </div>
@@ -381,7 +399,8 @@ export default function Dashboard() {
               ? <EmptyState icon="analytics" title="No data yet" hint="Submit the first inspection to light up this chart." />
               : (
                 <>
-                  <div style={{ position: 'relative' }}>
+                  <div style={{ position: 'relative' }} role="img"
+                    aria-label={`Outcome mix: ${donut.map((x)=>`${x.name} ${x.value}`).join(', ')}`}>
                     <ResponsiveContainer width="100%" height={215}>
                       <PieChart>
                         <Pie data={donut} dataKey="value" nameKey="name" innerRadius={68} outerRadius={92} paddingAngle={3} cornerRadius={7} stroke="none" isAnimationActive={false}>
@@ -428,7 +447,7 @@ export default function Dashboard() {
 
           <div className="card dash-card">
             <div className="card-head">
-              <div><h2>Review Aging</h2><div className="sub">Oldest open decisions first</div></div>
+              <div><h2>Review Aging</h2><div className="sub">Current queue — not range-filtered · oldest open decisions first</div></div>
               {canViewReviewQueue(user) && <Link className="right small" to="/reviews" style={{ fontWeight: 700 }}>Open queue <Icon name="arrowRight" size={14} /></Link>}
             </div>
             {aging.isLoading ? <SkeletonRows rows={3} /> : aging.isError

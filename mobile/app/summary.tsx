@@ -15,6 +15,7 @@ import { hardMissingItems, missingItems } from '../src/lib/completeness';
 import { barcodePhotoStatus } from '../src/lib/barcodePhotos';
 import { cleanMachineDisplayName } from '../src/lib/machines';
 import { formatRevisionLabel } from '../src/lib/parts';
+import { validateBatchLot } from '../src/lib/validate';
 import type { Translator } from '../src/i18n';
 /** Localized display for a canonical missingItems() string (the English
  * original stays the submit-gate/filter key; unknown strings pass through). */
@@ -28,6 +29,7 @@ const localizeMissing = (t: Translator, m: string): string => {
   if (m === 'Machine not selected') return t('flow.missing.machineNotSelected');
   if (m === 'Part / revision not selected') return t('flow.missing.partRevisionNotSelected');
   if (m === 'Batch / lot missing') return t('flow.missing.batchLotMissing');
+  if (m === 'Batch / lot has invalid characters') return t('flow.validation.batchLotInvalidChars');
   if ((g = m.match(/^(Internal barcode|External barcode|Bin card barcode) missing$/)))
     return t('flow.missing.barcodeMissing', { title: barcodeTitle(g[1]) });
   if ((g = m.match(/^(Internal barcode|External barcode|Bin card barcode) is invalid — re-scan$/)))
@@ -101,7 +103,7 @@ export default function Summary() {
     const checklist: ChecklistItem[] = [
       { id: 'machine', label: t('summary.machine'), value: machineLabel, done: !!draft.machine },
       { id: 'part', label: t('summary.part'), value: draft.part ? [draft.part.part_number, revisionLabel].filter(Boolean).join(' · ') : '—', done: !!draft.part },
-      { id: 'batchLot', label: t('summary.batchLot'), value: draft.batchLot || t('summary.notEntered'), done: !!draft.batchLot, href: '/part-info' },
+      { id: 'batchLot', label: t('summary.batchLot'), value: draft.batchLot || t('summary.notEntered'), done: validateBatchLot(draft.batchLot ?? '').ok, href: '/part-info' },
       { id: 'barcodes', label: t('summary.barcodes'), value: t('summary.capturedCount', { count: draft.barcodes.length }), done: draft.barcodes.length >= 3, href: '/barcode/1' },
       { id: 'barcodePhotos', label: t('summary.barcodePhotos'), value: t('summary.barcodePhotosValue', { present: bcPhotos.filter((x) => x.present).length, uploaded: bcPhotos.filter((x) => x.uploaded).length }), done: bcPhotos.every((x) => x.present), href: '/barcode-photos' },
       { id: 'checkpoints', label: t('summary.checkpoints'), value: hasCheckpoints ? t('summary.checkpointsValue', { ok, ng, pending }) : t('summary.noCheckpointsLoaded'), done: hasCheckpoints && pending === 0, href: '/checklist' },
@@ -173,7 +175,7 @@ export default function Summary() {
               </Text>
               <Pressable accessibilityRole="button" accessibilityLabel={missingOpen ? t('summary.hideMissing') : t('summary.showMissing')}
                 accessibilityState={{ expanded: missingOpen }} hitSlop={6} onPress={() => setMissingOpen((open) => !open)}
-                style={({ pressed }) => ({ backgroundColor: C.card, borderWidth: 1, borderColor: C.amber, borderRadius: R.pill, paddingHorizontal: 11, paddingVertical: 5, opacity: pressed ? 0.75 : 1 })}>
+                style={({ pressed }) => ({ backgroundColor: C.card, borderWidth: 1, borderColor: C.amber, borderRadius: R.pill, paddingHorizontal: 11, minHeight: 48, justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}>
                 <Text style={{ color: C.amberDark, fontSize: 12, fontFamily: FONT.semibold, fontWeight: '600' }}>{missingOpen ? t('summary.detailsOpen') : t('summary.detailsClosed')}</Text>
               </Pressable>
             </View>
@@ -193,7 +195,7 @@ export default function Summary() {
                 </View>
                 {pill(item)}
               </>);
-            const rowStyle = { flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: S.md, paddingVertical: 7, borderBottomWidth: i === checklist.length - 1 ? 0 : 1, borderBottomColor: C.border };
+            const rowStyle = { flexDirection: 'row' as const, alignItems: 'center' as const, gap: S.md, paddingVertical: 7, minHeight: 48, borderBottomWidth: i === checklist.length - 1 ? 0 : 1, borderBottomColor: C.border };
             return tappable ? (
               <Pressable key={item.id} accessibilityRole="button"
                 accessibilityLabel={t('summary.rowFixA11y', { label: item.label, value: item.value })}

@@ -8,19 +8,23 @@ import {
   canCloseNcr, canManageNcr, canUpdateOwnCapa, canVerifyNcr,
 } from '../permissions';
 import {
-  EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows,
+  EmptyState, ErrorState, Icon, Modal, PageHead, SkeletonRows, TruncationBanner,
   errText, fmtDate, useDebouncedValue, useToast,
 } from '../ui';
 import {
   SEVERITIES, STAGES, STAGE_LABELS, addAction, advanceStage,
   canVerifyAction, closeNcr, completeAction, completionProofError,
   createNcr, disciplineNote, escalateSeverity, fetchAssignees,
-  fetchNcr, fetchNcrs, ncrCsv, nextStage, putFiveWhys,
+  fetchNcr, fetchNcrs, fiveWhyError, fiveWhyPayload, ncrCsv, nextStage, putFiveWhys,
   recordEffectiveness, severityLabel, severityPillClass,
   validateCreateNcr, verifyAction,
   type ActionType, type CapaAction, type NcrRecord, type Severity,
 } from '../ncr';
 import { cleanMachineDisplayName, cleanPartDisplayName, formatRevisionLabel } from '../displayLabels';
+import NcrDraftCard, { mergeDraftWhys } from '../ai/NcrDraftCard';
+import RepeatDefectRadar, { appendLessonsToDraft }
+  from '../ai/RepeatDefectRadar';
+import { deepLinkId, useDeepLinkHighlight } from '../ai/aiApi';
 
 interface MachineRow { id: string; code: string; name: string }
 interface PartRow { id: string; part_number: string; name: string }
@@ -36,22 +40,32 @@ export default function NcrCapa() {
   const { user } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const [status, setStatus] = useState<string>('OPEN');
+  const [searchParams, setSearchParams] = useSearchParams();
+  // ?id= deep link (radar / SCAR / Copilot evidence): open detail +
+  // highlight the row; ALL filter so a closed similar NCR is visible.
+  const deepLinkNcrId = searchParams.get('id')
+    ? deepLinkId(searchParams, 'id') : null;
+  const [status, setStatus] = useState<string>(
+    deepLinkNcrId ? 'ALL' : 'OPEN');
   const [severity, setSeverity] = useState<string>('ALL');
   const [search, setSearch] = useState('');
-  const [searchParams] = useSearchParams();
   const prefillInspection = searchParams.get('inspection_id');
   const prefillQuarantine = searchParams.get('quarantine_id');
   const [creating, setCreating] = useState(
-    !!(prefillInspection || prefillQuarantine));
+    !!(prefillInspection || prefillQuarantine) && canManageNcr(user));
   // Deep link (e.g. Supplier Reports SCAR row -> CAPA / 8D).
-  const [detailId, setDetailId] = useState<string | null>(
-    searchParams.get('id'));
+  const [detailId, setDetailId] = useState<string | null>(deepLinkNcrId);
   const [form, setForm] = useState({
     machine_id: '', part_id: '', severity: 'MAJOR' as Severity,
     problem_statement: searchParams.get('problem') ?? '',
     owner_id: '', due_date: '',
   });
+  // Radar lessons / Copilot draft notes land here ONLY. This field
+  // is local draft scratch — it is never sent with createNcr, so AI
+  // text can never silently pollute the submitted problem_statement.
+  // The human copies anything relevant into the problem themselves.
+  const [lessonsDraft, setLessonsDraft] = useState('');
+  const closeCreate = () => { setCreating(false); setLessonsDraft(''); };
 
   const debouncedSearch = useDebouncedValue(search.trim());
   const list = useQuery({
@@ -112,7 +126,7 @@ export default function NcrCapa() {
     onSuccess: (r) => {
       toast('success', `${r.ncr_number} raised — `
         + disciplineNote(r.severity));
-      setCreating(false); invalidate(); setDetailId(r.id);
+      closeCreate(); invalidate(); setDetailId(r.id);
     },
     onError: (e) => toast('error', errText(e)),
   });
@@ -138,6 +152,9 @@ export default function NcrCapa() {
 
   const summary = list.data?.summary;
   const rows = list.data?.data ?? [];
+  useDeepLinkHighlight(
+    !!deepLinkNcrId && rows.some((r) => r.id === deepLinkNcrId),
+    [rows.length]);
   const d = detail.data;
 
   return (
@@ -147,11 +164,11 @@ export default function NcrCapa() {
         actions={(
           <>
             <button type="button" className="btn" onClick={exportCsv}>
-              <Icon name="download" size={15} /> CSV export
+              <Icon name="download" size={15} /> CSV export (loaded page)
             </button>
             {canManageNcr(user) && (
               <button type="button" className="btn btn-primary"
-                onClick={() => setCreating(true)}>
+                onClick={() => { setForm({ machine_id: '', part_id: '', severity: 'MAJOR', problem_statement: '', owner_id: '', due_date: '' }); setLessonsDraft(''); setCreating(true); }}>
                 <Icon name="plus" size={15} /> Raise NCR
               </button>)}
           </>)} />
@@ -175,20 +192,18 @@ export default function NcrCapa() {
       </div>
 
       <div className="toolbar">
-        <div className="chip-row" role="tablist" aria-label="NCR status">
+        <div className="chip-row" role="group" aria-label="NCR status">
           {STATUS_FILTERS.map((s) => (
-            <button type="button" key={s} role="tab"
-              aria-selected={status === s}
+            <button type="button" key={s} aria-pressed={status === s}
               className={`chip ${status === s ? 'active' : ''}`}
               onClick={() => setStatus(s)}>
               {s === 'ALL' ? 'All' : s === 'OPEN' ? 'Open' : 'Closed'}
             </button>
           ))}
         </div>
-        <div className="chip-row" role="tablist" aria-label="Severity">
+        <div className="chip-row" role="group" aria-label="Severity">
           {['ALL', ...SEVERITIES].map((s) => (
-            <button type="button" key={s} role="tab"
-              aria-selected={severity === s}
+            <button type="button" key={s} aria-pressed={severity === s}
               className={`chip ${severity === s ? 'active' : ''}`}
               onClick={() => setSeverity(s)}>
               {s === 'ALL' ? 'All severities' : severityLabel(s)}
@@ -203,11 +218,15 @@ export default function NcrCapa() {
         </div>
       </div>
 
+      <TruncationBanner shown={rows.length} total={list.data?.total}
+        label="NCRs" hint="CSV exports this loaded page only — filter to narrow." />
       {list.isLoading ? <SkeletonRows rows={6} />
         : list.isError ? <ErrorState error={list.error}
             onRetry={() => list.refetch()} />
         : rows.length === 0 ? (
-          <EmptyState icon="clipboardList" title="No NCRs"
+          <EmptyState icon="clipboardList"
+            title={(status !== 'ALL' || severity !== 'ALL' || search.trim())
+              ? 'No NCRs match these filters' : 'No NCRs'}
             hint="Non-conformance reports for this filter appear here." />)
         : (
           <div className="table-wrap"><table style={{ minWidth: 1080 }}>
@@ -219,7 +238,9 @@ export default function NcrCapa() {
             </tr></thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.id}>
+                <tr key={r.id} data-deeplink-id={r.id}
+                  className={r.id === deepLinkNcrId
+                    ? 'ai-deeplink-highlight' : undefined}>
                   <td className="td-main mono">{r.ncr_number}
                     {r.hold_tag_no && (
                       <div className="td-sub mono">{r.hold_tag_no}</div>)}
@@ -246,6 +267,7 @@ export default function NcrCapa() {
                   <td>{r.status}</td>
                   <td><div className="row-actions">
                     <button type="button" className="btn btn-sm"
+                      aria-label={`Open ${r.ncr_number}`}
                       onClick={() => setDetailId(r.id)}>
                       {r.requires_full_8d ? '8D' : 'Correction'}
                     </button>
@@ -257,11 +279,18 @@ export default function NcrCapa() {
         )}
 
       {creating && (
-        <Modal title="Raise NCR" onClose={() => setCreating(false)}>
+        <Modal title="Raise NCR" onClose={closeCreate}>
           <form onSubmit={submitCreate}>
+            {(prefillInspection || prefillQuarantine) && (
+              <p className="small muted">Linked record — machine and part are taken from it and locked.</p>)}
+            {(machines.isLoading || parts.isLoading || assignees.isLoading) && <SkeletonRows rows={2} />}
+            {machines.isError && <ErrorState error={machines.error} onRetry={() => machines.refetch()} />}
+            {parts.isError && <ErrorState error={parts.error} onRetry={() => parts.refetch()} />}
+            {assignees.isError && <p className="small" role="alert">Assignees couldn’t load — owner defaults to you.</p>}
             <div className="form-grid">
               <div className="field"><label htmlFor="ncr-machine">Machine</label>
                 <select id="ncr-machine" className="input"
+                  disabled={!!(prefillInspection || prefillQuarantine)}
                   value={form.machine_id}
                   onChange={(e) => setForm({ ...form, machine_id: e.target.value })}>
                   <option value="">Select machine…</option>
@@ -271,6 +300,7 @@ export default function NcrCapa() {
                 </select></div>
               <div className="field"><label htmlFor="ncr-part">Part</label>
                 <select id="ncr-part" className="input" value={form.part_id}
+                  disabled={!!(prefillInspection || prefillQuarantine)}
                   onChange={(e) => setForm({ ...form, part_id: e.target.value })}>
                   <option value="">Select part…</option>
                   {(parts.data?.data ?? []).map((p) => (
@@ -306,13 +336,45 @@ export default function NcrCapa() {
                   value={form.problem_statement}
                   onChange={(e) => setForm({
                     ...form, problem_statement: e.target.value })} />
+                <RepeatDefectRadar
+                  problemText={form.problem_statement}
+                  machineId={form.machine_id || null}
+                  partId={form.part_id || null}
+                  onOpenDefect={(d) => {
+                    // Same page: close raise modal, open the similar
+                    // NCR detail, reflect ?id= in the URL.
+                    closeCreate();
+                    if (d.ncrId) {
+                      setDetailId(d.ncrId);
+                      setSearchParams({ id: d.ncrId });
+                    }
+                  }}
+                  onCopyLessons={(lessons) => {
+                    const next = appendLessonsToDraft(
+                      lessonsDraft, lessons);
+                    if (next === lessonsDraft) return false;
+                    setLessonsDraft(next);
+                    return true;
+                  }} />
+                <label htmlFor="ncr-lessons-draft"
+                  style={{ marginTop: 10 }}>
+                  Lessons draft (not submitted)
+                </label>
+                <textarea id="ncr-lessons-draft" className="input"
+                  data-ai-draft-target rows={4}
+                  placeholder="Radar lessons and Copilot draft notes land here. Nothing in this box is sent when you raise the NCR — copy anything relevant into the problem statement yourself."
+                  value={lessonsDraft}
+                  onChange={(e) => setLessonsDraft(e.target.value)} />
+                <span className="hint">
+                  Draft scratch only — never included in the raised NCR.
+                </span>
               </div>
             </div>
             <div className="row-actions" style={{ marginTop: 16 }}>
               <button type="submit" className="btn btn-primary"
                 disabled={create.isPending}>Raise NCR</button>
               <button type="button" className="btn"
-                onClick={() => setCreating(false)}>Cancel</button>
+                onClick={closeCreate}>Cancel</button>
             </div>
           </form>
         </Modal>
@@ -364,6 +426,10 @@ function NcrDetail({ record: d, userId, manage, verify, close,
     description: '', owner_id: '', due_date: '',
   });
   const [effNote, setEffNote] = useState('');
+  const [capaType, setCapaType] = useState('ALL');
+  // Copilot Insert-as-Draft target in the detail view: local draft
+  // scratch, never saved with containment/preventive/5-Why.
+  const [draftNotes, setDraftNotes] = useState('');
   // Completion proof form: CORRECTIVE needs note + photo upload
   // (multipart) before the backend accepts DONE — never a bare
   // one-click "Mark done" for it.
@@ -390,6 +456,12 @@ function NcrDetail({ record: d, userId, manage, verify, close,
         {' '}· Owner {d.owner_name ?? '—'} · {d.status}
       </p>
       <p><strong>Problem:</strong> {d.problem_statement}</p>
+      <div className="row-actions" style={{ margin: '8px 0' }}>
+        <button type="button" className="btn btn-sm"
+          aria-label={`Print 8D for ${d.ncr_number}`}
+          onClick={() => window.print()}>
+          <Icon name="download" size={14} /> Print 8D</button>
+      </div>
 
       {d.requires_full_8d && (
         <div className="chip-row" aria-label="8D stepper"
@@ -434,6 +506,13 @@ function NcrDetail({ record: d, userId, manage, verify, close,
               }), `Advanced to ${next} ${STAGE_LABELS[next]}`)}>
               Advance to {next} {STAGE_LABELS[next]}
             </button>)}
+          <button type="button" className="btn" disabled={busy}
+            onClick={() => act(() => advanceStage(d.id, d.current_stage, {
+              containment_summary: containment.trim() || null,
+              preventive_summary: preventive.trim() || null,
+              expected_version: d.version,
+            }), 'D3 / D7 saved')}>
+            Save D3 / D7</button>
           {d.severity !== 'CRITICAL' && (
             <button type="button" className="btn" disabled={busy}
               onClick={() => act(() => escalateSeverity(d.id,
@@ -446,6 +525,31 @@ function NcrDetail({ record: d, userId, manage, verify, close,
             onClick={() => window.print()}>
             <Icon name="download" size={14} /> Print 8D
           </button>
+        </div>
+      )}
+
+      {d.requires_full_8d && open && manage && (
+        <NcrDraftCard ncrId={d.id} ncrNumber={d.ncr_number}
+          onCopyToForm={(draftWhys) => {
+            // Editable form fields only — never auto-saves; the QE
+            // reviews/edits and presses Save 5-Why themselves. Human
+            // rows are never erased: fill only empty rows.
+            const merged = mergeDraftWhys(whys, draftWhys);
+            setWhys(merged.rows);
+            return { filled: merged.filled, skipped: merged.skipped };
+          }} />
+      )}
+
+      {open && manage && (
+        <div className="field full" style={{ marginTop: 12 }}>
+          <label htmlFor="ncr-draft-notes">
+            AI draft notes (not saved)
+          </label>
+          <textarea id="ncr-draft-notes" className="input" rows={3}
+            data-ai-draft-target
+            placeholder="Copilot Insert-as-Draft lands here. Nothing in this box is saved — copy anything relevant into containment, preventive or 5-Why yourself."
+            value={draftNotes}
+            onChange={(e) => setDraftNotes(e.target.value)} />
         </div>
       )}
 
@@ -464,18 +568,25 @@ function NcrDetail({ record: d, userId, manage, verify, close,
           ))}
           {open && manage && (
             <button type="button" className="btn" disabled={busy}
-              onClick={() => act(() => putFiveWhys(d.id,
-                whys.map((answer, i) => ({
-                  level: i + 1, answer: answer.trim(),
-                  is_root_cause: i === whys.filter(
-                    (w) => w.trim()).length - 1,
-                })).filter((w) => w.answer)), '5-Why saved')}>
+              onClick={() => {
+                const err = fiveWhyError(whys);
+                if (err) { window.alert(err); return; }
+                act(() => putFiveWhys(d.id, fiveWhyPayload(whys)),
+                  '5-Why saved');
+              }}>
               Save 5-Why
             </button>)}
         </>
       )}
 
       <h3>CAPA actions</h3>
+      <div className="chip-row" role="group" aria-label="CAPA type filter">
+        {['ALL', 'CONTAINMENT', 'CORRECTION', 'CORRECTIVE', 'PREVENTIVE'].map((t) => (
+          <button type="button" key={t} aria-pressed={capaType === t}
+            className={`chip ${capaType === t ? 'active' : ''}`}
+            onClick={() => setCapaType(t)}>{t === 'ALL' ? 'All types' : t}</button>
+        ))}
+      </div>
       {(d.actions ?? []).length === 0
         ? <p className="small muted">No actions yet.</p>
         : (
@@ -484,7 +595,7 @@ function NcrDetail({ record: d, userId, manage, verify, close,
               <th>Due</th><th>Status</th><th aria-label="Actions" /></tr>
             </thead>
             <tbody>
-              {(d.actions ?? []).map((a) => (
+              {(d.actions ?? []).filter((a) => capaType === 'ALL' || a.action_type === capaType).map((a) => (
                 <tr key={a.id}>
                   <td className="mono">{a.action_type}</td>
                   <td>{a.description}
@@ -604,13 +715,16 @@ function NcrDetail({ record: d, userId, manage, verify, close,
         <form style={{ marginTop: 12 }} onSubmit={(e) => {
           e.preventDefault();
           if (!actionForm.description.trim()) return;
+          // Clear only on success — a failed add must keep the text.
           act(() => addAction(d.id, {
             action_type: actionForm.action_type,
             description: actionForm.description.trim(),
             owner_id: actionForm.owner_id || null,
             due_date: actionForm.due_date || null,
+          }).then((r) => {
+            setActionForm((f) => ({ ...f, description: '', due_date: '' }));
+            return r;
           }), 'Action added');
-          setActionForm({ ...actionForm, description: '' });
         }}>
           <div className="form-grid">
             <div className="field"><label htmlFor="capa-type">Type</label>

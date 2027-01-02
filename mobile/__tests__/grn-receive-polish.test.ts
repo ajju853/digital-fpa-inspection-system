@@ -51,7 +51,9 @@ describe('GRN receive polish', () => {
   it('API payload, RBAC and idempotency unchanged', () => {
     expect(grn).toContain('canReceiveGrn(user)');
     expect(grn).toContain('receivingBlocked(supplier)');
-    expect(grn).toContain('client_event_id: `mobile-${Date.now()}');
+    // Stable per-payload idempotency id (retry replays, no duplicate GRN).
+    expect(grn).toContain('client_event_id: grnEventRef.current.id');
+    expect(grn).toContain('part_revision_id: currentRevision(part)?.id');
     expect(grn).toContain('grnFormValid(form)');
   });
 });

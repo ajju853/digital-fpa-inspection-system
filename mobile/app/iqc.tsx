@@ -5,7 +5,7 @@
  * cannot inspect. No connection at submit: the whole submission is
  * queued on-device (encrypted) and replayed idempotently. */
 import React, { useCallback, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
@@ -15,19 +15,22 @@ import { useApp } from '../src/lib/store';
 import { canInspectIqc } from '../src/lib/roles';
 import { isNetworkError } from '../src/lib/api';
 import {
-  Card, EmptyState, ErrorBox, Field, PrimaryButton, Screen,
-  ScreenHeader, SectionTitle, Skeleton,
+  Card, EmptyState, ErrorBox, Field, GhostButton, PrimaryButton,
+  Screen, ScreenHeader, SectionTitle, Skeleton,
 } from '../src/components/ui';
 import { Scanner } from '../src/components/scanner';
 import { Icon } from '../src/components/icons';
 import { cleanPartDisplayName } from '../src/lib/parts';
+import { keyboardBehavior } from '../src/lib/layout';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
-import type { TranslationKey } from '../src/i18n';
+import { enumLabel } from '../src/i18n';
+import { parseNumericText } from '../src/lib/numericInput';
 import {
   DEFAULT_IQC_CHECKS, createIqc,
   fetchBatchByLotCode, fetchPendingBatches, flushIqcQueue,
-  loadIqcQueue, parseLotCode, previewVerdict, putIqcResults,
+  iqcQtysValid, loadIqcQueue, parseLotCode, previewVerdict,
+  putIqcResults,
   queueIqcOffline, submitIqc, uploadIqcPhoto,
   type IqcPhotoKind, type IqcResultRow, type MaterialBatch,
 } from '../src/lib/sqm';
@@ -35,10 +38,7 @@ import {
 const text = (fontSize: number, lineHeight: number) => ({
   fontSize, lineHeight, includeFontPadding: false as const,
 });
-const num = (v: string): number | null => {
-  const n = Number(v);
-  return v.trim() === '' || Number.isNaN(n) ? null : n;
-};
+const num = parseNumericText;
 
 export default function Iqc() {
   const { user, t } = useApp();
@@ -50,16 +50,18 @@ export default function Iqc() {
     'COA verified against specification': t('iqc.checkCoa'),
     'Visual / dimensional sample check': t('iqc.checkVisual'),
   } as Record<string, string>)[label] ?? label;
-  const modeLabel = (m: string) =>
-    t(`iqc.mode.${m}` as TranslationKey);
-  const kindLabel = (k: string) =>
-    t(`iqc.photoKind.${k}` as TranslationKey);
+  const modeLabel = (m: string) => enumLabel(t, 'iqc.mode', m);
+  const kindLabel = (k: string) => enumLabel(t, 'iqc.photoKind', k);
   const insets = useSafeAreaInsets();
   const [pending, setPending] = useState<MaterialBatch[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [batch, setBatch] = useState<MaterialBatch | null>(null);
   const [rows, setRows] = useState<IqcResultRow[]>(DEFAULT_IQC_CHECKS);
+  // Raw spec/measured text per row+field: deriving the field value
+  // from the parsed number eats the decimal point while typing.
+  const [numericTexts, setNumericTexts] = useState<
+    Record<string, string>>({});
   const [qtys, setQtys] = useState({ sample: '10', inspected: '10',
                                      rejected: '0' });
   const [photos, setPhotos] = useState<
@@ -69,8 +71,12 @@ export default function Iqc() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [queued, setQueued] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
+    // Role gate BEFORE any flush/fetch: a non-inspector opening this
+    // route must not replay queued IQCs or pull pending lots.
+    if (!canInspectIqc(user)) return;
     try {
       // Explicit screen flush: own items + legacy unstamped ones;
       // another user's stamped items stay quarantined (global
@@ -102,12 +108,19 @@ export default function Iqc() {
         .filter((q) => !q.owner_id || q.owner_id === user?.id)
         .length);
     }
-  }, [user?.id, t]);
+  }, [user, t]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try { await load(); } finally { setRefreshing(false); }
+  }, [load]);
 
   const pickBatch = (b: MaterialBatch) => {
     setBatch(b); setDone(null); setPhotos([]);
-    setRows(DEFAULT_IQC_CHECKS);
+    setRows(DEFAULT_IQC_CHECKS); setNumericTexts({});
+    // Quantities are per-lot: never carry the previous lot's
+    // sample/inspected/rejected into this lot's submission.
+    setQtys({ sample: '10', inspected: '10', rejected: '0' });
   };
 
   const onCode = useCallback(async (code: string) => {
@@ -267,6 +280,7 @@ export default function Iqc() {
   const chip = (label: string, tone: 'neutral' | 'amber' | 'ok' | 'ng',
                 icon?: 'checkCircle' | 'alertTriangle') => (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4,
+      maxWidth: '100%',
       borderRadius: 999, borderWidth: 1, paddingHorizontal: 8,
       paddingVertical: 3,
       backgroundColor: tone === 'amber' ? C.amberBg
@@ -277,7 +291,8 @@ export default function Iqc() {
       {icon ? <Icon name={icon} size={12}
         color={tone === 'ok' ? C.okDark
           : tone === 'ng' ? C.ngDark : C.amberDark} /> : null}
-      <Text style={{
+      <Text numberOfLines={1} style={{
+        flexShrink: 1, minWidth: 0,
         color: tone === 'amber' ? C.amberDark
           : tone === 'ok' ? C.okDark : tone === 'ng' ? C.ngDark
           : C.muted,
@@ -305,7 +320,8 @@ export default function Iqc() {
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center',
           gap: 7, marginTop: 5 }}>
-          <Text numberOfLines={1} style={{ color: C.text, flexShrink: 0,
+          <Text numberOfLines={1} style={{ color: C.text, flexShrink: 1,
+            minWidth: 0,
             fontFamily: FONT.heading, fontWeight: '700',
             fontVariant: ['tabular-nums'], ...text(14.5, 19) }}>
             {b.part_number ?? '—'}
@@ -356,9 +372,17 @@ export default function Iqc() {
     <Screen>
       <ScreenHeader title={t('iqc.title')}
         subtitle={t('iqc.subtitle')} right={pendingPill} />
-      <ScrollView contentContainerStyle={{
-        padding: S.md, paddingBottom: insets.bottom + 24, gap: S.sm,
-      }}>
+      <KeyboardAvoidingView style={{ flex: 1 }}
+        behavior={keyboardBehavior(Platform.OS)}>
+      <ScrollView keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        refreshControl={(
+          <RefreshControl refreshing={refreshing}
+            onRefresh={onRefresh} tintColor={C.muted} />
+        )}
+        contentContainerStyle={{
+          padding: S.md, paddingBottom: insets.bottom + 24, gap: S.sm,
+        }}>
         {!canInspectIqc(user) ? (
           <EmptyState icon="lock" title={t('iqc.notEnabled')}
             hint={t('iqc.notEnabledHint')} />
@@ -388,9 +412,40 @@ export default function Iqc() {
                 {pending === null && !loadError
                   ? <Skeleton height={120} /> : null}
                 {pending !== null && pending.length === 0 ? (
-                  <EmptyState icon="clipboard"
-                    title={t('iqc.noLots')}
-                    hint={t('iqc.noLotsHint')} />
+                  <Card style={{ borderRadius: 16, padding: 16,
+                    alignItems: 'center' }}>
+                    <View style={{ width: 52, height: 52,
+                      borderRadius: 14, backgroundColor: C.okBg,
+                      borderWidth: 1, borderColor: C.ok,
+                      alignItems: 'center',
+                      justifyContent: 'center' }}>
+                      <Icon name="checkCircle" size={26}
+                        color={C.okDark} />
+                    </View>
+                    <Text style={{ color: C.text, marginTop: 12,
+                      textAlign: 'center', fontFamily: FONT.heading,
+                      fontWeight: '700',
+                      ...text(17, 22) }}>{t('iqc.allCaughtUp')}</Text>
+                    <Text style={{ color: C.muted, marginTop: 5,
+                      textAlign: 'center',
+                      ...text(13, 18) }}>{t('iqc.noLotsHint')}</Text>
+                    <View style={{ marginTop: 16, alignSelf: 'stretch' }}>
+                      <GhostButton title={t('iqc.refresh')} icon="sync"
+                        onPress={onRefresh} />
+                    </View>
+                    <View style={{ flexDirection: 'row', gap: 8,
+                      alignItems: 'flex-start', marginTop: 14,
+                      alignSelf: 'stretch', borderRadius: 12,
+                      borderWidth: 1, borderColor: C.border,
+                      backgroundColor: C.surfaceMuted,
+                      paddingHorizontal: 11, paddingVertical: 9 }}>
+                      <Icon name="info" size={15} color={C.muted} />
+                      <Text style={{ flex: 1, minWidth: 0,
+                        color: C.muted, ...text(12, 16) }}>
+                        {t('iqc.fourEyesNote')}
+                      </Text>
+                    </View>
+                  </Card>
                 ) : (pending ?? []).map((b) => {
                   const ownLot = !!b.received_by
                     && b.received_by === user?.id;
@@ -507,25 +562,36 @@ export default function Iqc() {
                         <View style={{ flexDirection: 'row', gap: 8 }}>
                           <View style={{ flex: 1 }}>
                             <Field label={t('iqc.specMin')}
-                              keyboardType="decimal-pad"
-                              value={r.spec_min?.toString() ?? ''}
-                              onChangeText={(v: string) =>
-                                set({ spec_min: num(v) })} />
+                              keyboardType="numbers-and-punctuation"
+                              value={numericTexts[`${idx}:spec_min`]
+                                ?? r.spec_min?.toString() ?? ''}
+                              onChangeText={(v: string) => {
+                                setNumericTexts((prev) => ({
+                                  ...prev, [`${idx}:spec_min`]: v }));
+                                set({ spec_min: num(v) });
+                              }} />
                           </View>
                           <View style={{ flex: 1 }}>
                             <Field label={t('iqc.specMax')}
-                              keyboardType="decimal-pad"
-                              value={r.spec_max?.toString() ?? ''}
-                              onChangeText={(v: string) =>
-                                set({ spec_max: num(v) })} />
+                              keyboardType="numbers-and-punctuation"
+                              value={numericTexts[`${idx}:spec_max`]
+                                ?? r.spec_max?.toString() ?? ''}
+                              onChangeText={(v: string) => {
+                                setNumericTexts((prev) => ({
+                                  ...prev, [`${idx}:spec_max`]: v }));
+                                set({ spec_max: num(v) });
+                              }} />
                           </View>
                           <View style={{ flex: 1 }}>
                             <Field label={t('iqc.measured')}
-                              keyboardType="decimal-pad"
-                              value={r.measured_value?.toString()
-                                ?? ''}
-                              onChangeText={(v: string) =>
-                                set({ measured_value: num(v) })} />
+                              keyboardType="numbers-and-punctuation"
+                              value={numericTexts[`${idx}:measured`]
+                                ?? r.measured_value?.toString() ?? ''}
+                              onChangeText={(v: string) => {
+                                setNumericTexts((prev) => ({
+                                  ...prev, [`${idx}:measured`]: v }));
+                                set({ measured_value: num(v) });
+                              }} />
                           </View>
                         </View>
                       </View>
@@ -580,12 +646,15 @@ export default function Iqc() {
                   </Text>
                 </Card>
                 <PrimaryButton title={t('iqc.submitVerdict')}
-                  icon="check" loading={busy} onPress={submit} />
+                  icon="check" loading={busy} onPress={submit}
+                  disabled={!iqcQtysValid(qtys, batch.qty_received,
+                    batch.inspection_mode)} />
               </>
             )}
           </>
         )}
       </ScrollView>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }

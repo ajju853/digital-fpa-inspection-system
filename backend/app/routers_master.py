@@ -1,5 +1,6 @@
 import hashlib
 import io
+import math
 import os
 import re
 import uuid
@@ -41,7 +42,11 @@ def storage_path(object_key: str) -> str:
     if key.startswith("/") or (len(key) > 1 and key[1] == ":"):
         raise ValueError("object key escapes storage root")
     path = os.path.realpath(os.path.join(root, key))
-    if path != root and not path.startswith(root + os.sep):
+    # path == root is an empty/dot key: resolving to the storage
+    # directory itself turned downloads into IsADirectoryError 500s
+    # and deletes into attempts on the root. A real object key always
+    # names a file below the root.
+    if path == root or not path.startswith(root + os.sep):
         raise ValueError("object key escapes storage root")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     return path
@@ -510,6 +515,10 @@ def _validate_rule_set_values(rule_set: dict) -> None:
             errors.setdefault("grade_policy", []).append("must be an object")
         else:
             for grade, value in grade_policy.items():
+                if grade not in ("A", "B", "C"):
+                    errors.setdefault("grade_policy", []).append(
+                        f"unknown grade key: {grade} (A/B/C only)")
+                    continue
                 _check(f"grade_policy.{grade}", value,
                        _RULE_SET_GRADE_POLICIES)
     barcode_policy = rule_set.get("barcode_policy")
@@ -728,6 +737,53 @@ def publish_template_version(version_id: uuid.UUID,
                         "enabled_required": len(enabled_required),
                         "required_total": len(required),
                         "disabled_required": disabled})
+    # Publish gate: every ENABLED checkpoint must be usable criteria
+    # (legacy/imported rows bypass the bulk-save validation):
+    # active checkpoint master, non-blank label, SELECT with unique
+    # non-blank options (+ NG values drawn from them), NUMERIC with
+    # finite ordered bounds.
+    invalid_enabled = []
+    for cv in tv.checkpoint_versions:
+        if not cv.is_enabled:
+            continue
+        code = cv.checkpoint.code if cv.checkpoint else str(cv.checkpoint_id)
+        problems = []
+        if cv.checkpoint is None or not cv.checkpoint.is_active:
+            problems.append("checkpoint inactive")
+        if not str(cv.label or "").strip():
+            problems.append("label blank")
+        if cv.result_type not in ("PASS_FAIL", "NUMERIC", "TEXT",
+                                  "SELECT", "GRADE"):
+            problems.append(f"unknown result_type {cv.result_type}")
+        elif cv.result_type == "SELECT":
+            options = [str(o).strip() for o in (cv.select_options or [])
+                       if str(o).strip()] \
+                if isinstance(cv.select_options, list) else []
+            if not options or len({o.upper() for o in options}) != len(options):
+                problems.append("SELECT options missing/duplicate")
+            elif cv.ng_values and any(
+                    str(v).strip().upper()
+                    not in {o.upper() for o in options}
+                    for v in cv.ng_values):
+                problems.append("ng_values not in select_options")
+        elif cv.result_type == "NUMERIC":
+            lo, hi = cv.numeric_min, cv.numeric_max
+            if lo is None and hi is None:
+                problems.append("NUMERIC needs numeric_min and/or numeric_max")
+            elif (lo is not None and not math.isfinite(float(lo))) \
+                    or (hi is not None and not math.isfinite(float(hi))):
+                problems.append("NUMERIC bounds not finite")
+            elif lo is not None and hi is not None \
+                    and float(lo) > float(hi):
+                problems.append("numeric_min exceeds numeric_max")
+        if problems:
+            invalid_enabled.append(f"{code}: {', '.join(problems)}")
+    if invalid_enabled:
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            "Cannot publish: enabled checkpoints are not valid "
+            "criteria: " + "; ".join(invalid_enabled),
+            {"fields": {"checkpoints": invalid_enabled}})
     db.query(models.InspectionTemplateVersion).filter_by(
         template_id=tv.template_id, status="PUBLISHED").update({"status": "RETIRED"})
     tv.status = "PUBLISHED"
@@ -735,6 +791,9 @@ def publish_template_version(version_id: uuid.UUID,
     tv.published_at = utcnow()
     audit(db, user, "TEMPLATE_VERSION_PUBLISHED", "inspection_template", tv.template_id,
           after={"version_number": tv.version_number})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "TEMPLATE_PUBLISHED", "template_version", tv.id,
+                {"source_id": str(tv.template_id)})
     db.commit()
     db.refresh(tv)
     return template_version_out(tv)
@@ -753,6 +812,9 @@ def retire_template_version(version_id: uuid.UUID,
     tv.status = "RETIRED"
     audit(db, user, "TEMPLATE_VERSION_RETIRED", "inspection_template", tv.template_id,
           after={"version_number": tv.version_number})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "TEMPLATE_RETIRED", "template_version", tv.id,
+                {"source_id": str(tv.template_id)})
     db.commit()
     db.refresh(tv)
     return template_version_out(tv)

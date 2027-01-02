@@ -15,7 +15,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, inspect as sa_inspect
+from sqlalchemy import case, func, inspect as sa_inspect, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -338,24 +338,30 @@ def list_records(db: Session, *, status=None, area_id=None,
 
 
 def summary(db: Session) -> dict:
+    # SQL aggregates only: loading every open hold ORM row to
+    # count/sum in Python cost ~277ms CPU at 3000 holds (load test).
+    # created_at is NOT NULL and stored UTC, so the aging cutoff
+    # compares in SQL exactly as the old aware-datetime check did
+    # (same pattern as list_records' aging_over_24h filter).
     now = datetime.now(timezone.utc)
-    open_rows = (db.query(cm.QuarantineRecord)
-                 .filter(cm.QuarantineRecord.status.in_(
-                     cm.OPEN_QUARANTINE_STATUSES)).all())
+    open_holds, qty_held, aging = (
+        db.query(
+            func.count(cm.QuarantineRecord.id),
+            func.coalesce(
+                func.sum(cm.QuarantineRecord.qty_remaining), 0),
+            func.coalesce(func.sum(case(
+                (cm.QuarantineRecord.created_at
+                 < now - timedelta(hours=24), 1), else_=0)), 0))
+        .filter(cm.QuarantineRecord.status.in_(
+            cm.OPEN_QUARANTINE_STATUSES)).one())
     released_7d = (db.query(func.count(cm.QuarantineRecord.id))
                    .filter(cm.QuarantineRecord.released_at.isnot(None),
                            cm.QuarantineRecord.released_at
                            >= now - timedelta(days=7)).scalar() or 0)
     return {
-        "open_holds": len(open_rows),
-        "qty_held": _num(sum((Decimal(str(r.qty_remaining))
-                               for r in open_rows), Decimal("0"))),
-        "aging_over_24h": sum(
-            1 for r in open_rows
-            if r.created_at is not None
-            and (r.created_at.replace(tzinfo=timezone.utc)
-                 if r.created_at.tzinfo is None else r.created_at)
-            < now - timedelta(hours=24)),
+        "open_holds": int(open_holds),
+        "qty_held": _num(qty_held),
+        "aging_over_24h": int(aging),
         "released_7d": int(released_7d),
     }
 
@@ -581,12 +587,48 @@ def create_hold(db: Session, user, payload: dict):
                            f"{linked_ncr.ncr_number} is already "
                            "linked to another quarantine hold",
                            {"fields": {"ncr_id": ["already linked"]}})
+        # Scope match: the hold must describe the same machine /
+        # part / revision / batch as the NCR it claims containment
+        # under (SCARs have no machine; null fields don't mismatch).
+        scope_errors = []
+        if linked_ncr.machine_id and linked_ncr.machine_id != machine.id:
+            scope_errors.append("machine mismatch")
+        if linked_ncr.part_id != part.id:
+            scope_errors.append("part mismatch")
+        if linked_ncr.part_revision_id and revision is not None \
+                and linked_ncr.part_revision_id != revision.id:
+            scope_errors.append("revision mismatch")
+        hold_material_id = (inspection.material_batch_id
+                            if inspection else None)
+        if linked_ncr.material_batch_id and hold_material_id \
+                and linked_ncr.material_batch_id != hold_material_id:
+            scope_errors.append("material lot mismatch")
+        if linked_ncr.inspection_id:
+            ncr_insp = db.get(models.Inspection,
+                              linked_ncr.inspection_id)
+            if ncr_insp is not None and ncr_insp.batch_lot \
+                    and batch_lot.casefold() != \
+                    ncr_insp.batch_lot.strip().casefold():
+                scope_errors.append("batch/lot mismatch")
+        if scope_errors:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "ncr_id scope does not match this hold: "
+                           + ", ".join(scope_errors),
+                           {"fields": {"ncr_id": scope_errors}})
     record = None
     for _attempt in range(5):
         record = cm.QuarantineRecord(
             hold_tag_no=_next_hold_tag(db),
             client_event_id=client_event_id,
             inspection_id=inspection.id if inspection else None,
+            # Carry the source inspection's material lot (or the
+            # linked NCR's) so genealogy/recall and material-scoped
+            # gates see this hold; manual holds by lot code keep
+            # material_batch_id NULL and match by code instead.
+            material_batch_id=(
+                inspection.material_batch_id if inspection
+                and inspection.material_batch_id else
+                linked_ncr.material_batch_id if linked_ncr else None),
             ncr_id=payload.get("ncr_id"),
             machine_id=machine.id, area_id=machine.area_id,
             part_id=part.id,
@@ -662,6 +704,141 @@ def create_hold(db: Session, user, payload: dict):
     return _load(db, record.id), False
 
 
+def auto_hold_for_rejected_inspection(db: Session, user, inspection,
+                                      trigger: str):
+    """PDF 11.1: NG/Reject -> sambandhit batch hold par.
+
+    Idempotent auto-containment when an inspection becomes
+    REJECTED (submit auto-reject or QE/QM REJECT_CONFIRM; patrol
+    inspections share the submit path). Returns the hold, or None
+    when not REJECTED / a hold already exists for this inspection
+    (manual hold, earlier auto-hold, replay, re-reject after
+    escalate — never a second hold for the same inspection).
+    Caller commits (same transaction as the status change).
+
+    Quantity: Inspection carries no quantity field and
+    quarantine_records CHECKs qty_initial > 0, so an honest 0 is
+    impossible in the current schema. The hold is created at the
+    1 PCS minimum with the unknown-quantity caveat spelled out in
+    the reason/ledger/audit — QE must confirm the actual held
+    quantity; the hold's job is to block the batch/lot, not to
+    invent a count.
+    """
+    if inspection is None or inspection.status != "REJECTED":
+        return None
+    existing = (db.query(cm.QuarantineRecord)
+                .filter_by(inspection_id=inspection.id).first())
+    if existing is not None:
+        return None
+    client_event_id = f"auto-ng:{inspection.id}"
+    existing = (db.query(cm.QuarantineRecord)
+                .filter_by(client_event_id=client_event_id).first())
+    if existing is not None:
+        return None
+    revision = inspection.part_revision or db.get(
+        models.PartRevision, inspection.part_revision_id)
+    if revision is None:
+        return None
+    batch_lot = (inspection.batch_lot or "").strip()
+    material_lot = None
+    if inspection.material_batch_id:
+        from . import sqm_models as sm
+        batch = db.get(sm.MaterialBatch, inspection.material_batch_id)
+        if batch is not None:
+            material_lot = batch.internal_lot_code
+            batch_lot = batch_lot or batch.internal_lot_code
+    if not batch_lot:
+        # Patrol/changeover records may carry no batch/lot; scope
+        # the hold to the inspection itself rather than skipping
+        # containment (batch_lot is NOT NULL by design).
+        batch_lot = (f"INSPECTION-{inspection.inspection_number}"
+                     if inspection.inspection_number
+                     else f"INSPECTION-{inspection.id}")
+    barcodes = {row.barcode_type: row.value
+                for row in (inspection.barcodes or [])}
+    machine = inspection.machine or db.get(
+        models.Machine, inspection.machine_id)
+    location = ("Quarantine hold area (auto-hold on NG/Reject; "
+                "confirm physical location)")
+    reason = (
+        f"Auto-hold (PDF 11.1): inspection "
+        f"{inspection.inspection_number or inspection.id} REJECTED "
+        f"via {trigger}; batch/lot {batch_lot} held pending Quality "
+        "disposition. Held quantity is NOT recorded on the "
+        "inspection, so qty is the 1 PCS schema minimum "
+        "(qty_initial > 0) — QE to confirm actual held quantity "
+        "before disposition.")
+    qty = Decimal("1")
+    record = None
+    for _attempt in range(5):
+        record = cm.QuarantineRecord(
+            hold_tag_no=_next_hold_tag(db),
+            client_event_id=client_event_id,
+            inspection_id=inspection.id,
+            material_batch_id=inspection.material_batch_id,
+            machine_id=inspection.machine_id,
+            area_id=inspection.area_id,
+            part_id=revision.part_id,
+            part_revision_id=revision.id,
+            batch_lot=batch_lot[:128],
+            material_lot=material_lot,
+            internal_barcode=barcodes.get("INTERNAL"),
+            external_barcode=barcodes.get("EXTERNAL"),
+            bin_card_barcode=barcodes.get("BIN_CARD"),
+            qty_initial=qty, qty_remaining=qty, qty_unit="PCS",
+            status="HOLD", current_location=location, reason=reason,
+            held_by=user.id, version=1)
+        try:
+            with db.begin_nested():
+                db.add(record)
+                db.flush()
+            break
+        except IntegrityError:
+            db.expunge(record)
+            winner = (db.query(cm.QuarantineRecord)
+                      .filter_by(client_event_id=client_event_id).first())
+            if winner is not None:
+                return None  # concurrent auto/manual hold won
+            record = None  # hold-tag collision: retry
+    if record is None:
+        raise ApiError(409, "CONFLICT",
+                       "Could not allocate a hold tag; retry")
+    db.add(cm.QuarantineMovement(
+        quarantine_id=record.id, movement_type="HOLD_IN",
+        qty_delta=qty, qty_after=qty, from_location=None,
+        to_location=location, remarks=reason,
+        client_event_id=_hold_in_event_id(client_event_id),
+        performed_by=user.id))
+    db.flush()
+    audit(db, user, "QUARANTINE_CREATED", "quarantine_record",
+          record.id,
+          after={"hold_tag_no": record.hold_tag_no, "auto": True,
+                 "trigger": trigger,
+                 "inspection_id": str(inspection.id),
+                 "inspection_number": inspection.inspection_number,
+                 "machine_id": str(inspection.machine_id),
+                 "part_id": str(revision.part_id),
+                 "batch_lot": batch_lot,
+                 "material_batch_id": (
+                     str(inspection.material_batch_id)
+                     if inspection.material_batch_id else None),
+                 "qty_initial": _num(qty), "qty_unit": "PCS",
+                 "qty_unknown": True})
+    for role in ("QUALITY_ENGINEER", "QUALITY_MANAGER"):
+        notify_role(
+            db, role, "QUARANTINE_CREATED",
+            f"Auto-hold {record.hold_tag_no} (NG/Reject)",
+            f"Inspection {inspection.inspection_number or ''} "
+            f"REJECTED; batch/lot {batch_lot} auto-held"
+            f"{' at ' + machine.code if machine else ''}. "
+            "Confirm held quantity; release needs a different "
+            "QE/QM (four-eyes).",
+            entity_type="quarantine_record", entity_id=record.id,
+            dedupe_prefix=f"quarantine-auto:{record.id}:{role}",
+            exclude_user_id=user.id)
+    return record
+
+
 def _movement_replay(db: Session, client_event_id):
     if not client_event_id:
         return None
@@ -692,6 +869,31 @@ def _check_movement_replay(db, user, record, client_event_id, action,
              "client_event_id was already used for a different "
              "record, action, actor or payload")
     return True
+
+
+def _claim(db: Session, record, expected, values) -> bool:
+    """Atomic conditional-UPDATE claim (load-test P0 race fix,
+    mirroring the review claim in routers_inspections.py).
+
+    The status/version checks above are check-then-act: 10
+    concurrent RELEASE-all with the same expected_version produced
+    up to 9 winners and destroyed the custody ledger. This UPDATE
+    only lands while the row is still open at the expected
+    version, so exactly one concurrent move/dispose wins; the
+    movement insert and audit then happen in the same transaction
+    after the claim. Returns False when another transaction won —
+    the caller rolls back, re-checks same-event replay, and
+    otherwise answers the audited 409 stale-version denial."""
+    claimed = db.execute(
+        update(cm.QuarantineRecord)
+        .where(cm.QuarantineRecord.id == record.id,
+               cm.QuarantineRecord.version == expected,
+               cm.QuarantineRecord.status.in_(
+                   cm.OPEN_QUARANTINE_STATUSES))
+        .values(version=expected + 1,
+                updated_at=datetime.now(timezone.utc), **values)
+        .execution_options(synchronize_session=False))
+    return claimed.rowcount == 1
 
 
 def move_hold(db: Session, user, record_id, payload: dict):
@@ -725,11 +927,26 @@ def move_hold(db: Session, user, record_id, payload: dict):
                        "to_location is the current location",
                        {"fields": {"to_location": ["unchanged"]}})
     from_location = record.current_location
-    record.current_location = to_location
-    record.version += 1
+    remaining = Decimal(str(record.qty_remaining))
+    if not _claim(db, record, expected,
+                  {"current_location": to_location}):
+        db.rollback()
+        record = get_record(db, record_id)
+        if _check_movement_replay(
+                db, user, record, client_event_id, "MOVE",
+                "MOVE_LOCATION",
+                lambda m: m.to_location == to_location
+                and m.remarks == remarks and m.photo_key == photo_key):
+            return record, True
+        deny(db, user, "MOVE", record.id, "version_conflict", 409,
+             "CONFLICT", "Record changed since it was loaded; reload",
+             {"current_version": record.version})
+    # The claim updated the row behind the ORM object; expire so
+    # the response/audit read the claimed state, never stale attrs.
+    db.expire(record)
     db.add(cm.QuarantineMovement(
         quarantine_id=record.id, movement_type="MOVE_LOCATION",
-        qty_delta=Decimal("0"), qty_after=Decimal(str(record.qty_remaining)),
+        qty_delta=Decimal("0"), qty_after=remaining,
         from_location=from_location, to_location=to_location,
         remarks=remarks, photo_key=photo_key,
         client_event_id=client_event_id, performed_by=user.id))
@@ -801,6 +1018,59 @@ def iqc_reject_release_blocked(db: Session,
     if "CLOSED" in statuses and "OPEN" not in statuses:
         return False
     return True
+
+
+def _sync_material_batch(db, record, disposition, qty) -> None:
+    """Keep MaterialBatch qty buckets/status in step with a
+    quarantine disposition of its lot: RELEASE/PARTIAL_RELEASE
+    quarantined->available, SCRAP ->consumed, REWORK ->available
+    (reworked material returns to stock), RETURN ->returned.
+    Only quantity actually in the quarantined bucket moves out of
+    it; any remainder (manual hold of already-available stock)
+    moves out of available for scrap/rework/return, so the
+    received = available+quarantined+consumed+returned balance
+    always holds."""
+    if not record.material_batch_id:
+        return
+    from . import sqm_models as sm
+    batch = db.get(sm.MaterialBatch, record.material_batch_id)
+    if batch is None:
+        return
+    unit_map = {"NOS": "PCS", "PCS": "PCS", "KG": "KG", "BIN": "BIN"}
+    if unit_map.get((batch.unit or "").upper()) != record.qty_unit:
+        return  # incompatible units: never corrupt the buckets
+    qty = Decimal(str(qty))
+    quarantined = Decimal(str(batch.qty_quarantined))
+    available = Decimal(str(batch.qty_available))
+    from_quarantined = min(qty, quarantined)
+    remainder = qty - from_quarantined
+    if disposition in ("RELEASE", "PARTIAL_RELEASE"):
+        batch.qty_quarantined = quarantined - from_quarantined
+        batch.qty_available = available + from_quarantined
+    else:
+        from_available = min(remainder, available)
+        moved = from_quarantined + from_available
+        batch.qty_quarantined = quarantined - from_quarantined
+        batch.qty_available = available - from_available
+        if disposition == "SCRAP":
+            batch.qty_consumed = Decimal(str(batch.qty_consumed)) + moved
+        elif disposition == "RETURN":
+            batch.qty_returned = Decimal(str(batch.qty_returned)) + moved
+        else:  # REWORK returns to available stock
+            batch.qty_available = Decimal(str(batch.qty_available)) + moved
+    if Decimal(str(record.qty_remaining)) == 0 \
+            and Decimal(str(batch.qty_quarantined)) == 0:
+        if disposition in ("RELEASE", "PARTIAL_RELEASE") \
+                and batch.iqc_status in ("ACCEPTED", "ON_HOLD",
+                                         "REJECTED"):
+            batch.iqc_status = "RELEASED"
+        elif disposition == "SCRAP" \
+                and Decimal(str(batch.qty_available)) == 0:
+            batch.iqc_status = "CONSUMED"
+        elif disposition == "RETURN" \
+                and Decimal(str(batch.qty_available)) == 0:
+            batch.iqc_status = "RETURNED"
+    batch.version += 1
 
 
 def dispose_hold(db: Session, user, record_id, payload: dict,
@@ -897,27 +1167,55 @@ def dispose_hold(db: Session, user, record_id, payload: dict,
 
     before = {"status": record.status,
               "qty_remaining": _num(remaining)}
-    record.qty_remaining = remaining - qty
-    record.disposition = disposition
-    record.release_remarks = remarks
-    record.version += 1
-    if record.qty_remaining == 0:
-        record.status = _TERMINAL[disposition]
-        record.released_by = user.id
-        record.released_at = datetime.now(timezone.utc)
+    new_remaining = remaining - qty
+    claim_values = {"qty_remaining": new_remaining,
+                    "disposition": disposition,
+                    "release_remarks": remarks}
+    if new_remaining == 0:
+        new_status = _TERMINAL[disposition]
+        claim_values["released_by"] = user.id
+        claim_values["released_at"] = datetime.now(timezone.utc)
     elif disposition in ("RELEASE", "PARTIAL_RELEASE"):
-        record.status = "PARTIAL_RELEASE"
+        new_status = "PARTIAL_RELEASE"
     else:
         # Partial SCRAP/REWORK: the remainder is still quarantined
         # material on hold — never PARTIAL_RELEASE (nothing was
         # released). HOLD is the existing open enum, so no
         # migration is needed.
-        record.status = "HOLD"
+        new_status = "HOLD"
+    claim_values["status"] = new_status
+    from_location = record.current_location
+    if not _claim(db, record, expected, claim_values):
+        db.rollback()
+        record = get_record(db, record_id)
+        if record.held_by == user.id:
+            deny(db, user, disposition, record.id, "four_eyes_holder",
+                 403, "FORBIDDEN",
+                 "Four-eyes: the person who created this hold cannot "
+                 "release, rework or scrap it")
+        if _check_movement_replay(
+                db, user, record, client_event_id, disposition,
+                _MOVEMENT_FOR[disposition], _payload_matches):
+            return record, True
+        deny(db, user, disposition, record.id, "version_conflict",
+             409, "CONFLICT",
+             "Record changed since it was loaded; reload",
+             {"current_version": record.version})
+    # The claim updated the row behind the ORM object; expire so
+    # the response/audit read the claimed state, never stale attrs.
+    db.expire(record)
+    # Branch (407) material-batch bucket sync, kept AFTER the
+    # atomic claim: only the claim winner syncs the buckets, and
+    # the expired record reloads qty_remaining=new_remaining, so
+    # _sync_material_batch's drained-to-zero terminal batch-status
+    # flip (RELEASED/CONSUMED/RETURNED) still fires. Same
+    # transaction as the movement/audit below.
+    _sync_material_batch(db, record, disposition, qty)
     db.add(cm.QuarantineMovement(
         quarantine_id=record.id,
         movement_type=_MOVEMENT_FOR[disposition],
-        qty_delta=-qty, qty_after=record.qty_remaining,
-        from_location=record.current_location,
+        qty_delta=-qty, qty_after=new_remaining,
+        from_location=from_location,
         to_location=to_location,
         remarks=remarks, photo_key=photo_key,
         client_event_id=client_event_id, performed_by=user.id,
@@ -945,8 +1243,8 @@ def dispose_hold(db: Session, user, record_id, payload: dict,
           before=before,
           after={"hold_tag_no": record.hold_tag_no,
                  "disposition": disposition, "qty": _num(qty),
-                 "qty_remaining": _num(record.qty_remaining),
-                 "status": record.status, "remarks": remarks})
+                 "qty_remaining": _num(new_remaining),
+                 "status": new_status, "remarks": remarks})
     return _load(db, record.id), False
 
 def open_holds_for_gate(db: Session, machine_id, part_id=None,

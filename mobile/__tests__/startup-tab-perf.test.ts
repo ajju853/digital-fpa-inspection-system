@@ -19,7 +19,10 @@ describe('splash / startup', () => {
 
   it('boot reads the access token in parallel with stored records', () => {
     const src = read('src/lib/store.tsx');
-    const boot = src.slice(src.indexOf('await Promise.all(['));
+    const bootStart = src.indexOf('accessToken] = await Promise.all([');
+    expect(bootStart).toBeGreaterThan(-1);
+    const boot = src.slice(bootStart);
+    expect(boot.indexOf('tokens.getAccess()')).toBeGreaterThan(-1);
     expect(boot.indexOf('tokens.getAccess()'))
       .toBeLessThan(boot.indexOf(']);'));
     expect(src).not.toContain('const t = await tokens.getAccess()');

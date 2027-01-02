@@ -2,10 +2,13 @@
 
 Guards (all denied attempts audit-logged BEFORE the 403/409):
 - GRN only from an APPROVED/CONDITIONAL supplier; PROBATION /
-  BLOCKED / INACTIVE -> 409 unless the actor is QM
-  (sqm:approve_vendor) with an explicit waiver_reason (>= 10 chars,
-  only accepted when a guard actually tripped; audited
-  GRN_WAIVER_GRANTED). A store receiver can never self-waive.
+  INACTIVE -> 409 unless the actor is QM (sqm:approve_vendor)
+  with an explicit waiver_reason (>= 10 chars, only accepted
+  when a guard actually tripped; audited GRN_WAIVER_GRANTED).
+  BLOCKED supplier (PDF 9.1/9.3: band supplier se material
+  receive nahi hoga) -> 409 SUPPLIER_BLOCKED always: a waiver
+  can never override BLOCKED; QM must unblock the supplier
+  first. A store receiver can never self-waive.
 - Every GRN line needs an active ASL mapping (supplier+part+
   category, approval_status APPROVED/PROBATION, not past
   valid_until, part revision matching the ASL revision when the
@@ -33,12 +36,15 @@ from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import case, func, or_
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from . import models
 from . import sqm_models as sm
+from .config import get_settings
 from .deps import ApiError, user_permissions
 from .services import audit, notify, notify_role
+
+settings = get_settings()
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -1081,6 +1087,19 @@ def create_grn(db, user, payload):
             "material": material,
         })
 
+    if supplier.approval_status == "BLOCKED":
+        # PDF 9.1/9.3 hard stop: waiver may bypass PROBATION /
+        # ASL-not-approved (incl. SUSPENDED ASL), never a BLOCKED
+        # supplier. Denied + audited even for QM with a reason.
+        deny(db, user, "CREATE_GRN", "supplier", supplier.id,
+             "supplier_blocked", 409, "SUPPLIER_BLOCKED",
+             "GRN blocked: supplier is BLOCKED; material cannot "
+             "be received from a blocked supplier and a QM "
+             "waiver cannot override this. Quality Manager must "
+             "unblock the supplier first.",
+             {"problems": problems,
+              "supplier_status": supplier.approval_status,
+              "waiver_not_permitted": True})
     # A waiver is only meaningful when a guard tripped. Recording
     # one on a clean GRN would fabricate a QM override that never
     # happened, so it is refused instead of stored.
@@ -1273,6 +1292,10 @@ def list_batches(db, *, supplier_id=None, part_id=None,
              .options(joinedload(sm.MaterialBatch.part),
                       joinedload(sm.MaterialBatch.part_revision),
                       joinedload(sm.MaterialBatch.supplier),
+                      # batch_out -> mode_for_batch reads
+                      # supplier_material.inspection_mode; without
+                      # this each mapped lot lazy-loads it (N+1).
+                      joinedload(sm.MaterialBatch.supplier_material),
                       joinedload(sm.MaterialBatch.grn)))
     if supplier_id:
         query = query.filter(
@@ -1871,16 +1894,20 @@ def _coa_present(iqc) -> bool:
 
 def _supplier_accept_block(batch, supplier):
     """Supplier status that blocks IQC-accept / release, or None.
-    A supplier blocked (or dropped to PROBATION/INACTIVE) after
-    GRN must not have its lot accepted/released — unless this
-    very GRN was received under a QM waiver, which already
-    decided that receipt explicitly."""
+    A supplier dropped to PROBATION/INACTIVE after GRN must not
+    have its lot accepted/released — unless this very GRN was
+    received under a QM waiver, which already decided that
+    receipt explicitly. BLOCKED is never waived (PDF 9.1/9.3):
+    a waiver GRN whose supplier is later BLOCKED stays blocked
+    until QM unblocks the supplier."""
     if supplier is None:
         return None
     if getattr(supplier, "deleted_at", None) is not None:
         return "DELETED"
     if supplier.approval_status in ("APPROVED", "CONDITIONAL"):
         return None
+    if supplier.approval_status == "BLOCKED":
+        return "BLOCKED"
     grn = getattr(batch, "grn", None) if batch is not None else None
     if grn is not None and grn.waiver_by and grn.waiver_reason:
         return None
@@ -1898,6 +1925,31 @@ def _asl_release_block(batch):
     if material is None:
         return None
     return _asl_problem(material)
+
+
+def _asl_waived(batch, problem) -> bool:
+    """Scoped QM-waiver exception for an ASL problem at IQC verdict:
+    the GRN waiver covers only a problem that already existed when
+    QM waived it (suspension recorded before the waiver, or expiry
+    date already passed at waiver). A suspension/expiry AFTER the
+    waiver is a new quality decision and is never waived."""
+    grn = getattr(batch, "grn", None) if batch is not None else None
+    if not grn or not grn.waiver_by or not grn.waiver_reason \
+            or not grn.waiver_at:
+        return False
+    material = getattr(batch, "supplier_material", None)
+    waiver_at = grn.waiver_at
+    if waiver_at.tzinfo is None:
+        waiver_at = waiver_at.replace(tzinfo=timezone.utc)
+    if problem == "asl_expired" and material is not None \
+            and material.valid_until:
+        return material.valid_until < waiver_at.date()
+    if material is not None and material.updated_at:
+        updated = material.updated_at
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        return updated <= waiver_at
+    return False
 
 
 def compute_iqc_verdict(iqc):
@@ -1935,6 +1987,20 @@ def compute_iqc_verdict(iqc):
             f"{float(iqc.rejected_qty):g} of "
             f"{float(iqc.inspected_qty):g} inspected rejected",
             "REJECT")
+    asl_problem = _asl_release_block(batch) if batch is not None else None
+    if asl_problem and not _asl_waived(batch, asl_problem):
+        add("ASL_NOT_APPROVED",
+            f"ASL mapping is {asl_problem}; lot cannot be accepted "
+            "until the mapping is restored (or QM waives this lot)",
+            "HOLD")
+    if mode == "NORMAL" and Decimal(str(iqc.sample_qty)) > 0 \
+            and Decimal(str(iqc.inspected_qty)) \
+            < Decimal(str(iqc.sample_qty)):
+        add("INSPECTED_BELOW_SAMPLE",
+            f"NORMAL mode: inspected_qty "
+            f"{float(iqc.inspected_qty):g} is below sample_qty "
+            f"{float(iqc.sample_qty):g}; the full sample must be "
+            "inspected before acceptance", "HOLD")
     blocked_status = _supplier_accept_block(
         batch, getattr(iqc, "supplier", None)
         or (batch.supplier if batch is not None else None))
@@ -2220,7 +2286,14 @@ def list_iqc(db, *, verdict=None, batch_id=None, supplier_id=None,
                       joinedload(sm.IqcInspection.batch)
                       .joinedload(sm.MaterialBatch.part),
                       joinedload(sm.IqcInspection.supplier),
-                      joinedload(sm.IqcInspection.inspector)))
+                      joinedload(sm.IqcInspection.inspector),
+                      # iqc_out(detail=False) reads photos only for
+                      # the COA flag; selectinload (kind only) is
+                      # one query for the page instead of one lazy
+                      # load per row.
+                      selectinload(sm.IqcInspection.photos)
+                      .load_only(sm.IqcPhoto.kind,
+                                 sm.IqcPhoto.iqc_id)))
     if verdict:
         query = query.filter(sm.IqcInspection.verdict == _enum(
             verdict, sm.IQC_VERDICTS, "verdict"))
@@ -2315,9 +2388,10 @@ def release_batch(db, user, batch_id, payload=None):
             first = prior[0]
             qty = (_dec(payload["qty"], "qty")
                    if payload.get("qty") is not None else None)
-            if (first.actor_id != user.id or qty is None
-                    or Decimal(str((first.after or {}).get(
-                        "qty_released"))) != qty):
+            if (first.actor_id != user.id
+                    or (qty is not None and Decimal(str(
+                        (first.after or {}).get(
+                            "qty_released"))) != qty)):
                 deny(db, user, "BATCH_RELEASE", "material_batch",
                      batch.id, "release_replay_mismatch", 409,
                      "CONFLICT",
@@ -2662,6 +2736,14 @@ def create_scorecard_config(db, user, payload):
             payload, "repeat_penalty_weight",
             current.repeat_penalty_weight, lo=0, hi=100),
     }
+    if weights["acceptance_weight"] <= 0 \
+            or weights["repeat_penalty_weight"] <= 0:
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            "acceptance_weight and repeat_penalty_weight must be "
+            "greater than zero",
+            {"fields": {"acceptance_weight": ["must be > 0"],
+                        "repeat_penalty_weight": ["must be > 0"]}})
     if abs(sum(weights.values()) - 100.0) > 0.01:
         raise ApiError(
             422, "VALIDATION_ERROR",
@@ -3350,7 +3432,12 @@ def issue_scar(db, user, payload):
                    + f": {defect_category}"
                    + (f" — {reasons}" if reasons else "")))
     owner_id = payload.get("owner_id") or user.id
-    _assignee_user(db, owner_id, "owner_id")
+    owner = _assignee_user(db, owner_id, "owner_id")
+    if "sqm:scar_manage" not in user_permissions(owner):
+        raise ApiError(
+            422, "VALIDATION_ERROR",
+            "SCAR owner must hold sqm:scar_manage",
+            {"fields": {"owner_id": ["missing sqm:scar_manage"]}})
     due_at = None
     if payload.get("supplier_response_due_at"):
         _start, due_at = _period_bounds(
@@ -3364,6 +3451,13 @@ def issue_scar(db, user, payload):
                 "supplier_response_due_at must be in the future",
                 {"fields": {"supplier_response_due_at":
                             ["in the past"]}})
+        if due_at > _now() + timedelta(days=365):
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "supplier_response_due_at cannot be more than "
+                "365 days out",
+                {"fields": {"supplier_response_due_at":
+                            ["max 365 days"]}})
     else:
         days = _num(payload, "response_days",
                     config.scar_response_days, lo=1, hi=365,
@@ -3477,10 +3571,20 @@ def log_supplier_response(db, user, scar_id, payload):
         "supplier_response_summary", required=True, max_length=8000)
     received_at = _now()
     if (payload or {}).get("received_at"):
-        _s, received_at = _period_bounds(
-            None, payload["received_at"])
+        raw_received = payload["received_at"]
+        _s, received_at = _period_bounds(None, raw_received)
         received_at = received_at - timedelta(seconds=1)
-        if received_at > _now() + timedelta(days=1):
+        # Date-only = that calendar day (today is fine, capped at
+        # now); a datetime must not be in the future at all.
+        is_date_only = isinstance(raw_received, str) and \
+            "T" not in raw_received and " " not in raw_received.strip()
+        if is_date_only:
+            if received_at.date() > _now().astimezone(IST).date():
+                raise ApiError(422, "VALIDATION_ERROR",
+                               "received_at cannot be in the future",
+                               {"fields": {"received_at": ["future"]}})
+            received_at = min(received_at, _now())
+        elif received_at > _now():
             raise ApiError(422, "VALIDATION_ERROR",
                            "received_at cannot be in the future",
                            {"fields": {"received_at": ["future"]}})
@@ -4276,7 +4380,9 @@ def report_data(db, code, *, supplier_id=None, part_id=None,
                        f"status ({', '.join(cm.QUARANTINE_STATUSES)})",
                        {"fields": {"status": ["invalid value"]}})
     now = _now()
-    scar_q = db.query(nm.NcrRecord).filter(
+    scar_q = db.query(nm.NcrRecord).options(
+        joinedload(nm.NcrRecord.supplier),
+        joinedload(nm.NcrRecord.material_batch)).filter(
         nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
         nm.NcrRecord.status == scar_status) \
         if scar_status else db.query(nm.NcrRecord).filter(
@@ -4288,18 +4394,96 @@ def report_data(db, code, *, supplier_id=None, part_id=None,
         scar_q = scar_q.filter(nm.NcrRecord.severity == severity)
     if part_id:
         scar_q = scar_q.filter(nm.NcrRecord.part_id == part_id)
+    if category:
+        # Inner join: a SCAR with no lot (or a lot of another
+        # category) is excluded, exactly as the old per-row
+        # material_batch check did — but in SQL, not N+1.
+        scar_q = scar_q.join(
+            sm.MaterialBatch,
+            sm.MaterialBatch.id == nm.NcrRecord.material_batch_id
+        ).filter(sm.MaterialBatch.material_category == category)
     if start:
         scar_q = scar_q.filter(nm.NcrRecord.created_at >= start)
     if end:
         scar_q = scar_q.filter(nm.NcrRecord.created_at < end)
-    rows = []
-    for record in scar_q.order_by(
-            nm.NcrRecord.supplier_response_due_at,
-            nm.NcrRecord.ncr_number).all():
+    # Hold lots have no severity: a severity filter means SCARs
+    # only. A status filter applies to holds only when it names
+    # a quarantine status (OPEN/CLOSED/CANCELLED = SCARs only).
+    # Batch + supplier columns are joined in the same query;
+    # the old code db.get(MaterialBatch) per hold (N+1) and
+    # filtered supplier/part/category in Python.
+    hold_q = None
+    if not severity and hold_status:
+        hold_q = (db.query(
+            cm.QuarantineRecord,
+            sm.MaterialBatch.internal_lot_code,
+            sm.Supplier.supplier_code,
+            sm.Supplier.legal_name)
+            .outerjoin(sm.MaterialBatch,
+                       sm.MaterialBatch.id
+                       == cm.QuarantineRecord.material_batch_id)
+            .outerjoin(sm.Supplier,
+                       sm.Supplier.id
+                       == sm.MaterialBatch.supplier_id)
+            .filter(cm.QuarantineRecord.status == hold_status,
+                    cm.QuarantineRecord.material_batch_id.isnot(None)))
+        if supplier_id:
+            hold_q = hold_q.filter(
+                sm.MaterialBatch.supplier_id == supplier_id)
+        if part_id:
+            hold_q = hold_q.filter(
+                sm.MaterialBatch.part_id == part_id)
         if category:
-            lot = record.material_batch
-            if lot is None or lot.material_category != category:
-                continue
+            hold_q = hold_q.filter(
+                sm.MaterialBatch.material_category == category)
+        if start:
+            hold_q = hold_q.filter(
+                cm.QuarantineRecord.created_at >= start)
+        if end:
+            hold_q = hold_q.filter(
+                cm.QuarantineRecord.created_at < end)
+    # Same row cap as the FPA reports (REPORT_MAX_ROWS): COUNT
+    # pre-check rejects with 422 before loading rows, never a
+    # silent truncation of the JSON/CSV/PDF export. <= 0
+    # disables the cap, matching routers_platform.
+    max_rows = settings.report_max_rows
+    if max_rows > 0:
+        matching = scar_q.enable_eagerloads(False).count() + (
+            hold_q.count() if hold_q is not None else 0)
+        if matching > max_rows:
+            raise ApiError(
+                422, "REPORT_ROW_LIMIT_EXCEEDED",
+                f"Report matches {matching} SCAR/hold rows, more "
+                f"than the {max_rows} limit; narrow the "
+                "filters/date range",
+                {"limit_rows": max_rows, "matching_rows": matching,
+                 "fields": {"parameters": ["too many matching rows"]}})
+    # Fetch one past the cap as a race backstop so overflow is
+    # still reported instead of silently truncating at the cap.
+    scar_fetch = scar_q.order_by(
+        nm.NcrRecord.supplier_response_due_at,
+        nm.NcrRecord.ncr_number)
+    if max_rows > 0:
+        scar_fetch = scar_fetch.limit(max_rows + 1)
+    scar_records = scar_fetch.all()
+    hold_rows = []
+    if hold_q is not None:
+        hold_fetch = hold_q.order_by(
+            cm.QuarantineRecord.created_at,
+            cm.QuarantineRecord.hold_tag_no)
+        if max_rows > 0:
+            hold_fetch = hold_fetch.limit(
+                max_rows + 1 - len(scar_records))
+        hold_rows = hold_fetch.all()
+    if max_rows > 0 and len(scar_records) + len(hold_rows) > max_rows:
+        raise ApiError(
+            422, "REPORT_ROW_LIMIT_EXCEEDED",
+            f"Report matches more than {max_rows} SCAR/hold rows; "
+            "narrow the filters/date range",
+            {"limit_rows": max_rows,
+             "fields": {"parameters": ["too many matching rows"]}})
+    rows = []
+    for record in scar_records:
         due = _aware(record.supplier_response_due_at)
         rows.append({
             "kind": "SCAR", "reference": record.ncr_number,
@@ -4323,50 +4507,21 @@ def report_data(db, code, *, supplier_id=None, part_id=None,
             "lot": (record.material_batch.internal_lot_code
                     if record.material_batch else None),
             "qty_held": None, "unit": None})
-    # Hold lots have no severity: a severity filter means SCARs
-    # only. A status filter applies to holds only when it names
-    # a quarantine status (OPEN/CLOSED/CANCELLED = SCARs only).
-    if not severity and hold_status:
-        hold_q = db.query(cm.QuarantineRecord).filter(
-            cm.QuarantineRecord.status == hold_status,
-            cm.QuarantineRecord.material_batch_id.isnot(None))
-        if start:
-            hold_q = hold_q.filter(
-                cm.QuarantineRecord.created_at >= start)
-        if end:
-            hold_q = hold_q.filter(
-                cm.QuarantineRecord.created_at < end)
-        for hold in hold_q.order_by(
-                cm.QuarantineRecord.created_at,
-                cm.QuarantineRecord.hold_tag_no).all():
-            batch = db.get(sm.MaterialBatch, hold.material_batch_id)
-            if supplier_id and (batch is None or str(
-                    batch.supplier_id) != str(supplier_id)):
-                continue
-            if part_id and (batch is None or str(batch.part_id)
-                            != str(part_id)):
-                continue
-            if category and (batch is None or
-                             batch.material_category != category):
-                continue
-            rows.append({
-                "kind": "HOLD_LOT", "reference": hold.hold_tag_no,
-                "supplier_code": (batch.supplier.supplier_code
-                                  if batch and batch.supplier
-                                  else None),
-                "supplier_name": (batch.supplier.legal_name
-                                  if batch and batch.supplier
-                                  else None),
-                "severity": None, "discipline": None,
-                "status": hold.status,
-                "age_days": _round(
-                    (now - _aware(hold.created_at)).total_seconds()
-                    / 86400, 1),
-                "response_due_at": None, "response_overdue": False,
-                "clean_lots": None,
-                "lot": batch.internal_lot_code if batch else None,
-                "qty_held": float(hold.qty_remaining),
-                "unit": hold.qty_unit})
+    for hold, lot_code, supplier_code, supplier_name in hold_rows:
+        rows.append({
+            "kind": "HOLD_LOT", "reference": hold.hold_tag_no,
+            "supplier_code": supplier_code,
+            "supplier_name": supplier_name,
+            "severity": None, "discipline": None,
+            "status": hold.status,
+            "age_days": _round(
+                (now - _aware(hold.created_at)).total_seconds()
+                / 86400, 1),
+            "response_due_at": None, "response_overdue": False,
+            "clean_lots": None,
+            "lot": lot_code,
+            "qty_held": float(hold.qty_remaining),
+            "unit": hold.qty_unit})
     stuck_q = db.query(sm.MaterialBatch).filter(
         sm.MaterialBatch.iqc_status.in_(("PENDING_IQC", "ON_HOLD")),
         sm.MaterialBatch.created_at < now - timedelta(hours=48))
@@ -4410,9 +4565,13 @@ def csv_safe(value):
         return "TRUE" if value else "FALSE"
     if isinstance(value, (int, float)):
         return value
+    # Strip DEL/BOM too (bulk_import._safe_cell twin): "\x7f=cmd" /
+    # "\ufeff=cmd" must not smuggle a formula past the check.
     text = "".join(ch for ch in str(value)
-                   if ch in "\t\n\r" or ord(ch) >= 0x20)
-    if text.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@", "|", "%"):
+                   if (ch in "\t\n\r" or ord(ch) >= 0x20)
+                   and ord(ch) != 0x7f and ch != "\ufeff")
+    if text[:1] in ("\t", "\r") or \
+            text.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@", "|", "%"):
         return "'" + text
     return text
 
@@ -4726,7 +4885,7 @@ def supplier_report_pdf(db, supplier_id) -> bytes:
 TRACEABILITY_LIMIT = 50
 
 
-def traceability(db, batch_no):
+def traceability(db, batch_no, include_scars=True):
     """Recall / genealogy tree: Supplier -> GRN -> Batch -> IQC ->
     quarantine/SCAR -> machines -> FPA. Matches supplier batch
     no, internal lot code, or GRN number (exact, case-insensitive;
@@ -4788,23 +4947,65 @@ def traceability(db, batch_no):
                          joinedload(sm.IqcInspection.inspector))
                 .filter_by(batch_id=batch.id)
                 .order_by(sm.IqcInspection.created_at).all())
-        holds = (db.query(cm.QuarantineRecord)
-                 .filter_by(material_batch_id=batch.id)
+        # Holds link to a lot three ways: material_batch_id
+        # (IQC/inspection-derived), lot codes on a manual hold
+        # (batch_lot/material_lot/supplier_lot for this part, the
+        # same matching the batch-release gate uses), or via an
+        # FPA inspection that consumed this lot. Matching only
+        # material_batch_id undercounted recall impact (open
+        # holds invisible) for manual/inspection holds.
+        codes = {str(c).strip().lower() for c in (
+            batch.internal_lot_code, batch.supplier_batch_no) if c}
+        insp_ids = [row[0] for row in db.query(models.Inspection.id)
+                    .filter_by(material_batch_id=batch.id).all()]
+        hold_link = (cm.QuarantineRecord.material_batch_id
+                     == batch.id)
+        if codes:
+            hold_link = hold_link | (
+                (cm.QuarantineRecord.part_id == batch.part_id)
+                & or_(func.lower(cm.QuarantineRecord.batch_lot)
+                      .in_(codes),
+                      func.lower(cm.QuarantineRecord.material_lot)
+                      .in_(codes),
+                      func.lower(cm.QuarantineRecord.supplier_lot)
+                      .in_(codes)))
+        if insp_ids:
+            hold_link = hold_link | (
+                cm.QuarantineRecord.inspection_id.in_(insp_ids))
+        holds = list({h.id: h for h in (db.query(cm.QuarantineRecord)
+                 .filter(hold_link)
                  .order_by(cm.QuarantineRecord.created_at).all())
+                 }.values())
         scars = (db.query(nm.NcrRecord)
                  .filter(nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
                          nm.NcrRecord.material_batch_id == batch.id)
-                 .order_by(nm.NcrRecord.created_at).all())
-        inspections = (db.query(models.Inspection)
+                 .order_by(nm.NcrRecord.created_at).all()) \
+            if include_scars else []
+        # Inspections link by material_batch_id OR by lot code
+        # (batch_lot naming this lot, same part) — code-linked
+        # consumption is recall impact too. Deduped by id.
+        insp_query = (db.query(models.Inspection)
                        .options(
                            joinedload(models.Inspection.machine),
                            joinedload(models.Inspection.area),
                            joinedload(models.Inspection
                                       .part_revision),
-                           joinedload(models.Inspection.inspector))
-                       .filter_by(material_batch_id=batch.id)
-                       .order_by(models.Inspection.created_at)
-                       .all())
+                           joinedload(models.Inspection.inspector)))
+        insp_rows = insp_query.filter_by(
+            material_batch_id=batch.id).all()
+        if codes:
+            insp_rows += (insp_query
+                          .join(models.PartRevision,
+                                models.PartRevision.id
+                                == models.Inspection.part_revision_id)
+                          .filter(models.PartRevision.part_id
+                                  == batch.part_id,
+                                  func.lower(func.trim(
+                                      models.Inspection.batch_lot))
+                                  .in_(codes)).all())
+        inspections = sorted(
+            {i.id: i for i in insp_rows}.values(),
+            key=lambda i: (i.created_at is None, i.created_at))
         machines = {}
         for insp in inspections:
             if insp.machine:
@@ -4854,10 +5055,12 @@ def traceability(db, batch_no):
             "impact": {
                 "machines_affected": len(machines),
                 "fpa_inspections": len(inspections),
-                "open_holds": sum(1 for h in holds
-                                  if h.status == "HOLD"),
-                "open_scars": sum(1 for s in scars
-                                  if s.status == "OPEN"),
+                "open_holds": sum(
+                    1 for h in holds
+                    if h.status in cm.OPEN_QUARANTINE_STATUSES),
+                "open_scars": (sum(1 for s in scars
+                                   if s.status == "OPEN")
+                               if include_scars else None),
                 "qty_received": float(batch.qty_received),
                 "qty_quarantined": float(batch.qty_quarantined),
                 "qty_available": float(batch.qty_available),
@@ -4878,8 +5081,9 @@ def traceability(db, batch_no):
                     t["impact"]["fpa_inspections"] for t in trees),
                 "open_holds": sum(t["impact"]["open_holds"]
                                   for t in trees),
-                "open_scars": sum(t["impact"]["open_scars"]
-                                  for t in trees)}}
+                "open_scars": (sum(t["impact"]["open_scars"]
+                               for t in trees)
+                           if include_scars else None)}}
 
 
 def incoming_dashboard(db):
@@ -4891,13 +5095,35 @@ def incoming_dashboard(db):
     from . import ncr_models as nm
     counts = iqc_tv_counts(db)
     now = _now()
-    eff = [_effective_lot_status(b, now)
-           for b in db.query(sm.MaterialBatch).all()]
-    pending = sum(1 for e in eff if e == "PENDING_IQC")
-    on_hold = sum(1 for e in eff if e == "ON_HOLD")
-    expired = sum(1 for e in eff if e == "EXPIRED")
-    decided = sum(1 for e in eff if e in DECIDED_LOT_STATUSES)
-    accepted = sum(1 for e in eff if e in ACCEPTED_LOT_STATUSES)
+    # SQL aggregates only: loading all 10k batches to count 5
+    # effective statuses cost ~729ms (load test). This mirrors
+    # _effective_lot_status exactly: PENDING/ON_HOLD/ACCEPTED/
+    # RELEASED past expiry_date (IST date) count EXPIRED;
+    # CONSUMED/REJECTED/RETURNED keep their decided status.
+    batch = sm.MaterialBatch
+    ist_today = _aware(now).astimezone(IST).date()
+    expired_by_date = (
+        batch.iqc_status.in_(
+            ("PENDING_IQC", "ON_HOLD", "ACCEPTED", "RELEASED"))
+        & batch.expiry_date.isnot(None)
+        & (batch.expiry_date < ist_today))
+
+    def _count(condition):
+        return func.coalesce(
+            func.sum(case((condition, 1), else_=0)), 0)
+
+    pending, on_hold, expired, decided, accepted = db.query(
+        _count((batch.iqc_status == "PENDING_IQC")
+               & ~expired_by_date),
+        _count((batch.iqc_status == "ON_HOLD") & ~expired_by_date),
+        _count((batch.iqc_status == "EXPIRED") | expired_by_date),
+        _count(batch.iqc_status.in_(DECIDED_LOT_STATUSES)
+               & ~expired_by_date),
+        _count(batch.iqc_status.in_(ACCEPTED_LOT_STATUSES)
+               & ~expired_by_date)).one()
+    pending, on_hold, expired, decided, accepted = (
+        int(pending), int(on_hold), int(expired), int(decided),
+        int(accepted))
     open_scars = int(db.query(func.count(nm.NcrRecord.id)).filter(
         nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
         nm.NcrRecord.status == "OPEN").scalar() or 0)

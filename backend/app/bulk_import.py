@@ -217,6 +217,20 @@ def parse_upload(entity: str, file_name: str, content: bytes) -> list[dict]:
     except Exception:
         raise ApiError(422, "VALIDATION_ERROR", "Could not parse .xlsx file",
                        {"fields": {"file": ["unparseable"]}})
+    # Sparse-cell dimension bomb: one cell at XFD1048576 in a ~5 KB
+    # file makes max_row/max_column span the whole grid, and the
+    # iter_rows below then materialises ~17 billion cells (probe:
+    # >30 s and counting) despite the zip caps. Legitimate imports
+    # are <=MAX_ROWS data rows under <=7 known headers, so a sheet
+    # dimension far beyond that is rejected before iterating.
+    for sheet in wb.worksheets:
+        if sheet.max_column > 128 or sheet.max_row > MAX_ROWS + 5000:
+            raise ApiError(
+                422, "VALIDATION_ERROR",
+                "Workbook sheet dimensions are implausibly large "
+                f"({sheet.max_row} rows x {sheet.max_column} columns); "
+                "remove stray far-away cells/formatting and re-upload",
+                {"fields": {"file": ["sheet dimensions too large"]}})
     ws = None
     for sheet in wb.worksheets:
         if sheet.title.strip().lower() != "instructions":
@@ -714,7 +728,8 @@ def _apply_parts(db, rows, mode, user, summary):
                 # it is never left without a current revision.
                 code = revision_code or "A"
                 revision = next((r for r in revisions
-                                 if r.revision_code == code), None)
+                                 if r.revision_code.strip().casefold()
+                                 == code.strip().casefold()), None)
                 for other in revisions:
                     other.is_current = False
                 if revision is None:

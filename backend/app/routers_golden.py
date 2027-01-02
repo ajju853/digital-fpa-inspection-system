@@ -33,6 +33,7 @@ from . import models
 from .config import get_settings
 from .database import get_db
 from .deps import ApiError, require_permission, user_permissions
+from .gauge_service import today_ist
 from .golden_sample_models import GoldenComparisonEvidence, GoldenSample
 from .routers_master import storage_path
 from .schemas import RequestModel, utc_iso
@@ -174,7 +175,7 @@ def _same_view(view_label: str):
 def _is_effective(sample: GoldenSample, today: date | None = None) -> bool:
     return (sample.status == "APPROVED"
             and (sample.effective_date is None
-                 or sample.effective_date <= (today or date.today())))
+                 or sample.effective_date <= (today or today_ist())))
 
 
 def _out(db: Session, s: GoldenSample, labels: dict | None = None) -> dict:
@@ -463,6 +464,8 @@ def patch_golden_sample(
     s.version += 1
     audit(db, user, "GOLDEN_SAMPLE_UPDATED", "golden_sample", s.id,
           after={k: str(v) for k, v in changes.items()})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GOLDEN_UPDATED", "golden_sample", s.id)
     db.commit()
     db.refresh(s)
     return _out(db, s)
@@ -483,6 +486,10 @@ def delete_golden_sample(
     audit(db, user, "GOLDEN_SAMPLE_DRAFT_DELETED", "golden_sample", s.id,
           after={"revision_number": s.revision_number,
                  "view_label": s.view_label})
+    # Enqueue BEFORE delete so the worker archives any stale
+    # current AI doc for this sample (extractor then finds none).
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GOLDEN_DELETED", "golden_sample", s.id)
     db.delete(s)
     db.commit()
     if os.path.exists(path):
@@ -518,8 +525,8 @@ def approve_golden_sample(
                        "own golden sample; a different Quality Manager "
                        "must approve it")
     effective = (body.effective_date if body and body.effective_date
-                 else s.effective_date) or date.today()
-    if effective > date.today():
+                 else s.effective_date) or today_ist()
+    if effective > today_ist():
         # Approval takes effect on approval so the previous revision is
         # superseded atomically; a future-dated switch-over is not scheduled
         # (documented limitation — approve on the effective date).
@@ -558,6 +565,10 @@ def approve_golden_sample(
                  "effective_date": effective.isoformat(),
                  "superseded_revision_numbers":
                      [o.revision_number for o in previous]})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GOLDEN_APPROVED", "golden_sample", s.id)
+    for _old in previous:
+        _ai_enqueue(db, "GOLDEN_SUPERSEDED", "golden_sample", _old.id)
     db.commit()
     db.refresh(s)
     return _out(db, s)
@@ -589,6 +600,8 @@ def supersede_golden_sample(
     audit(db, user, "GOLDEN_SAMPLE_SUPERSEDED", "golden_sample", s.id,
           before={"status": "APPROVED"},
           after={"status": "SUPERSEDED", "reason": s.supersede_reason})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GOLDEN_SUPERSEDED", "golden_sample", s.id)
     db.commit()
     db.refresh(s)
     return _out(db, s)

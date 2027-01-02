@@ -4,8 +4,8 @@
  * scans show a bold red warning), 3 setup checks + proof photos
  * (camera), 4 four-eyes QE/QM sign-off. Clearing raises an FPA
  * requirement — it never approves the first piece. */
-import React, { useCallback, useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
@@ -15,14 +15,14 @@ import { api } from '../src/lib/api';
 import { fetchAllPages } from '../src/lib/pagination';
 import { useApp } from '../src/lib/store';
 import {
-  canClearChangeover, canCreateChangeover,
+  canClearChangeover, canCreateChangeover, canViewChangeover,
 } from '../src/lib/roles';
 import {
   Card, EmptyState, ErrorBox, GhostButton, PrimaryButton,
-  Screen, Skeleton, StatusPill,
+  Screen, ScreenHeader, Skeleton, StatusPill,
 } from '../src/components/ui';
-import { cleanPartDisplayName } from '../src/lib/parts';
-import { WEB_NO_OUTLINE } from '../src/lib/layout';
+import { cleanPartDisplayName, currentRevision } from '../src/lib/parts';
+import { WEB_NO_OUTLINE, keyboardBehavior } from '../src/lib/layout';
 import { goBackOrHome } from '../src/lib/navigation';
 import { useTheme } from '../src/lib/themeContext';
 import { Icon } from '../src/components/icons';
@@ -88,7 +88,8 @@ const inBucket = (r: ChangeoverRecord, f: RegisterFilter) =>
 interface MachineRow { id: string; code: string; name: string }
 interface PartRow {
   id: string; part_number: string; name?: string;
-  revisions?: { id: string; revision_code: string }[];
+  revisions?: { id: string; revision_code: string;
+    is_current?: boolean }[];
 }
 
 
@@ -200,18 +201,26 @@ export default function Changeover() {
   });
 
   const load = useCallback(async () => {
+    if (!canViewChangeover(user)) return;
     try {
       const list = await fetchChangeovers();
       setRecords(list.data ?? []);
       setLoadError(null);
     } catch (e: any) {
       setLoadError(safeErrorMessage(e));
-      if (records === null) setRecords([]);
+      // Keep records null on a failed first load: KPI zeros + the
+      // empty state would claim 'no changeovers' for a network error.
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [user]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  // Switching records must never carry the previous record's block
+  // reason / manual barcode / barcode error into the next one.
+  const openDetail = (rec: ChangeoverRecord | null) => {
+    setBlockReason(''); setManualBarcode(''); setBarcodeError(null);
+    setDetail(rec);
+  };
   const openCreate = async () => {
     setCreating(true);
     try {
@@ -231,10 +240,16 @@ export default function Changeover() {
     }
   };
 
+  // Stable per create-form payload: a retry after a lost response
+  // replays server-side instead of opening a duplicate changeover;
+  // a changed selection is a new intent and gets a fresh id.
+  const createEventRef = useRef<{ key: string; id: string } | null>(null);
   const create = async () => {
+    if (busy) return;
     const toPart = parts.find((p) => p.id === form.to_part_id);
     const fromPart = parts.find((p) => p.id === form.from_part_id);
-    const toRev = toPart?.revisions?.[0];
+    // Current revision, never revisions[0] (oldest-first list).
+    const toRev = currentRevision(toPart);
     if (!form.machine_id || !toPart || !toRev) {
       showAlert(t('changeover.selectMachinePart'),
         t('changeover.selectMachinePartBody'));
@@ -242,16 +257,25 @@ export default function Changeover() {
     }
     setBusy(true);
     try {
+      const payloadKey = [form.machine_id, form.from_part_id,
+        form.to_part_id].join('|');
+      if (createEventRef.current?.key !== payloadKey) {
+        createEventRef.current = {
+          key: payloadKey,
+          id: `co-${Date.now().toString(36)}-`
+            + Math.random().toString(36).slice(2, 10),
+        };
+      }
       const record = await createChangeover({
-        client_event_id: `co-${Date.now().toString(36)}-`
-          + Math.random().toString(36).slice(2, 10),
+        client_event_id: createEventRef.current.id,
         machine_id: form.machine_id,
         from_part_id: fromPart?.id ?? null,
-        from_part_rev_id: fromPart?.revisions?.[0]?.id ?? null,
+        from_part_rev_id: currentRevision(fromPart)?.id ?? null,
         to_part_id: toPart.id, to_part_rev_id: toRev.id,
       });
+      createEventRef.current = null;
       setCreating(false);
-      setDetail(record);
+      openDetail(record);
       load();
     } catch (e: any) {
       showAlert(t('changeover.couldNotStart'), safeErrorMessage(e));
@@ -378,6 +402,12 @@ export default function Changeover() {
   const partOptions = parts.filter((pt) => !mq
     || `${pt.part_number} ${pt.name ?? ''}`.toLowerCase().includes(mq));
 
+  // Deep-link role gate (home already hides the entry): a role
+  // without read permission (e.g. Store Receiver) gets a blocked
+  // state with a way home, not a 403 error + retry loop. Backend
+  // RBAC remains authoritative.
+  if (!canViewChangeover(user)) return <Screen><ScreenHeader title={t('nav.changeover')} /><EmptyState icon="lock" title={t('shared.notEnabledTitle')} hint={t('shared.notEnabledHint')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
+
   return (
     <Screen>
       {/* Shared industrial header: 38 back, title/subtitle, and the
@@ -388,7 +418,7 @@ export default function Changeover() {
         <Pressable accessibilityRole="button"
           accessibilityLabel={t('qms.goBack')} hitSlop={6}
           onPress={() => detail
-              ? (setDetail(null), load()) : goBackOrHome(router)}
+              ? (openDetail(null), load()) : goBackOrHome(router)}
           style={({ pressed }) => ({ width: 38, height: 38,
             borderRadius: 12, backgroundColor: C.card, borderWidth: 1,
             borderColor: C.border, alignItems: 'center',
@@ -412,7 +442,7 @@ export default function Changeover() {
           <Pressable accessibilityRole="button"
             accessibilityLabel={t('changeover.backToRegister')}
             hitSlop={6}
-            onPress={() => { setDetail(null); load(); }}
+            onPress={() => { openDetail(null); load(); }}
             style={({ pressed }) => ({ minHeight: 38,
               borderRadius: 999, paddingHorizontal: 14,
               flexShrink: 0, alignItems: 'center',
@@ -440,9 +470,13 @@ export default function Changeover() {
           </Pressable>
         ) : null}
       </View>
-      <ScrollView contentContainerStyle={{
-        padding: S.md, paddingBottom: insets.bottom + 24, gap: S.sm,
-      }}>
+      <KeyboardAvoidingView style={{ flex: 1 }}
+        behavior={keyboardBehavior(Platform.OS)}>
+      <ScrollView keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={{
+          padding: S.md, paddingBottom: insets.bottom + 24, gap: S.sm,
+        }}>
         {loadError ? (
           <ErrorBox message={loadError} onRetry={load} />
         ) : null}
@@ -478,7 +512,7 @@ export default function Changeover() {
                         alignItems: 'center', gap: 5 }}>
                         <View style={{ width: 6, height: 6,
                           borderRadius: 3, backgroundColor: k.dot }} />
-                        <Text style={{ color: C.muted,
+                        <Text style={{ color: C.muted, flex: 1, minWidth: 0,
                           fontFamily: FONT.mono, letterSpacing: 0.8,
                           ...text(9.5, 13) }}>{k.label}</Text>
                       </View>
@@ -509,17 +543,17 @@ export default function Changeover() {
                         hitSlop={{ top: 6, bottom: 6 }}
                         onPress={() => setFilter(f.key)}
                         style={({ pressed }) => ({ flex: 1,
-                          minHeight: 36, borderRadius: 9,
+                          minWidth: 0, minHeight: 44, borderRadius: 9,
                           flexDirection: 'row', alignItems: 'center',
-                          justifyContent: 'center', gap: 5,
-                          paddingHorizontal: 4,
+                          justifyContent: 'center', gap: 4,
+                          paddingHorizontal: 2,
                           backgroundColor: active
                             ? (isDaylight ? '#121412' : '#DCFF00')
                             : 'transparent',
                           opacity: pressed ? 0.85 : 1 })}>
                         <Text numberOfLines={1}
                           maxFontSizeMultiplier={1.2}
-                          style={{ color: active
+                          style={{ flexShrink: 1, color: active
                               ? (isDaylight ? '#FFFFFF' : '#121412')
                               : C.muted,
                             fontFamily: FONT.semibold,
@@ -585,8 +619,7 @@ export default function Changeover() {
                     number: r.clearance_number,
                     status: r.status.replace(/_/g, ' ')
                       .toLowerCase() })}
-                  onPress={() => { setDetail(r);
-                    setBarcodeError(null); }}
+                  onPress={() => openDetail(r)}
                   style={({ pressed }) => ({
                     opacity: pressed ? 0.92 : 1,
                     transform: [{ scale: pressed ? 0.988 : 1 }] })}>
@@ -627,7 +660,7 @@ export default function Changeover() {
                         style={{ color: C.muted, flexShrink: 1,
                           fontFamily: FONT.semibold, fontWeight: '600',
                           ...text(13, 17) }}>
-                        {r.from_part_number ?? '—'}
+                        {r.from_part_number ?? t('changeover.newSetup')}
                         {showFromRev
                           ? ` ${t('changeover.rev', {
                               code: r.from_revision_code ?? '' })}`
@@ -688,49 +721,64 @@ export default function Changeover() {
                     </View>
                     {/* Footer: barcode + checks + Resume/View. */}
                     <View style={{ flexDirection: 'row',
-                      alignItems: 'center', gap: 14, marginTop: 10,
-                      paddingTop: 10, borderTopWidth: 1,
-                      borderTopColor: C.border }}>
+                      alignItems: 'center',
+                      justifyContent: 'space-between', gap: 10,
+                      marginTop: 10, paddingTop: 10,
+                      borderTopWidth: 1, borderTopColor: C.border }}>
                       <View style={{ flexDirection: 'row',
-                        alignItems: 'center', gap: 5 }}>
-                        <Icon name="barcode" size={15}
-                          color={r.barcode_match_ok
-                            ? C.okDark : C.amberDark} />
-                        <Text style={{ color: r.barcode_match_ok
-                            ? C.okDark : C.amberDark,
-                          fontFamily: FONT.semibold, fontWeight: '600',
-                          ...text(12, 16) }}>
-                          {r.barcode_match_ok
-                            ? t('changeover.barcodeVerified')
-                            : t('changeover.barcodePending')}
-                        </Text>
+                        alignItems: 'center', gap: 10,
+                        flexShrink: 1, minWidth: 0 }}>
+                        <View style={{ flexDirection: 'row',
+                          alignItems: 'center', gap: 5,
+                          flexShrink: 1, minWidth: 0 }}>
+                          <Icon name="barcode" size={15}
+                            color={r.barcode_match_ok
+                              ? C.okDark : C.amberDark} />
+                          <Text numberOfLines={1}
+                            style={{ color: r.barcode_match_ok
+                                ? C.okDark : C.amberDark,
+                              flexShrink: 1,
+                              fontFamily: FONT.semibold,
+                              fontWeight: '600', ...text(12, 16) }}>
+                            {r.barcode_match_ok
+                              ? t('changeover.barcodeVerified')
+                              : t('changeover.barcodePending')}
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row',
+                          alignItems: 'center', gap: 5,
+                          flexShrink: 0 }}>
+                          <Icon name={checksDone === MANDATORY_CHECKS.length
+                              ? 'checkCircle' : 'clipboard'} size={15}
+                            color={checksDone === MANDATORY_CHECKS.length
+                              ? C.okDark : C.neutralIcon} />
+                          <Text numberOfLines={1}
+                            style={{ color:
+                                checksDone === MANDATORY_CHECKS.length
+                                  ? C.okDark : C.muted,
+                              fontFamily: FONT.semibold,
+                              fontWeight: '600',
+                              fontVariant: ['tabular-nums'],
+                              ...text(12, 16) }}>
+                            {t('changeover.checksCount', {
+                              done: checksDone,
+                              total: MANDATORY_CHECKS.length })}
+                          </Text>
+                        </View>
                       </View>
                       <View style={{ flexDirection: 'row',
-                        alignItems: 'center', gap: 5 }}>
-                        <Icon name={checksDone === MANDATORY_CHECKS.length
-                            ? 'checkCircle' : 'clipboard'} size={15}
-                          color={checksDone === MANDATORY_CHECKS.length
-                            ? C.okDark : C.neutralIcon} />
-                        <Text style={{ color:
-                            checksDone === MANDATORY_CHECKS.length
-                              ? C.okDark : C.muted,
-                          fontFamily: FONT.semibold, fontWeight: '600',
-                          fontVariant: ['tabular-nums'],
-                          ...text(12, 16) }}>
-                          {t('changeover.checksCount', {
-                            done: checksDone,
-                            total: MANDATORY_CHECKS.length })}
+                        alignItems: 'center', gap: 2,
+                        flexShrink: 0 }}>
+                        <Text numberOfLines={1}
+                          style={{ color: C.text,
+                            fontFamily: FONT.semibold,
+                            fontWeight: '600', ...text(13, 17) }}>
+                          {r.is_open ? t('changeover.resume')
+                            : t('changeover.view')}
                         </Text>
+                        <Icon name="chevronRight" size={16}
+                          color={C.neutralIcon} />
                       </View>
-                      <View style={{ flex: 1 }} />
-                      <Text style={{ color: C.text,
-                        fontFamily: FONT.semibold, fontWeight: '600',
-                        ...text(13, 17) }}>
-                        {r.is_open ? t('changeover.resume')
-                          : t('changeover.view')}
-                      </Text>
-                      <Icon name="chevronRight" size={16}
-                        color={C.neutralIcon} />
                     </View>
                   </View>
                 </Pressable>
@@ -820,7 +868,7 @@ export default function Changeover() {
                         sub={clean.name || undefined}
                         badge={clean.isUnapproved
                           ? t('partInfo.unapproved') : undefined}
-                        rev={pt.revisions?.[0]?.revision_code}
+                        rev={currentRevision(pt)?.revision_code}
                         onPress={() => setForm(side === 'from'
                           ? { ...form, from_part_id: pt.id }
                           : { ...form, to_part_id: pt.id })} />
@@ -839,7 +887,9 @@ export default function Changeover() {
             <View style={{ marginTop: 16 }}>
               <PrimaryButton title={t('changeover.startClearance')}
                 loading={busy}
-                disabled={!form.machine_id || !form.to_part_id}
+                disabled={!form.machine_id || !form.to_part_id
+                  || (!!form.from_part_id
+                    && form.from_part_id === form.to_part_id)}
                 onPress={create} />
             </View>
             <View style={{ marginTop: 8 }}>
@@ -1296,6 +1346,7 @@ export default function Changeover() {
           </>
         ) : null}
       </ScrollView>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }

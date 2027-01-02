@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { canManageSettings } from '../permissions';
+import { canManageSettings, hasRole } from '../permissions';
+import { useSearchParams } from 'react-router-dom';
+import AiAdminTab from '../ai/AiAdminTab';
 import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, titleCase, useToast } from '../ui';
 import type { Setting } from '../types';
 import { parseSettingValue } from '../validation';
@@ -152,11 +154,46 @@ function AppearanceCard() {
 export default function Settings() {
   const { user } = useAuth();
   const editable = canManageSettings(user); // Admin only; QM view
-  const q = useQuery({ queryKey: ['settings'], queryFn: () => api<Setting[]>('/settings') });
+  const [searchParams, setSearchParams] = useSearchParams();
+  // AI Copilot admin console: QM / Administrator only (blueprint p.5).
+  const canAiAdmin = hasRole(user, 'QUALITY_MANAGER', 'ADMINISTRATOR');
+  const tab = canAiAdmin && searchParams.get('tab') === 'ai' ? 'ai' : 'general';
+  const q = useQuery({
+    queryKey: ['settings'], queryFn: () => api<Setting[]>('/settings'),
+    enabled: tab === 'general',
+  });
 
   return (
     <>
       <PageHead title="Settings" sub={editable ? 'System, security and quality policy configuration' : 'Read-only for Quality Manager — Admin edits'} />
+      {canAiAdmin && (
+        <div className="tabs" role="tablist" aria-label="Settings sections" style={{ marginBottom: 20 }}
+          onKeyDown={(e) => {
+            if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+            e.preventDefault();
+            const next = e.key === 'Home' ? 'general'
+              : e.key === 'End' ? 'ai'
+              : tab === 'ai' ? 'general' : 'ai';
+            setSearchParams(next === 'ai' ? { tab: 'ai' } : {});
+            // Roving tabindex: focus follows the newly selected tab.
+            requestAnimationFrame(() =>
+              document.getElementById(`settings-tab-${next}`)?.focus());
+          }}>
+          <button type="button" role="tab" id="settings-tab-general"
+            aria-selected={tab === 'general'} aria-controls="settings-panel"
+            tabIndex={tab === 'general' ? 0 : -1}
+            className={`tab ${tab === 'general' ? 'active' : ''}`}
+            onClick={() => setSearchParams({})}>General</button>
+          <button type="button" role="tab" id="settings-tab-ai"
+            aria-selected={tab === 'ai'} aria-controls="settings-panel"
+            tabIndex={tab === 'ai' ? 0 : -1}
+            className={`tab ${tab === 'ai' ? 'active' : ''}`}
+            onClick={() => setSearchParams({ tab: 'ai' })}>✦ AI Copilot</button>
+        </div>
+      )}
+      <div role={canAiAdmin ? 'tabpanel' : undefined} id="settings-panel"
+        aria-labelledby={canAiAdmin ? `settings-tab-${tab}` : undefined}>
+      {tab === 'ai' ? <AiAdminTab /> : (<>
       <AppearanceCard />
       {!editable && (
         <div className="banner banner-info"><Icon name="shield" size={18} />
@@ -168,6 +205,8 @@ export default function Settings() {
         : (q.data ?? []).length === 0
           ? <EmptyState icon="settings" title="No settings" hint="Application settings are seeded by the backend." />
           : (q.data ?? []).map((s) => <SettingRow key={s.key} setting={s} editable={editable} />)}
+      </>)}
+      </div>
     </>
   );
 }

@@ -7,7 +7,7 @@
  */
 import { ApiError, api, apiMultipart } from './api';
 import { fetchAllPages } from './pagination';
-import { KEYS, getJSON, setJSON, tokens } from './storage';
+import { KEYS, currentWipeEpoch, getJSON, setJSON, tokens } from './storage';
 import {
   deleteVaultPhoto, persistCapturedPhoto, resolvePhotoForUse,
 } from './photoVault';
@@ -255,6 +255,7 @@ export function flushQueue(
 ): Promise<{ sent: number; remaining: number }> {
   if (flushInFlight) return flushInFlight;
   const run = (async () => {
+    const epoch = currentWipeEpoch();
     let queue = await loadQueue();
     let sent = 0;
     const eligible = (op: QueuedCompletion) => {
@@ -265,6 +266,8 @@ export function flushQueue(
     };
     for (const op of [...queue]) {
       if (!eligible(op)) continue;
+      // Logout wipe landed mid-flush: never write the queue back.
+      if (currentWipeEpoch() !== epoch) break;
       if (opts.isCurrent && !opts.isCurrent()) break;
       try {
         await completeActionOnline(op.action_id, op.completion_note,
@@ -277,16 +280,16 @@ export function flushQueue(
         const fresh = await loadQueue().catch(() => queue);
         queue = removeCompletion(fresh, op.client_event_id);
         sent += 1;
-        await saveQueue(queue);
+        if (currentWipeEpoch() === epoch) await saveQueue(queue);
       } catch (e: any) {
         if (e instanceof ApiError && e.status === 0) break;
         const fresh = await loadQueue().catch(() => queue);
         queue = fresh.map((q) => (q.client_event_id === op.client_event_id
           ? { ...q, last_error: e?.message || 'Sync failed' } : q));
-        await saveQueue(queue);
+        if (currentWipeEpoch() === epoch) await saveQueue(queue);
       }
     }
-    return { sent, remaining: queue.length };
+    return { sent, remaining: currentWipeEpoch() === epoch ? queue.length : 0 };
   })();
   flushInFlight = run;
   run.finally(() => {

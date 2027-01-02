@@ -257,6 +257,52 @@ export function draftFingerprint(d: Draft): string {
   return `${h1.toString(16)}-${h2.toString(16)}-${canonical.length}`;
 }
 
+/**
+ * Merge sync progress into the CURRENT local draft. The inspector
+ * can keep editing while auto-sync pushes a snapshot; writing the
+ * snapshot back verbatim (updateDraft) silently reverted those
+ * edits. When current content differs from the progress snapshot,
+ * user-content fields come from current, sync metadata (server id,
+ * version, checkpoints template, photo server ids, fingerprint of
+ * what was actually pushed) comes from incoming — so the merged
+ * draft still reads as needing sync for the new edits.
+ */
+export function mergeSyncProgress(current: Draft, incoming: Draft): Draft {
+  if (current.localId !== incoming.localId) return incoming;
+  if (draftFingerprint(current) === draftFingerprint(incoming)) {
+    return incoming;
+  }
+  const serverPhotoIdByKey = new Map<string, string>();
+  for (const p of incoming.photoUris) {
+    if (!p.serverPhotoId) continue;
+    if (p.clientPhotoId) serverPhotoIdByKey.set(p.clientPhotoId, p.serverPhotoId);
+    serverPhotoIdByKey.set(p.uri, p.serverPhotoId);
+  }
+  const tombstones = new Set([
+    ...(current.deletedServerPhotoIds ?? []),
+    ...(incoming.deletedServerPhotoIds ?? []),
+  ]);
+  return {
+    ...incoming,
+    machine: current.machine, part: current.part,
+    revision: current.revision, batchLot: current.batchLot,
+    materialBatchId: current.materialBatchId,
+    internalLotCode: current.internalLotCode,
+    gradeId: current.gradeId, barcodes: current.barcodes,
+    results: current.results,
+    photoUris: current.photoUris.map((p) => (p.serverPhotoId ? p : {
+      ...p,
+      serverPhotoId: (p.clientPhotoId
+        ? serverPhotoIdByKey.get(p.clientPhotoId) : undefined)
+        ?? serverPhotoIdByKey.get(p.uri),
+    })),
+    deletedServerPhotoIds: [...tombstones],
+    queuedSubmit: current.queuedSubmit,
+    syncConflict: current.syncConflict,
+    updatedAt: Math.max(current.updatedAt, incoming.updatedAt),
+  };
+}
+
 function conflictError(message: string): Error & { status: number } {
   return Object.assign(new Error(message), { status: 409 });
 }
@@ -293,9 +339,10 @@ export interface ServerContentSnapshot {
   status: string; machineId: string | null; revisionId: string | null;
   batchLot: string | null; gradeId: string | null;
   materialBatchId: string | null;
-  results: [string, string | null, number | null, string | null, string | null][];
-  barcodes: [string, string][];
-  photos: [string, string][];
+  results: [string, string | null, number | null, string | null,
+    string | null, string | null, string | null][];
+  barcodes: [string, string, string | null, string | null][];
+  photos: [string, string, string | null, string | null][];
 }
 const normText = (v: unknown): string | null => {
   const t = typeof v === 'string' ? v.trim() : '';
@@ -315,7 +362,8 @@ export function serverContentSnapshot(insp: Inspection): ServerContentSnapshot {
     .filter((r) => !!r && typeof r.checkpoint_id === 'string');
   const fromResults = resultRows.map((r): ServerContentSnapshot['results'][number] => [
     r.checkpoint_id, r.result_value ?? null, normNum(r.numeric_value),
-    normText(r.remark), r.gauge_id ?? null,
+    normText(r.remark), r.gauge_id ?? null, r.gauge_code ?? null,
+    r.measurement_unit ?? null,
   ]);
   const fromCheckpoints = (insp.checkpoints ?? [])
     .filter((c) => c.result_value != null || c.numeric_value != null
@@ -323,6 +371,8 @@ export function serverContentSnapshot(insp: Inspection): ServerContentSnapshot {
     .map((c): ServerContentSnapshot['results'][number] => [
       c.checkpoint_id, c.result_value ?? null, normNum(c.numeric_value),
       normText(c.remark), c.gauge?.gauge_id ?? null,
+      (c.gauge as any)?.gauge_code ?? null,
+      c.gauge?.measurement_unit ?? null,
     ]);
   const results = (fromResults.length ? fromResults : fromCheckpoints)
     .filter((r) => r[1] !== null || r[2] !== null || r[3] !== null || r[4] !== null)
@@ -337,10 +387,14 @@ export function serverContentSnapshot(insp: Inspection): ServerContentSnapshot {
     results,
     barcodes: (insp.barcodes ?? [])
       .filter((b) => normText(b.value))
-      .map((b): [string, string] => [b.barcode_type, b.value])
+      .map((b): ServerContentSnapshot['barcodes'][number] => [
+        b.barcode_type, b.value, b.scan_source ?? null,
+        normText(b.manual_reason)])
       .sort((a, b) => a[0].localeCompare(b[0])),
     photos: (insp.photos ?? [])
-      .map((ph): [string, string] => [ph.id, ph.upload_status ?? ''])
+      .map((ph): ServerContentSnapshot['photos'][number] => [
+        ph.id, ph.upload_status ?? '', ph.photo_type ?? null,
+        ph.checkpoint_id ?? null])
       .sort((a, b) => a[0].localeCompare(b[0])),
   };
 }
@@ -406,7 +460,21 @@ export async function syncDraftInspection(
       // and a machine/part edit hits the 409 conflict check below
       // instead of a misleading 422. If no such record exists, the
       // original error stands.
-      if (e?.status !== 422 || e?.code !== 'IDEMPOTENCY_KEY_REUSE') throw e;
+      // Same trap when the key record is gone (expired/purged or a
+      // fresh key): the backend refuses a same-UUID create whose
+      // batch_lot/material_batch_id differs with 409 instead of
+      // silently dropping the changed traceability. Recover from
+      // both by loading the record via the client UUID: a
+      // batch/material edit is then applied by the PATCH step, and
+      // a machine/part edit hits the 409 conflict check below. If
+      // no such record is visible to this user, the original
+      // error stands.
+      const recoverable = (e?.status === 422
+        && e?.code === 'IDEMPOTENCY_KEY_REUSE')
+        || (e?.status === 409 && e?.code === 'CONFLICT'
+          && /different (batch_lot|material_batch_id)/
+            .test(String(e?.apiMessage ?? e?.message ?? '')));
+      if (!recoverable) throw e;
       try {
         server = await deps.api<Inspection>(
           `/inspections/${draft.clientInspectionId}`);
@@ -531,7 +599,8 @@ export async function syncDraftInspection(
             || normText(r.remark) || r.gauge_id)
           .map((r): ServerContentSnapshot['results'][number] => [
             r.checkpoint_id, r.result_value ?? null, normNum(r.numeric_value),
-            normText(r.remark), r.gauge_id ?? null])
+            normText(r.remark), r.gauge_id ?? null, r.gauge_code ?? null,
+            r.measurement_unit ?? null])
           .sort((a, b) => a[0].localeCompare(b[0])),
       };
       draft = { ...draft, version, updatedAt: Date.now() };
@@ -549,7 +618,9 @@ export async function syncDraftInspection(
       ...expectedContent,
       barcodes: draft.barcodes
         .filter((b) => normText(b.value))
-        .map((b): [string, string] => [b.barcode_type, b.value])
+        .map((b): ServerContentSnapshot['barcodes'][number] => [
+          b.barcode_type, b.value, b.scan_source ?? null,
+          normText(b.manual_reason)])
         .sort((a, b) => a[0].localeCompare(b[0])),
     };
     draft = {
@@ -648,7 +719,9 @@ export async function syncDraftInspection(
     ...expectedContent,
     photos: draft.photoUris
       .filter((ph) => ph.serverPhotoId)
-      .map((ph): [string, string] => [ph.serverPhotoId as string, 'READY'])
+      .map((ph): ServerContentSnapshot['photos'][number] => [
+        ph.serverPhotoId as string, 'READY', ph.photo_type ?? null,
+        ph.checkpoint_id ?? null])
       .sort((a, b) => a[0].localeCompare(b[0])),
   };
 

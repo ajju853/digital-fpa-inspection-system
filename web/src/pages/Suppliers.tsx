@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { downloadBlob } from '../api';
 import { useAuth } from '../auth';
@@ -21,6 +22,8 @@ import {
   type AslStatus, type InspectionMode, type MaterialCategory,
   type Supplier, type SupplierStatus,
 } from '../sqm';
+import { deepLinkId, useDeepLinkHighlight } from '../ai/aiApi';
+import '../ai/ai.css';
 
 // SQM Phase 1: Approved Supplier List + store GRN receiving.
 // Internal-only V1 (no supplier login). New suppliers start
@@ -42,6 +45,10 @@ export default function Suppliers() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // ?grn= deep link (Copilot evidence): resolve GRN -> supplier lots.
+  const [searchParams] = useSearchParams();
+  const deepLinkGrnId = deepLinkId(searchParams, 'grn');
+  const deepLinkGrnApplied = useRef(false);
   const [tab, setTab] = useState<Tab>('overview');
   const [supplierForm, setSupplierForm] = useState(emptySupplier);
   const [editing, setEditing] = useState<Supplier | null>(null);
@@ -82,6 +89,27 @@ export default function Suppliers() {
     queryKey: ['sqm-grns', selectedId],
     queryFn: () => fetchGrns(selectedId ?? undefined),
     enabled: tab === 'lots',
+  });
+  const deepLinkGrns = useQuery({
+    queryKey: ['sqm-grn-deeplink', deepLinkGrnId],
+    queryFn: () => fetchGrns(undefined),
+    enabled: !!deepLinkGrnId,
+  });
+  const deepLinkGrn = (deepLinkGrns.data?.data ?? []).find(
+    (g) => g.id === deepLinkGrnId || g.grn_number === deepLinkGrnId);
+  useEffect(() => {
+    if (deepLinkGrn && !deepLinkGrnApplied.current) {
+      deepLinkGrnApplied.current = true;
+      setSelectedId(deepLinkGrn.supplier_id);
+      setTab('lots');
+    }
+  }, [deepLinkGrn]);
+  useDeepLinkHighlight(!!deepLinkGrn && tab === 'lots',
+    [tab, grns.data?.data.length, detail.data?.recent_lots.length]);
+  const grnSuppliers = useQuery({
+    queryKey: ['sqm-suppliers-unfiltered'],
+    queryFn: () => fetchSuppliers({}),
+    enabled: grnOpen,
   });
   const parts = useQuery({
     queryKey: ['sqm-parts'], queryFn: fetchPartOptions,
@@ -243,7 +271,9 @@ export default function Suppliers() {
       {list.isLoading ? <SkeletonRows /> : list.isError ? (
         <ErrorState error={list.error} onRetry={() => list.refetch()} />
       ) : suppliers.length === 0 ? (
-        <EmptyState icon="users" title="No suppliers yet"
+        <EmptyState icon="users"
+          title={(search.trim() || statusFilter)
+            ? 'No suppliers match these filters' : 'No suppliers yet'}
           hint={canManageSuppliers(user)
             ? 'Add the first supplier — it starts on Probation, Unrated, until IQC data exists.'
             : 'No suppliers match. Quality maintains the Approved Supplier List.'} />
@@ -264,7 +294,11 @@ export default function Suppliers() {
                     outline: s.id === selectedId
                       ? '2px solid var(--lime)' : undefined,
                   }}>
-                  <td>{s.supplier_code}</td>
+                  <td><button type="button" className="btn btn-sm"
+                    aria-label={`Open supplier ${s.supplier_code} ${s.legal_name}`}
+                    aria-pressed={s.id === selectedId}
+                    onClick={(e) => { e.stopPropagation(); setSelectedId(s.id); setTab('overview'); }}>
+                    {s.supplier_code}</button></td>
                   <td><b>{s.legal_name}</b>
                     {s.contact_person
                       ? <div className="hint">{s.contact_person}</div>
@@ -357,19 +391,19 @@ export default function Suppliers() {
 
             {tab === 'overview' && (
               <div className="form-grid">
-                <div className="field"><label>Contact person</label>
+                <div className="field"><span className="field-label">Contact person</span>
                   <div>{d.contact_person ?? '—'}</div></div>
-                <div className="field"><label>Email</label>
+                <div className="field"><span className="field-label">Email</span>
                   <div>{d.email ?? '—'}</div></div>
-                <div className="field"><label>Phone</label>
+                <div className="field"><span className="field-label">Phone</span>
                   <div>{d.phone ?? '—'}</div></div>
-                <div className="field"><label>GST / tax ID</label>
+                <div className="field"><span className="field-label">GST / tax ID</span>
                   <div>{d.gst_or_tax_id ?? '—'}</div></div>
-                <div className="field full"><label>Address</label>
+                <div className="field full"><span className="field-label">Address</span>
                   <div>{d.address ?? '—'}</div></div>
-                <div className="field"><label>Approved at</label>
+                <div className="field"><span className="field-label">Approved at</span>
                   <div>{d.approved_at ? fmtDate(d.approved_at) : '—'}</div></div>
-                <div className="field"><label>Status remarks</label>
+                <div className="field"><span className="field-label">Status remarks</span>
                   <div>{d.status_remarks ?? '—'}</div></div>
               </div>
             )}
@@ -481,7 +515,11 @@ export default function Suppliers() {
                     </tr></thead>
                     <tbody>
                       {d.recent_lots.map((b) => (
-                        <tr key={b.id}>
+                        <tr key={b.id} data-deeplink-id={b.grn_id ?? b.id}
+                          className={deepLinkGrn
+                            && (b.grn_id === deepLinkGrn.id
+                              || b.grn_number === deepLinkGrn.grn_number)
+                            ? 'ai-deeplink-highlight' : undefined}>
                           <td><b>{b.internal_lot_code}</b></td>
                           <td>{b.grn_number}</td>
                           <td>{b.part_number}</td>
@@ -502,22 +540,30 @@ export default function Suppliers() {
                     </tbody>
                   </table></div>
                 )}
+                <p className="hint">Recent lots shown (capped list) — older lots remain in the IQC batch register.</p>
+                {grns.isLoading && <SkeletonRows rows={2} />}
+                {grns.isError && <ErrorState error={grns.error} onRetry={() => grns.refetch()} />}
                 <TruncationBanner shown={grns.data?.data.length}
                   total={grns.data?.total} label="GRNs"
                   hint="Older GRNs beyond this cap are not shown." />
                 {(grns.data?.data ?? []).map((g) => (
-                  <div key={g.id} className="hint"
-                    style={{ marginTop: 8 }}>
+                  <div key={g.id} data-deeplink-id={g.id}
+                    className={`hint ${g.id === deepLinkGrnId
+                      || g.grn_number === deepLinkGrnId
+                      ? 'ai-deeplink-highlight' : ''}`}
+                    style={{ marginTop: 8, padding: '6px 8px',
+                      borderRadius: 8 }}>
                     {g.grn_number} · {fmtDate(g.received_at)} ·{' '}
                     {g.batch_count ?? 0} lot(s)
                     {g.waiver_reason
                       ? ` · QM waiver: ${g.waiver_reason}` : ''}
                     {g.coa ? ` · COA: ${g.coa.file_name}` : ' · No COA'}
                     {canReceiveGrn(user) && (
-                      <label className="btn"
+                      <label className="btn coa-upload"
                         style={{ marginLeft: 10, cursor: 'pointer' }}>
                         Upload COA
-                        <input type="file" hidden
+                        <input type="file" className="sr-only"
+                          aria-label={`Upload COA for ${g.grn_number}`}
                           accept="application/pdf,image/jpeg,image/png"
                           onChange={async (e) => {
                             const file = e.target.files?.[0];
@@ -715,7 +761,7 @@ export default function Suppliers() {
                 onChange={(e) => setGrnForm(
                   { ...grnForm, supplier_id: e.target.value })}>
                 <option value="">Select supplier…</option>
-                {suppliers.map((s) => (
+                {(grnSuppliers.data?.data ?? suppliers).map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.supplier_code} — {s.legal_name} (
                     {STATUS_LABELS[s.approval_status]})</option>

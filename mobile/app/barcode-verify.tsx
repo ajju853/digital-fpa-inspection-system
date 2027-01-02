@@ -11,7 +11,7 @@ import { EmptyState, ManualBadge, PrimaryButton, Screen, StatusPill } from '../s
 import { Icon } from '../src/components/icons';
 import { C, FONT, R, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
-import type { Translator } from '../src/i18n';
+import { enumLabel, type Translator } from '../src/i18n';
 
 /** Localized barcode title by canonical barcode type. */
 const barcodeTitle = (t: Translator, type: string): string =>
@@ -38,7 +38,7 @@ export default function BarcodeVerify() {
       setDraft({ ...draft, barcodes: merged, version: d.version ?? draft.version, updatedAt: Date.now() });
       const bad = merged.filter((b) => b.validation_status && /INVALID|MISMATCH|DUPLICATE/i.test(b.validation_status));
       if (bad.length) showAlert(t('barcodeVerify.validationTitle'),
-        t('barcodeVerify.validationBody', { details: bad.map((b) => `${b.barcode_type}: ${b.validation_status}`).join('\n') }),
+        t('barcodeVerify.validationBody', { details: bad.map((b) => `${barcodeTitle(t, b.barcode_type)}: ${enumLabel(t, 'flow.barcodeValidation', b.validation_status ?? '')}`).join('\n') }),
         [{ text: t('barcode.rescan'), style: 'cancel' }, { text: t('barcodeVerify.continueAnyway'), onPress: () => router.push('/barcode-photos') }]);
       else router.push('/barcode-photos');
     } catch (e: any) {

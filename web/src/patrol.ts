@@ -134,3 +134,14 @@ export function patrolCsv(board: PatrolBoard): string {
   }
   return lines.join('\n');
 }
+
+export function validatePatrolPolicy(f:{interval_minutes:string;
+  grace_minutes:string;reminder_before_minutes:string}):string|null{
+  const iv=Number(f.interval_minutes),gr=Number(f.grace_minutes),
+    rm=Number(f.reminder_before_minutes);
+  if(![iv,gr,rm].every(Number.isFinite)) return 'Policy values must be numbers.';
+  if(iv<15||iv>1440) return 'Interval must be 15–1440 minutes.';
+  if(gr<0||gr>=iv) return 'Grace must be 0 or more and less than the interval.';
+  if(rm<0||rm>=iv) return 'Reminder must be 0 or more and less than the interval.';
+  return null;
+}

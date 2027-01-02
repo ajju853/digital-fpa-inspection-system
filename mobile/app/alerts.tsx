@@ -4,7 +4,7 @@
  * Obsidian & Acid-Lime: filter pills, white severity card, black
  * Acknowledge, amber escalation-deadline state (escalation is automatic
  * server-side — there is no manual escalate endpoint to call). */
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -44,13 +44,22 @@ export default function Alerts() {
   const [acking, setAcking] = useState(false);
   const [ackError, setAckError] = useState('');
 
+  const loadSeqRef = useRef(0);
   const load = useCallback(async (f = filter, refresh = false) => {
     if (!qiView) { setLoading(false); return; }
+    const seq = ++loadSeqRef.current;
     if (refresh) setRefreshing(true); else setLoading(true);
     setError('');
-    try { setAlerts(sortAlertsByUrgency(await fetchAlerts(f.statuses))); }
-    catch (e: any) { setError(safeErrorMessage(e)); }
-    finally { setLoading(false); setRefreshing(false); }
+    try {
+      const rows = sortAlertsByUrgency(await fetchAlerts(f.statuses));
+      if (seq === loadSeqRef.current) setAlerts(rows);
+    } catch (e: any) {
+      if (seq === loadSeqRef.current) setError(safeErrorMessage(e));
+    } finally {
+      if (seq === loadSeqRef.current) {
+        setLoading(false); setRefreshing(false);
+      }
+    }
   }, [filter, qiView]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -60,7 +69,13 @@ export default function Alerts() {
     setAcking(true); setAckError('');
     try {
       const updated = await acknowledgeAlert(alert.id, remarks);
-      setAlerts((prev) => prev.map((a) => (a.id === alert.id ? { ...a, ...updated } : a)));
+      // Invalidate any in-flight load so it cannot resurrect the
+      // pre-ack status, and refilter: an OPEN-filter list must drop
+      // the now-ACKNOWLEDGED alert instead of showing it as open.
+      loadSeqRef.current += 1;
+      setAlerts((prev) => prev
+        .map((a) => (a.id === alert.id ? { ...a, ...updated } : a))
+        .filter((a) => filter.statuses.includes(a.status)));
       setAckFor(null); setRemarks('');
     } catch (e: any) {
       setAckError(e?.status === 403

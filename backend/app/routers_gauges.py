@@ -23,7 +23,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from pydantic import Field, field_validator
 from sqlalchemy import func, or_, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from . import models, schemas
 from .config import get_settings
@@ -34,7 +34,7 @@ from .gauge_service import (STATUS_EXPIRED, STATUS_VALID,
                             calibration_record_out, calibration_status,
                             gauge_out, today_ist, usage_out)
 from .routers_master import storage_path
-from .security import escape_like
+from .security import escape_like, safe_download_filename
 from .serializers import get_setting
 from .services import audit, notify
 from .upload_validation import (InvalidUploadError, sanitize_image_bytes,
@@ -45,6 +45,11 @@ settings = get_settings()
 
 CERTIFICATE_TYPES = {"application/pdf": "pdf", "image/jpeg": "jpg",
                      "image/png": "png"}
+
+# Cap on the gauges_flagged list echoed in the reminders response
+# (the web caller only reads its length); the true total rides in
+# gauges_flagged_count so nothing is silently under-reported.
+REMINDERS_FLAGGED_CAP = 200
 
 
 class GaugeCreate(schemas.RequestModel):
@@ -129,20 +134,32 @@ def _validate_gauge_fields(db: Session, values: dict,
     if values.get("resolution") is not None and values["resolution"] <= 0:
         raise ApiError(422, "VALIDATION_ERROR", "resolution must be positive",
                        {"fields": {"resolution": ["must be > 0"]}})
+    code_value = (values.get("code") or "").strip() \
+        if values.get("code") else None
+    serial_value = (values.get("serial_number") or "").strip() \
+        if values.get("serial_number") else None
+    if code_value and serial_value \
+            and code_value.lower() == serial_value.lower():
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "Gauge code and serial_number must differ",
+                       {"fields": {"serial_number": [
+                           "same as code"]}})
     for field in ("code", "serial_number"):
         value = (values.get(field) or "").strip() if values.get(field) else None
         if not value:
             continue
-        # Case-insensitive: scan lookup matches code/serial
-        # case-insensitively, so case-variant duplicates would make
-        # lookup ambiguous.
-        query = db.query(Gauge).filter(
-            func.lower(getattr(Gauge, field)) == value.lower())
+        # Union uniqueness, case-insensitive: scan lookup matches
+        # code OR serial, so a code equal to another gauge's serial
+        # (or vice versa) would make lookup ambiguous.
+        query = db.query(Gauge).filter(or_(
+            func.lower(Gauge.code) == value.lower(),
+            func.lower(Gauge.serial_number) == value.lower()))
         if exclude_id:
             query = query.filter(Gauge.id != exclude_id)
         if query.first():
             raise ApiError(422, "VALIDATION_ERROR",
-                           f"Gauge {field} already exists",
+                           f"Gauge {field} already exists as a "
+                           "code or serial_number",
                            {"fields": {field: ["duplicate"]}})
 
 
@@ -267,23 +284,61 @@ def run_expiry_reminders(body: ReminderRun,
                 {"fields": {"within_days": ["required"]}})
     today = today_ist()
     horizon = today + timedelta(days=within)
+    # Column-only load: the reminder loop reads six fields, not the
+    # whole gauge row (notes/range/... for thousands of gauges).
     gauges = (db.query(Gauge)
+              .options(load_only(Gauge.id, Gauge.code, Gauge.name,
+                                 Gauge.is_active,
+                                 Gauge.calibration_due_date,
+                                 Gauge.certificate_number))
               .filter(Gauge.is_active.is_(True),
                       Gauge.calibration_due_date.is_not(None),
                       Gauge.calibration_due_date <= horizon)
               .order_by(Gauge.calibration_due_date, Gauge.code).all())
     recipients = (db.query(models.User)
+                  .options(load_only(models.User.id))
                   .join(models.UserRole, models.UserRole.user_id == models.User.id)
                   .join(models.Role, models.Role.id == models.UserRole.role_id)
                   .filter(models.Role.code.in_(
                       ("QUALITY_MANAGER", "ADMINISTRATOR")),
                       models.User.is_active.is_(True))
                   .distinct().all())
+
+    def dedupe_key(gauge, kind, recipient_id):
+        return (f"gauge-expiry:{gauge.id}:"
+                f"{gauge.calibration_due_date.isoformat()}:"
+                f"{kind}:{recipient_id}")
+
+    # Prefetch already-notified dedupe keys in chunked IN queries
+    # (one per 500 gauges) and skip notify() entirely for them:
+    # a dedupe rerun previously paid a SELECT per gauge x recipient
+    # inside notify (4007 queries @2000 gauges). New notifications
+    # still go through notify() (its own dedupe SELECT + INSERT +
+    # dispatch device SELECT/UPDATE per recipient remain — that is
+    # services.notify internals, outside this router).
+    existing_keys = set()
+    gauge_ids = [g.id for g in gauges]
+    for i in range(0, len(gauge_ids), 500):
+        existing_keys.update(
+            key for (key,) in db.query(models.Notification.dedupe_key)
+            .filter(models.Notification.entity_type == "gauge",
+                    models.Notification.entity_id.in_(
+                        gauge_ids[i:i + 500]),
+                    models.Notification.dedupe_key.isnot(None)).all())
     created = 0
     flagged = []
     for gauge in gauges:
         expired = gauge.calibration_due_date < today
         kind = "GAUGE_CALIBRATION_EXPIRED" if expired else "GAUGE_CALIBRATION_DUE"
+        if len(flagged) < REMINDERS_FLAGGED_CAP:
+            flagged.append({"gauge_id": str(gauge.id), "code": gauge.code,
+                            "calibration_status": calibration_status(gauge),
+                            "calibration_due_date":
+                                gauge.calibration_due_date.isoformat()})
+        pending = [r for r in recipients
+                   if dedupe_key(gauge, kind, r.id) not in existing_keys]
+        if not pending:
+            continue
         title = (f"Gauge {gauge.code} calibration expired" if expired
                  else f"Gauge {gauge.code} calibration due soon")
         body_text = (f"Gauge {gauge.code} ({gauge.name}) calibration "
@@ -292,24 +347,21 @@ def run_expiry_reminders(body: ReminderRun,
                      f"(certificate {gauge.certificate_number or '—'}). "
                      + ("It cannot be used for inspections until renewed."
                         if expired else "Plan recalibration."))
-        flagged.append({"gauge_id": str(gauge.id), "code": gauge.code,
-                        "calibration_status": calibration_status(gauge),
-                        "calibration_due_date":
-                            gauge.calibration_due_date.isoformat()})
-        for recipient in recipients:
-            dedupe = (f"gauge-expiry:{gauge.id}:"
-                      f"{gauge.calibration_due_date.isoformat()}:"
-                      f"{kind}:{recipient.id}")
+        for recipient in pending:
+            dedupe = dedupe_key(gauge, kind, recipient.id)
             if notify(db, recipient.id, kind, title, body_text,
                       entity_type="gauge", entity_id=gauge.id,
                       dedupe_key=dedupe) is None:
                 continue  # dedupe: already notified for this event
+            existing_keys.add(dedupe)
             created += 1
     audit(db, user, "GAUGE_REMINDERS_RUN", "gauge", None,
-          after={"within_days": within, "gauges_flagged": len(flagged),
+          after={"within_days": within, "gauges_flagged": len(gauges),
                  "notifications_created": created})
     db.commit()
     return {"within_days": within, "gauges_flagged": flagged,
+            "gauges_flagged_count": len(gauges),
+            "gauges_flagged_truncated": len(gauges) > len(flagged),
             "notifications_created": created,
             "recipients": len(recipients)}
 
@@ -402,6 +454,8 @@ def create_gauge(body: GaugeCreate, response: Response,
     audit(db, user, "GAUGE_CREATED", "gauge", gauge.id,
           after={"code": gauge.code, "gauge_type": gauge.gauge_type,
                  "calibration_status": calibration_status(gauge)})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GAUGE_UPSERT", "gauge", gauge.id)
     db.commit()
     db.refresh(gauge)
     response.headers["Location"] = f"/api/v1/gauges/{gauge.id}"
@@ -425,7 +479,8 @@ def patch_gauge(gauge_id: uuid.UUID, body: GaugePatch,
         raise ApiError(409, "CONFLICT", "Version conflict; reload latest",
                        {"current": gauge_out(gauge)})
     updates = body.model_dump(exclude_unset=True, exclude={"expected_version"})
-    merged = {"range_min": updates.get("range_min", gauge.range_min),
+    merged = {"code": gauge.code,
+              "range_min": updates.get("range_min", gauge.range_min),
               "range_max": updates.get("range_max", gauge.range_max),
               "resolution": updates.get("resolution", gauge.resolution),
               "serial_number": updates.get("serial_number",
@@ -467,6 +522,10 @@ def patch_gauge(gauge_id: uuid.UUID, body: GaugePatch,
     gauge.updated_by = user.id
     audit(db, user, "GAUGE_UPDATED", "gauge", gauge.id,
           after={k: str(v) for k, v in updates.items()})
+    # AI index hook: PATCH can change name/notes/range/is_active —
+    # without this the indexed gauge doc stayed stale until reindex.
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GAUGE_UPSERT", "gauge", gauge.id)
     db.commit()
     db.refresh(gauge)
     return gauge_out(gauge)
@@ -485,6 +544,8 @@ def deactivate_gauge(gauge_id: uuid.UUID,
     gauge.updated_by = user.id
     audit(db, user, "GAUGE_DEACTIVATED", "gauge", gauge.id,
           after={"code": gauge.code})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GAUGE_DEACTIVATED", "gauge", gauge.id)
     db.commit()
     return {"message": f"Gauge {gauge.code} deactivated"}
 
@@ -523,6 +584,8 @@ def add_calibration(gauge_id: uuid.UUID, body: CalibrationCreate,
                  "calibration_date": record.calibration_date.isoformat(),
                  "due_date": record.due_date.isoformat(),
                  "calibration_status": calibration_status(gauge)})
+    from .ai.outbox_worker import enqueue_ai_event as _ai_enqueue
+    _ai_enqueue(db, "GAUGE_CALIBRATION", "gauge", gauge.id)
     db.commit()
     db.refresh(record)
     response.headers["Location"] = (
@@ -631,7 +694,10 @@ def download_certificate(gauge_id: uuid.UUID, record_id: uuid.UUID,
     record = _get_record(db, gauge_id, record_id)
     if not record.certificate_object_key:
         raise ApiError(404, "NOT_FOUND", "No certificate attached to this record")
-    path = os.path.join(settings.storage_dir, record.certificate_object_key)
+    try:
+        path = storage_path(record.certificate_object_key)
+    except ValueError:
+        raise ApiError(404, "NOT_FOUND", "Certificate file missing")
     if not os.path.exists(path):
         raise ApiError(404, "NOT_FOUND", "Certificate file missing")
     with open(path, "rb") as fh:
@@ -646,7 +712,8 @@ def download_certificate(gauge_id: uuid.UUID, record_id: uuid.UUID,
     return Response(
         content=content, media_type=record.certificate_content_type,
         headers={"Content-Disposition":
-                 f'attachment; filename="{record.certificate_file_name}"',
+                 f'attachment; filename="'
+                 f'{safe_download_filename(record.certificate_file_name, "certificate")}"',
                  "X-Content-Type-Options": "nosniff"})
 
 

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent, type MouseEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiBlob, downloadBlob, qs } from '../api';
 import { useAuth } from '../auth';
@@ -25,7 +26,9 @@ export default function Machines() {
   const qc = useQueryClient();
   const manage = canManageMachines(user); // Admin only; QE/QM view
   const [areaId, setAreaId] = useState('ALL');
-  const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  const [search, setSearch] = useState(searchParams.get('search') ?? '');
+  useEffect(() => { const v = searchParams.get('search'); if (v) setSearch(v); }, [searchParams]);
   const [editing, setEditing] = useState<Machine | 'new' | null>(null);
   // ⋯ overflow menu (Edit / Activate / Deactivate), fixed-positioned from
   // the button rect so .table-wrap overflow never clips it.
@@ -136,7 +139,7 @@ export default function Machines() {
   return (
     <>
       <style>{'@media (max-width:560px){.form-grid{grid-template-columns:1fr}.toolbar .search-box{max-width:none!important;margin-left:0!important;flex:1 1 100%}}'}</style>
-      <PageHead title="Machines" sub={`${machines.data?.total ?? '—'} stations · ${active} active · QR identity for scan-to-inspect`}
+      <PageHead title="Machines" sub={`${machines.data?.total ?? '—'} stations · ${active} active of ${(machines.data?.data ?? []).length} loaded${(machines.data?.total ?? 0) > (machines.data?.data.length ?? 0) ? ' (server total above)' : ''} · QR identity for scan-to-inspect`}
         actions={manage ? <button type="button" className="btn btn-primary" onClick={() => openForm('new')}><Icon name="plus" size={15} /> Add Machine</button> : undefined} />
 
       {areas.isError && <ErrorState error={areas.error} onRetry={() => areas.refetch()} />}
@@ -201,6 +204,16 @@ export default function Machines() {
 
       {menu && manage && (
         <div className="menu" role="menu" aria-label={`Actions for ${menu.machine.code}`}
+          ref={(el) => { el?.querySelector<HTMLElement>('.menu-item:not([disabled])')?.focus(); }}
+          onKeyDown={(e) => {
+            const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('.menu-item:not([disabled])'));
+            const i = items.indexOf(document.activeElement as HTMLElement);
+            if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+            else if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); }
+            else if (e.key === 'End') { e.preventDefault(); items[items.length - 1]?.focus(); }
+            else if (e.key === 'Tab') setMenu(null);
+          }}
           style={{ top: menu.top, right: menu.right, maxWidth: 'min(320px, calc(100vw - 16px))' }}>
           <button type="button" role="menuitem" className="menu-item"
             onClick={() => { const m = menu.machine; setMenu(null); openForm(m); }}>

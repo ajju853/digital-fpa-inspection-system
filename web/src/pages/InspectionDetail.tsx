@@ -23,6 +23,7 @@ const wrapAnywhere: CSSProperties = { overflowWrap: 'anywhere', minWidth: 0 };
 function PhotoCard({ photo }: { photo: InspectionPhoto }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
     let revoke: string | null = null;
@@ -37,7 +38,7 @@ function PhotoCard({ photo }: { photo: InspectionPhoto }) {
       })
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; if (revoke) URL.revokeObjectURL(revoke); };
-  }, [photo.id]);
+  }, [photo.id, attempt]);
   const label = titleCase(photo.photo_type);
   const size = photo.size_bytes < 1024 ? `${photo.size_bytes} B` : `${Math.round(photo.size_bytes / 1024)} KB`;
   return (
@@ -47,7 +48,9 @@ function PhotoCard({ photo }: { photo: InspectionPhoto }) {
             <img src={url} alt={photo.caption ?? `${label} evidence photo`} loading="lazy" onError={() => setFailed(true)} />
           </a>
         : <div style={{ height: 150, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--faint)' }}>
-            {failed ? <span className="small">Photo unavailable</span> : <span className="spinner" />}
+            {failed ? <span className="small">Photo unavailable{' '}
+              <button type="button" className="btn btn-sm" onClick={() => setAttempt((a) => a + 1)}>Retry</button></span>
+              : <span className="spinner" />}
           </div>}
       <div className="cap" style={wrapAnywhere}>
         <b>{label}</b>
@@ -80,6 +83,8 @@ export default function InspectionDetail() {
   // not land mid-page on the previous record's History tab.
   useEffect(() => {
     setTab('checkpoints'); setComment(''); setPendingAction(null);
+    setHoldOpen(false);
+    setHoldForm({ qty_initial: '', qty_unit: 'PCS', current_location: '', reason: '' });
     window.scrollTo({ top: 0 });
   }, [id]);
 
@@ -277,9 +282,9 @@ export default function InspectionDetail() {
             ? <EmptyState icon="barcode" title="No barcodes recorded" hint="Internal, external and bin-card barcodes will appear here with validation status." />
             : r.barcodes.map((b) => (
               <div className="mini-row" key={b.id}>
-                <span className="feed-dot info"><Icon name="qr" size={17} /></span>
+                <span className="feed-dot info"><Icon name={/BIN/i.test(b.barcode_type) ? 'part' : /EXT/i.test(b.barcode_type) ? 'barcode' : 'qr'} size={17} /></span>
                 <div style={{ ...wrapAnywhere, flex: 1 }}>
-                  <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{titleCase(b.barcode_type)} <span className="tag">{titleCase(b.scan_source)}</span></div>
+                  <div style={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{/BIN/i.test(b.barcode_type) ? 'Bin card' : /EXT/i.test(b.barcode_type) ? 'External' : /INT/i.test(b.barcode_type) ? 'Internal' : titleCase(b.barcode_type)} barcode <span className="tag">{titleCase(b.scan_source)}</span></div>
                   <div className="mono small" style={{ overflowWrap: 'anywhere' }}>{b.value}</div>
                   {b.manual_reason && <div className="small muted" style={wrapAnywhere}>Manual entry reason: {b.manual_reason}</div>}
                   {b.scanned_at && <div className="small muted">Scanned {fmtDate(b.scanned_at)}</div>}
@@ -341,7 +346,9 @@ export default function InspectionDetail() {
               <div className="field">
                 <label htmlFor="review-comment">Review comment</label>
                 <textarea id="review-comment" className="input" placeholder="Evidence-based reason for your decision…"
+                  maxLength={4000} aria-describedby="review-comment-count"
                   value={comment} onChange={(e) => setComment(e.target.value)} />
+                <span id="review-comment-count" className="hint">{comment.length} / 4000</span>
               </div>
               <div className="review-actions decision-actions" style={{ marginTop: 16 }}>
                 {allowedReviewActions(r.status, isOwn).map((a) => (

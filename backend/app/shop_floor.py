@@ -15,8 +15,9 @@ No figures are invented.
 
 Privacy: the payload contains machine/area/checkpoint codes, statuses,
 counts and timestamps only — no user names, employee ids, emails,
-remarks, barcodes or inspection photos. Any authenticated active user
-may read it (all roles); unauthenticated requests get 401.
+remarks, barcodes or inspection photos. The rich authenticated
+payload requires dashboard:read (Store Receiver, who holds neither
+dashboard nor inspections read, gets 403); unauthenticated 401.
 
 Factory TV (Ajju, explicit): the wallboard runs WITHOUT login via
 GET /dashboard/shop-floor/public. That variant is rebuilt field-by-field
@@ -32,16 +33,19 @@ TVs without making the 15s poll stale.
 Live updates: the client polls this endpoint (see
 docs/SHOP-FLOOR-TV.md for why polling, not WebSocket/SSE).
 """
+import copy
 import re
+import threading
+import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query, Response
-from sqlalchemy import and_, case, exists, func, or_
+from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.orm import Session, load_only
 
 from . import models
 from .database import Base, get_db
-from .deps import get_current_user
+from .deps import require_permission
 from .gauge_service import today_ist
 from .schemas import utc_iso
 
@@ -240,7 +244,8 @@ def _iqc_counts(db: Session) -> dict:
         return {"iqc_pending_count": 0, "iqc_rejected_today": 0}
 
 
-def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
+def _shop_floor_payload_uncached(db: Session,
+                                 recent_ng_limit: int = 10) -> dict:
     now = datetime.now(timezone.utc)
     areas = (db.query(models.ProductionArea)
              .options(load_only(models.ProductionArea.id,
@@ -272,8 +277,13 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
     # Phase 4: PII-free patrol missed count (count only — never slot
     # assignees, skip reasons or inspection ids on the TV feed).
     try:
-        from .patrol_service import patrol_missed_snapshot
-        patrol_missed_total, patrol_missed_by = patrol_missed_snapshot(db)
+        # Pure read: patrol_missed_snapshot() lazily syncs (writes +
+        # commits) patrol slots, so the public TV GET mutated state
+        # on every poll. The grouped missed query is read-only; slot
+        # materialisation belongs to patrol routes/background sweep.
+        from .patrol_service import patrol_missed_by_machine
+        patrol_missed_by = patrol_missed_by_machine(db)
+        patrol_missed_total = sum(patrol_missed_by.values())
     except Exception:
         patrol_missed_total = 0
         patrol_missed_by = {}
@@ -409,11 +419,98 @@ def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
     }
 
 
+# --- TV payload cache -------------------------------------------------
+# The wallboard polls every 15s per TV and the payload is ~15 queries
+# incl. a recent-NG scan. Single-flight TTL cache (5s, inside the
+# public Cache-Control max-age) following the dashboard-cache pattern
+# (routers_platform): a one-query fingerprint (count + max(updated_at)
+# per source table, as scalar subqueries in a single SELECT) validates
+# the cached payload, so a mutation is visible on the next poll
+# instead of only after TTL expiry, while a hit costs 1 query instead
+# of the full payload build. TTL still bounds staleness for changes
+# the fingerprint cannot see (bulk Core updates that skip updated_at,
+# date rollover for expired-gauge/IQC-today sections, patrol sync).
+_SHOP_FLOOR_CACHE: dict = {}
+_SHOP_FLOOR_CACHE_TTL = 5.0
+_SHOP_FLOOR_CACHE_LOCK = threading.Lock()
+_SHOP_FLOOR_FINGERPRINT_TABLES = (
+    "production_areas", "machines", "inspections",
+    "inspection_checkpoints", "checkpoints", "quality_reviews",
+    "repeat_defect_alerts", "gauges", "fpa_requirements",
+    "quarantine_records", "patrol_schedules", "material_batches",
+    "iqc_inspections",
+)
+
+
+def _shop_floor_fingerprint(db: Session):
+    cols = []
+    for name in _SHOP_FLOOR_FINGERPRINT_TABLES:
+        table = Base.metadata.tables.get(name)
+        if table is None:
+            continue
+        cols.append(select(func.count()).select_from(table)
+                    .scalar_subquery())
+        if "updated_at" in table.c:
+            cols.append(select(func.max(table.c.updated_at))
+                        .select_from(table).scalar_subquery())
+    if not cols:
+        return ()
+    return tuple(str(v) for v in db.execute(select(*cols)).one())
+
+
+def _clear_shop_floor_cache() -> None:
+    """Test/reset hook (mirrors _DASHBOARD_CACHE.clear() in conftest)."""
+    with _SHOP_FLOOR_CACHE_LOCK:
+        _SHOP_FLOOR_CACHE.clear()
+
+
+def shop_floor_payload(db: Session, recent_ng_limit: int = 10) -> dict:
+    bind = db.bind
+    key = (id(bind), str(bind.url) if bind is not None else None,
+           recent_ng_limit)
+    try:
+        fingerprint = _shop_floor_fingerprint(db)
+    except Exception:
+        # A source table missing from this deployment must not break
+        # the feed: the uncached build degrades those sections to
+        # unavailable. Skip caching entirely in that case.
+        db.rollback()
+        return _shop_floor_payload_uncached(
+            db, recent_ng_limit=recent_ng_limit)
+    now = time.monotonic()
+    with _SHOP_FLOOR_CACHE_LOCK:
+        hit = _SHOP_FLOOR_CACHE.get(key)
+        if hit is not None and hit[0] > now and hit[1] == fingerprint:
+            return copy.deepcopy(hit[2])
+    # Single-flight: one thread rebuilds while others wait, then
+    # re-check (a waiter whose fingerprint matches the fresh entry
+    # reuses it instead of rebuilding).
+    with _SHOP_FLOOR_CACHE_LOCK:
+        hit = _SHOP_FLOOR_CACHE.get(key)
+        now = time.monotonic()
+        if hit is not None and hit[0] > now and hit[1] == fingerprint:
+            return copy.deepcopy(hit[2])
+        payload = _shop_floor_payload_uncached(
+            db, recent_ng_limit=recent_ng_limit)
+        # Fingerprint AFTER the build too: patrol sync inside the
+        # build may write rows, and storing the pre-build fingerprint
+        # would make the next poll miss once for no data change.
+        try:
+            stored_fingerprint = _shop_floor_fingerprint(db)
+        except Exception:
+            stored_fingerprint = fingerprint
+        _SHOP_FLOOR_CACHE[key] = (
+            time.monotonic() + _SHOP_FLOOR_CACHE_TTL,
+            stored_fingerprint, copy.deepcopy(payload))
+        return payload
+
+
 @router.get("/dashboard/shop-floor", response_model=dict)
 def shop_floor(recent_ng_limit: int = Query(10, ge=1, le=50),
-               user: models.User = Depends(get_current_user),
+               user: models.User = Depends(
+                   require_permission("dashboard:read")),
                db: Session = Depends(get_db)):
-    """Read-only TV feed. Authenticated roles only; no personal data.
+    """Read-only TV feed. dashboard:read only; no personal data.
     Unchanged for mobile/home; the no-login wallboard uses /public."""
     return shop_floor_payload(db, recent_ng_limit=recent_ng_limit)
 

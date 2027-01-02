@@ -21,6 +21,14 @@ export const DEFAULT_BASE = (() => {
   return env && validateServerUrl(env).ok ? validateServerUrl(env).value : FALLBACK_BASE;
 })();
 let baseCache: string | null = null;
+/** Base-URL change listeners (e.g. AI health cache): a server switch
+ * must not leave stale per-server state behind. Listener registry
+ * avoids an api <-> aiApi import cycle. */
+const baseChangeListeners = new Set<() => void>();
+export function onBaseUrlChange(fn: () => void): () => void {
+  baseChangeListeners.add(fn);
+  return () => { baseChangeListeners.delete(fn); };
+}
 export async function getBase(): Promise<string> {
   if (baseCache) return baseCache;
   const saved = await AsyncStorage.getItem(KEYS.serverUrl).catch(() => null);
@@ -35,8 +43,10 @@ export async function getBase(): Promise<string> {
 export async function setBase(url: string): Promise<string> {
   const v = validateServerUrl(url);
   if (!v.ok) throw new Error(v.error ?? 'Invalid server URL.');
+  const changed = baseCache !== v.value;
   baseCache = v.value;
   clearApiCache(); // cached reads belong to the previous server
+  if (changed) baseChangeListeners.forEach((fn) => { try { fn(); } catch { /* listener best-effort */ } });
   await AsyncStorage.setItem(KEYS.serverUrl, v.value);
   return v.value;
 }
@@ -138,6 +148,9 @@ interface Opts {
   cacheTtlMs?: number;
   /** GET only: bypass cache + in-flight sharing, always hit network. */
   fresh?: boolean;
+  /** Return the raw response text (SSE endpoints); errors still throw
+   * the parsed {error:{code,message}} envelope. */
+  rawText?: boolean;
 }
 export async function api<T = any>(path: string, opts: Opts = {}, retried = false): Promise<T> {
   const method = (opts.method ?? 'GET').toUpperCase();
@@ -225,11 +238,20 @@ async function apiInner<T = any>(path: string, opts: Opts = {}, retried = false)
   const ctrl = new AbortController();
   const timeoutMs = opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
     ? opts.timeoutMs : 20000;
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  // Distinguish our own deadline from a dead network: a 60s AI chat
+  // timeout is NOT "offline". Status stays 0 so isNetworkError /
+  // offline-queue callers keep their existing behaviour; only the
+  // code changes (TIMEOUT vs NETWORK).
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
   let res: Response;
   try {
     res = await fetch(`${base}${path}`, { method: opts.method ?? 'GET', headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined, signal: ctrl.signal });
-  } catch { clearTimeout(timer); throw new ApiError(0, 'NETWORK', 'Cannot reach server. Check connection / server URL.'); }
+  } catch {
+    clearTimeout(timer);
+    if (timedOut) throw new ApiError(0, 'TIMEOUT', 'Request timed out. Please retry.');
+    throw new ApiError(0, 'NETWORK', 'Cannot reach server. Check connection / server URL.');
+  }
   if (res.status === 401 && !retried && opts.auth !== false) {
     clearTimeout(timer);
     if (await tryRefresh()) return api<T>(path, opts, true);
@@ -239,15 +261,106 @@ async function apiInner<T = any>(path: string, opts: Opts = {}, retried = false)
   // headers arrive let a stalled body hang the caller forever.
   let text: string;
   try { text = await res.text(); }
-  catch { throw new ApiError(0, 'NETWORK', 'Cannot reach server. Check connection / server URL.'); }
+  catch {
+    if (timedOut) throw new ApiError(0, 'TIMEOUT', 'Request timed out. Please retry.');
+    throw new ApiError(0, 'NETWORK', 'Cannot reach server. Check connection / server URL.');
+  }
   finally { clearTimeout(timer); }
   let data: any = null; try { data = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
   if (!res.ok) {
     const err = data?.error ?? {};
     throw new ApiError(res.status, err.code || 'ERROR', err.message || 'Request failed. Please try again.', err.details);
   }
-  return data as T;
+  return (opts.rawText ? text : data) as T;
 }
+/**
+ * Streaming POST (SSE): delivers body text incrementally via XHR
+ * onprogress — React Native fetch buffers the whole body, which made
+ * the AI sheet wait for full CPU generation before showing anything
+ * (sources/token events existed on the wire but never rendered).
+ * Same guarantees as api(): Bearer auth, single refresh-on-401 retry
+ * (only before any chunk was delivered), bounded timeout with
+ * TIMEOUT vs NETWORK distinction, error envelope on non-2xx.
+ * onChunk receives (delta, fullTextSoFar). Resolves full text.
+ */
+export async function apiStreamText(
+  path: string,
+  opts: { body?: any; timeoutMs?: number; signal?: AbortSignal;
+          onChunk?: (delta: string, full: string) => void } = {},
+  retried = false,
+): Promise<string> {
+  const base = await getBase();
+  const token = await tokens.getAccess();
+  const timeoutMs = opts.timeoutMs !== undefined
+    && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+    ? opts.timeoutMs : 60000;
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      let delivered = 0;
+      let settled = false;
+      const done = (fn: () => void) => {
+        if (!settled) { settled = true; cleanup(); fn(); }
+      };
+      const timer = setTimeout(() => {
+        done(() => {
+          try { xhr.abort(); } catch { /* already closed */ }
+          reject(new ApiError(0, 'TIMEOUT',
+            'Request timed out. Please retry.'));
+        });
+      }, timeoutMs);
+      const onAbort = () => done(() => {
+        try { xhr.abort(); } catch { /* already closed */ }
+        const e = new Error('Request stopped') as Error & { code: string };
+        e.name = 'AbortError'; e.code = 'AI_ABORTED';
+        reject(e);
+      });
+      const cleanup = () => {
+        clearTimeout(timer);
+        opts.signal?.removeEventListener('abort', onAbort);
+      };
+      if (opts.signal?.aborted) { onAbort(); return; }
+      opts.signal?.addEventListener('abort', onAbort, { once: true });
+      xhr.open('POST', `${base}${path}`);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.setRequestHeader('Accept', 'text/event-stream');
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.onprogress = () => {
+        const full = xhr.responseText ?? '';
+        if (full.length > delivered) {
+          const delta = full.slice(delivered);
+          delivered = full.length;
+          try { opts.onChunk?.(delta, full); } catch { /* UI best-effort */ }
+        }
+      };
+      xhr.onerror = () => done(() => reject(new ApiError(
+        0, 'NETWORK',
+        'Cannot reach server. Check connection / server URL.')));
+      xhr.onload = () => done(() => {
+        const text = xhr.responseText ?? '';
+        if (xhr.status >= 200 && xhr.status < 300) { resolve(text); return; }
+        let data: any = null;
+        try { data = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
+        const err = data?.error ?? {};
+        reject(new ApiError(xhr.status, err.code || 'ERROR',
+          err.message || 'Request failed. Please try again.',
+          err.details));
+      });
+      xhr.send(opts.body !== undefined ? JSON.stringify(opts.body) : undefined);
+    });
+  } catch (e) {
+    // Refresh once on 401 — only when nothing streamed yet (a retry
+    // after partial delivery would duplicate events to the caller).
+    if (e instanceof ApiError && e.status === 401 && !retried
+        && await tryRefresh()) {
+      return apiStreamText(path, opts, true);
+    }
+    throw e;
+  } finally {
+    clearApiCache(); // POST: same invalidation rule as api()
+  }
+}
+
 /**
  * Multipart POST with the same guarantees as api(): refresh-on-401
  * (single retry), a bounded 60s abort covering headers AND body (a

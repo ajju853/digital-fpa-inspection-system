@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
-from sqlalchemy import func
+from sqlalchemy import exists, func
 from sqlalchemy.orm import Session, joinedload
 
 from .. import models
@@ -81,9 +81,18 @@ def _summary_for_period(db: Session, area_id, start, end, health_cache: dict | N
             health_cache[area_id] = health
     attention = [h for h in health if h.category in ("NEEDS_ATTENTION", "POOR", "CRITICAL")]
 
+    # CLOSED counts as approved only when it was closed FROM
+    # approved; closed-from-rejected was inflating the handover.
+    closed_from_approved = exists().where(
+        models.QualityReview.inspection_id == models.Inspection.id,
+        models.QualityReview.action == "CLOSE",
+        models.QualityReview.from_status == "APPROVED")
+    closed_approved = base.filter(
+        models.Inspection.status == "CLOSED",
+        closed_from_approved).count()
     summary = {
         "total_inspections": sum(by_status.values()),
-        "approved": by_status.get("APPROVED", 0) + by_status.get("CLOSED", 0),
+        "approved": by_status.get("APPROVED", 0) + closed_approved,
         "rejected": by_status.get("REJECTED", 0),
         "pending": by_status.get("PENDING", 0) + by_status.get("SUBMITTED", 0),
         "under_review": by_status.get("UNDER_REVIEW", 0),
@@ -217,14 +226,28 @@ def handover_pdf(record: im.ShiftHandoverRecord) -> bytes:
     width, height = A4
     y = height - 18 * mm
 
+    from reportlab.lib.utils import simpleSplit
+
+    from ..reports import _pdf_text
+    replaced = False
+
     def line(text, bold=False, size=10, gap=6 * mm):
-        nonlocal y
-        if y < 20 * mm:
-            c.showPage()
-            y = height - 18 * mm
-        c.setFont("Helvetica-Bold" if bold else "Helvetica", size)
-        c.drawString(15 * mm, y, str(text)[:110])
-        y -= gap
+        nonlocal y, replaced
+        font = "Helvetica-Bold" if bold else "Helvetica"
+        # Helvetica is WinAnsi: Devanagari names rendered as black
+        # squares / crashed encoders. _pdf_text maps symbols and
+        # marks unrenderable chars "?" (footnoted below); wrap
+        # instead of truncating at 110 chars.
+        safe, was_replaced = _pdf_text(text)
+        replaced = replaced or was_replaced
+        for wrapped in simpleSplit(safe, font, size,
+                                   width - 30 * mm) or [""]:
+            if y < 20 * mm:
+                c.showPage()
+                y = height - 18 * mm
+            c.setFont(font, size)
+            c.drawString(15 * mm, y, wrapped)
+            y -= gap
 
     s = record.summary or {}
     line("Digital FPA — Shift Handover Summary", bold=True, size=15, gap=9 * mm)
@@ -262,6 +285,11 @@ def handover_pdf(record: im.ShiftHandoverRecord) -> bytes:
              f"{utc_iso(a.acknowledged_at)}")
     if not record.acknowledgements:
         line("  None recorded yet")
+    if replaced:
+        y -= 3 * mm
+        line("Note: '?' marks characters the PDF font cannot "
+             "render; see the web handover for exact text.",
+             size=8)
     c.showPage()
     c.save()
     return buf.getvalue()

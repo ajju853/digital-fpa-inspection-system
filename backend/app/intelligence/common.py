@@ -1,9 +1,11 @@
 """Shared helpers: DEMO/proposed default configuration (clearly marked,
 never official factory limits), timezone handling, serializers."""
+import threading
 import uuid
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import models
@@ -38,29 +40,89 @@ HEALTH_DISCLAIMER = ("Quality-health indicator based on available inspection "
                      "maintenance result.")
 
 
+# Process-level memo for ensure_defaults, keyed by bind identity+URL.
+# A bare boolean would go stale when the DB under the same engine is
+# dropped/recreated (test isolation does exactly that per module) or
+# a new area appears (its DEMO shifts must seed). So the memo stores
+# a fingerprint and each call validates it with ONE aggregate query
+# (config existence + area count + DEMO-shift count) instead of the
+# ~12 existence queries the full path runs; any mismatch falls
+# through to the full idempotent seeding below.
+_defaults_lock = threading.RLock()
+_defaults_memo: dict = {}
+
+
+def _defaults_fingerprint(db: Session):
+    """(alert_cfg?, health_cfg?, area_count, demo_shift_count) in one
+    query. Demo shifts are counted by their DEMO names; a renamed /
+    deleted demo shift drops the count and re-triggers seeding,
+    exactly as the old per-request existence checks behaved."""
+    demo_names = [name for name, _s, _e in DEMO_SHIFTS]
+    row = db.execute(select(
+        select(func.count()).select_from(im.QualityAlertConfig)
+        .scalar_subquery(),
+        select(func.count()).select_from(im.HealthScoreConfig)
+        .scalar_subquery(),
+        select(func.count()).select_from(models.ProductionArea)
+        .scalar_subquery(),
+        select(func.count()).select_from(im.ProductionShift)
+        .where(im.ProductionShift.name.in_(demo_names))
+        .scalar_subquery(),
+    )).one()
+    return tuple(int(v or 0) for v in row)
+
+
+def _defaults_memo_key(db: Session):
+    bind = db.bind
+    return (id(bind), str(bind.url) if bind is not None else None)
+
+
 def ensure_defaults(db: Session) -> None:
     """Idempotently create DEMO config v1 + DEMO shifts per area.
 
-    Perf: called from active_*_config on every intelligence request;
-    once verified in this session, skip the ~12 existence queries."""
+    Perf: called from active_*_config on every intelligence request.
+    Once seeded in this process, later calls (any session) validate
+    with a single aggregate query and skip the ~12 existence
+    queries; a fresh/reset DB or a new area changes the fingerprint
+    and re-seeds. First call for a bind always runs the full path."""
     if db.info.get("_intelligence_defaults_ensured"):
         return
-    if not db.query(im.QualityAlertConfig).first():
-        db.add(im.QualityAlertConfig(version=1, is_active=True, is_demo=True,
-                                     **DEMO_ALERT_CONFIG))
-    if not db.query(im.HealthScoreConfig).first():
-        db.add(im.HealthScoreConfig(
-            version=1, is_active=True, is_demo=True, weights=dict(DEMO_HEALTH_WEIGHTS),
-            bands=list(DEMO_HEALTH_BANDS), min_inspections=5,
-            note="DEMO proposed model — " + HEALTH_DISCLAIMER))
-    for area in db.query(models.ProductionArea).all():
-        for name, start, end in DEMO_SHIFTS:
-            if not db.query(im.ProductionShift).filter_by(area_id=area.id, name=name).first():
-                db.add(im.ProductionShift(area_id=area.id, name=name, start_time=start,
-                                          end_time=end, timezone="Asia/Kolkata",
-                                          is_demo=True))
-    db.flush()
-    db.info["_intelligence_defaults_ensured"] = True
+    key = _defaults_memo_key(db)
+    with _defaults_lock:
+        memo = _defaults_memo.get(key)
+        if memo is not None and _defaults_fingerprint(db) == memo:
+            db.info["_intelligence_defaults_ensured"] = True
+            return
+        if not db.query(im.QualityAlertConfig).first():
+            db.add(im.QualityAlertConfig(version=1, is_active=True,
+                                         is_demo=True, **DEMO_ALERT_CONFIG))
+        if not db.query(im.HealthScoreConfig).first():
+            db.add(im.HealthScoreConfig(
+                version=1, is_active=True, is_demo=True,
+                weights=dict(DEMO_HEALTH_WEIGHTS),
+                bands=list(DEMO_HEALTH_BANDS), min_inspections=5,
+                note="DEMO proposed model — " + HEALTH_DISCLAIMER))
+        # One query for existing (area, name) shift pairs instead of
+        # one existence query per area x shift.
+        existing_shifts = set(db.query(
+            im.ProductionShift.area_id, im.ProductionShift.name).all())
+        areas = db.query(models.ProductionArea).all()
+        for area in areas:
+            for name, start, end in DEMO_SHIFTS:
+                if (area.id, name) not in existing_shifts:
+                    db.add(im.ProductionShift(
+                        area_id=area.id, name=name, start_time=start,
+                        end_time=end, timezone="Asia/Kolkata",
+                        is_demo=True))
+        db.flush()
+        # Record the post-seed fingerprint without another query:
+        # both configs now exist and every area has its DEMO shifts
+        # (pre-existing extra shifts with DEMO names only ever add
+        # to the count, so recount cheaply via the one-query path
+        # only when such extras could exist).
+        fingerprint = _defaults_fingerprint(db)
+        _defaults_memo[key] = fingerprint
+        db.info["_intelligence_defaults_ensured"] = True
 
 
 def active_alert_config(db: Session) -> im.QualityAlertConfig:
@@ -145,13 +207,24 @@ def alert_out(a: im.RepeatDefectAlert) -> dict:
     }
 
 
-def health_out(s: im.MachineHealthScore) -> dict:
+_UNSET = object()
+
+
+def health_out(s: im.MachineHealthScore, machine=_UNSET, area=_UNSET) -> dict:
+    """Serialize a score row. Callers with the machine/area already
+    loaded (ranking) may pass them to avoid per-row lazy loads;
+    compute_all_health also populates the relationships, so the
+    default path is query-free there too."""
+    if machine is _UNSET:
+        machine = s.machine
+    if area is _UNSET:
+        area = s.area
     return {
         "id": str(s.id), "machine_id": str(s.machine_id),
-        "machine_code": s.machine.code if s.machine else None,
-        "machine_name": s.machine.name if s.machine else None,
-        "area_id": str(s.area_id), "area_code": s.area.code if s.area else None,
-        "area_name": s.area.name if s.area else None,
+        "machine_code": machine.code if machine else None,
+        "machine_name": machine.name if machine else None,
+        "area_id": str(s.area_id), "area_code": area.code if area else None,
+        "area_name": area.name if area else None,
         "period_type": s.period_type,
         "period_start": utc_iso(aware(s.period_start)),
         "period_end": utc_iso(aware(s.period_end)),

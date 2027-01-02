@@ -92,6 +92,7 @@ export default function ReviewQueue() {
         )}
       </div>
       {areasQ.isError && <p className="small muted" style={{ marginTop: -6 }}>Area list couldn’t load — area filter unavailable, other filters still work.</p>}
+      {countsQ.isError && <p className="small muted" role="alert">Queue counts couldn’t load — chip totals may be stale. <button type="button" className="btn btn-sm" onClick={() => countsQ.refetch()}>Retry counts</button></p>}
 
       {q.isLoading ? <SkeletonRows rows={6} />
         : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} />
@@ -125,13 +126,13 @@ export default function ReviewQueue() {
             </table></div>
           )}
       {(cursors.length > 1 || q.data?.has_more) && <div className="pager">
-        <span>Page {cursors.length}{q.data?.has_more ? ' · more waiting beyond this page' : ''}</span>
+        <span>Page {cursors.length} · showing {rows.length} of {(q.data?.data ?? []).length} on this page{counts ? ` · ${counts.all} open total` : ''}{q.data?.has_more ? ' · more waiting beyond this page' : ''}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
+          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1 || q.isFetching} onClick={() => setCursors((c) => c.slice(0, -1))}>
             <Icon name="chevronLeft" size={14} /> Previous
           </button>
-          <button type="button" className="btn btn-sm" disabled={!q.data?.has_more}
-            onClick={() => q.data?.next_cursor && setCursors((c) => [...c, q.data!.next_cursor])}>
+          <button type="button" className="btn btn-sm" disabled={!q.data?.has_more || q.isFetching}
+            onClick={() => q.data?.next_cursor && setCursors((c) => (c[c.length-1] === q.data!.next_cursor ? c : [...c, q.data!.next_cursor]))}>
             Next <Icon name="chevronRight" size={14} />
           </button>
         </span>

@@ -58,7 +58,7 @@ export function ScreenHeader({ title, subtitle, right }: { title: string; subtit
       </Pressable>
       <View style={styles.headerTitleWrap}>
         <Text accessibilityRole="header" numberOfLines={2} style={styles.headerTitle}>{title}</Text>
-        {subtitle ? <Text style={styles.headerSubtitle}>{subtitle}</Text> : null}
+        {subtitle ? <Text numberOfLines={1} ellipsizeMode="tail" style={styles.headerSubtitle}>{subtitle}</Text> : null}
       </View>
       {right ?? null}
     </View>
@@ -134,27 +134,35 @@ export function PrimaryButton({ title, onPress, loading, disabled, danger, icon,
       style={({ pressed }) => (off ? styles.primaryPressableOff : pressed ? styles.primaryPressablePressed : styles.primaryPressable)}>
       {/* Disabled = solid neutral charcoal with AA muted text (never
           washed-out lime at 45% opacity, which failed contrast). */}
-      <LinearGradient colors={off ? offColors : danger ? GRAD_DANGER : GRAD} start={GRAD_START} end={GRAD_END} style={[styles.primary, small ? styles.primarySmall : null, off ? styles.primaryOff : null]}>
-        {loading ? <ActivityIndicator color={C.onPrimary} /> : (
+      <LinearGradient colors={off ? offColors : danger ? GRAD_DANGER : GRAD} start={GRAD_START} end={GRAD_END} style={[styles.primary, small ? styles.primarySmall : null, off ? styles.primaryOff : null, loading ? { justifyContent: 'center' } : null]}>
+        {loading ? <ActivityIndicator color={C.onPrimary} /> : small ? (
           <>
-            {icon ? <Icon name={icon} size={small ? 17 : 20} color={off ? C.muted : C.onPrimary} /> : null}
-            <Text style={[styles.primaryText, small ? styles.primaryTextSmall : null, off ? styles.primaryTextOff : null]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
-            {!small ? (
-              <View style={[styles.primaryOrb, off ? styles.primaryOrbOff : null]}>
-                <Icon name="arrowUpRight" size={17} color={off ? C.muted : danger ? C.ng : C.lime} />
-              </View>
-            ) : null}
+            {icon ? <Icon name={icon} size={17} color={off ? C.muted : C.onPrimary} /> : null}
+            <Text style={[styles.primaryText, styles.primaryTextSmall, off ? styles.primaryTextOff : null]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
+          </>
+        ) : (
+          /* Balanced 3-slot row: left icon (or 28px spacer) / centred
+             title / black arrow orb pinned right via space-between. */
+          <>
+            <View style={styles.primaryLeftSlot}>
+              {icon ? <Icon name={icon} size={20} color={off ? C.muted : C.onPrimary} /> : null}
+            </View>
+            <Text style={[styles.primaryText, styles.primaryTextFlex, off ? styles.primaryTextOff : null]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
+            <View style={[styles.primaryOrb, off ? styles.primaryOrbOff : null]}>
+              <Icon name="arrowUpRight" size={17} color={off ? C.muted : danger ? C.ng : C.lime} />
+            </View>
           </>
         )}
       </LinearGradient>
     </Pressable>
   );
 }
-export function GhostButton({ title, onPress, icon, danger, size = 'default' }: { title: string; onPress: () => void; icon?: IconName; danger?: boolean; size?: ButtonSize }) {
+export function GhostButton({ title, onPress, icon, danger, size = 'default', disabled }: { title: string; onPress: () => void; icon?: IconName; danger?: boolean; size?: ButtonSize; disabled?: boolean }) {
   const small = size === 'small';
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
-      style={({ pressed }) => [styles.ghost, small ? styles.ghostSmall : null, danger ? styles.ghostDanger : null, pressed ? styles.ghostPressed : styles.ghostUnpressed]}>
+      disabled={disabled} accessibilityState={{ disabled: !!disabled }}
+      style={({ pressed }) => [styles.ghost, small ? styles.ghostSmall : null, danger ? styles.ghostDanger : null, pressed ? styles.ghostPressed : styles.ghostUnpressed, disabled ? { opacity: 0.45 } : null]}>
       {icon ? <Icon name={icon} size={small ? 16 : 19} color={danger ? C.ng : C.neutralIcon} /> : null}
       <Text style={[styles.ghostText, small ? styles.ghostTextSmall : null, danger ? styles.ghostTextDanger : null]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
     </Pressable>
@@ -234,7 +242,7 @@ function statusPillBorder(status: string | null | undefined, daylight: boolean):
   switch ((status || '').trim().toUpperCase()) {
     case 'APPROVED': case 'OK': case 'VALID': return daylight ? '#BBF7D0' : 'rgba(74,222,128,0.28)';
     case 'REJECTED': case 'NG': case 'INVALID': case 'FAILED': case 'CONFLICT': return daylight ? '#FECACA' : 'rgba(255,122,112,0.28)';
-    case 'UNDER_REVIEW': case 'PENDING': case 'SUBMITTED': return daylight ? '#FCD34D' : 'rgba(251,191,36,0.28)';
+    case 'UNDER_REVIEW': case 'PENDING': case 'SUBMITTED': case 'LINE_CLEARED': return daylight ? '#FCD34D' : 'rgba(251,191,36,0.28)';
     case 'QUEUED': case 'PENDING_SYNC': return daylight ? '#FDBA74' : 'rgba(251,146,60,0.28)';
     default: return daylight ? '#D5DBD3' : 'rgba(255,255,255,0.14)';
   }
@@ -255,6 +263,7 @@ const StatusPillMemo = React.memo(function StatusPillInner({ status }: { status?
   const label = !code ? t('ui.statusUnknown')
     : code === 'OK' || code === 'NG' ? code
     : code === 'QUEUED' || code === 'PENDING_SYNC' ? t('ui.statusQueued')
+    : code === 'LINE_CLEARED' ? t('changeover.lineClearOpen')
     : code === 'UNDER_REVIEW' ? t('ui.statusInReview')
     : code === 'NOT_CHECKED' ? t('ui.statusNotChecked')
     : ['DRAFT', 'PENDING', 'SUBMITTED', 'APPROVED', 'REJECTED', 'CLOSED']
@@ -386,9 +395,11 @@ const makeStyles = () => StyleSheet.create({
   },
   sectionTitle: { fontFamily: FONT.heading, color: C.text, fontSize: 18, fontWeight: '700', letterSpacing: -0.3, lineHeight: 23, flexShrink: 1 },
   primary: {
-    minHeight: 58, paddingVertical: 8, borderRadius: R.pill, alignItems: 'center', justifyContent: 'center',
-    paddingLeft: S.lg, paddingRight: 9, flexDirection: 'row', gap: 8,
+    minHeight: 58, paddingVertical: 8, borderRadius: R.pill, alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 9, flexDirection: 'row', gap: 8,
   },
+  primaryLeftSlot: { width: 28, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  primaryTextFlex: { flex: 1, minWidth: 0 },
   primaryText: { fontFamily: FONT.semibold, color: C.onPrimary, fontSize: 16, fontWeight: '600', letterSpacing: 0.1, flexShrink: 1, textAlign: 'center', includeFontPadding: false },
   primaryOrb: {
     width: 40, height: 40, borderRadius: 20, backgroundColor: C.obsidian,
@@ -401,7 +412,7 @@ const makeStyles = () => StyleSheet.create({
   },
   ghostDanger: { borderColor: C.ng },
   ghostText: { fontFamily: FONT.semibold, color: C.text, fontSize: 15, fontWeight: '600', flexShrink: 1, textAlign: 'center', includeFontPadding: false },
-  primarySmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: R.pill },
+  primarySmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: R.pill, justifyContent: 'center' },
   ghostSmall: { minHeight: 44, paddingHorizontal: S.md, borderRadius: R.pill },
   label: { fontFamily: FONT.medium, color: C.muted, fontSize: 12, fontWeight: '500', marginBottom: 6, letterSpacing: 0.8, textTransform: 'uppercase', lineHeight: 16 },
   // Theme input surface: inputBg fill, 1px border, text on inputBg (AA both themes).

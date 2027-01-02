@@ -24,7 +24,7 @@ import uuid
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -434,12 +434,24 @@ def get_action(db: Session, action_id) -> nm.CapaAction:
 
 
 def summary(db: Session, *, exclude_scar=False) -> dict:
-    open_query = (db.query(nm.NcrRecord)
-                  .filter(nm.NcrRecord.status == "OPEN"))
+    # SQL aggregates only: loading every open+closed NCR ORM row
+    # cost ~424ms at 5200 rows (load test). _requires_full in SQL:
+    # MAJOR/CRITICAL severity, or a SCAR with FULL_8D discipline.
+    # exclude_scar scopes the open counts only (closed TAT always
+    # includes SCARs), exactly as before.
+    requires_full = or_(
+        nm.NcrRecord.severity.in_(nm.FULL_8D_SEVERITIES),
+        and_(nm.NcrRecord.ncr_kind == "SUPPLIER_SCAR",
+             nm.NcrRecord.scar_discipline == "FULL_8D"))
+    open_query = (
+        db.query(func.count(nm.NcrRecord.id),
+                 func.coalesce(func.sum(case(
+                     (requires_full, 1), else_=0)), 0))
+        .filter(nm.NcrRecord.status == "OPEN"))
     if exclude_scar:
         open_query = open_query.filter(
             nm.NcrRecord.ncr_kind != "SUPPLIER_SCAR")
-    open_rows = open_query.all()
+    open_ncrs, open_major_critical = open_query.one()
     today = today_ist()
     overdue_actions = (db.query(func.count(nm.CapaAction.id))
                        .filter(nm.CapaAction.status.in_(
@@ -447,30 +459,30 @@ def summary(db: Session, *, exclude_scar=False) -> dict:
                                nm.CapaAction.due_date.isnot(None),
                                nm.CapaAction.due_date < today)
                        .scalar() or 0)
-    closed = (db.query(nm.NcrRecord)
-              .filter(nm.NcrRecord.status == "CLOSED",
-                      nm.NcrRecord.closed_at.isnot(None)).all())
-    tat = None
-    if closed:
-        days = []
-        for r in closed:
-            created = r.created_at
-            closed_at = r.closed_at
-            if created.tzinfo is None:
-                created = created.replace(tzinfo=timezone.utc)
-            if closed_at.tzinfo is None:
-                closed_at = closed_at.replace(tzinfo=timezone.utc)
-            days.append((closed_at - created).total_seconds() / 86400)
-        tat = round(sum(days) / len(days), 2)
+    # Average closure days in SQL; epoch extraction is the one
+    # dialect-specific piece (PostgreSQL interval vs SQLite
+    # julianday). Stored timestamps are UTC on both.
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        avg_days = func.avg(func.extract(
+            "epoch", nm.NcrRecord.closed_at
+            - nm.NcrRecord.created_at)) / 86400
+    else:
+        avg_days = func.avg(
+            func.julianday(nm.NcrRecord.closed_at)
+            - func.julianday(nm.NcrRecord.created_at))
+    tat_value = (db.query(avg_days)
+                 .filter(nm.NcrRecord.status == "CLOSED",
+                         nm.NcrRecord.closed_at.isnot(None))
+                 .scalar())
+    tat = (round(float(tat_value), 2)
+           if tat_value is not None else None)
     root_causes = (db.query(func.count(nm.NcrFiveWhy.id))
                    .filter(nm.NcrFiveWhy.is_root_cause.is_(True))
                    .scalar() or 0)
     return {
-        "open_ncrs": len(open_rows),
-        "open_major_critical": sum(
-            1 for r in open_rows if _requires_full(r)),
-        "open_minor": sum(1 for r in open_rows
-                          if not _requires_full(r)),
+        "open_ncrs": int(open_ncrs),
+        "open_major_critical": int(open_major_critical),
+        "open_minor": int(open_ncrs) - int(open_major_critical),
         "overdue_capas": int(overdue_actions),
         "avg_closure_days": tat,
         "repeat_root_causes": int(root_causes),
@@ -739,13 +751,28 @@ def create_ncr(db: Session, user, payload: dict):
             raise ApiError(422, "VALIDATION_ERROR",
                            "Quarantine hold not found",
                            {"fields": {"quarantine_id": ["not found"]}})
+        if quarantine.status not in cm.OPEN_QUARANTINE_STATUSES:
+            deny(db, user, "CREATE", quarantine.id,
+                 "quarantine_closed", 409, "CONFLICT",
+                 f"Hold {quarantine.hold_tag_no} is "
+                 f"{quarantine.status}; a new NCR needs an open hold")
         if quarantine.ncr_id:
+            # Never overwrite an existing link, even a closed NCR's:
+            # the hold's containment history belongs to that record.
             linked = db.get(nm.NcrRecord, quarantine.ncr_id)
-            if linked is not None and linked.status == "OPEN":
-                deny(db, user, "CREATE", linked.id,
-                     "quarantine_already_linked", 409, "CONFLICT",
-                     f"Hold {quarantine.hold_tag_no} already has "
-                     f"open {linked.ncr_number}")
+            deny(db, user, "CREATE",
+                 linked.id if linked else quarantine.id,
+                 "quarantine_already_linked", 409, "CONFLICT",
+                 f"Hold {quarantine.hold_tag_no} already has "
+                 f"{linked.ncr_number if linked else 'an NCR'} linked")
+        reverse = (db.query(nm.NcrRecord)
+                   .filter(nm.NcrRecord.quarantine_id
+                           == quarantine.id).first())
+        if reverse is not None:
+            deny(db, user, "CREATE", reverse.id,
+                 "quarantine_already_linked", 409, "CONFLICT",
+                 f"Hold {quarantine.hold_tag_no} already has "
+                 f"{reverse.ncr_number} linked")
     if payload.get("alert_id"):
         from .intelligence import models as im
         alert = (db.query(im.RepeatDefectAlert)
@@ -838,6 +865,32 @@ def create_ncr(db: Session, user, payload: dict):
         raise ApiError(422, "VALIDATION_ERROR",
                        "quarantine_id belongs to a different part",
                        {"fields": {"quarantine_id": ["part mismatch"]}})
+    if quarantine is not None and quarantine.part_revision_id \
+            and revision is not None \
+            and quarantine.part_revision_id != revision.id:
+        raise ApiError(422, "VALIDATION_ERROR",
+                       "quarantine_id belongs to a different part "
+                       "revision",
+                       {"fields": {"quarantine_id": [
+                           "revision mismatch"]}})
+    if quarantine is not None and inspection is not None:
+        if inspection.batch_lot and quarantine.batch_lot \
+                and inspection.batch_lot.strip().casefold() \
+                != quarantine.batch_lot.strip().casefold():
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "quarantine_id batch/lot does not match "
+                           "the inspection batch/lot",
+                           {"fields": {"quarantine_id": [
+                               "batch/lot mismatch"]}})
+        if inspection.material_batch_id \
+                and quarantine.material_batch_id \
+                and inspection.material_batch_id \
+                != quarantine.material_batch_id:
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "quarantine_id material lot does not "
+                           "match the inspection material lot",
+                           {"fields": {"quarantine_id": [
+                               "material lot mismatch"]}})
     if alert is not None and alert.machine_id is not None \
             and alert.machine_id != machine.id:
         raise ApiError(422, "VALIDATION_ERROR",
@@ -872,6 +925,13 @@ def create_ncr(db: Session, user, payload: dict):
             client_event_id=client_event_id, source_type=source_type,
             inspection_id=inspection.id if inspection else None,
             quarantine_id=quarantine.id if quarantine else None,
+            # Carry the material lot from the source inspection /
+            # hold so genealogy and material-scoped checks see
+            # this NCR (SCARs already set it from the IQC batch).
+            material_batch_id=(
+                inspection.material_batch_id if inspection
+                and inspection.material_batch_id else
+                quarantine.material_batch_id if quarantine else None),
             alert_id=alert.id if alert else None,
             machine_id=machine.id, area_id=machine.area_id,
             part_id=part.id,

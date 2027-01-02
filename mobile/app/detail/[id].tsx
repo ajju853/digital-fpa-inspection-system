@@ -2,7 +2,7 @@
  * Factory-grade readiness card: machined segmented tabs with counts,
  * segmented pass-rate gauge, labelled evidence strip, tabular KPIs and
  * NG-first alert tiles. All counts from the API record. */
-import React, { memo, useCallback, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { api, getBase } from '../../src/lib/api';
@@ -18,7 +18,7 @@ import { validUuidParam } from '../../src/lib/deeplink';
 import { formatDateTimeIST, formatDateTimeShortIST } from '../../src/lib/dates';
 import { cleanMachineName } from '../../src/lib/draftLabel';
 import { useApp } from '../../src/lib/store';
-import type { Translator, TranslationKey } from '../../src/i18n';
+import { enumLabel, type Translator, type TranslationKey } from '../../src/i18n';
 
 type Tab = 'checkpoints' | 'barcodes' | 'evidence';
 type CpFilter = 'ALL' | 'OK' | 'PENDING' | 'NG';
@@ -91,8 +91,20 @@ export default function Detail() {
   const [cpFilter, setCpFilter] = useState<CpFilter>('ALL');
   const { isDaylight } = useTheme(); const { t } = useApp(); const { width: winW } = useWindowDimensions();
   const [gradeCode, setGradeCode] = useState('');
+  const loadSeqRef = useRef(0);
+  const loadedIdRef = useRef<string | null>(null);
+  // Navigating A -> B must never keep showing record A (or its grade)
+  // while B loads / after B errors.
+  useEffect(() => {
+    if (loadedIdRef.current !== id) {
+      loadedIdRef.current = id;
+      setInsp(null); setGradeCode('');
+    }
+  }, [id]);
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true); setError(''); setBase(await getBase());
+    if (seq !== loadSeqRef.current) return;
     if (!id) { setError(t('detail.invalidLink')); setLoading(false); return; }
     try {
       const [rec, grades] = await Promise.all([
@@ -102,11 +114,16 @@ export default function Detail() {
         // never invented.
         api<any>('/surface-grades').catch(() => []),
       ]);
+      if (seq !== loadSeqRef.current) return; // stale response
       setInsp(rec);
       const list = Array.isArray(grades) ? grades : grades?.data ?? [];
       setGradeCode(list.find((g: any) => g?.id === rec.surface_grade_id)?.code ?? '');
     }
-    catch (e: any) { setError(safeErrorMessage(e)); } finally { setLoading(false); }
+    catch (e: any) {
+      if (seq === loadSeqRef.current) setError(safeErrorMessage(e));
+    } finally {
+      if (seq === loadSeqRef.current) setLoading(false);
+    }
   }, [id, t]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   // Backend returns result_value/remark on each checkpoint (no separate
@@ -173,9 +190,12 @@ export default function Detail() {
   const machineKicker = [insp.machine?.code, cleanMachineName(insp.machine?.name || insp.machine_name)].filter(Boolean).join(' · ');
   const revRaw = (insp.part?.revision_code || '').trim();
   const revLabel = revRaw ? (/^rev\b/i.test(revRaw) ? revRaw : t('detail.revLabel', { rev: revRaw })) : '';
+  // Grade semantics: A green, B amber, C RED (never amber).
   const gradePill = gradeCode === 'A'
     ? { label: t('detail.gradePill', { grade: 'A' }), bg: C.okBg, fg: C.okDark, bd: isDaylight ? '#BBF7D0' : 'rgba(74,222,128,0.28)' }
-    : gradeCode
+    : gradeCode.toUpperCase().startsWith('C')
+      ? { label: t('detail.gradePill', { grade: gradeCode }), bg: C.ngBg, fg: C.ngDark, bd: C.ng }
+      : gradeCode
       ? { label: t('detail.gradePill', { grade: gradeCode }), bg: C.amberBg, fg: C.amberDark, bd: C.amber }
       : insp.surface_grade_id
         ? { label: t('detail.selectedPill'), bg: C.surfaceMuted, fg: C.muted, bd: C.border }
@@ -393,12 +413,12 @@ export default function Detail() {
             <Icon name="barcode" size={19} color={C.neutralIcon} />
             <Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700' }}>{t('detail.tabBarcodes')}</Text>
           </View>
-          {(insp.barcodes ?? []).map((b, i) => <Text key={i} style={{ color: C.muted, marginTop: 4, lineHeight: 19, fontVariant: ['tabular-nums'] }}>{b.barcode_type}: {b.value} ({b.scan_source}){b.validation_status ? ` · ${b.validation_status}` : ''}</Text>)}
+          {(insp.barcodes ?? []).map((b, i) => <Text key={i} style={{ color: C.muted, marginTop: 4, lineHeight: 19, fontVariant: ['tabular-nums'] }}>{enumLabel(t, 'flow.barcodeType', b.barcode_type)}: {b.value} ({enumLabel(t, 'flow.scanSource', b.scan_source)}){b.validation_status ? ` · ${enumLabel(t, 'flow.barcodeValidation', b.validation_status)}` : ''}</Text>)}
         </Card> : <EmptyState icon="barcode" title={t('detail.noBarcodes')} />) : null}
         {tab === 'evidence' ? ((insp.photos ?? []).length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: S.md }}>
           {(insp.photos ?? []).map((p) => {
             const uri = p.url ? (p.url.startsWith('http') ? p.url : `${base}${p.url}`) : `${base}/photos/${p.id}/content`;
-            return <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={t('detail.openPhotoA11y', { type: p.photo_type })} style={{ width: '31.5%', minWidth: 48, minHeight: 48 }} onPress={() => router.push({ pathname: '/image-preview', params: { uri, title: p.photo_type } })}>
+            return <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={t('detail.openPhotoA11y', { type: enumLabel(t, 'flow.photoType', p.photo_type) })} style={{ width: '31.5%', minWidth: 48, minHeight: 48 }} onPress={() => router.push({ pathname: '/image-preview', params: { uri, title: enumLabel(t, 'flow.photoType', p.photo_type) } })}>
               <AuthImage uri={uri} style={{ width: '100%', aspectRatio: 1, borderRadius: 14, backgroundColor: C.card2, borderWidth: 1, borderColor: C.border }} /></Pressable>;
           })}
         </View> : <EmptyState icon="image" title={t('detail.noEvidencePhotos')} />) : null}
@@ -452,7 +472,7 @@ export default function Detail() {
           </View>) : null}
         {(insp.reviews ?? []).length ? <Card style={{ marginTop: S.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}><Icon name="review" size={19} color={C.neutralIcon} /><Text style={{ color: C.text, fontFamily: FONT.heading, fontWeight: '700' }}>{t('detail.reviews')}</Text></View>
-        {(insp.reviews ?? []).map((r) => <Text key={r.id} style={{ color: C.muted, marginTop: 4, lineHeight: 20 }}>{r.action} — {r.reviewer_name || ''}{r.created_at ? ` · ${formatDateTimeIST(r.created_at)}` : ''}{r.comment ? `: “${r.comment}”` : ''}</Text>)}
+        {(insp.reviews ?? []).map((r) => <Text key={r.id} style={{ color: C.muted, marginTop: 4, lineHeight: 20 }}>{enumLabel(t, 'flow.reviewAction', r.action)} — {r.reviewer_name || ''}{r.created_at ? ` · ${formatDateTimeIST(r.created_at)}` : ''}{r.comment ? `: “${r.comment}”` : ''}</Text>)}
       </Card> : null}
       </>}
       renderItem={renderItem} /></Screen>

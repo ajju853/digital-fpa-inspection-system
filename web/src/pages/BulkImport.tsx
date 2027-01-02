@@ -265,7 +265,7 @@ export default function BulkImport() {
         )}
 
         <div className="modal-foot" style={{ justifyContent: 'flex-start' }}>
-          <button type="button" className="btn btn-primary" disabled={!file || validate.isPending}
+          <button type="button" className="btn btn-primary" disabled={!file || validate.isPending || busy}
             onClick={() => validate.mutate()}>
             {validate.isPending ? <span className="spinner" /> : <Icon name="check" size={15} />}
             {validate.isPending ? 'Validating…' : 'Validate File'}

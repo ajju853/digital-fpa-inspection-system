@@ -42,6 +42,30 @@ export function statusLabel(status?: string | null): string {
   }
 }
 
+/**
+ * KPI qty label for open holds. Quantities in different units
+ * (PCS vs KG vs BIN) must never be summed into one number: a mixed
+ * register shows the per-unit breakdown (or '—' when there are too
+ * many units to fit), a single-unit register shows the sum + unit.
+ */
+export function containmentQtyLabel(
+  holds: { qty_remaining: number; qty_unit: string }[] | null,
+): string {
+  if (!holds) return '—';
+  const byUnit = new Map<string, number>();
+  for (const h of holds) {
+    const unit = (h.qty_unit || '').trim() || '—';
+    byUnit.set(unit, (byUnit.get(unit) ?? 0)
+      + (Number(h.qty_remaining) || 0));
+  }
+  const fmt = (n: number) => (Number.isInteger(n) ? String(n)
+    : n.toFixed(2).replace(/\.?0+$/, ''));
+  if (byUnit.size === 0) return '0';
+  if (byUnit.size > 2) return '—';
+  return [...byUnit.entries()]
+    .map(([unit, n]) => `${fmt(n)} ${unit}`).join(' + ');
+}
+
 export function validateCreateHold(
   input: Partial<CreateHoldInput>,
 ): Record<string, string> {
@@ -55,7 +79,9 @@ export function validateCreateHold(
   if (!input.inspection_id && !(input.batch_lot ?? '').trim()) {
     errors.batch_lot = 'Batch / lot is required for traceability';
   }
-  if (!(Number(input.qty_initial) > 0)) {
+  // Finite too: Infinity passes > 0, then JSON sends null.
+  if (!(Number.isFinite(Number(input.qty_initial))
+    && Number(input.qty_initial) > 0)) {
     errors.qty_initial = 'Quantity must be greater than zero';
   }
   if (!(input.current_location ?? '').trim()) {

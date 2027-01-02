@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { fmtDateTimeIST, fmtTimeIST } from '../dates';
 import {
   connectionState, effectiveView, isStale,
   nextPollDelayMs, nextRotationView,
-  parseRefreshSeconds, parseRotateSeconds, statusLabel, statusTone,
+  machineTone, parseRefreshSeconds, parseRotateSeconds, statusLabel,
   visibleAreas, type FirstPass, type ShopFloorPayload, type TvArea,
 } from '../shopFloor';
 import { Icon, Logo, areaIcon } from '../ui';
@@ -232,8 +232,8 @@ export default function ShopFloorTv() {
           style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))` }}>
           {area.machines.map((m) => (
             <div key={m.machine_code}
-              title={`${m.machine_code} — ${statusLabel(m.display_status)}`}
-              className={`tv-machine tone-${statusTone(m.display_status)}`}>
+              title={`${m.machine_code} — ${statusLabel(m.display_status)}${(m.quarantine_holds_count ?? 0) > 0 ? ` · HOLD ×${m.quarantine_holds_count}` : ''}`}
+              className={`tv-machine tone-${machineTone(m)}`}>
               <div className="tv-machine-top">
                 <b>{m.machine_code}</b>
                 <Icon name={statusIcon(m.display_status)} size={17} />
@@ -392,8 +392,9 @@ export default function ShopFloorTv() {
           </section>
 
           <div className="tv-controls" aria-label="Display controls">
+            <Link className="tv-chip" to="/dashboard">Exit TV view</Link>
             {['ALL', ...data.areas.map((a) => a.area_code)].map((code) => (
-              <button key={code} type="button"
+              <button key={code} type="button" aria-pressed={shownView === code}
                 className={shownView === code ? 'tv-chip active' : 'tv-chip'}
                 onClick={() => { setView(code); setRotating(false); }}>
                 {code === 'ALL' ? 'All Areas'
@@ -405,7 +406,7 @@ export default function ShopFloorTv() {
               </button>
             ))}
             {rotateSeconds > 0 && (
-              <button type="button"
+              <button type="button" aria-pressed={rotating}
                 className={rotating ? 'tv-chip active' : 'tv-chip'}
                 onClick={() => setRotating((r) => !r)}>
                 {rotating ? `Rotating ${rotateSeconds}s` : 'Rotation off'}

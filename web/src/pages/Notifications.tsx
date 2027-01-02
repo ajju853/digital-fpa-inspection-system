@@ -4,14 +4,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { EmptyState, ErrorState, Icon, PageHead, SkeletonRows, errText, fmtDate, timeAgo, useToast } from '../ui';
 import type { CursorPage, NotificationItem } from '../types';
-
-const TYPE_ICON: Record<string, [string, string]> = {
-  INSPECTION_APPROVED: ['check', 'ok'], INSPECTION_REJECTED: ['x', 'ng'],
-  REVIEW_REQUESTED: ['eye', 'warn'], ESCALATION: ['alert', 'ng'],
-  REVISION_REQUESTED: ['refresh', 'warn'],
-};
+import { useAuth } from '../auth';
+import { notificationIcon, notificationTarget } from '../notifications';
 
 export default function Notifications() {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
@@ -61,15 +58,17 @@ export default function Notifications() {
           : (
             <div className="card" style={{ padding: '8px 22px' }}>
               {rows.map((n) => {
-                const [icon, cls] = TYPE_ICON[n.type] ?? ['bell', 'info'];
-                const openable = n.entity_type === 'inspection' && n.entity_id;
+                const [icon, cls] = notificationIcon(n.type);
+                const target = notificationTarget(n, user);
+                const openable = !!target;
+                const RowTag = (!openable && n.is_read) ? 'div' : 'button';
                 return (
-                  <button type="button" key={n.id} className={`feed-item feed-btn ${n.is_read ? '' : 'notif-unread'}`}
+                  <RowTag {...(RowTag === 'button' ? { type: 'button' as const } : {})} key={n.id} className={`feed-item ${RowTag === 'button' ? 'feed-btn' : ''} ${n.is_read ? '' : 'notif-unread'}`}
                     style={{ margin: '0 -22px', padding: '14px 22px', width: 'calc(100% + 44px)' }}
-                    aria-label={`${n.title}${openable ? ' — open inspection' : n.is_read ? '' : ' — mark read'}`}
+                    aria-label={`${n.title}${openable ? ' — open' : n.is_read ? '' : ' — mark read'}`}
                     onClick={() => {
                       if (!n.is_read) markRead.mutate(n.id);
-                      if (openable) navigate(`/inspections/${n.entity_id}`);
+                      if (target) navigate(target);
                     }}>
                     <span className={`feed-dot ${cls}`}><Icon name={icon} size={17} /></span>
                     <span style={{ minWidth: 0, textAlign: 'left' }}>
@@ -80,7 +79,7 @@ export default function Notifications() {
                       <span className="small muted" style={{ display: 'block' }}>{fmtDate(n.created_at)} · {timeAgo(n.created_at)}</span>
                     </span>
                     {openable && <span style={{ marginLeft: 'auto' }}><Icon name="chevronRight" size={16} className="muted" /></span>}
-                  </button>
+                  </RowTag>
                 );
               })}
             </div>
@@ -92,10 +91,10 @@ export default function Notifications() {
       <div className="pager">
         <span>Page {cursors.length}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1} onClick={() => setCursors((c) => c.slice(0, -1))}>
+          <button type="button" className="btn btn-sm" disabled={cursors.length <= 1 || q.isFetching} onClick={() => setCursors((c) => c.slice(0, -1))}>
             <Icon name="chevronLeft" size={14} /> Previous
           </button>
-          <button type="button" className="btn btn-sm" disabled={!q.data?.has_more}
+          <button type="button" className="btn btn-sm" disabled={!q.data?.has_more || q.isFetching}
             onClick={() => q.data?.next_cursor && setCursors((c) => [...c, q.data!.next_cursor])}>
             Next <Icon name="chevronRight" size={14} />
           </button>

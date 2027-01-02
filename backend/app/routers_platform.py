@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, Query, Response
 from fastapi.responses import FileResponse
-from sqlalchemy import and_, case, exists, func, or_
+from sqlalchemy import and_, case, exists, func, literal, or_, select, union_all
 from sqlalchemy.orm import Session, joinedload, load_only, selectinload
 
 from . import models, reports, schemas
@@ -162,7 +162,7 @@ def unregister_push_token(body: schemas.PushTokenUnregisterRequest,
 # Dashboard summary cache (docs/PERFORMANCE.md): aggregation over full
 # history costs ~445ms p95 @50k on SQLite (budget 400ms). Short-TTL
 # in-process cache keyed by date range; fingerprint (inspection count +
-# max updated_at + checkpoint count + the small label tables the payload
+# max updated_at + checkpoint max updated_at + the small label tables
 # embeds: area/machine codes+names, inspector names) invalidates on any
 # write that changes figures OR labels, so responses never serve stale
 # totals/names after a change. Bounded: date ranges are caller-chosen
@@ -184,24 +184,40 @@ def _count_max_updated(db: Session, model):
     return count, str(latest)
 
 
+def _max_updated(db: Session, model):
+    # Index-end lookup on ix_insp_cp_updated_at; no count() scan.
+    return str(db.query(func.max(model.updated_at)).scalar())
+
+
 def _dashboard_fingerprint(db: Session):
     # Slice F scale probe (200 machines/1000 parts/10k inspections,
     # 200k checkpoint rows): this runs on EVERY dashboard request,
     # cache hit included. It used to also fetch every area/machine/
     # user label row (200+ machines) just to hash them, and
     # max(updated_at) led no index, so a warm hit scanned the whole
-    # checkpoint table. Now: count+max(updated_at) per table (the
-    # updated_at indexes in models/migration a9b8c7d6e5f4 make max()
-    # an index-end lookup) and labels are fetched only on a cache
-    # miss. A label edit through the ORM bumps updated_at
+    # checkpoint table. Now: count+max(updated_at) for the smaller
+    # tables (the updated_at indexes in models/migration a9b8c7d6e5f4
+    # make max() an index-end lookup) and labels are fetched only on
+    # a cache miss. A label edit through the ORM bumps updated_at
     # (TimestampMixin onupdate), an insert/delete changes count, so
     # renames still invalidate exactly as the label hash did.
     # First-pass rate reads QualityReview (APPROVE/CLOSE rows), so a
     # review write must invalidate the cache even if it somehow lands
     # without bumping the inspection's updated_at.
+    # InspectionCheckpoint (the 200k-row table) drops its count():
+    # even index-only it walked 200k index entries per request.
+    # max(updated_at) alone still invalidates on every in-app write
+    # that can move dashboard figures — checkpoint rows are only
+    # created/deleted together with their Inspection (whose count
+    # is still probed: draft create/delete), and checkpoint edits
+    # through the ORM bump updated_at. Trade-off: a checkpoint row
+    # inserted/deleted directly in the DB with a backdated
+    # updated_at (no app path does this) is not detected until the
+    # cache TTL expires. max(id) is NOT a substitute: ids are random
+    # UUIDs, so a new row almost never raises the max.
     return (
         _count_max_updated(db, models.Inspection),
-        _count_max_updated(db, models.InspectionCheckpoint),
+        _max_updated(db, models.InspectionCheckpoint),
         _count_max_updated(db, models.QualityReview),
         _count_max_updated(db, models.ProductionArea),
         _count_max_updated(db, models.Machine),
@@ -210,12 +226,14 @@ def _dashboard_fingerprint(db: Session):
 
 
 def _fpa_checkpoint_grouped(db: Session, group_column, verdicts):
-    """{group_value: count} for checkpoint rows on FPA-kind
-    inspections, no date range. Total (index-only on the verdict
-    indexes) minus PATROL/CHANGEOVER rows (ix_insp_kind_id drives
-    that scan): joining every checkpoint row to inspections just to
-    test inspection_kind='FPA' was the dashboard/pareto hot spot at
-    200k checkpoint rows. Exact same figures as the join."""
+    """{group_value: count} for checkpoint rows on submitted
+    FPA-kind inspections, no date range. Total (index-only on the
+    verdict indexes) minus PATROL/CHANGEOVER and DRAFT rows
+    (ix_insp_kind_id drives that scan): joining every checkpoint
+    row to inspections just to test kind/status was the
+    dashboard/pareto hot spot at 200k checkpoint rows. A draft NG
+    is not a floor result and must not pollute OK/NG/Pareto/R9.
+    Exact same figures as the join."""
     total = dict(db.query(group_column, func.count())
                  .filter(models.InspectionCheckpoint.verdict.in_(verdicts))
                  .group_by(group_column).all())
@@ -229,17 +247,19 @@ def _fpa_checkpoint_grouped(db: Session, group_column, verdicts):
     # probes inspection_checkpoints by inspection_id otherwise.
     # A plant where non-FPA inspections are the majority falls back
     # to the join, where that plan is the right one.
-    non_fpa_ids = [r[0] for r in db.query(models.Inspection.id)
-                   .filter(models.Inspection.inspection_kind != "FPA")
-                   .limit(5001).all()]
-    if not non_fpa_ids:
+    excluded_ids = [r[0] for r in db.query(models.Inspection.id)
+                    .filter(or_(models.Inspection.inspection_kind
+                                != "FPA",
+                                models.Inspection.status == "DRAFT"))
+                    .limit(5001).all()]
+    if not excluded_ids:
         return {key: count for key, count in total.items() if count > 0}
-    if len(non_fpa_ids) <= 5000:
+    if len(excluded_ids) <= 5000:
         non_fpa = dict(db.query(group_column, func.count())
                        .filter(models.InspectionCheckpoint.verdict
                                .in_(verdicts),
                                models.InspectionCheckpoint.inspection_id
-                               .in_(non_fpa_ids))
+                               .in_(excluded_ids))
                        .group_by(group_column).all())
     else:
         non_fpa = dict(db.query(group_column, func.count())
@@ -248,7 +268,10 @@ def _fpa_checkpoint_grouped(db: Session, group_column, verdicts):
                              models.InspectionCheckpoint.inspection_id)
                        .filter(models.InspectionCheckpoint.verdict
                                .in_(verdicts),
-                               models.Inspection.inspection_kind != "FPA")
+                               or_(models.Inspection.inspection_kind
+                                   != "FPA",
+                                   models.Inspection.status
+                                   == "DRAFT"))
                        .group_by(group_column).all())
     return {key: count - non_fpa.get(key, 0)
             for key, count in total.items()
@@ -440,7 +463,8 @@ def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
                 .join(models.Inspection,
                       models.Inspection.id ==
                       models.InspectionCheckpoint.inspection_id)
-                .filter(models.InspectionCheckpoint.verdict.in_(("PASS", "NG"))))
+                .filter(models.InspectionCheckpoint.verdict.in_(("PASS", "NG")),
+                        models.Inspection.status != "DRAFT"))
             verdict_counts = dict(verdict_query
                                   .group_by(models.InspectionCheckpoint.verdict)
                                   .all())
@@ -483,8 +507,13 @@ def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
         else:  # SQLite stores naive UTC; IST is UTC+05:30 year-round
             ist_day = func.date(models.Inspection.created_at,
                                 "+5 hours", "+30 minutes")
+        # Clamp the trend window to the last 371 days of the
+        # selected range: an explicit multi-year range otherwise
+        # returned thousands of day buckets (unbounded payload).
+        trend_floor = window_end - timedelta(days=371)
         trend_query = (db.query(ist_day, models.Inspection.status, func.count())
-                       .filter(models.Inspection.inspection_kind == "FPA"))
+                       .filter(models.Inspection.inspection_kind == "FPA",
+                               models.Inspection.created_at >= trend_floor))
         if date_from or date_to:
             trend_query = in_range(trend_query)
         else:
@@ -503,6 +532,10 @@ def dashboard_summary(date_from: str | None = None, date_to: str | None = None,
         # the last day that happened to have inspections.
         start_day = as_utc(window_start).astimezone(IST).date()
         end_day = as_utc(window_end).astimezone(IST).date()
+        if (end_day - start_day).days > 370:
+            start_day = end_day - timedelta(days=370)
+            trend_map = {k: v for k, v in trend_map.items()
+                         if k >= start_day.isoformat()}
         span_days = (end_day - start_day).days
         if 0 <= span_days <= 370:
             for offset in range(span_days + 1):
@@ -560,7 +593,8 @@ def ng_pareto(date_from: str | None = None, date_to: str | None = None,
                        models.Inspection.id ==
                        models.InspectionCheckpoint.inspection_id)
                  .filter(models.InspectionCheckpoint.verdict == "NG",
-                         models.Inspection.inspection_kind == "FPA"))
+                         models.Inspection.inspection_kind == "FPA",
+                         models.Inspection.status != "DRAFT"))
         if date_from:
             query = query.filter(models.Inspection.created_at >= date_from)
         if date_to:
@@ -737,6 +771,31 @@ def _report_inspections(db: Session, code: str, params: dict, user: models.User)
                        {"fields": {"parameters": ["invalid value"]}})
 
 
+# Multi-row inspection reports that accept the optional status
+# filter (mirrors REPORT_CATALOG params; R1/R5/R8 reject it as an
+# unknown parameter at the export endpoint).
+_REPORT_STATUS_CODES = ("R2", "R3", "R4", "R6", "R7", "R9", "R10")
+
+
+def _report_status(params: dict) -> str | None:
+    """Validated optional status filter, or None when absent/blank.
+
+    Case-insensitive on input, exact INSPECTION_STATUSES enum after
+    normalization; anything else (incl. non-strings from the
+    free-form parameters dict) is a 422, never a silent no-match.
+    """
+    raw = params.get("status")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    if not isinstance(raw, str) or \
+            raw.strip().upper() not in models.INSPECTION_STATUSES:
+        raise ApiError(
+            422, "VALIDATION_ERROR", "Invalid status filter",
+            {"fields": {"status": [
+                f"must be one of {list(models.INSPECTION_STATUSES)}"]}})
+    return raw.strip().upper()
+
+
 def _report_query(db, code, params, user, query):
     month_window = None  # (start, end) for R10, range-cap checked below
     if code == "R1":
@@ -745,11 +804,25 @@ def _report_query(db, code, params, user, query):
             raise ApiError(422, "VALIDATION_ERROR", "R1 requires inspection_id",
                            {"fields": {"inspection_id": ["required"]}})
         query = query.filter(models.Inspection.id == uuid.UUID(str(insp_id)))
-    elif code == "R2" and params.get("machine_id"):
+    elif code == "R2":
+        if not params.get("machine_id"):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "R2 requires machine_id",
+                           {"fields": {"machine_id": ["required"]}})
         query = query.filter(models.Inspection.machine_id == uuid.UUID(str(params["machine_id"])))
-    elif code == "R3" and params.get("area_id"):
+    elif code == "R3":
+        if not params.get("area_id"):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "R3 requires area_id",
+                           {"fields": {"area_id": ["required"]}})
         query = query.filter(models.Inspection.area_id == uuid.UUID(str(params["area_id"])))
-    elif code == "R4" and params.get("part_number"):
+    elif code == "R4":
+        if not params.get("part_number") or (
+                isinstance(params.get("part_number"), str)
+                and not params["part_number"].strip()):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "R4 requires part_number",
+                           {"fields": {"part_number": ["required"]}})
         # parameters is a free-form dict: a non-string part_number
         # silently matched nothing on SQLite and would 500 on
         # Postgres (varchar = int/list). Reject as 422 instead.
@@ -781,7 +854,11 @@ def _report_query(db, code, params, user, query):
         query = query.filter(models.Inspection.inspector_id == uuid.UUID(str(inspector_id)))
     elif code == "R8":
         query = query.filter(models.Inspection.status == "REJECTED")
-    elif code == "R10" and params.get("month"):
+    elif code == "R10":
+        if not params.get("month"):
+            raise ApiError(422, "VALIDATION_ERROR",
+                           "R10 requires month (YYYY-MM)",
+                           {"fields": {"month": ["required"]}})
         # Monthly summary is the IST calendar month, not the UTC month.
         year, month = str(params["month"]).split("-")[:2]
         start = _ist_midnight_utc(date(int(year), int(month), 1))
@@ -790,6 +867,12 @@ def _report_query(db, code, params, user, query):
         query = query.filter(models.Inspection.created_at >= start,
                              models.Inspection.created_at < end)
         month_window = (start, end)
+    if code in _REPORT_STATUS_CODES:
+        status = _report_status(params)
+        if status:
+            # Filtered in SQL, so rows, the row-cap COUNT pre-check
+            # and export row_count all reflect the status filter.
+            query = query.filter(models.Inspection.status == status)
     parsed_dates = {}
     parsed_exclusive = {}
     for key in ("date_from", "date_to"):
@@ -978,14 +1061,21 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
             # joining only for a date range let PATROL/CHANGEOVER NG
             # verdicts inflate this summary so it never reconciled with
             # the inspections listed in the same export.
-            if body.parameters.get("date_from") or body.parameters.get("date_to"):
+            if (body.parameters.get("date_from")
+                    or body.parameters.get("date_to")
+                    or _report_status(body.parameters)):
                 ng_query = (db.query(models.InspectionCheckpoint.checkpoint_id,
                                      func.count())
                             .join(models.Inspection,
                                   models.Inspection.id ==
                                   models.InspectionCheckpoint.inspection_id)
                             .filter(models.InspectionCheckpoint.verdict == "NG",
-                                    models.Inspection.inspection_kind == "FPA"))
+                                    models.Inspection.inspection_kind == "FPA",
+                                    models.Inspection.status != "DRAFT"))
+                _r9_status = _report_status(body.parameters)
+                if _r9_status:
+                    ng_query = ng_query.filter(
+                        models.Inspection.status == _r9_status)
                 for _k in ("date_from", "date_to"):
                     if body.parameters.get(_k):
                         _dt, _exclusive = _report_date_bound(
@@ -1060,9 +1150,12 @@ def create_export(body: schemas.ReportExportRequest, response: Response,
         export.status = "COMPLETED"
         export.expires_at = utcnow() + timedelta(
             days=get_setting(db, "reports.retention_days", 90) or 90)
-        notify(db, user.id, "REPORT_READY", f"Report {body.report_code} ready",
-               title, entity_type="report_export", entity_id=export.id,
-               dedupe_key=f"report:{export.id}")
+        if user.is_active:
+            notify(db, user.id, "REPORT_READY",
+                   f"Report {body.report_code} ready",
+                   title, entity_type="report_export",
+                   entity_id=export.id,
+                   dedupe_key=f"report:{export.id}")
     except ApiError:
         db.rollback()
         raise
@@ -1402,9 +1495,76 @@ def patch_setting(key: str, body: schemas.SettingPatch,
             "description": row.description}
 
 
+# Every table whose rows reach the reference-data payload (directly
+# or nested: QR payloads, grade reference photos, checkpoint codes).
+_REFERENCE_DATA_MODELS = (
+    models.ProductionArea, models.Machine, models.MachineQrCode,
+    models.Part, models.PartRevision, models.SurfaceGrade,
+    models.ReferencePhoto, models.InspectionTemplate,
+    models.InspectionTemplateVersion, models.Checkpoint,
+    models.CheckpointVersion,
+)
+
+
+def _reference_data_etag(db: Session, user: models.User) -> str:
+    """Cheap validator for the reference-data bundle: one UNION ALL
+    of count+max(updated_at) per master table (all small), hashed —
+    no payload serialization on a 304. Any in-app master-data write
+    moves it: insert/delete changes a count, an ORM edit/soft-delete
+    bumps updated_at (TimestampMixin onupdate). Trade-off, same as
+    the dashboard fingerprint: a direct-DB edit that leaves
+    updated_at untouched is not detected. The QR-visibility bit is
+    part of the validator because machine_out strips qr_payload for
+    viewers without qr_labels:read/manage (SEC-FPA-021) — two
+    viewers must never share an ETag across that boundary.
+    synced_at is deliberately excluded: it changes every request
+    and would make the ETag useless."""
+    probe = union_all(*[
+        select(literal(model.__tablename__).label("t"),
+               func.count(model.id).label("n"),
+               func.max(model.updated_at).label("u"))
+        for model in _REFERENCE_DATA_MODELS])
+    rows = db.execute(probe).all()
+    qr_visible = bool({"qr_labels:read", "qr_labels:manage"}
+                      & user_permissions(user))
+    fingerprint = repr((qr_visible,
+                        sorted((t, n, str(u)) for t, n, u in rows)))
+    return '"' + hashlib.sha256(fingerprint.encode()).hexdigest() + '"'
+
+
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    if not if_none_match:
+        return False
+    for candidate in if_none_match.split(","):
+        candidate = candidate.strip()
+        if candidate == "*" or candidate.removeprefix("W/") == etag:
+            return True
+    return False
+
+
+# FPA offline bundle (machines/parts/grades/templates): gated on
+# inspections:read like the operational reads it mirrors — a Store
+# Receiver (sqm:read/iqc:receive/parts:read only) must not receive
+# the full FPA master/template bundle. Inspector/QE/QM/Admin all
+# hold inspections:read, so mobile sync is unaffected.
 @router.get("/sync/reference-data", response_model=dict)
-def reference_data(user: models.User = Depends(get_current_user),
+def reference_data(response: Response,
+                   if_none_match: str | None = Header(
+                       default=None, alias="If-None-Match"),
+                   user: models.User = Depends(
+                       require_permission("inspections:read")),
                    db: Session = Depends(get_db)):
+    # 365KB-5.2MB bundle, re-fetched on every mobile sync: ETag +
+    # If-None-Match -> 304 skips both serialization and bandwidth
+    # when master data is unchanged. private/no-cache: the payload
+    # is authenticated (and may carry QR scan credentials), so it
+    # must revalidate and never sit in a shared cache.
+    etag = _reference_data_etag(db, user)
+    cache_headers = {"ETag": etag,
+                     "Cache-Control": "private, no-cache"}
+    if _etag_matches(if_none_match, etag):
+        return Response(status_code=304, headers=cache_headers)
+    response.headers.update(cache_headers)
     areas = db.query(models.ProductionArea).order_by(models.ProductionArea.sort_order).all()
     counts = dict(db.query(models.Machine.area_id, func.count(models.Machine.id))
                   .filter(models.Machine.deleted_at.is_(None),

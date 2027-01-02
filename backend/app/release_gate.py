@@ -263,11 +263,20 @@ def _approved_candidates(db: Session, machine_id, part_id,
         q = q.join(models.PartRevision,
                    models.PartRevision.id == models.Inspection.part_revision_id) \
              .filter(models.PartRevision.part_id == part_id)
+    # Superseded originals (correction revision COMPLETED) are never
+    # release candidates; the corrected record is.
+    superseded = exists().where(
+        models.InspectionRevision.inspection_id == models.Inspection.id,
+        models.InspectionRevision.status == "COMPLETED",
+        models.InspectionRevision.superseding_inspection_id.isnot(None))
+    q = q.filter(~superseded)
     rows = q.order_by(models.Inspection.submitted_at.desc(),
                       models.Inspection.created_at.desc()).all()
-    if batch_lot:
+    if batch_lot or material_batch is not None:
+        # material_batch_id alone (no batch_lot text) still scopes
+        # candidates to that lot (id or its internal/supplier codes).
         wanted = _norm_lot(batch_lot)
-        codes = {wanted}
+        codes = {wanted} if wanted else set()
         if material_batch is not None:
             codes.add(_norm_lot(material_batch.internal_lot_code))
             codes.add(_norm_lot(material_batch.supplier_batch_no))
@@ -397,16 +406,16 @@ def _open_holds_for_gate(db: Session, machine_id, part_id=None,
 
 
 def _open_changeovers_for_gate(db: Session, machine_id, part_id=None):
-    """Open clearances blocking the release gate for this machine
-    (and to-part, when the gate key names a part)."""
+    """Open clearances blocking the release gate: ANY open changeover
+    on the machine blocks release, whatever part it is changing to
+    (the machine is mid-clearance; releasing another part on it is
+    exactly the mix-up changeover exists to prevent). part_id is
+    accepted for call-site compatibility and deliberately unused."""
     from . import changeover_models as cm
     query = (db.query(cm.ChangeoverClearance)
              .filter(cm.ChangeoverClearance.machine_id == machine_id,
                      cm.ChangeoverClearance.status.in_(
                          cm.OPEN_CHANGEOVER_STATUSES)))
-    if part_id:
-        query = query.filter(
-            cm.ChangeoverClearance.to_part_id == part_id)
     return query.order_by(cm.ChangeoverClearance.created_at).all()
 
 
@@ -610,7 +619,8 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
         # but not for this batch/lot or revision.
         mismatch = None
         if approved is None and (batch_text or blank_batch
-                                 or part_revision_id):
+                                 or part_revision_id
+                                 or material_batch is not None):
             others = _approved_candidates(
                 db, machine_id, effective_part_id)
             if others:
@@ -621,11 +631,14 @@ def evaluate_machine_release(db: Session, machine_id, part_id=None,
                                 "Approved FPA is for a different part "
                                 "revision; this revision needs its own FPA")
                 elif blank_batch or (
-                        batch_text
+                        (batch_text or material_batch is not None)
                         and _norm_lot(other.batch_lot) != _norm_lot(batch_text)
                         and not (material_batch is not None
-                                 and other.material_batch_id
-                                 == material_batch.id)):
+                                 and (other.material_batch_id
+                                      == material_batch.id
+                                      or _norm_lot(other.batch_lot) in {
+                                          _norm_lot(material_batch.internal_lot_code),
+                                          _norm_lot(material_batch.supplier_batch_no)}))):
                     mismatch = ("BATCH_LOT_MISMATCH",
                                 "Approved FPA is for a different batch/lot; "
                                 "this batch/lot needs its own FPA")

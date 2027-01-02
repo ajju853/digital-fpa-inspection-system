@@ -85,6 +85,7 @@ def _complete(client, tokens, insp, suffix, user=INSPECTOR):
     grade_id = next(g["id"] for g in grades if g["code"] == "A")
     r = client.patch(f"/api/v1/inspections/{insp['id']}", headers=headers,
                      json={"surface_grade_id": grade_id,
+                           "batch_lot": f"LOT-BQ-{suffix}",
                            "expected_version": version})
     assert r.status_code == 200, r.text
     version = r.json()["version"]

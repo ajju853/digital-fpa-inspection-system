@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { downloadBlob } from '../api';
@@ -14,7 +14,7 @@ import {
 import {
   SLOT_LABELS, complianceLabel, fetchPatrolBoard, patrolCsv,
   setRunningStatus, skipPatrol, slotForWindow, slotPillClass,
-  startPatrol, updatePatrolConfig,
+  startPatrol, updatePatrolConfig, validatePatrolPolicy,
   type PatrolSlot, type RunningStatus,
 } from '../patrol';
 
@@ -88,6 +88,17 @@ export default function Patrol() {
   });
 
   const data = board.data;
+  // Keep policy form synced with server config when it (re)loads.
+  useEffect(() => {
+    if (data && !configOpen) setConfigForm({
+      interval_minutes: String(data.config.interval_minutes),
+      grace_minutes: String(data.config.grace_minutes),
+      reminder_before_minutes: String(data.config.reminder_before_minutes),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.config.interval_minutes, data?.config.grace_minutes,
+      data?.config.reminder_before_minutes]);
+  const policyError = validatePatrolPolicy(configForm);
   const exportCsv = () => {
     if (!data) return;
     downloadBlob(new Blob([patrolCsv(data)],
@@ -103,10 +114,11 @@ export default function Patrol() {
           <>
             <button type="button" className="btn" onClick={exportCsv}
               disabled={!data}>
-              <Icon name="download" size={15} /> CSV
+              <Icon name="download" size={15} /> CSV (loaded board)
             </button>
             {canConfigPatrol(user) && (
               <button type="button" className="btn"
+                disabled={!data}
                 onClick={() => {
                   if (data) {
                     setConfigForm({
@@ -237,6 +249,15 @@ export default function Patrol() {
                                 )}
                               </div>
                             )}
+                            {slot.status === 'IN_PROGRESS'
+                              && slot.inspection_id && (
+                              <div style={{ marginTop: 6 }}>
+                                <button type="button" className="btn btn-sm"
+                                  aria-label={`Open patrol inspection for ${m.machine_code}`}
+                                  onClick={() => navigate(`/inspections/${slot.inspection_id}`)}>
+                                  Open patrol</button>
+                              </div>
+                            )}
                             {slot.status === 'SKIPPED'
                               && slot.skip_reason && (
                               <div style={{ color: 'var(--muted)',
@@ -302,8 +323,9 @@ export default function Patrol() {
           <div className="row-actions" style={{ marginTop: 14,
                                                 display: 'flex',
                                                 gap: 8 }}>
+            {policyError && <p className="small" role="alert">{policyError}</p>}
             <button type="button" className="btn btn-primary"
-              disabled={configMut.isPending}
+              disabled={configMut.isPending || !data || !!policyError}
               onClick={() => configMut.mutate()}>
               Save policy
             </button>

@@ -24,21 +24,22 @@ import { coreEn, coreHi, coreMr } from './fragments/core';
 import { flowEn, flowHi, flowMr } from './fragments/flow';
 import { qmsEn, qmsHi, qmsMr } from './fragments/qms';
 import { sqmEn, sqmHi, sqmMr } from './fragments/sqm';
+import { aiEn, aiHi, aiMr } from './fragments/ai';
 
 /** Every UI string key: base locale file + per-screen-group fragments.
  * Full-app coverage: every screen reads through t() so switching
  * language re-renders the whole app, not just the checklist. */
 export type TranslationKey =
   | keyof typeof en | keyof typeof coreEn | keyof typeof flowEn
-  | keyof typeof qmsEn | keyof typeof sqmEn;
+  | keyof typeof qmsEn | keyof typeof sqmEn | keyof typeof aiEn;
 export type AnyLocaleStrings = Partial<Record<TranslationKey, string>>;
 
 export type Locale = 'en' | 'hi' | 'mr';
 export const DEFAULT_LOCALE: Locale = 'en';
 export const LOCALES: Record<Locale, AnyLocaleStrings> = {
-  en: { ...en, ...coreEn, ...flowEn, ...qmsEn, ...sqmEn },
-  hi: { ...hi, ...coreHi, ...flowHi, ...qmsHi, ...sqmHi },
-  mr: { ...mr, ...coreMr, ...flowMr, ...qmsMr, ...sqmMr },
+  en: { ...en, ...coreEn, ...flowEn, ...qmsEn, ...sqmEn, ...aiEn },
+  hi: { ...hi, ...coreHi, ...flowHi, ...qmsHi, ...sqmHi, ...aiHi },
+  mr: { ...mr, ...coreMr, ...flowMr, ...qmsMr, ...sqmMr, ...aiMr },
 };
 export const LOCALE_OPTIONS: { code: Locale; labelKey: TranslationKey }[] = [
   { code: 'en', labelKey: 'language.en' },
@@ -71,6 +72,16 @@ export function translate(
 }
 
 export type Translator = (key: TranslationKey, params?: TranslateParams) => string;
+
+/** Localized label for a server enum value (`prefix.VALUE`). An
+ * unknown/new server enum falls back to the raw value — never the
+ * raw translation key (`grn.supplierStatus.NEW_STATE`) on screen. */
+export function enumLabel(
+  t: Translator, prefix: string, value: string,
+): string {
+  const key = `${prefix}.${value}`;
+  return key in LOCALES.en ? t(key as TranslationKey) : value;
+}
 export function makeTranslator(locale: Locale): Translator {
   return (key, params) => translate(locale, key, params);
 }

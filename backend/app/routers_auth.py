@@ -4,6 +4,7 @@ import os
 import secrets
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -26,7 +27,56 @@ from .services import audit, notify_role, utcnow
 router = APIRouter(tags=["auth"])
 settings = get_settings()
 _DUMMY_HASH = hash_password("timing-equalization-dummy")
+
+# Argon2 concurrency bound (load-test fix): every verify/hash runs
+# Argon2id at ~64MiB with parallelism 4, and unauthenticated
+# unknown-user / locked-account logins deliberately pay a full dummy
+# verify for timing equalization — so unbounded verify concurrency
+# is an unauthenticated OOM lever (25 concurrent logins killed the
+# server in load testing). A bounded semaphore caps simultaneous
+# password work (default 4 ≈ 256MiB worst case); excess requests
+# wait briefly (default 2s) and then shed with the standard 429
+# envelope instead of piling into memory. Hashing parameters and
+# the dummy-verify timing equalization are unchanged. Hashing goes
+# through the same gate: it allocates the same memory, and a
+# verify-then-hash flow (change/reset password) must not re-open
+# the bound in its second half.
+_password_work_gate = threading.BoundedSemaphore(
+    max(1, int(getattr(settings, "password_verify_max_concurrent", 4))))
+
+
+@contextmanager
+def _password_work_slot():
+    wait = float(getattr(settings, "password_verify_wait_seconds", 2))
+    if not _password_work_gate.acquire(timeout=max(0.0, wait)):
+        raise ApiError(
+            429, "RATE_LIMITED",
+            "Server busy verifying credentials; retry later",
+            {"reason": "password_verify_capacity",
+             "retry_after_seconds": 1})
+    try:
+        yield
+    finally:
+        _password_work_gate.release()
+
+
+def _bounded_verify_password(password: str, password_hash: str) -> bool:
+    with _password_work_slot():
+        return verify_password(password, password_hash)
+
+
+def _bounded_hash_password(password: str) -> str:
+    with _password_work_slot():
+        return hash_password(password)
+
+
 _login_attempts: dict[str, list] = {}
+# Per-IP login bucket: keyed "ip-only:<ip>" in the SAME dict, in
+# addition to the IP+username bucket — rotating usernames
+# (credential stuffing) never tripped the per-username key. One
+# store for both buckets: the check-only gate, the failure
+# recorder and the record-one-attempt wrappers below all read /
+# write these keys, so no path can double-count an attempt.
 _login_attempts_lock = threading.Lock()
 _LOGIN_WINDOW_SECONDS = 60
 # Bound login-limiter memory (FPA-QA-009): keys are ip:username, so
@@ -81,29 +131,127 @@ def _change_password_rate_limited(key: str, now) -> bool:
         return False
 
 
-def _login_rate_limited(key: str, now) -> bool:
-    """Record one login attempt; True when the per-key limit is hit."""
+def _login_bucket_prune(now, store=None) -> None:
+    """Bounded-memory sweep (FPA-QA-009): expired keys first, then
+    stalest, once ``store`` passes _MAX_LOGIN_ATTEMPT_KEYS."""
+    if store is None:
+        store = _login_attempts
+    if len(store) > _MAX_LOGIN_ATTEMPT_KEYS:
+        expired = [k for k, ts in store.items()
+                   if not ts or (now - ts[-1]).total_seconds()
+                   >= _LOGIN_WINDOW_SECONDS]
+        for k in expired:
+            del store[k]
+        if len(store) > _MAX_LOGIN_ATTEMPT_KEYS:
+            stalest = sorted(store, key=lambda k: store[k][-1])
+            for k in stalest[:len(store) - _MAX_LOGIN_ATTEMPT_KEYS]:
+                del store[k]
+
+
+def _login_failures_in_window(key: str, now) -> list:
+    return [t for t in _login_attempts.get(key, [])
+            if (now - t).total_seconds() < _LOGIN_WINDOW_SECONDS]
+
+
+def _effective_login_ip_limit() -> int:
+    """Per-IP failure limit honouring BOTH setting names.
+
+    407 added settings.login_ip_rate_limit (LOGIN_IP_RATE_LIMIT);
+    the load-test fix added settings.login_rate_limit_per_ip
+    (LOGIN_RATE_LIMIT_PER_IP), both default 100. Whichever config
+    resolution keeps, the stricter positive value wins, so neither
+    side's cap is silently weakened; the bucket is disabled only
+    when every present setting is <= 0. No setting present at all
+    falls back to the shared default of 100."""
+    values = [int(getattr(settings, name))
+              for name in ("login_ip_rate_limit",
+                           "login_rate_limit_per_ip")
+              if hasattr(settings, name)]
+    positives = [v for v in values if v > 0]
+    if positives:
+        return min(positives)
+    return 0 if values else 100
+
+
+def _login_limited(user_key: str, ip_key: str, now) -> bool:
+    """Check-only: True when the per-user OR the independent
+    per-IP failure bucket is full. Successful logins are never
+    counted (previously every attempt counted, so a busy shared
+    tablet locked out legitimate users). Failures are recorded
+    once, by _record_login_failure, after the credential check —
+    so this gate must not also record (no double-count)."""
     with _login_attempts_lock:
-        attempts = [t for t in _login_attempts.get(key, [])
-                    if (now - t).total_seconds() < _LOGIN_WINDOW_SECONDS]
-        if len(attempts) >= settings.login_rate_limit:
-            _login_attempts[key] = attempts
-            return True
-        attempts.append(now)
-        _login_attempts[key] = attempts
-        if len(_login_attempts) > _MAX_LOGIN_ATTEMPT_KEYS:
-            expired = [k for k, ts in _login_attempts.items()
-                       if not ts or (now - ts[-1]).total_seconds()
-                       >= _LOGIN_WINDOW_SECONDS]
-            for k in expired:
-                del _login_attempts[k]
-            if len(_login_attempts) > _MAX_LOGIN_ATTEMPT_KEYS:
-                stalest = sorted(_login_attempts,
-                                 key=lambda k: _login_attempts[k][-1])
-                for k in stalest[:len(_login_attempts)
-                                 - _MAX_LOGIN_ATTEMPT_KEYS]:
-                    del _login_attempts[k]
+        user_hits = _login_failures_in_window(user_key, now)
+        ip_hits = _login_failures_in_window(ip_key, now)
+        _login_attempts[user_key] = user_hits
+        _login_attempts[ip_key] = ip_hits
+        ip_limit = _effective_login_ip_limit()
+        return (len(user_hits) >= settings.login_rate_limit
+                or (ip_limit > 0 and len(ip_hits) >= ip_limit))
+
+
+def _record_login_failure(user_key: str, ip_key: str, now) -> None:
+    """Record ONE failed login in both buckets (per IP+username
+    and per IP alone, the latter catching rotating-username
+    credential stuffing). Called exactly once per failed login."""
+    with _login_attempts_lock:
+        for key in (user_key, ip_key):
+            hits = _login_failures_in_window(key, now)
+            hits.append(now)
+            _login_attempts[key] = hits
+        _login_bucket_prune(now)
+
+
+def _clear_login_bucket(user_key: str) -> None:
+    """Success clears the per-user bucket (not the per-IP one: an
+    attacker with one valid account must not reset the stuffing
+    bucket for the whole IP)."""
+    with _login_attempts_lock:
+        _login_attempts.pop(user_key, None)
+
+
+def _login_bucket_limited(store: dict, key: str, now, limit: int) -> bool:
+    """Record one attempt in ``store``; True when ``limit`` is hit.
+
+    Caller holds _login_attempts_lock. Bounded-memory sweep as
+    before (FPA-QA-009): expired keys first, then stalest. Used by
+    the record-one-attempt wrappers below; login() itself uses the
+    check-only _login_limited + _record_login_failure pair so
+    successes are not counted and failures count exactly once."""
+    attempts = [t for t in store.get(key, [])
+                if (now - t).total_seconds() < _LOGIN_WINDOW_SECONDS]
+    if len(attempts) >= limit:
+        store[key] = attempts
+        return True
+    attempts.append(now)
+    store[key] = attempts
+    _login_bucket_prune(now, store)
+    return False
+
+
+def _login_rate_limited(key: str, now) -> bool:
+    """Record one login failure; True when the IP+username limit
+    (settings.login_rate_limit per minute) is hit."""
+    with _login_attempts_lock:
+        return _login_bucket_limited(
+            _login_attempts, key, now, settings.login_rate_limit)
+
+
+def _login_ip_rate_limited(ip: str, now) -> bool:
+    """Record one login failure against the per-IP bucket
+    (effective limit from _effective_login_ip_limit, default
+    100/min — NAT-aware). Catches rotating-username credential
+    stuffing that the IP+username bucket cannot see. Limit <= 0
+    disables. Records into the same "ip-only:<ip>" bucket the
+    login gate checks; login() does not call this (it records via
+    _record_login_failure), so an attempt is never counted twice.
+    """
+    limit = _effective_login_ip_limit()
+    if limit <= 0:
         return False
+    with _login_attempts_lock:
+        return _login_bucket_limited(
+            _login_attempts, f"ip-only:{ip}", now, limit)
 
 
 def _revoke_access_tokens(db: Session, *, family_id=None, user_id=None,
@@ -184,8 +332,12 @@ def login(body: schemas.LoginRequest, request: Request, db: Session = Depends(ge
     # forwarded headers from untrusted peers are ignored.
     ip = client_ip(request, settings)
     key = f"{ip}:{body.username.lower()}"
+    ip_key = f"ip-only:{ip}"
     now = utcnow()
-    if _login_rate_limited(key, now):
+    # Check-only failure buckets (per IP+username and per IP):
+    # successes never count, each failure is recorded exactly
+    # once below via _record_login_failure.
+    if _login_limited(key, ip_key, now):
         raise ApiError(429, "RATE_LIMITED", "Too many login attempts; retry later")
 
     # Case-insensitive like username uniqueness (create) and the
@@ -195,7 +347,7 @@ def login(body: schemas.LoginRequest, request: Request, db: Session = Depends(ge
             .filter(func.lower(models.User.username)
                     == body.username.lower()).first())
     if not user or not user.is_active:
-        verify_password(body.password, _DUMMY_HASH)  # timing equalization
+        _bounded_verify_password(body.password, _DUMMY_HASH)  # timing equalization
         # SEC-FPA-018: failed attempts against unknown/inactive
         # accounts are audited too (actor unknown; attempted username
         # recorded for credential-stuffing visibility).
@@ -204,6 +356,7 @@ def login(body: schemas.LoginRequest, request: Request, db: Session = Depends(ge
               after={"username": body.username[:64],
                      "reason": "unknown_or_inactive"})
         db.commit()
+        _record_login_failure(key, ip_key, now)
         raise ApiError(401, "UNAUTHENTICATED", "Invalid username or password")
     locked_until = user.locked_until.replace(tzinfo=timezone.utc) if user.locked_until and user.locked_until.tzinfo is None else user.locked_until
     if locked_until and locked_until > now:
@@ -211,21 +364,49 @@ def login(body: schemas.LoginRequest, request: Request, db: Session = Depends(ge
         # "Account locked" confirmed the username exists and was
         # lockable (enumeration oracle). Verify against the dummy hash
         # so timing does not leak it either; audit the attempt.
-        verify_password(body.password, _DUMMY_HASH)
+        _bounded_verify_password(body.password, _DUMMY_HASH)
         audit(db, user, "AUTH_LOGIN_LOCKED", "user", user.id, ip=ip)
         db.commit()
+        _record_login_failure(key, ip_key, now)
         raise ApiError(401, "UNAUTHENTICATED", "Invalid username or password")
-    if not verify_password(body.password, user.password_hash):
-        user.failed_login_count += 1
+    if not _bounded_verify_password(body.password, user.password_hash):
+        # Atomic increment: concurrent failures each read the same
+        # ORM value and overwrote each other (+= 1 lost updates), so
+        # parallel guessing never reached the lockout threshold.
+        # The verify itself runs under the Argon2 concurrency gate
+        # (429 shed when saturated) like every other password op.
+        db.query(models.User).filter_by(id=user.id).update(
+            {"failed_login_count":
+             models.User.failed_login_count + 1},
+            synchronize_session=False)
+        db.expire(user, ["failed_login_count"])
+        fresh_count = int(user.failed_login_count or 0)
         threshold_row = db.query(models.ApplicationSetting).filter_by(key="auth.lockout_threshold").first()
-        threshold = threshold_row.value if threshold_row else 5
-        if user.failed_login_count >= threshold:
+        raw_threshold = threshold_row.value if threshold_row else 5
+        threshold = (raw_threshold if isinstance(raw_threshold, int)
+                     and not isinstance(raw_threshold, bool)
+                     and 3 <= raw_threshold <= 10 else 5)
+        if fresh_count >= threshold:
             minutes_row = db.query(models.ApplicationSetting).filter_by(key="auth.lockout_minutes").first()
-            user.locked_until = now + timedelta(minutes=minutes_row.value if minutes_row else 15)
-            user.failed_login_count = 0
+            raw_minutes = minutes_row.value if minutes_row else 15
+            minutes = (raw_minutes if isinstance(raw_minutes, int)
+                       and not isinstance(raw_minutes, bool)
+                       and 5 <= raw_minutes <= 1440 else 15)
+            # Conditional claim: only the failure that still sees
+            # count >= threshold locks + resets; a concurrent
+            # success resetting the count is not clobbered.
+            db.query(models.User).filter(
+                models.User.id == user.id,
+                models.User.failed_login_count >= threshold).update(
+                {"locked_until": now + timedelta(minutes=minutes),
+                 "failed_login_count": 0},
+                synchronize_session=False)
+            db.expire(user, ["locked_until", "failed_login_count"])
         audit(db, user, "AUTH_LOGIN_FAILED", "user", user.id, ip=ip)
         db.commit()
+        _record_login_failure(key, ip_key, now)
         raise ApiError(401, "UNAUTHENTICATED", "Invalid username or password")
+    _clear_login_bucket(key)
     user.failed_login_count = 0
     user.locked_until = None
     user.last_login_at = now
@@ -341,7 +522,7 @@ def change_password(body: schemas.ChangePasswordRequest, request: Request,
             f"{client_ip(request, settings)}:{user.id}", utcnow()):
         raise ApiError(429, "RATE_LIMITED",
                        "Too many password change attempts; retry later")
-    if not verify_password(body.current_password, user.password_hash):
+    if not _bounded_verify_password(body.current_password, user.password_hash):
         audit(db, user, "AUTH_PASSWORD_CHANGE_FAILED", "user", user.id)
         db.commit()
         raise ApiError(422, "VALIDATION_ERROR", "Current password incorrect",
@@ -358,7 +539,7 @@ def change_password(body: schemas.ChangePasswordRequest, request: Request,
         raise ApiError(422, "VALIDATION_ERROR",
                        f"New password {policy_error}",
                        {"fields": {"new_password": [policy_error]}})
-    user.password_hash = hash_password(body.new_password)
+    user.password_hash = _bounded_hash_password(body.new_password)
     user.must_change_password = False
     _revoke_all_sessions(db, user)
     audit(db, user, "AUTH_PASSWORD_CHANGED", "user", user.id)
@@ -480,7 +661,7 @@ def reset_password(body: schemas.ResetPasswordRequest, request: Request,
         raise ApiError(422, "VALIDATION_ERROR",
                        f"New password {policy_error}",
                        {"fields": {"new_password": [policy_error]}})
-    if verify_password(body.new_password, user.password_hash):
+    if _bounded_verify_password(body.new_password, user.password_hash):
         # Same rule as change-password: resetting to the current
         # password must not clear must_change_password while leaving
         # the admin-known temporary password valid. The token is NOT
@@ -508,7 +689,7 @@ def reset_password(body: schemas.ResetPasswordRequest, request: Request,
     # Any other outstanding tokens for this user die with this reset.
     db.query(models.PasswordResetToken).filter_by(
         user_id=user.id, used_at=None).update({"used_at": now})
-    user.password_hash = hash_password(body.new_password)
+    user.password_hash = _bounded_hash_password(body.new_password)
     user.must_change_password = False
     user.failed_login_count = 0
     user.locked_until = None
@@ -601,7 +782,7 @@ def create_user(body: schemas.UserCreate, response: Response,
     new_user = models.User(username=body.username.strip(),
                            full_name=body.full_name,
                            email=email, employee_id=body.employee_id,
-                           password_hash=hash_password(body.password),
+                           password_hash=_bounded_hash_password(body.password),
                            must_change_password=True)
     new_user.roles = roles
     db.add(new_user)

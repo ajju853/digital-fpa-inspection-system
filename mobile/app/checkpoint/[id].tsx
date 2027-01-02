@@ -1,6 +1,6 @@
 /** Screen 15 — Checkpoint detail: Grade A/B/C refs, big OK/NG, remarks, photo, Prev/Next */
 import React, { useEffect, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
 import { showAlert } from '../../src/lib/alert';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { api } from '../../src/lib/api';
@@ -20,6 +20,8 @@ import {
   gaugeStatusLabel, gaugeTypeApproved, gaugesForCheckpoint, isGaugeUsable,
 } from '../../src/lib/gauges';
 import { safeErrorMessage } from '../../src/lib/validate';
+import { keyboardBehavior } from '../../src/lib/layout';
+import { numericTextOf, parseNumericText } from '../../src/lib/numericInput';
 import { validUuidParam } from '../../src/lib/deeplink';
 import { C, FONT, R, S } from '../../src/theme';
 
@@ -43,6 +45,16 @@ export default function CheckpointDetail() {
   const [gauges, setGauges] = useState<Gauge[]>([]);
   const [gaugeError, setGaugeError] = useState('');
   const [showScanner, setShowScanner] = useState(false);
+  // Raw measurement text: deriving the field value from the parsed
+  // number eats the decimal point while typing ("12." -> 12 -> 123).
+  const [numericText, setNumericText] = useState(
+    () => numericTextOf(draft?.results[id]?.numeric_value));
+  useEffect(() => {
+    setNumericText(numericTextOf(draft?.results[id]?.numeric_value));
+    // Reset only when navigating to another checkpoint, never on
+    // every keystroke-driven draft update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
   useEffect(loadGrades, []);
   const gaugeCp = draft?.checkpoints.find((c) => c.checkpoint_id === id);
   const showGauge = !!gaugeCp && (checkpointNeedsGauge(gaugeCp)
@@ -64,7 +76,7 @@ export default function CheckpointDetail() {
   const patch = (p: Partial<typeof result>) => setDraft({ ...draft, results: { ...draft.results, [cp.checkpoint_id]: { ...result, ...p } }, updatedAt: Date.now() });
   const needsGauge = checkpointNeedsGauge(cp);
   const selectGauge = (g: Gauge) => {
-    const blocked = gaugeBlockMessage(g);
+    const blocked = gaugeBlockMessage(g, t);
     if (blocked) return showAlert(t('flow.gauge.cannotUse'), blocked);
     if (!gaugeTypeApproved(g, cp))
       return showAlert(t('flow.gauge.typeNotApprovedTitle'),
@@ -87,7 +99,7 @@ export default function CheckpointDetail() {
     else router.replace('/checklist');
   };
   return (
-    <Screen><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.md }}>
+    <Screen><KeyboardAvoidingView style={{ flex: 1 }} behavior={keyboardBehavior(Platform.OS)}><ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingHorizontal: S.md, paddingTop: S.sm, paddingBottom: S.md }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: S.sm }}>
         <Text style={{ color: C.neutralIcon, fontFamily: FONT.medium, fontWeight: '500', fontSize: 12, letterSpacing: 1.3, flexShrink: 1 }} numberOfLines={1}>{cp.code}</Text>
         <View accessible accessibilityLabel={t('flow.checkpoint.positionA11y', { index: idx + 1, total: draft.checkpoints.length })} style={{ borderWidth: 1.5, borderColor: C.hairline, borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 3, flexShrink: 0 }}>
@@ -182,7 +194,7 @@ export default function CheckpointDetail() {
             const selected = result.gauge_id === g.id;
             return (
               <Card key={g.id} onPress={() => selectGauge(g)}
-                accessibilityLabel={t('flow.gauge.selectA11y', { code: g.code, status: gaugeStatusLabel(g) })}
+                accessibilityLabel={t('flow.gauge.selectA11y', { code: g.code, status: gaugeStatusLabel(g, t) })}
                 accessibilityState={{ selected, disabled: !usable }}
                 style={{ marginTop: S.sm, opacity: usable ? 1 : 0.6, backgroundColor: C.card,
                          borderColor: selected ? C.primaryDeep : C.border, borderWidth: selected ? 2 : 1 }}>
@@ -191,11 +203,11 @@ export default function CheckpointDetail() {
                 </Text>
                 <Text style={{ color: C.muted, marginTop: 2, lineHeight: 19 }}>{gaugeRangeLabel(g)}</Text>
                 <Text style={{ color: usable ? C.okDark : C.ngDark, fontFamily: FONT.heading, fontWeight: '700', marginTop: 4, lineHeight: 19 }}>
-                  {gaugeStatusLabel(g)}
+                  {gaugeStatusLabel(g, t)}
                   {!gaugeTypeApproved(g, cp) ? ` · ${t('flow.gauge.typeNotApprovedSuffix')}` : ''}
                 </Text>
-                {!usable && gaugeBlockMessage(g) ? (
-                  <Text style={{ color: C.ngDark, marginTop: 2 }}>{gaugeBlockMessage(g)}</Text>
+                {!usable && gaugeBlockMessage(g, t) ? (
+                  <Text style={{ color: C.ngDark, marginTop: 2 }}>{gaugeBlockMessage(g, t)}</Text>
                 ) : null}
               </Card>
             );
@@ -206,12 +218,12 @@ export default function CheckpointDetail() {
       <Card style={{ marginTop: S.md, backgroundColor: C.card }}>
         <Field label={t('checkpoint.remarks')} value={result.remark || ''} onChangeText={(text: string) => patch({ remark: text })} placeholder={result.result_value === 'NG' ? t('checkpoint.remarkNgPlaceholder') : t('checkpoint.remarkPlaceholder')} multiline
           error={result.result_value === 'NG' && !result.remark?.trim() ? t('checkpoint.remarkRequiredError') : undefined} />
-        <Field label={t('checkpoint.measuredValue')} value={result.numeric_value != null ? String(result.numeric_value) : ''} keyboardType="decimal-pad"
-          onChangeText={(t: string) => { const v = Number(t); patch({ numeric_value: t.trim() === '' || Number.isNaN(v) ? null : v }); }} placeholder="e.g. 12.45" />
+        <Field label={t('checkpoint.measuredValue')} value={numericText} keyboardType="numbers-and-punctuation"
+          onChangeText={(text: string) => { setNumericText(text); patch({ numeric_value: parseNumericText(text) }); }} placeholder="e.g. 12.45" />
       </Card>
       <View style={{ marginTop: S.md }} />
       <GhostButton title={t('checkpoint.capturePhoto', { count: draft.photoUris.length })} icon="camera" onPress={() => router.push({ pathname: '/camera', params: { photoType: 'CHECKPOINT', checkpointId: cp.checkpoint_id } })} />
-    </ScrollView>
+    </ScrollView></KeyboardAvoidingView>
     {/* Sticky Prev/Next: never clipped below the fold. */}
     <StickyFooter>
       <View style={{ flexDirection: 'row', gap: S.sm }}>

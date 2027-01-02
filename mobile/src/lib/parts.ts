@@ -15,6 +15,21 @@ export function formatRevisionLabel(code?: string | null): string {
 }
 
 /**
+ * Current revision of a part. Backend returns revisions oldest-first
+ * (joinedload, no ordering guarantee beyond insertion), so
+ * revisions[0] is the OLDEST revision — using it sent changeovers /
+ * GRNs against a superseded revision. Prefer is_current; fall back
+ * to the LAST revision (newest) when the flag is absent, never [0]
+ * when more than one exists.
+ */
+export function currentRevision<T extends { is_current?: boolean }>(
+  part: { revisions?: T[] | null } | null | undefined,
+): T | undefined {
+  const revs = part?.revisions ?? [];
+  return revs.find((r) => r.is_current) ?? revs[revs.length - 1];
+}
+
+/**
  * Clean part display name: strip the raw
  * "[UNAPPROVED - synthetic demo data]" bracket tag into a flag so the
  * screen can show a calm amber "Unapproved" chip instead of repeating

@@ -22,7 +22,7 @@ export interface InspectionBarcode { id: string; barcode_type: string; value: st
 export interface InspectionPhoto { id: string; checkpoint_id: string | null; photo_type: string; content_type: string; size_bytes: number; sha256: string | null; upload_status: string; caption: string | null; }
 export interface Review { id: string; reviewer_id: string; action: string; from_status: string; to_status: string; reason_code: string | null; comment: string | null; created_at: string; }
 export interface Inspection {
-  id: string; inspection_number: string | null; status: string; version: number; revision_number: number;
+  id: string; inspection_number: string | null; status: string; inspection_kind?: string; version: number; revision_number: number;
   machine_id: string; area_id: string; part_revision_id: string; template_version_id: string; inspector_id: string;
   surface_grade_id: string | null; grade_note: string | null; batch_lot: string | null;
   status_reasons: unknown[]; submitted_at: string | null; created_at: string; updated_at: string;

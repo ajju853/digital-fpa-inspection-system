@@ -108,7 +108,9 @@ def test_duplicate_barcode_warn_vs_review():
     dup = [dict(b, validation_status="DUPLICATE_WARNING") if i == 0 else b
            for i, b in enumerate(BARCODES)]
     cps = [cp("CP-01", label="Surface finish")]
-    assert calculate_status(cps, dup, "A", configured_rules())["status"] == "APPROVED"
+    # PDF-flow fix: duplicate barcode never auto-approves, even under
+    # the old WARN default — floor is UNDER_REVIEW (QE disposition).
+    assert calculate_status(cps, dup, "A", configured_rules())["status"] == "UNDER_REVIEW"
     rules = configured_rules(barcode_policy={"invalid_format": "BLOCK", "duplicate": "REVIEW"})
     assert calculate_status(cps, dup, "A", rules)["status"] == "UNDER_REVIEW"
 

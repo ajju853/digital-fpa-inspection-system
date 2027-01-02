@@ -71,6 +71,16 @@ describe('scope I web fixes', () => {
     expect(lf(loginCss)).toContain('.login-shell .login-hero{padding:18px 20px 4px}');
   });
 
+  it('login icons never overlap text: FIX-C field fallback excludes .input', () => {
+    // Regression 2027-01-02: `.field input:not([type=...])...` in
+    // styles.css out-specified login.css and reset padding-left
+    // 40px -> 12px, so profile/lock icons sat on the text.
+    expect(lf(cssSrc)).toContain('.field input:not(.input):not([type="checkbox"])');
+    expect(lf(cssSrc)).not.toContain('.field input:not([type="checkbox"])');
+    expect(lf(loginCss)).toContain(
+      '.login-shell .input-icon-wrap .input,.login-shell .login-card .password-wrap .input{padding-left:40px}');
+  });
+
   it('dashboard range pills full-width row, 40px tall', () => {
     expect(lf(dashCss)).toContain('.shell .dash-segmented{display:flex;width:100%}');
     expect(lf(dashCss)).toContain('.shell .dash-segmented button{flex:1 1 0;min-width:0;min-height:40px;');

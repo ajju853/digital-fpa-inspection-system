@@ -12,10 +12,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { showAlert } from '../src/lib/alert';
 import { useApp } from '../src/lib/store';
 import { safeParamText } from '../src/lib/deeplink';
-import { canCreateHold, canMoveHold, canReleaseHold } from '../src/lib/roles';
 import {
-  Card, ErrorBox, Field, GhostButton, PrimaryButton,
-  Screen, SectionTitle, Skeleton,
+  canCreateHold, canMoveHold, canReleaseHold, canViewContainment,
+} from '../src/lib/roles';
+import {
+  Card, EmptyState, ErrorBox, Field, GhostButton, PrimaryButton,
+  Screen, ScreenHeader, SectionTitle, Skeleton,
 } from '../src/components/ui';
 import { goBackOrHome } from '../src/lib/navigation';
 import { WEB_NO_OUTLINE } from '../src/lib/layout';
@@ -23,8 +25,8 @@ import { Icon } from '../src/components/icons';
 import { C, FONT, S } from '../src/theme';
 import { safeErrorMessage } from '../src/lib/validate';
 import {
-  QuarantineRecord, createHold, fetchOpenHolds, moveHold,
-  validateCreateHold,
+  QuarantineRecord, containmentQtyLabel, createHold, fetchOpenHolds,
+  moveHold, validateCreateHold,
 } from '../src/lib/containment';
 import type { TranslationKey, Translator } from '../src/i18n';
 
@@ -96,6 +98,7 @@ export default function Containment() {
     `mobile-move-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 
   const load = useCallback(async () => {
+    if (!canViewContainment(user)) return;
     try {
       const result = await fetchOpenHolds(machineId || undefined);
       setHolds(result.data ?? []);
@@ -103,7 +106,7 @@ export default function Containment() {
     } catch (e: any) {
       setLoadError(safeErrorMessage(e));
     }
-  }, [machineId]);
+  }, [machineId, user]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const submit = async () => {
@@ -163,21 +166,16 @@ export default function Containment() {
 
   const scrollRef = useRef<ScrollView>(null);
   // KPI strip derives from the loaded holds only — '—' while loading,
-  // never a fake zero. Qty sums qty_remaining; unit shown only when
-  // every open hold shares it (mixed units stay unitless, not summed
-  // into a wrong label).
+  // never a fake zero. Mixed-unit quantities are NEVER summed into
+  // one number (PCS + KG is meaningless): the label breaks down per
+  // unit, or shows '—' when too many units to fit.
   const openCount = holds?.length ?? null;
   const agingCount = holds
     ? holds.filter((h) => h.aging_over_24h).length : null;
   const qtyHeld = holds
     ? holds.reduce((sum, h) => sum + (Number(h.qty_remaining) || 0), 0)
     : null;
-  const heldUnits = holds
-    ? [...new Set(holds.map((h) => h.qty_unit).filter(Boolean))] : [];
-  const qtyLabel = qtyHeld === null ? '—'
-    : `${Number.isInteger(qtyHeld) ? qtyHeld
-        : qtyHeld.toFixed(2).replace(/\.?0+$/, '')}`
-      + (heldUnits.length === 1 ? ` ${heldUnits[0]}` : '');
+  const qtyLabel = containmentQtyLabel(holds);
   const kpis = [
     { label: t('containment.kpiOpen'),
       value: openCount === null ? '—' : String(openCount),
@@ -222,6 +220,12 @@ export default function Containment() {
         color={partial ? C.amberDark : C.ngDark} />
     </View>
   );
+
+  // Deep-link role gate (home already hides the entry): a role
+  // without read permission (e.g. Store Receiver) gets a blocked
+  // state with a way home, not a 403 error + retry loop. Backend
+  // RBAC remains authoritative.
+  if (!canViewContainment(user)) return <Screen><ScreenHeader title={t('nav.containment')} /><EmptyState icon="lock" title={t('shared.notEnabledTitle')} hint={t('shared.notEnabledHint')} actionTitle={t('checklist.goHome')} onAction={() => router.replace('/(tabs)')} /></Screen>;
 
   return (
     <Screen>

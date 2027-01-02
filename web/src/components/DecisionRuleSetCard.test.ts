@@ -92,6 +92,14 @@ describe('DecisionRuleSetCard JSON validation gate', () => {
     expect(html).toMatch(/disabled=""[^>]*>Visual</);
     expect(html).toMatch(/disabled=""[^>]*>Save Rule Set</);
   });
+  it('unknown keys block Visual + Save with inline error (underscore meta preserved)', () => {
+    const html = render({ ruleSetText: JSON.stringify({ ng_policy: 'REVIEW', bogus_key: 1 }) });
+    expect(html).toContain('Unknown rule_set keys: bogus_key');
+    expect(html).toMatch(/disabled=""[^>]*>Visual</);
+    expect(html).toMatch(/disabled=""[^>]*>Save Rule Set</);
+    const meta = render({ ruleSetText: JSON.stringify({ ...JSON.parse(DEFAULT_TEXT), _meta: { note: 'x' } }) });
+    expect(meta).not.toContain('Unknown rule_set keys');
+  });
 });
 
 describe('DecisionRuleSetCard read-only + status badge', () => {

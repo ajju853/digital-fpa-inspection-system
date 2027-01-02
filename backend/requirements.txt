@@ -10,3 +10,4 @@ openpyxl>=3.1
 reportlab>=4.2
 psycopg[binary]>=3.2
 pillow>=10.0  # direct: upload decode-verify (FPA-QA-011); also reportlab dep
+pypdf>=4.0  # SOP Vault PDF text extraction

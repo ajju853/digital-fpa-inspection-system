@@ -32,6 +32,8 @@ export function statusExplanation(
         return `Approved on review despite ${counts.ng} NG checkpoint${counts.ng === 1 ? '' : 's'} (${counts.ok} OK of ${counts.total}) — see History for the reviewer’s reason.`;
       }
       if (counts.total === 0) return 'Approved on review — see History for the reviewer’s reason.';
+      if (counts.ok < counts.total)
+        return `Approved on review (${counts.ok} OK of ${counts.total} checkpoints; the rest have no OK verdict) — see History for the reviewer's reason.`;
       return `All ${counts.total} checkpoints passed review (${counts.ok} OK, ${counts.ng} NG).`;
     case 'REJECTED':
       // Rejection can also be a reviewer decision with zero NG verdicts;
@@ -127,4 +129,16 @@ export function menuTop(
   const below = buttonBottom + 6;
   if (below + menuHeight <= viewportHeight - 8) return below;
   return Math.max(8, buttonTop - menuHeight - 6);
+}
+
+/** Top 10 + Other, cumulative recomputed over the full total. */
+export function paretoTop10<T extends {checkpoint_code:string;ng_count:number}>(
+  rows:T[]): {code:string;NG:number;Cumulative:number}[] {
+  const sorted=[...rows].sort((a,b)=>b.ng_count-a.ng_count);
+  const total=sorted.reduce((a,r)=>a+r.ng_count,0);
+  const top=sorted.slice(0,10).map((r)=>({code:r.checkpoint_code,NG:r.ng_count}));
+  const rest=sorted.slice(10).reduce((a,r)=>a+r.ng_count,0);
+  if(rest>0) top.push({code:'Other',NG:rest});
+  let run=0;
+  return top.map((r)=>{run+=r.NG;return {...r,Cumulative:total?Math.round(run/total*100):0};});
 }

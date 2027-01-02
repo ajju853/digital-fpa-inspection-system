@@ -20,6 +20,7 @@ import {
 import { supersedeBarcodePhotos } from '../src/lib/barcodePhotos';
 import { VaultImage } from '../src/components/VaultImage';
 import { validPhotoType, validReturnTo, validUuidParam } from '../src/lib/deeplink';
+import { enumLabel } from '../src/i18n';
 
 const FLEX1 = { flex: 1 } as const;
 
@@ -233,7 +234,7 @@ export default function CameraCapture() {
       ) : (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: S.md, paddingTop: S.sm }}>
           {draft.photoUris.map((item, i) => (
-            <PhotoTile key={item.clientPhotoId ?? item.uri} item={item} index={i} uploadedLabel={t('camera.uploaded')} localLabel={t('camera.localOnly')} openA11y={t('flow.camera.openAttachedA11y', { index: i + 1, type: item.photo_type, state: item.serverPhotoId ? t('flow.camera.stateUploaded') : t('flow.camera.stateLocalOnly') })} onOpen={openPhoto} />
+            <PhotoTile key={item.clientPhotoId ?? item.uri} item={item} index={i} uploadedLabel={t('camera.uploaded')} localLabel={t('camera.localOnly')} openA11y={t('flow.camera.openAttachedA11y', { index: i + 1, type: enumLabel(t, 'flow.photoType', item.photo_type), state: item.serverPhotoId ? t('flow.camera.stateUploaded') : t('flow.camera.stateLocalOnly') })} onOpen={(uri, type) => openPhoto(uri, enumLabel(t, 'flow.photoType', type))} />
           ))}
           <Pressable accessibilityRole="button" accessibilityLabel={t('camera.addMore')} disabled={busy}
             onPress={() => { if (!busy) pick(); }}

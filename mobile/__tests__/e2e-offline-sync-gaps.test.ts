@@ -141,6 +141,39 @@ describe('create replay after lost response + local edit', () => {
     expect(server.submits).toBe(1);
   });
 
+  it('409 different batch_lot on create recovers via client UUID, PATCH applies edit', async () => {
+    // Backend rule (816d454): same client UUID + edited batch_lot is
+    // a hard 409, never a silent 201 dropping traceability. Sync
+    // must load the record and let the PATCH step apply the edit —
+    // not stay stuck on the 409 forever.
+    const server = new MockServer();
+    server.loseCreateResponse = false;
+    const d = draft();
+    server.inspection = {
+      id: d.clientInspectionId, status: 'DRAFT', version: 1,
+      machine_id: MACHINE, part_revision_id: REV,
+      batch_lot: 'LOT-1', surface_grade_id: null, barcodes: [],
+      checkpoints: [{
+        checkpoint_id: CP1, code: 'CP01', label: 'Surface',
+        is_enabled: true, is_required: true, sort_order: 1,
+      }],
+    };
+    const api = async (path: string, opts: any = {}): Promise<any> => {
+      if ((opts.method ?? 'GET') === 'POST' && path === '/inspections') {
+        throw Object.assign(
+          new Error('Inspection id already exists with different batch_lot'),
+          { status: 409, code: 'CONFLICT' });
+      }
+      return server.api(path, opts);
+    };
+    const res = await syncDraftInspection(
+      { ...d, batchLot: 'LOT-2' },
+      { api, uploadPhoto: server.uploadPhoto }, { submit: true });
+    expect(res.submitted).toBe(true);
+    expect(server.inspection.batch_lot).toBe('LOT-2');
+    expect(server.submits).toBe(1);
+  });
+
   it('machine edit before retry surfaces 409 conflict, never 422-stuck', async () => {
     const server = new MockServer();
     let latest = draft();

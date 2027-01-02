@@ -42,7 +42,7 @@ describe('offline sync state', () => {
   const s = read('app/offline-drafts.tsx');
   it('vault synced is green with check, pending stays amber', () => {
     expect(s).toContain('pending ? C.amberBg : C.okBg');
-    expect(s).toContain('name="checkCircle"');
+    expect(s).toContain("name={pending ? 'clock' : 'checkCircle'}");
     expect(s).toContain("t('offline.heroUpToDate')");
     expect(i18nEn).toContain("'offline.heroUpToDate': 'Vault up to date'");
   });
