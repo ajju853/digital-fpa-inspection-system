@@ -14,6 +14,18 @@ const RESULT_TYPES = [...CHECKPOINT_RESULT_TYPES];
 // Quality deliberately disabled is not "[QE TO CONFIGURE]".
 const isPlaceholder = (c: CheckpointVersion) => isPlaceholderLabel(c.label);
 
+/** Banner copy must match reality: disabled placeholders are hidden
+ * from inspectors, but an ENABLED placeholder is live on the
+ * checklist — warn to configure it, never claim it stays disabled. */
+export function placeholderBannerText(
+  placeholders: number, enabledPlaceholders: number,
+): string {
+  if (enabledPlaceholders > 0) {
+    return `${enabledPlaceholders} of ${placeholders} placeholder checkpoint(s) are currently enabled — replace labels, criteria and rules before publishing.`;
+  }
+  return 'Placeholder checkpoints stay disabled and are never shown as required to inspectors until Quality configures real labels, criteria and rules.';
+}
+
 export default function Templates() {
   const { user } = useAuth();
   const toast = useToast();
@@ -125,6 +137,8 @@ export default function Templates() {
   if (!template) return <EmptyState icon="template" title="No templates" hint="The global FPA template is seeded by the backend." />;
 
   const placeholders = draftCps.filter(isPlaceholder).length;
+  const enabledPlaceholders = draftCps
+    .filter((c) => isPlaceholder(c) && c.is_enabled).length;
   const enabled = draftCps.filter((c) => c.is_enabled).length;
 
   return (
@@ -157,7 +171,7 @@ export default function Templates() {
       {placeholders > 0 && (
         <div className="banner banner-warn"><Icon name="alertTriangle" size={18} />
           <div><b>{placeholders} checkpoint(s) marked [QE TO CONFIGURE]</b>
-            Placeholder checkpoints stay disabled and are never shown as required to inspectors until Quality configures real labels, criteria and rules.</div>
+            {placeholderBannerText(placeholders, enabledPlaceholders)}</div>
         </div>
       )}
       {version && version.status !== 'DRAFT' && (

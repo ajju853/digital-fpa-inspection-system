@@ -1,5 +1,6 @@
 import time
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -42,13 +43,48 @@ from .ai import models as _ai_models  # noqa: F401 (register tables)
 from .ai.router import router as ai_router
 
 settings = get_settings()
+
+
+def _startup():
+    # Fail fast in production on a missing/default/short JWT_SECRET
+    # (and on AUTO_CREATE_SCHEMA); warn-only outside production.
+    validate_production_settings(settings)
+    # Alembic-only schema: verify the DB is at the migration head and
+    # create nothing implicitly. AUTO_CREATE_SCHEMA=1 (dev/test only,
+    # refused in production) is the explicit escape hatch.
+    from .schema_guard import ensure_schema
+    ensure_schema(engine, settings, Base.metadata)
+    from .seed import seed
+    db = SessionLocal()
+    try:
+        seed(db)
+        from .intelligence.common import ensure_defaults
+        ensure_defaults(db)
+        db.commit()
+        # Phase 4: optional DB-backed patrol sweep (default OFF;
+        # lazy-on-read sync covers board/my-due/TV without it).
+        from .patrol_service import start_background_sweep
+        start_background_sweep()
+        # AI Copilot outbox worker: when AI_ENABLED=1, publish/retire
+        # events index themselves — no admin reindex, no cron.
+        # No-op while AI_ENABLED=0 (default).
+        from .ai.outbox_worker import start_background_worker
+        start_background_worker()
+    finally:
+        db.close()
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    _startup()
+    yield
 # SEC-FPA-024: interactive docs / OpenAPI schema are public by default
 # in FastAPI and enumerate the whole API surface; disable in production
 # (UAT/demo keep them). The schema remains available to tests via
 # app.openapi() — only the public routes are removed.
 _docs_enabled = not settings.is_production
 app = FastAPI(title="Digital FPA Inspection Management System API",
-              version="1.0.0",
+              version="1.0.0", lifespan=lifespan,
               docs_url="/docs" if _docs_enabled else None,
               redoc_url="/redoc" if _docs_enabled else None,
               openapi_url="/openapi.json" if _docs_enabled else None,
@@ -293,36 +329,6 @@ for r in (auth_router, master_router, inspections_router, platform_router,
           containment_router, ncr_router, patrol_router,
           changeover_router, sqm_router, ai_router):
     app.include_router(r, prefix=settings.api_prefix)
-
-
-@app.on_event("startup")
-def startup():
-    # Fail fast in production on a missing/default/short JWT_SECRET
-    # (and on AUTO_CREATE_SCHEMA); warn-only outside production.
-    validate_production_settings(settings)
-    # Alembic-only schema: verify the DB is at the migration head and
-    # create nothing implicitly. AUTO_CREATE_SCHEMA=1 (dev/test only,
-    # refused in production) is the explicit escape hatch.
-    from .schema_guard import ensure_schema
-    ensure_schema(engine, settings, Base.metadata)
-    from .seed import seed
-    db = SessionLocal()
-    try:
-        seed(db)
-        from .intelligence.common import ensure_defaults
-        ensure_defaults(db)
-        db.commit()
-        # Phase 4: optional DB-backed patrol sweep (default OFF;
-        # lazy-on-read sync covers board/my-due/TV without it).
-        from .patrol_service import start_background_sweep
-        start_background_sweep()
-        # AI Copilot outbox worker: when AI_ENABLED=1, publish/retire
-        # events index themselves — no admin reindex, no cron.
-        # No-op while AI_ENABLED=0 (default).
-        from .ai.outbox_worker import start_background_worker
-        start_background_worker()
-    finally:
-        db.close()
 
 
 # ---- OpenAPI error contract (GAP-C1) ----

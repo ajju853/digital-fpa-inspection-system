@@ -460,7 +460,21 @@ export async function syncDraftInspection(
       // and a machine/part edit hits the 409 conflict check below
       // instead of a misleading 422. If no such record exists, the
       // original error stands.
-      if (e?.status !== 422 || e?.code !== 'IDEMPOTENCY_KEY_REUSE') throw e;
+      // Same trap when the key record is gone (expired/purged or a
+      // fresh key): the backend refuses a same-UUID create whose
+      // batch_lot/material_batch_id differs with 409 instead of
+      // silently dropping the changed traceability. Recover from
+      // both by loading the record via the client UUID: a
+      // batch/material edit is then applied by the PATCH step, and
+      // a machine/part edit hits the 409 conflict check below. If
+      // no such record is visible to this user, the original
+      // error stands.
+      const recoverable = (e?.status === 422
+        && e?.code === 'IDEMPOTENCY_KEY_REUSE')
+        || (e?.status === 409 && e?.code === 'CONFLICT'
+          && /different (batch_lot|material_batch_id)/
+            .test(String(e?.apiMessage ?? e?.message ?? '')));
+      if (!recoverable) throw e;
       try {
         server = await deps.api<Inspection>(
           `/inspections/${draft.clientInspectionId}`);

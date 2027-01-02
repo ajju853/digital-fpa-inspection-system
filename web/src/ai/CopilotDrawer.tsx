@@ -33,7 +33,10 @@ export function renderAnswerWithSrcChips(
   text: string, citations: AiCitation[], onClose?: () => void,
 ): ReactNode[] {
   const byId = new Map(citations.map((c) => [c.id.toUpperCase(), c]));
-  const parts = text.split(/(\[SRC-\d+\])/gi);
+  // Markdown list markers (- / *) render as clean bullets; the raw
+  // dash/asterisk prefix read like unrendered markdown in the drawer.
+  const cleaned = text.replace(/^(\s*)[-*]\s+/gm, '$1• ');
+  const parts = cleaned.split(/(\[SRC-\d+\])/gi);
   return parts.map((part, i) => {
     const m = /^\[(SRC-\d+)\]$/i.exec(part);
     if (!m) return <span key={i}>{part}</span>;

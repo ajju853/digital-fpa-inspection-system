@@ -10,6 +10,9 @@
   handover period.
 """
 import uuid
+from datetime import timedelta
+
+from app.gauge_service import today_ist
 
 from tests.conftest import auth
 
@@ -87,13 +90,16 @@ def test_blank_grade_label_rejected_and_label_trimmed(client, tokens):
 
 
 def test_report_unknown_parameter_rejected(client, tokens):
+    # Relative date: a fixed 2026-01-01 eventually exceeds the
+    # 366-day report range limit and 422s for the wrong reason.
+    date_from = (today_ist() - timedelta(days=30)).isoformat()
     r = client.post("/api/v1/reports/exports", headers=auth(tokens, "qm01"),
                     json={"report_code": "R7", "format": "EXCEL",
-                          "parameters": {"date_fromm": "2026-01-01"}})
+                          "parameters": {"date_fromm": date_from}})
     assert r.status_code == 422, r.text
     r = client.post("/api/v1/reports/exports", headers=auth(tokens, "qm01"),
                     json={"report_code": "R7", "format": "EXCEL",
-                          "parameters": {"date_from": "2026-01-01"}})
+                          "parameters": {"date_from": date_from}})
     assert r.status_code == 201, r.text
 
 

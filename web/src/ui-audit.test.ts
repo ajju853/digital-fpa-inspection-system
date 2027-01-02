@@ -189,6 +189,12 @@ describe('states and pagination honesty (static)', () => {
     expect(t).toContain('checkpointSaveErrors(draftCps)');
     expect(t).toContain('disabled={publishVersion.isPending || dirty || rulesDirty}');
   });
+  it('placeholder banner copy is dynamic: enabled placeholders warn, never claim disabled', () => {
+    const t = read('pages/Templates.tsx');
+    expect(t).toContain('placeholderBannerText(placeholders, enabledPlaceholders)');
+    expect(t).toContain('placeholder checkpoint(s) are currently enabled — replace labels, criteria and rules before publishing');
+    expect(t).toContain('if (enabledPlaceholders > 0)');
+  });
 });
 
 describe('web UI audit fixes 2026-12-27', () => {

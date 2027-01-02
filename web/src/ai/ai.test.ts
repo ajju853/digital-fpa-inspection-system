@@ -271,6 +271,16 @@ describe('best-practice hardening (research pass)', () => {
     parser.end();
     expect(events).toHaveLength(2);
   });
+  it('markdown bullets render as clean bullets, not raw dashes', () => {
+    const html = renderToString(createElement(MemoryRouter, null,
+      createElement('div', null, renderAnswerWithSrcChips(
+        'Check:\n- cooling time\n* holding pressure [SRC-1]',
+        [{ id: 'SRC-1', title: 'SOP', route: '/sop-vault' }]))));
+    expect(html).toContain('• cooling time');
+    expect(html).toContain('• holding pressure');
+    expect(html).not.toContain('- cooling');
+    expect(html).toContain('SRC-1');
+  });
   it('invalid SRC tags are stripped, verified ones kept', () => {
     const html = renderToString(createElement(MemoryRouter, null,
       createElement('div', null, renderAnswerWithSrcChips(

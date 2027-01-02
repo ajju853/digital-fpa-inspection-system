@@ -14,6 +14,7 @@ Each test pins a bug confirmed by probe before the fix:
 """
 import asyncio
 import io
+from pathlib import Path
 import zipfile
 import zlib
 
@@ -184,8 +185,9 @@ def test_storage_path_rejects_root_and_escapes(key):
 
 
 def test_storage_path_accepts_normal_key():
-    assert storage_path("inspections/abc/photo.jpg").endswith(
-        "inspections/abc/photo.jpg")
+    # as_posix: Windows storage_path returns backslash separators.
+    assert Path(storage_path("inspections/abc/photo.jpg")).as_posix(
+    ).endswith("inspections/abc/photo.jpg")
 
 
 @pytest.mark.parametrize("name,expected", [
